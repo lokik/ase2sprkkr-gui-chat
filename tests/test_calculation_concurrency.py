@@ -141,10 +141,9 @@ def test_backend_preparation_does_not_block_new_workspace_version(
         record = None
         id = "concurrency-test"
 
-        def submit(self):
-            pass
-
-        def wait(self):
+        def run(self, *, validate_inputs=None, on_submitted=None):
+            if on_submitted is not None:
+                on_submitted(self)
             process_entered.set()
             assert release_process.wait(5)
             return object()
