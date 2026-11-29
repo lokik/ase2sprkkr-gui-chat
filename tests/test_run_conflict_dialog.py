@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -34,8 +36,7 @@ def _conflict(tmp_path, *, count=1):
                 "ase2sprkkr": {"dataset": f"Fe_SCF_{index}", "task": "SCF"}
             },
         )
-        manager.transition(manager.store.save(record), state=RunState.RUNNING,
-                           file_state=RunFileState.WAITING)
+        manager.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING))
     return manager, DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
 
 
@@ -236,7 +237,10 @@ def test_confirmed_cancellation_enables_calculate_but_does_not_autostart(
 
     def confirmed_cancel(record):
         assert record.id == old_id
-        return manager.transition(record, state=RunState.CANCELLED, file_state=RunFileState.DONE)
+        now = datetime.now(timezone.utc).isoformat()
+        return manager.store.update(record, lambda current: replace(
+            current, state=RunState.CANCELLED, file_state=RunFileState.DONE, updated_at=now, finished_at=now,
+        ))
 
     monkeypatch.setattr(manager, "cancel", confirmed_cancel)
     _select(dialog)
@@ -287,8 +291,8 @@ def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
         directory=tmp_path, files=first.files,
         metadata={"ase2sprkkr": {"dataset": "Other", "task": "SCF"}},
     )
-    second = manager.transition(manager.store.save(second), state=RunState.RUNNING,
-                                file_state=RunFileState.WAITING)
+    second = manager.store.save(replace(second, state=RunState.RUNNING,
+                                        file_state=RunFileState.WAITING))
     dialog.refresh_button.click()
     ids = {record.id for record in dialog._conflict.conflicts}
 
@@ -402,8 +406,8 @@ def test_conflict_actions_use_foreign_store(tmp_path, monkeypatch):
     memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
     disk.conflict_stores = (memory.store,)
     memory_record = memory.new_record(directory=tmp_path, files=original.record.files)
-    memory_record = memory.transition(memory.store.save(memory_record), state=RunState.RUNNING,
-                                      file_state=RunFileState.WAITING)
+    memory_record = memory.store.save(replace(memory_record, state=RunState.RUNNING,
+                                               file_state=RunFileState.WAITING))
     conflict = DuplicateSubmissionError(original.record, ((memory_record, conflicting_files(original.record, memory_record)),))
     window, dialog = _window(tmp_path, disk, conflict)
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
@@ -422,8 +426,8 @@ def test_same_id_conflicts_select_independently(tmp_path, monkeypatch):
     old = original.conflicts[0]
     memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
     disk.conflict_stores = (memory.store,)
-    other = memory.transition(memory.store.save(memory.new_record(directory=tmp_path, files=old.files, run_id=old.id)),
-                              state=RunState.RUNNING, file_state=RunFileState.WAITING)
+    other = memory.store.save(replace(memory.new_record(directory=tmp_path, files=old.files, run_id=old.id),
+                                     state=RunState.RUNNING, file_state=RunFileState.WAITING))
     window, dialog = _window(tmp_path, disk, DuplicateSubmissionError(original.record, disk.conflicts(original.record, all_details=True)))
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     _select(dialog, 1)

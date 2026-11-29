@@ -1,4 +1,6 @@
 """Normal-exit snapshots contain no project history and are consumed once."""
+from dataclasses import replace
+
 from kkrunner import MemoryRunStore, RunManager, RunState
 from kkrunner.files import FileManifest, FileVersion
 from kkrunner.runs import RunRecord
@@ -12,9 +14,9 @@ def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     path = tmp_path / "runstore.json"
     old = MemoryRunStore()
     manager = RunManager(old)
-    record = manager.store.save(manager.new_record(directory=tmp_path, detached=True))
-    record = manager.transition(record, state=RunState.RUNNING,
-                                execution=record.execution.submitted("native-42"))
+    record = manager.new_record(directory=tmp_path, detached=True)
+    record = manager.store.save(replace(record, state=RunState.RUNNING,
+                                        execution=record.execution.submitted("native-42")))
     refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"))
     save_session(path, (record,), refs)
     new = MemoryRunStore()
@@ -51,9 +53,9 @@ def test_hidden_independent_runs_roundtrip_without_windows(tmp_path):
     manager = RunManager(old)
 
     def running(detached):
-        record = manager.store.save(manager.new_record(directory=tmp_path, detached=detached))
-        return manager.transition(record, state=RunState.RUNNING,
-                                  execution=record.execution.submitted("native-" + record.id))
+        record = manager.new_record(directory=tmp_path, detached=detached)
+        return manager.store.save(replace(record, state=RunState.RUNNING,
+                                           execution=record.execution.submitted("native-" + record.id)))
 
     independent, attached = running(True), running(False)
     unaccepted = manager.new_record(directory=tmp_path, detached=True)
@@ -78,9 +80,9 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path):
     old = RunManager(MemoryRunStore())
 
     def running():
-        record = old.store.save(old.new_record(directory=tmp_path, detached=True))
-        return old.transition(record, state=RunState.RUNNING,
-                              execution=record.execution.submitted("native-" + record.id))
+        record = old.new_record(directory=tmp_path, detached=True)
+        return old.store.save(replace(record, state=RunState.RUNNING,
+                                       execution=record.execution.submitted("native-" + record.id)))
 
     visible, hidden = running(), running()
     save_session(path, old.store.runs(), (WindowReference("memory", visible.id),))
