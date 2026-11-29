@@ -12,7 +12,7 @@ def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     path = tmp_path / "runstore.json"
     old = MemoryRunStore()
     manager = RunManager(old)
-    record = manager.new_record(directory=tmp_path, detached=True)
+    record = manager.store.save(manager.new_record(directory=tmp_path, detached=True))
     record = manager.transition(record, state=RunState.RUNNING,
                                 execution=record.execution.submitted("native-42"))
     refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"))
@@ -51,7 +51,7 @@ def test_hidden_independent_runs_roundtrip_without_windows(tmp_path):
     manager = RunManager(old)
 
     def running(detached):
-        record = manager.new_record(directory=tmp_path, detached=detached)
+        record = manager.store.save(manager.new_record(directory=tmp_path, detached=detached))
         return manager.transition(record, state=RunState.RUNNING,
                                   execution=record.execution.submitted("native-" + record.id))
 
@@ -78,7 +78,7 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path):
     old = RunManager(MemoryRunStore())
 
     def running():
-        record = old.new_record(directory=tmp_path, detached=True)
+        record = old.store.save(old.new_record(directory=tmp_path, detached=True))
         return old.transition(record, state=RunState.RUNNING,
                               execution=record.execution.submitted("native-" + record.id))
 

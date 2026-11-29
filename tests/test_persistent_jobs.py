@@ -353,9 +353,9 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
 
     store = RunStore(tmp_path / "runs")
     manager = RunManager(store)
-    initial = manager.transition(manager.new_record(
+    initial = manager.transition(manager.store.save(manager.new_record(
         directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
-    ), state=RunState.RUNNING)
+    )), state=RunState.RUNNING)
     source = make_job_source(manager)
     entered, release, notified, reading = Event(), Event(), Event(), Event()
     original = store.runs
@@ -397,9 +397,9 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
 def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, make_job_source):
     from kkrunner import RunManager, RunStore
     manager = RunManager(RunStore(tmp_path / "runs"))
-    initial = manager.transition(manager.new_record(
+    initial = manager.transition(manager.store.save(manager.new_record(
         directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
-    ), state=RunState.RUNNING)
+    )), state=RunState.RUNNING)
     source = make_job_source(manager)
     result = SimpleNamespace(run_record=initial)
 

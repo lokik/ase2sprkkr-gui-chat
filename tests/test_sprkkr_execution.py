@@ -489,7 +489,7 @@ def test_execution_notifies_persistent_job_id_after_submit_and_completion(
             return self.wait()
 
         def submit(self):
-            self.record = manager.transition(self.record, state=RunState.RUNNING)
+            self.record = manager.transition(manager.store.save(self.record), state=RunState.RUNNING)
 
         def wait(self):
             self.record = manager.transition(self.record, state=RunState.FINISHED)
@@ -529,7 +529,7 @@ def test_persistent_job_observer_failure_does_not_fail_calculation(
             return self.wait()
 
         def submit(self):
-            self.record = manager.transition(self.record, state=RunState.RUNNING)
+            self.record = manager.transition(manager.store.save(self.record), state=RunState.RUNNING)
 
         def wait(self):
             self.record = manager.transition(self.record, state=RunState.FINISHED)
@@ -742,7 +742,7 @@ def test_unassigned_gui_run_uses_session_manager(tmp_path, monkeypatch, clear_ca
 def test_execution_notifies_with_authoritative_run_record(tmp_path):
     from kkrunner import MemoryRunStore, RunManager
     manager = RunManager(MemoryRunStore())
-    record = manager.transition(manager.new_record(directory=tmp_path), state="running")
+    record = manager.transition(manager.store.save(manager.new_record(directory=tmp_path)), state="running")
     changes = []
     execution = SprkkrExecution(_request(tmp_path), _Cancellation(),
                                 persistent_job_changed=changes.append)
