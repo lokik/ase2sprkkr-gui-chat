@@ -306,17 +306,9 @@ def test_execution_requests_persistent_backend_run(monkeypatch, tmp_path):
     assert captured["clear_cache"] is True
 
 
-def test_execution_binds_persistent_manager_to_launch_project(monkeypatch, tmp_path):
+def test_execution_passes_manager_and_project_separately(monkeypatch, tmp_path):
     captured = {}
-    bound_manager = object()
-    project_ids = []
-
-    class Manager:
-        def for_project(self, project_id):
-            project_ids.append(project_id)
-            return bound_manager
-
-    manager = Manager()
+    manager = object()
 
     class Runner:
         id = "run-1"
@@ -354,8 +346,8 @@ def test_execution_binds_persistent_manager_to_launch_project(monkeypatch, tmp_p
 
     execution.run()
 
-    assert captured["project"] is bound_manager
-    assert project_ids == ["project-17"]
+    assert captured["project"] == "project-17"
+    assert captured["execution_manager"] is manager
 
 
 def test_cancel_before_registration_never_submits(monkeypatch, tmp_path):
@@ -735,7 +727,8 @@ def test_unassigned_gui_run_uses_session_manager(tmp_path, monkeypatch, clear_ca
     monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
     monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
     execution.run()
-    assert captured["project"] is manager
+    assert captured["project"] is None
+    assert captured["execution_manager"] is manager
     assert captured["clear_cache"] is clear_cache
 
 
