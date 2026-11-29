@@ -173,6 +173,36 @@ def test_assigning_tracked_result_moves_existing_run_without_imported_duplicate(
     assert assignments(projects) == {}
 
 
+def test_cancelled_assignment_reloads_open_project_browser(tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QDialog, QInputDialog
+    from ase2sprkkr_gui.gui.dialogs.assign_results import AssignResultsDialog
+    from ase2sprkkr_gui.main import GuiApplication
+
+    application = _app()
+    projects = ProjectRepository(tmp_path / "projects")
+    snapshots = []
+    job_reloads = []
+    record = SimpleNamespace(persistent_ref=None, output_path=tmp_path / "result.out")
+    app = SimpleNamespace(
+        projects=projects,
+        controller=SimpleNamespace(result_store=SimpleNamespace(result=lambda _: record)),
+        persistent_jobs=SimpleNamespace(reload=lambda: job_reloads.append(True)),
+        _project_browser=SimpleNamespace(reload_projects=lambda: snapshots.append(projects.projects())),
+    )
+
+    def create_and_cancel(dialog):
+        dialog._new_project()
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("New project", True))
+    monkeypatch.setattr(AssignResultsDialog, "exec", create_and_cancel)
+    GuiApplication._assign_results_to_project(app, (1,), None)
+
+    assert len(snapshots) == 1
+    assert [project.name for project in snapshots[0]] == ["New project"]
+    assert job_reloads == []
+
+
 def test_project_browser_file_import_uses_existing_output_loader(
     tmp_path, monkeypatch,
 ):
