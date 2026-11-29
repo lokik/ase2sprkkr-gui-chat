@@ -330,7 +330,8 @@ def test_one_source_routes_equal_run_ids_to_their_own_store(tmp_path, monkeypatc
     changes = []
     source.subscribe(changes.append)
     record = session.store.get("same")
-    record = session.transition(record, state=RunState.RUNNING)
+    record = session.store.update(record, lambda current: replace(current, state=RunState.RUNNING,
+                                    updated_at=datetime.now(timezone.utc).isoformat()))
     assert source.job_changed(record).id == "session/same"
     assert changes == ["session/same"]
     assert source.job("same").state == "new"
@@ -353,9 +354,9 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
 
     store = RunStore(tmp_path / "runs")
     manager = RunManager(store)
-    initial = manager.transition(manager.store.save(manager.new_record(
+    initial = manager.store.save(replace(manager.new_record(
         directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
-    )), state=RunState.RUNNING)
+    ), state=RunState.RUNNING))
     source = make_job_source(manager)
     entered, release, notified, reading = Event(), Event(), Event(), Event()
     original = store.runs
@@ -380,7 +381,8 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
         reload_future = pool.submit(source.reload)
         try:
             assert entered.wait(5)
-            manager.transition(initial, state=RunState.FAILED)
+            manager.store.update(initial, lambda current: replace(current, state=RunState.FAILED,
+                                 updated_at=datetime.now(timezone.utc).isoformat()))
             monkeypatch.setattr(store, "get", read)
             notify_future = pool.submit(notify)
             assert notified.wait(5)
@@ -397,14 +399,15 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
 def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, make_job_source):
     from kkrunner import RunManager, RunStore
     manager = RunManager(RunStore(tmp_path / "runs"))
-    initial = manager.transition(manager.store.save(manager.new_record(
+    initial = manager.store.save(replace(manager.new_record(
         directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
-    )), state=RunState.RUNNING)
+    ), state=RunState.RUNNING))
     source = make_job_source(manager)
     result = SimpleNamespace(run_record=initial)
 
     def load(*args, **kwargs):
-        manager.transition(initial, state=RunState.FAILED)
+        manager.store.update(initial, lambda current: replace(current, state=RunState.FAILED,
+                                 updated_at=datetime.now(timezone.utc).isoformat()))
         source.job_changed(initial.id)
         return result
 

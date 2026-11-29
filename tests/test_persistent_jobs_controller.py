@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -1136,8 +1137,8 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     app = QApplication.instance() or QApplication([])
     disk, memory = RunManager(RunStore(tmp_path / "runs")), RunManager(MemoryRunStore())
     for manager in (disk, memory):
-        manager.transition(manager.store.save(manager.new_record(run_id="same", directory=tmp_path,
-                           metadata={"ase2sprkkr": {"task": "SCF"}})), state="running")
+        manager.store.save(replace(manager.new_record(run_id="same", directory=tmp_path,
+                           metadata={"ase2sprkkr": {"task": "SCF"}}), state="running"))
     source = make_job_source(disk, session_manager=memory)
     controller = PersistentJobsController(source)
     view = _view()
@@ -1156,7 +1157,9 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     assert controller._monitor_windows == {"same": first, "session/same": second}
     assert set(controller.monitor_windows()) == {first, second}
 
-    updated = memory.transition(memory.store.get("same"), state="failed")
+    updated = memory.store.update(memory.store.get("same"), lambda current: replace(
+        current, state="failed", updated_at=datetime.now(timezone.utc).isoformat(),
+    ))
     source.job_changed(updated)
     app.processEvents()
     assert {job.id for job in view.all_jobs} == {"same"}
