@@ -129,7 +129,7 @@ def test_launch_captures_active_project_before_later_selection_change(tmp_path):
     gui.set_active_project(later_project.id)
 
     assert captured_manager is gui.execution_manager
-    assert captured_manager.projects is repository
+    assert captured_manager.project_repository is repository
     assert captured_manager.store.directory == repository.directory.parent / "projects_runs"
     assert captured_project == launch_project.id
     assert gui.active_project_id == later_project.id

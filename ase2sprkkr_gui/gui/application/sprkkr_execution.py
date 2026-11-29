@@ -10,8 +10,6 @@ from ase2sprkkr import SPRKKR
 from kkrunner.backends.contracts import SubmissionNotStarted
 from kkrunner.files import FileManifest
 from kkrunner.runs import MpiNotFoundWarning, Run, RunRecord, RunFileState
-from kkrunner.projects import ProjectRunManager
-from kkrunner.runs.manager import RunManager
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     Cancellation,
@@ -87,15 +85,6 @@ class SprkkrExecution:
     def _calculator(self) -> SPRKKR:
         return SPRKKR() if self.profile_name is None else SPRKKR(profile=self.profile_name)
 
-    def _project_context(self):
-        if self.project_id is None:
-            if isinstance(self.execution_manager, RunManager) and not isinstance(self.execution_manager, ProjectRunManager):
-                return self.execution_manager
-            return None
-        if self.execution_manager is None:
-            return self.project_id
-        return self.execution_manager.for_project(self.project_id)
-
     def _create_runner(self, calculator: SPRKKR):
         input_file, potential_file, output_file = self.file_names()
         # The backend Potential.from_atoms factory recognizes embedded Atoms.
@@ -110,7 +99,8 @@ class SprkkrExecution:
                 empty_spheres=False,
                 read_callback=self._output,
                 print_output=False,
-                project=self._project_context(),
+                project=self.project_id,
+                execution_manager=self.execution_manager,
                 restart_scf=self.request.restart_scf,
                 clear_cache=self.request.clear_cache,
                 create_subdirs=True,

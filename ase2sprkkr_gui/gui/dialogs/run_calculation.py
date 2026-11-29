@@ -9,7 +9,7 @@ from PyQt6.QtCore import QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QMessageBox
 from kkrunner import RunFileState
 from kkrunner.backends.contracts import SubmissionNotStarted
-from kkrunner.runs import DuplicateSubmissionError
+from kkrunner.runs import DuplicateSubmissionError, RunRecord
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     ExecutionCancelled,
@@ -289,15 +289,19 @@ class SprkkrRunWindow(RunMonitorWindow):
             manager = self._conflict_manager()
             if action == "refresh":
                 try:
-                    for refreshed in manager.refresh(manager.conflicts(proposed)):
+                    runs = tuple(record for record in manager.conflicts(proposed)
+                                 if isinstance(record, RunRecord))
+                    for refreshed in manager.refresh(runs):
                         self.conflictJobChanged.emit(refreshed)
                 except Exception as exc:  # noqa: BLE001 - backend status query
                     logger.exception("Failed to refresh conflicting job statuses")
                     errors["Refresh"] = str(exc)
             elif action in ("stop", "fail", "delete"):
-                by_key = {record.key: record for record in records}
+                by_key = {record.key: record for record in records if isinstance(record, RunRecord)}
                 for key in selected:
-                    record = by_key[key]
+                    record = by_key.get(key)
+                    if record is None:
+                        continue
                     try:
                         record = record.store.get(record.id)
                         if action == "stop":
@@ -335,7 +339,7 @@ class SprkkrRunWindow(RunMonitorWindow):
 
             # Use the same collision predicate and global store as reserve().
             # Do not assume that the initial conflict list remains complete.
-            conflicts = DuplicateSubmissionError(proposed, manager.conflicts(proposed))
+            conflicts = DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
         except Exception as exc:  # noqa: BLE001 - manager/storage boundary
             logger.exception("Could not check run reservation conflicts")
             errors["Reservation check"] = str(exc)

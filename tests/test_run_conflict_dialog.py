@@ -10,9 +10,10 @@ from ase import Atoms
 from ase2sprkkr import InputParameters
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
-from kkrunner import RunManager, RunState, RunStore
+from kkrunner import RunFileState, RunManager, RunState, RunStore
 from kkrunner.files import FileEntry, FileManifest
 from kkrunner.runs import DuplicateSubmissionError
+from kkrunner.runs.conflicts import conflicting_files
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
 from ase2sprkkr_gui.gui.application.workspace_controller import CalculationRequest
@@ -24,7 +25,6 @@ def _conflict(tmp_path, *, count=1):
     manager = RunManager(RunStore(tmp_path / "history"))
     files = FileManifest(stdout=FileEntry(str(tmp_path / "same.out")))
     proposed = manager.new_record(directory=tmp_path, files=files)
-    active = []
     for index in range(count):
         record = manager.new_record(
             directory=tmp_path,
@@ -34,8 +34,9 @@ def _conflict(tmp_path, *, count=1):
                 "ase2sprkkr": {"dataset": f"Fe_SCF_{index}", "task": "SCF"}
             },
         )
-        active.append(manager.transition(record, state=RunState.RUNNING))
-    return manager, DuplicateSubmissionError(proposed, tuple(active))
+        manager.transition(manager.store.save(record), state=RunState.RUNNING,
+                           file_state=RunFileState.WAITING)
+    return manager, DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
 
 
 def _request(tmp_path):
@@ -99,6 +100,28 @@ def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
     assert app is QApplication.instance()
 
 
+def test_temporary_file_reservation_is_not_a_job_action(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    manager = RunManager(RunStore(tmp_path / "history"))
+    path = str(tmp_path / "same.out")
+    proposed = manager.new_record(directory=tmp_path, files=FileManifest(stdout=FileEntry(path)))
+    with manager.file_mutation((FileEntry(path),)):
+        conflict = DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
+        window, dialog = _window(tmp_path, manager, conflict)
+        item = dialog.details.topLevelItem(0)
+        assert item.text(0) == "Active file operation"
+        assert path in item.child(0).text(0)
+        assert not dialog.calculate_button.isEnabled()
+        assert not dialog.stop_button.isEnabled()
+        assert not dialog.failed_button.isEnabled()
+        assert not dialog.delete_button.isEnabled()
+        dialog.refresh_button.click()
+        assert not dialog.calculate_button.isEnabled()
+    dialog.refresh_button.click()
+    assert dialog.calculate_button.isEnabled()
+    assert app is QApplication.instance()
+
+
 def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, tmp_path):
     _manager, conflict = _conflict(tmp_path)
 
@@ -136,8 +159,9 @@ def test_mark_failed_updates_only_history_and_keeps_dialog_open(monkeypatch, tmp
     dialog.failed_button.click()
 
     failed = manager.store.get(ids[0])
-    assert failed.state == RunState.FAILED
-    assert "Manually marked failed" in failed.message
+    assert failed.state == RunState.RUNNING
+    assert failed.file_state == RunFileState.FAILED
+    assert "Manually abandoned" in failed.file_message
     assert failed.return_code is None
     assert manager.store.get(ids[1]).state == RunState.RUNNING
     assert dialog.details.topLevelItemCount() == 1
@@ -212,7 +236,7 @@ def test_confirmed_cancellation_enables_calculate_but_does_not_autostart(
 
     def confirmed_cancel(record):
         assert record.id == old_id
-        return manager.transition(record, state=RunState.CANCELLED)
+        return manager.transition(record, state=RunState.CANCELLED, file_state=RunFileState.DONE)
 
     monkeypatch.setattr(manager, "cancel", confirmed_cancel)
     _select(dialog)
@@ -263,7 +287,8 @@ def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
         directory=tmp_path, files=first.files,
         metadata={"ase2sprkkr": {"dataset": "Other", "task": "SCF"}},
     )
-    second = manager.transition(second, state=RunState.RUNNING)
+    second = manager.transition(manager.store.save(second), state=RunState.RUNNING,
+                                file_state=RunFileState.WAITING)
     dialog.refresh_button.click()
     ids = {record.id for record in dialog._conflict.conflicts}
 
@@ -377,13 +402,14 @@ def test_conflict_actions_use_foreign_store(tmp_path, monkeypatch):
     memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
     disk.conflict_stores = (memory.store,)
     memory_record = memory.new_record(directory=tmp_path, files=original.record.files)
-    memory_record = memory.transition(memory_record, state=RunState.RUNNING)
-    conflict = DuplicateSubmissionError(original.record, (memory_record,))
+    memory_record = memory.transition(memory.store.save(memory_record), state=RunState.RUNNING,
+                                      file_state=RunFileState.WAITING)
+    conflict = DuplicateSubmissionError(original.record, ((memory_record, conflicting_files(original.record, memory_record)),))
     window, dialog = _window(tmp_path, disk, conflict)
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     _select(dialog)
     dialog.failed_button.click()
-    assert memory.store.get(memory_record.id).state == RunState.FAILED
+    assert memory.store.get(memory_record.id).file_state == RunFileState.FAILED
     assert disk.store.get(original.conflicts[0].id).state == RunState.RUNNING
     assert dialog.details.topLevelItemCount() == 1
     assert app is QApplication.instance()
@@ -396,14 +422,14 @@ def test_same_id_conflicts_select_independently(tmp_path, monkeypatch):
     old = original.conflicts[0]
     memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
     disk.conflict_stores = (memory.store,)
-    other = memory.transition(memory.new_record(directory=tmp_path, files=old.files, run_id=old.id),
-                              state=RunState.RUNNING)
-    window, dialog = _window(tmp_path, disk, DuplicateSubmissionError(original.record, (old, other)))
+    other = memory.transition(memory.store.save(memory.new_record(directory=tmp_path, files=old.files, run_id=old.id)),
+                              state=RunState.RUNNING, file_state=RunFileState.WAITING)
+    window, dialog = _window(tmp_path, disk, DuplicateSubmissionError(original.record, disk.conflicts(original.record, all_details=True)))
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     _select(dialog, 1)
     dialog.failed_button.click()
     assert disk.store.get(old.id).state == RunState.RUNNING
-    assert memory.store.get(other.id).state == RunState.FAILED
+    assert memory.store.get(other.id).file_state == RunFileState.FAILED
     assert dialog.details.topLevelItemCount() == 1
     assert app is QApplication.instance()
 

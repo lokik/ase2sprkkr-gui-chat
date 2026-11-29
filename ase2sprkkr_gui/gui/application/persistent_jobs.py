@@ -11,7 +11,7 @@ from typing import Any, Callable
 from kkrunner import MemoryRunStore, RunFileState
 from kkrunner.backends.contracts import BackendCapability
 from kkrunner.files.versions import file_digest
-from kkrunner.projects import ProjectRepository, ProjectRunManager
+from kkrunner.projects import ProjectRepository
 from kkrunner.runs.manager import RunManager
 from kkrunner.runs.records import CorruptRunRecord, RunRecord
 from ase2sprkkr.outputs.project_results import (
@@ -57,8 +57,8 @@ def job_id_for_record(record: RunRecord) -> str:
     return prefix + str(record.id)
 
 
-def project_run_manager(projects: ProjectRepository) -> ProjectRunManager:
-    """Use ASE2SPRKKR's storage policy with KKRunner's project-run manager."""
+def project_run_manager(projects: ProjectRepository) -> RunManager:
+    """Use ASE2SPRKKR's storage policy with KKRunner's shared run manager."""
     return project_execution_manager(project_repository=projects)
 
 
@@ -527,7 +527,7 @@ class PersistentJobSource:
         run_ids = tuple(job_id for job_id in job_ids if job_id not in imported_ids)
         if run_ids:
             records = projects.reassign_runs(
-                run_ids, project_id, store=self._manager.store,
+                run_ids, project_id,
                 expected_project_ids={key: expected_project_ids[key] for key in run_ids},
             )
             for record in records:

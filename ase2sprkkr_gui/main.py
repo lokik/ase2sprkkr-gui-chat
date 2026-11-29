@@ -92,7 +92,6 @@ class GuiApplication(QObject):
         self.execution_manager.conflict_stores = (self.session_store,)
         self.session_manager = RunManager(
             self.session_store,
-            client_pool=self.execution_manager.client_pool,
             conflict_stores=(self.execution_manager.store,),
         )
         self._run_session_path = self.settings.path.with_suffix(".runstore.json")
