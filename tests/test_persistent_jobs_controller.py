@@ -1136,8 +1136,8 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     app = QApplication.instance() or QApplication([])
     disk, memory = RunManager(RunStore(tmp_path / "runs")), RunManager(MemoryRunStore())
     for manager in (disk, memory):
-        manager.transition(manager.new_record(run_id="same", directory=tmp_path,
-                           metadata={"ase2sprkkr": {"task": "SCF"}}), state="running")
+        manager.transition(manager.store.save(manager.new_record(run_id="same", directory=tmp_path,
+                           metadata={"ase2sprkkr": {"task": "SCF"}})), state="running")
     source = make_job_source(disk, session_manager=memory)
     controller = PersistentJobsController(source)
     view = _view()
