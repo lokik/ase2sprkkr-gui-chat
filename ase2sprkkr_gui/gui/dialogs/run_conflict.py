@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from kkrunner.runs.conflicts import FileReservation
 from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -25,7 +26,7 @@ class SubmissionConflictDialog(QDialog):
 
     def __init__(self, conflict, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Files in use by another calculation")
+        self.setWindowTitle("Files in use")
         self.resize(860, 520)
         self._conflict = conflict
         self._busy = False
@@ -35,7 +36,7 @@ class SubmissionConflictDialog(QDialog):
 
         layout = QVBoxLayout(self)
         introduction = QLabel(
-            "Other recorded calculations reserve files needed by this run. "
+            "Other calculations or active file operations reserve files needed by this run. "
             "Select jobs to stop, mark failed or delete their records. "
             "The window stays open until you choose Cancel or Calculate.",
             self,
@@ -108,7 +109,8 @@ class SubmissionConflictDialog(QDialog):
             item.data(0, Qt.ItemDataRole.UserRole).key
             for index in range(self.details.topLevelItemCount())
             for item in (self.details.topLevelItem(index),)
-            if item.checkState(0) == Qt.CheckState.Checked
+            if item.data(0, Qt.ItemDataRole.UserRole) is not None
+            and item.checkState(0) == Qt.CheckState.Checked
         )
 
     def set_conflicts(self, conflict, *, errors=None, manually_changed=False) -> None:
@@ -121,20 +123,26 @@ class SubmissionConflictDialog(QDialog):
         self.details.blockSignals(True)
         self.details.clear()
         for record in conflict.conflicts:
-            metadata = record.metadata.get("ase2sprkkr", {})
-            dataset = metadata.get("dataset") or record.id[:12]
-            task = metadata.get("task")
-            title = f"{dataset} ({task})" if task else str(dataset)
-            parent_item = QTreeWidgetItem(
-                self.details, (f"{title} · {record.id[:12]}", str(record.state.value))
-            )
-            parent_item.setData(0, Qt.ItemDataRole.UserRole, record)
-            parent_item.setCheckState(
-                0, Qt.CheckState.Checked if record.key in selected else Qt.CheckState.Unchecked
-            )
-            parent_item.setToolTip(
-                0, f"Run ID: {record.id}\nProject: {record.project_id or 'Unassigned'}"
-            )
+            if isinstance(record, FileReservation):
+                parent_item = QTreeWidgetItem(
+                    self.details, ("Active file operation", "Wait for completion")
+                )
+                parent_item.setToolTip(0, "This reservation is released by its owner, not a job action.")
+            else:
+                metadata = record.metadata.get("ase2sprkkr", {})
+                dataset = metadata.get("dataset") or record.id[:12]
+                task = metadata.get("task")
+                title = f"{dataset} ({task})" if task else str(dataset)
+                parent_item = QTreeWidgetItem(
+                    self.details, (f"{title} · {record.id[:12]}", str(record.state.value))
+                )
+                parent_item.setData(0, Qt.ItemDataRole.UserRole, record)
+                parent_item.setCheckState(
+                    0, Qt.CheckState.Checked if record.key in selected else Qt.CheckState.Unchecked
+                )
+                parent_item.setToolTip(
+                    0, f"Run ID: {record.id}\nProject: {record.project_id or 'Unassigned'}"
+                )
             if record.key in self._errors:
                 QTreeWidgetItem(parent_item, ("Operation failed", self._errors[record.key]))
             overlaps = conflict.file_conflicts.get(record.key, ())
@@ -164,8 +172,8 @@ class SubmissionConflictDialog(QDialog):
             )
         elif conflict.conflicts:
             self.status_label.setText(
-                f"{len(conflict.conflicts)} unresolved job conflict(s). "
-                "Select jobs to resolve, or Refresh to recheck their status."
+                f"{len(conflict.conflicts)} unresolved file reservation(s). "
+                "Select jobs to resolve, or Refresh to recheck active file operations."
             )
         else:
             self.status_label.setText(

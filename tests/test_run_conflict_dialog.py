@@ -99,6 +99,28 @@ def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
     assert app is QApplication.instance()
 
 
+def test_temporary_file_reservation_is_not_a_job_action(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    manager = RunManager(RunStore(tmp_path / "history"))
+    path = str(tmp_path / "same.out")
+    proposed = manager.new_record(directory=tmp_path, files=FileManifest(stdout=FileEntry(path)))
+    with manager.file_mutation((FileEntry(path),)):
+        conflict = DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
+        window, dialog = _window(tmp_path, manager, conflict)
+        item = dialog.details.topLevelItem(0)
+        assert item.text(0) == "Active file operation"
+        assert path in item.child(0).text(0)
+        assert not dialog.calculate_button.isEnabled()
+        assert not dialog.stop_button.isEnabled()
+        assert not dialog.failed_button.isEnabled()
+        assert not dialog.delete_button.isEnabled()
+        dialog.refresh_button.click()
+        assert not dialog.calculate_button.isEnabled()
+    dialog.refresh_button.click()
+    assert dialog.calculate_button.isEnabled()
+    assert app is QApplication.instance()
+
+
 def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, tmp_path):
     _manager, conflict = _conflict(tmp_path)
 
