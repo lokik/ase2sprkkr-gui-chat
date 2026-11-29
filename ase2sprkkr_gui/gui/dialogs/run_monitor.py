@@ -39,8 +39,9 @@ from ase2sprkkr_gui.gui.misc.resources import icon_path
 logger = logging.getLogger(__name__)
 
 
-def state_label(state: str) -> str:
-    return state.replace("_", " ").capitalize()
+def state_label(state: str, file_state: str | None = None) -> str:
+    native = state.replace("_", " ").capitalize()
+    return native if file_state is None else f"{native} / {file_state.replace('_', ' ').capitalize()}"
 
 
 class RunMonitorWorker(QObject):
@@ -84,6 +85,7 @@ class RunMonitorWindow(QDialog):
         background_thread_factory: Callable[..., Any] = Thread,
         autostart: bool = True,
         observation_only: bool = False,
+        execution_controls: bool = True,
         task_name: str | None = None,
         scf_tolerance: float | None = None,
         dos_total_points: int | None = None,
@@ -204,6 +206,8 @@ class RunMonitorWindow(QDialog):
         )
         self._refresh_btn.clicked.connect(self._on_refresh)
         buttons.addWidget(self._refresh_btn)
+        self._stop_btn.setVisible(execution_controls)
+        self._refresh_btn.setVisible(execution_controls)
 
         self._copy_output_btn = QPushButton("Copy output", self)
         self._copy_output_btn.setIcon(
@@ -494,7 +498,9 @@ class RunMonitorWindow(QDialog):
             self.refreshed.emit(result if error is None else f"Refresh failed: {error}")
 
         self._refresh_btn.setEnabled(False)
-        self._start_background_operation("run-refresh", lambda: state_label(runner.state), finished)
+        self._start_background_operation(
+            "run-refresh", lambda: state_label(runner.refresh(), runner.file_state), finished,
+        )
 
     @pyqtSlot(str)
     def _on_refreshed(self, message: str) -> None:

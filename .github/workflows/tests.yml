@@ -55,7 +55,11 @@ jobs:
         with:
           repository: lokik/ase2sprkkr-chat
           ref: >-
-            ${{ (github.base_ref == 'cluster' || github.base_ref == 'embedding-host-scf' || github.base_ref == 'editor'
+            ${{ (github.head_ref || github.ref_name) == 'refactor-independent-run-states' && '529d857c04915e4a02346c767fdc4fba01b7da28'
+                || (github.head_ref || github.ref_name) == 'feature/preprocessing-session-integration' && 'calculation-preprocessing-plan'
+                || (github.head_ref || github.ref_name) == 'adopt-kkrunner-execution-api' && 'adopt-kkrunner-execution-api'
+                || (github.head_ref || github.ref_name) == 'shared-filesystem-profiles' && 'shared-filesystem-profiles'
+                || (github.base_ref == 'cluster' || github.base_ref == 'embedding-host-scf' || github.base_ref == 'editor'
                 || github.head_ref == 'cluster' || github.head_ref == 'embedding-host-scf'
                 || github.head_ref == 'guided-structure-type' || github.head_ref == 'editor'
                 || github.head_ref == 'editor-native-identifiers'
@@ -63,6 +67,14 @@ jobs:
                 || github.ref_name == 'guided-structure-type' || github.ref_name == 'editor'
                 || github.ref_name == 'editor-native-identifiers') && 'cluster' || 'develop' }}
           path: .ci/ase2sprkkr
+
+      - name: Checkout matching KKRunner refactor
+        if: github.repository == 'lokik/ase2sprkkr-gui-chat' && (github.head_ref || github.ref_name) == 'refactor-independent-run-states'
+        uses: actions/checkout@v7
+        with:
+          repository: lokik/kkrunner-chat
+          ref: ae5aeaea54d4e8dc7b42a45437d97535835cdce8
+          path: .ci/kkrunner
 
       - name: Install package and test dependencies
         run: |
@@ -72,7 +84,11 @@ jobs:
           # pip may look on PyPI for the not-yet-published backend beta7 when
           # installing the GUI, despite its local editable installation.
           # Package identity tests also need setuptools at runtime.
-          python -m pip install -e ./.ci/ase2sprkkr -e . pytest 'setuptools>=61'
+          backend=()
+          if [ -d .ci/kkrunner ]; then
+            backend=(-e ./.ci/kkrunner)
+          fi
+          python -m pip install "${backend[@]}" -e ./.ci/ase2sprkkr -e . pytest 'setuptools>=61'
 
       - name: Run tests
         run: python -m pytest -v --tb=short

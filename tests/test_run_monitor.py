@@ -34,7 +34,8 @@ class _Source:
         result = self.result
 
         class Runner:
-            state = SimpleNamespace(value="running")
+            state = "running"
+            file_state = "waiting"
 
             @staticmethod
             def wait():
@@ -50,7 +51,7 @@ class _Source:
 def _job():
     return PersistentJob(
         id="0123456789abcdef0123456789abcdef",
-        state="running",
+        state="running", file_state="waiting",
         created_at="2026-10-13T08:00:00+00:00",
         updated_at="2026-10-13T08:00:00+00:00",
         finished_at=None,
@@ -459,7 +460,7 @@ def test_monitor_formats_native_run_state_and_history_label():
     from kkrunner import RunState
     from ase2sprkkr_gui.gui.dialogs.run_monitor import state_label
 
-    assert state_label(RunState.POSTPROCESSING) == "Postprocessing"
+    assert state_label("finished", "postprocessing") == "Finished / Postprocessing"
     assert state_label("imported") == "Imported"
 
 
@@ -925,7 +926,9 @@ def test_close_waits_for_refresh_result_before_destroying_monitor(_qt_applicatio
     window = RunMonitorWindow(
         lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
     )
-    window._cancellation.register(SimpleNamespace(state="running", detached=True))
+    window._cancellation.register(SimpleNamespace(
+        refresh=lambda: "running", file_state="waiting", detached=True,
+    ))
     window.show()
     received = []
     window.refreshed.connect(received.append)
@@ -937,7 +940,7 @@ def test_close_waits_for_refresh_result_before_destroying_monitor(_qt_applicatio
     assert not sip.isdeleted(window)
     assert not window.isVisible()
     pending.pop()()
-    assert received == ["Running"]
+    assert received == ["Running / Waiting"]
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert sip.isdeleted(window)
 
@@ -958,7 +961,9 @@ def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application)
     window = RunMonitorWindow(
         lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
     )
-    window._cancellation.register(SimpleNamespace(state="finished", detached=True))
+    window._cancellation.register(SimpleNamespace(
+        refresh=lambda: "finished", file_state="collecting", detached=True,
+    ))
     received = []
     window.refreshed.connect(received.append)
     window._refresh_btn.click()
@@ -968,7 +973,7 @@ def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application)
     )
     assert received == []
     assert GuiApplication._stop_run_monitors_for_exit(gui)
-    assert received == ["Finished"]
+    assert received == ["Finished / Collecting"]
     window._on_refresh()
     assert not window._background_operations
     window.close()
@@ -991,8 +996,7 @@ def test_failed_refresh_releases_monitor_and_allows_exit(_qt_application):
     class Runner:
         detached = True
 
-        @property
-        def state(self):
+        def refresh(self):
             raise CancelledError("status request cancelled")
 
     parent = QWidget()

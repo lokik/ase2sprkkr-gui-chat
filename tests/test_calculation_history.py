@@ -37,6 +37,7 @@ def _job(
     return PersistentJob(
         id=job_id,
         state=state,
+        file_state="done" if state in {"finished", "failed", "cancelled"} else "waiting",
         created_at=created_at,
         updated_at=created_at,
         finished_at=finished_at,

@@ -44,8 +44,8 @@ class _RemoteFileSignals(QObject):
 def _result_version(job: PersistentJob) -> tuple[Any, ...]:
     """Metadata affecting the persisted result, excluding file-check bookkeeping."""
     return (
-        job.state, job.finished_at, job.result_files_state,
-        job.failure_phase, job.return_code, job.directory, job.dataset, job.task,
+        job.state, job.file_state, job.finished_at, job.result_files_state,
+        job.failure_phase, job.file_failure_phase, job.return_code, job.directory, job.dataset, job.task,
     )
 
 
@@ -357,7 +357,12 @@ class PersistentJobsController(QObject):
         job = self._source.job_changed(job_id)
         if job is None:
             return
-        if job.is_final:
+        if job.file_state == "ready":
+            # A saved visible window was explicitly requested for restoration.
+            # Process prepared files locally instead of reattaching a backend.
+            if self._retry_postprocessing_requested(parent, job_id):
+                self.open_result_window(job_id, parent)
+        elif job.is_final:
             # A terminal download failure requires the explicit Retry
             # download command; restoring a window is not that command.
             if not job.can_retry_download:
@@ -508,7 +513,7 @@ class PersistentJobsController(QObject):
     def _cancel_requested(self, view: PersistentJobsWidget, job_id: str) -> None:
         """Cancel a native process, not its historical metadata."""
         job = self._source.job(job_id)
-        if job is None or job.is_final or not job.cancelable:
+        if job is None or not job.cancelable:
             return
         answer = QMessageBox.question(
             view,
@@ -550,7 +555,7 @@ class PersistentJobsController(QObject):
             return
         active = not job.is_final
         plan = None
-        if not active:
+        if job.can_delete_files:
             try:
                 plan = self._source.referenced_file_deletion(job_id)
             except (OSError, RuntimeError, ValueError, KeyError) as exc:
@@ -651,7 +656,7 @@ class PersistentJobsController(QObject):
         Ordinary source notifications may refer to a still-live local worker.
         """
         for job in self._source.jobs():
-            if job.state not in ("downloading", "postprocessing") or not job.attachable:
+            if job.file_state != "collecting" or not job.attachable:
                 continue
             if job.id in self._monitor_windows or self._pending_launch_for_job(job.id) is not None:
                 continue
@@ -802,6 +807,12 @@ class PersistentJobsController(QObject):
             )
             return False
 
+        if job.file_state == "ready":
+            if self._retry_postprocessing_requested(parent, job_id):
+                self.open_result_window(job_id, parent)
+                return True
+            return False
+
         if job.is_final:
             if job.can_retry_download:
                 QMessageBox.warning(
@@ -834,7 +845,7 @@ class PersistentJobsController(QObject):
 
     @pyqtSlot(str)
     def retry_download(self, job_id: str) -> None:
-        """Explicitly retry a terminal download failure through the backend."""
+        """Explicitly retry a terminal download failure through file collection."""
         job_id = str(job_id)
         monitor_window = self._monitor_windows.get(job_id)
         if monitor_window is not None:
@@ -849,10 +860,10 @@ class PersistentJobsController(QObject):
             return
         self._create_attached_monitor(job)
 
-    def _retry_postprocessing_requested(self, view: PersistentJobsWidget, job_id: str) -> None:
+    def _retry_postprocessing_requested(self, view: QWidget, job_id: str) -> bool:
         job = self._source.job(str(job_id))
         if job is None or not job.can_retry_postprocessing:
-            return
+            return False
         try:
             result = run_modal_task(
                 view, lambda: self._source.retry_postprocessing(job.id),
@@ -861,10 +872,11 @@ class PersistentJobsController(QObject):
         except Exception as exc:  # noqa: BLE001 - application result boundary
             self._reload_job(job.id)
             QMessageBox.warning(view, "Postprocessing Failed", str(exc))
-            return
+            return False
         self._reload_job(job.id)
         self._result_cache.invalidate(job.id)
         self._publish_result(job.id, result, select_result=False)
+        return True
 
     def _publish_result(
         self,

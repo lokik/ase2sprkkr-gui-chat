@@ -75,7 +75,7 @@ class DeleteRunRecordDialog(QDialog):
         heading.setWordWrap(True)
         root.addWidget(heading)
 
-        if not job.is_final:
+        if not job.can_delete_files:
             warning = QLabel(
                 "WARNING: This calculation might still be running. Removing its "
                 "record does not stop the process. Files cannot be deleted "

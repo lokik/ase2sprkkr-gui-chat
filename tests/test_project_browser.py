@@ -20,7 +20,7 @@ from ase2sprkkr_gui.gui.dialogs.project_browser import ProjectBrowserDialog
 def _job(job_id: str, *, dataset: str, project_id=None, profile=None) -> PersistentJob:
     return PersistentJob(
         id=job_id,
-        state="finished",
+        state="finished", file_state="done",
         created_at="2026-10-13T08:00:00+00:00",
         updated_at="2026-10-13T08:45:00+00:00",
         finished_at="2026-10-13T08:45:00+00:00",

@@ -6,18 +6,22 @@ from datetime import datetime, timezone
 import os
 from types import SimpleNamespace
 import pytest
-from kkrunner.runs import RunState, FailurePhase, ExecutionMetadata, WorkingDirectory
+from kkrunner.runs import RunFileState, RunState, FailurePhase, ExecutionMetadata, WorkingDirectory
 from kkrunner.runs.records import RunRecord
-from kkrunner.transports import SshTransport
+from kkrunner.targets import SshTarget
 from kkrunner.backends import BackendConfig
 from kkrunner.files import FileManifest, FileEntry
 import ase2sprkkr_gui.gui.application.persistent_jobs as module
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob, PersistentJobSource
 
 
-def record(state=RunState.RUNNING, *, backend_id="pid-42", failure_phase=None, return_code=None):
+def record(state=RunState.RUNNING, *, backend_id="pid-42", failure_phase=None, return_code=None,
+           file_state=None, file_failure_phase=None):
+    if file_state is None:
+        file_state = RunFileState.DONE if state.is_terminal else RunFileState.WAITING
     return SimpleNamespace(
-        id="run-1", state=state, store=None, project_id=None,
+        id="run-1", state=state, file_state=file_state, store=None, project_id=None,
+        is_active=not file_state.is_terminal, file_failure_phase=file_failure_phase, file_message=None,
         created_at="2026-10-19T10:00:00+00:00",
         updated_at="2026-10-19T11:00:00+00:00", finished_at=None,
         metadata={"ase2sprkkr": {"task": "DOS", "dataset": "Fe-DOS"}},
@@ -25,7 +29,7 @@ def record(state=RunState.RUNNING, *, backend_id="pid-42", failure_phase=None, r
         message=None, failure_phase=failure_phase,
         files=FileManifest(),
         execution=ExecutionMetadata(
-            SshTransport(host="cluster"),
+            SshTarget(host="cluster"),
             WorkingDirectory("/tmp/calc", "/remote/calc"), backend_id=backend_id,
             backend=BackendConfig(name="psij", options={"executor_name": "slurm"}),
         ),
@@ -54,24 +58,26 @@ def test_record_metadata_maps_canonical_backend_contract():
 def test_persistent_job_projects_validated_run_record(tmp_path):
     item = RunRecord(
         id="native-run",
-        state=RunState.FAILED,
+        state=RunState.FINISHED,
+        file_state=RunFileState.FAILED,
         created_at="2026-10-19T10:00:00+00:00",
         updated_at="2026-10-19T11:00:00+00:00",
         execution=ExecutionMetadata(
-            SshTransport(host="cluster"),
+            SshTarget(host="cluster"),
             WorkingDirectory(str(tmp_path), "/remote/calc"),
             backend_id="42",
             backend=BackendConfig(name="psij", options={"executor_name": "slurm"}),
         ),
         files=FileManifest(),
         return_code=0,
-        failure_phase=FailurePhase.DOWNLOAD,
+        file_failure_phase=FailurePhase.DOWNLOAD,
         metadata={"ase2sprkkr": {"task": "DOS"}},
     )
     job = PersistentJob.from_run_record(item)
-    assert job.state == "failed"
+    assert job.state == "finished"
+    assert job.file_state == "failed"
     assert job.result_files_state == "current"
-    assert job.failure_phase == "download"
+    assert job.file_failure_phase == "download"
     assert job.target == "SSH · cluster · PSI/J slurm"
     assert job.can_retry_download
 
@@ -87,8 +93,8 @@ def test_submitting_run_without_backend_identity_cannot_be_attached():
     assert not PersistentJob.from_run_record(record(RunState.SUBMITTING, backend_id=None)).attachable
 
 
-def test_download_retry_is_explicit_and_requires_successful_execution():
-    job = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.DOWNLOAD, return_code=0))
+def test_download_retry_is_explicit_and_independent_of_execution():
+    job = PersistentJob.from_run_record(record(RunState.FINISHED, file_state=RunFileState.FAILED, file_failure_phase=FailurePhase.DOWNLOAD, return_code=0))
     assert job.can_retry_download
     assert not job.attachable
     assert not PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1)).can_retry_download
@@ -125,9 +131,9 @@ def test_attach_and_load_delegate_to_backend_api(monkeypatch, make_job_source):
     assert source.load_result(item.id) is result
     assert calls == ["attach", ("load", {"allow_unparsed": True})]
 
-def test_postprocessing_retry_requires_successful_execution():
+def test_postprocessing_retry_is_independent_of_execution():
     ready = PersistentJob.from_run_record(
-        record(RunState.FAILED, failure_phase=FailurePhase.POSTPROCESSING, return_code=0)
+        record(RunState.CANCELLED, file_state=RunFileState.FAILED, file_failure_phase=FailurePhase.POSTPROCESSING, return_code=-15)
     )
     assert ready.can_retry_postprocessing
     assert not PersistentJob.from_run_record(
@@ -145,7 +151,7 @@ def test_history_excludes_records_from_other_applications(make_job_source):
 
 
 def test_explicit_postprocessing_retry_delegates_to_application(monkeypatch, make_job_source):
-    item = record(RunState.FAILED, failure_phase=FailurePhase.POSTPROCESSING, return_code=0)
+    item = record(RunState.CANCELLED, file_state=RunFileState.FAILED, file_failure_phase=FailurePhase.POSTPROCESSING, return_code=-15)
     store = Store(item)
     manager = SimpleNamespace(store=store, retry_postprocessing=lambda *_args: None)
     calls = []
@@ -407,9 +413,73 @@ def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, mak
     assert source.job(initial.id).state == "failed"
 
 
-@pytest.mark.parametrize("state", [RunState.DOWNLOADING, RunState.POSTPROCESSING])
-def test_finalizing_run_can_be_observed_but_not_cancelled(state):
-    job = PersistentJob.from_run_record(record(state, return_code=0))
-    assert job.attachable
+@pytest.mark.parametrize("file_state", [RunFileState.COLLECTING, RunFileState.READY])
+def test_finalizing_run_can_be_observed_but_not_cancelled(file_state):
+    job = PersistentJob.from_run_record(record(RunState.CANCELLED, file_state=file_state, return_code=-15))
+    assert job.attachable == (file_state == RunFileState.COLLECTING)
+    assert job.can_retry_postprocessing == (file_state == RunFileState.READY)
+    assert not job.is_final
     assert not job.cancelable
     assert "Execution has finished" in job.cancel_unavailable_reason
+
+
+def test_file_collection_does_not_require_backend_reference():
+    item = record(RunState.FINISHED, backend_id=None, file_state=RunFileState.COLLECTING)
+    item.execution = replace(item.execution, backend=BackendConfig("not-installed"))
+    job = PersistentJob.from_run_record(item)
+    assert job.attachable
+    assert not job.cancelable
+
+
+def test_finish_files_delegates_to_application_and_refreshes_record(monkeypatch, make_job_source):
+    item = record(RunState.FINISHED, file_state=RunFileState.COLLECTING)
+    store = Store(item)
+    manager = SimpleNamespace(store=store)
+    result = object()
+    calls = []
+
+    def finish(owner, job_id):
+        calls.append((owner, job_id))
+        return result
+
+    monkeypatch.setattr(module, "finish_project_files", finish)
+    source = make_job_source(manager)
+    assert source.finish_files(item.id) is result
+    assert calls == [(manager, item.id)]
+    assert store.calls == [item.id]
+
+def test_history_projection_does_not_instantiate_execution_backend(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Displaying a run must not construct its backend")
+
+    monkeypatch.setattr(BackendConfig, "create", forbidden)
+    item = record(RunState.RUNNING)
+    job = PersistentJob.from_run_record(item)
+    assert job.attachable
+    assert job.cancelable == (module.BackendCapability.CANCEL in item.execution.backend.supports)
+
+    item.execution = replace(item.execution, backend=BackendConfig("direct"),
+                             backend_id="direct:42:137:00000000-0000-0000-0000-000000000000")
+    item.files = FileManifest(stdout=FileEntry(
+        local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
+    ))
+    job = PersistentJob.from_run_record(item)
+    assert job.attachable and job.cancelable
+
+
+@pytest.mark.parametrize("identity", [
+    "direct:0:137:00000000-0000-0000-0000-000000000000",
+    "direct:42:bad:00000000-0000-0000-0000-000000000000",
+    "direct:42:137:bad",
+    "ps:42:time:42",
+])
+def test_direct_history_disables_cancel_for_backend_rejected_identity(identity):
+    item = record(RunState.RUNNING, backend_id=identity)
+    item.execution = replace(item.execution, backend=BackendConfig("direct"))
+    item.files = FileManifest(stdout=FileEntry(
+        local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
+    ))
+    job = PersistentJob.from_run_record(item)
+    assert job.attachable
+    assert not job.cancelable
+    assert job.cancel_unavailable_reason

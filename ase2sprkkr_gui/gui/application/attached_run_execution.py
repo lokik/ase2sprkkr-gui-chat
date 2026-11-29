@@ -7,6 +7,7 @@ from typing import Any
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     Cancellation,
+    ExecutionCancelled,
     wait_for_runner,
 )
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
@@ -26,8 +27,10 @@ class AttachedRunExecution:
         *,
         output: Callable[[str, str], None] | None = None,
         attached: Callable[[Any], None] | None = None,
+        files_only: bool = False,
     ) -> None:
         self._source = source
+        self._files_only = files_only
         self._job_id = str(job_id)
         self._cancellation = cancellation
         self._output = output or (lambda _text, _kind: None)
@@ -42,14 +45,21 @@ class AttachedRunExecution:
         # including when Stop was requested before registration finished.
         if not self._cancellation.register(runner):
             runner.stop_observation()
-            # The observer was already started by attach(); do not leave it
-            # running after the Qt worker has exited.
+            # No observer was started by attach(); the explicit wait settles
+            # the already-stopped client handle without cancelling the job.
             return runner
         self._attached(runner)
         return runner
 
     def run(self) -> Any:
-        """Attach, wait for completion, and return the backend result."""
+        """Follow execution or finish its published files, never both."""
+        if self._files_only:
+            if self._cancellation.requested:
+                raise ExecutionCancelled
+            result = self._source.finish_files(self._job_id)
+            if self._cancellation.requested:
+                raise ExecutionCancelled
+            return result
         try:
             return wait_for_runner(self._cancellation, self._attach())
         finally:

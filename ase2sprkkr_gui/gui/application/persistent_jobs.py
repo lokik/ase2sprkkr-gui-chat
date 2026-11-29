@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Lock, RLock
 from typing import Any, Callable
 
-from kkrunner import MemoryRunStore
+from kkrunner import MemoryRunStore, RunFileState
 from kkrunner.backends.contracts import BackendCapability
 from kkrunner.files.versions import file_digest
 from kkrunner.projects import ProjectRepository, ProjectRunManager
@@ -16,6 +16,7 @@ from kkrunner.runs.manager import RunManager
 from kkrunner.runs.records import CorruptRunRecord, RunRecord
 from ase2sprkkr.outputs.project_results import (
     attach_project_run,
+    finish_project_files,
     load_project_result,
     retry_project_postprocessing,
 )
@@ -38,9 +39,7 @@ from ase2sprkkr_gui.gui.application.run_file_cleanup import (
 
 logger = logging.getLogger(__name__)
 
-_FINAL_STATES = frozenset(
-    {"finished", "failed", "cancelled"}
-)
+_FINAL_FILE_STATES = frozenset(state.value for state in RunFileState if state.is_terminal)
 JobChangedListener = Callable[[str], None]
 _SESSION_PREFIX = "session/"
 
@@ -65,7 +64,7 @@ def project_run_manager(projects: ProjectRepository) -> ProjectRunManager:
 
 def _execution_target(record: RunRecord) -> str:
     """Describe transport and native backend separately."""
-    transport = record.execution.transport
+    transport = record.execution.target
     backend = record.execution.backend
     label = "Local" if transport.is_local else f"{transport.kind.upper()} · {transport.host}"
     if not record.execution.available:
@@ -79,10 +78,18 @@ def _execution_target(record: RunRecord) -> str:
     return label
 
 
-def _attachment_availability(record: RunRecord, state: str) -> tuple[bool, str | None]:
-    """Explain whether a persisted execution can be observed after a GUI restart."""
-    if state in _FINAL_STATES:
+def _attachment_availability(record: RunRecord) -> tuple[bool, str | None]:
+    """Explain whether the monitor can follow execution or finish its files."""
+    if not record.is_active:
         return False, None
+    if record.file_state == RunFileState.READY:
+        return False, "Prepared files can be processed locally."
+    if record.file_state == RunFileState.POSTPROCESSING:
+        return False, "Interrupted postprocessing can be retried locally."
+    if record.file_state == RunFileState.COLLECTING:
+        return (True, None) if record.execution.target.available else (
+            False, "The saved filesystem target is unavailable.",
+        )
     if not record.execution.available:
         return False, "The saved backend or connection is unavailable; local result files can still be viewed."
     if record.execution.backend_id is None:
@@ -91,47 +98,26 @@ def _attachment_availability(record: RunRecord, state: str) -> tuple[bool, str |
             "No backend identity has been saved for this calculation yet. "
             "Refresh statuses to attempt submission recovery.",
         )
-    backend = record.execution.backend.create()
-    if BackendCapability.REATTACH not in backend.supports:
-        return False, f"The {backend.name} backend does not support reattachment."
-    if backend.name == "direct":
-        local = record.execution.transport.is_local
-        streams = (record.files.stdout, record.files.stderr)
-        if not any(
-            stream is not None and (
-                stream.local_path if local else stream.remote_path
-            )
-            for stream in streams
-        ):
-            return (
-                False,
-                "Direct execution has no saved output or error file to monitor. "
-                "Refresh statuses to check whether its process still exists.",
-            )
-    return True, None
+    stream_paths = record.files.stream_paths(remote=not record.execution.target.is_local)
+    reason = record.execution.backend.reference_unavailable_reason(
+        BackendCapability.REATTACH, record.execution.backend_id, stream_paths=stream_paths,
+    )
+    return reason is None, reason
 
 
-def _cancellation_availability(record: RunRecord, state: str) -> tuple[bool, str | None]:
+def _cancellation_availability(record: RunRecord) -> tuple[bool, str | None]:
     """Offer cancellation only while a native calculation can still be stopped."""
-    if state in _FINAL_STATES:
-        return False, None
-    if state in ("downloading", "postprocessing"):
-        return False, "Execution has finished; result finalization cannot be cancelled as a native job."
+    if record.state.is_terminal:
+        return False, "Execution has finished; file processing cannot be cancelled as a native job."
     if not record.execution.available:
         return False, "The saved backend or connection is unavailable."
     token = record.execution.backend_id
     if token is None:
         return False, "This calculation has no saved process reference to cancel."
-    backend = record.execution.backend.create()
-    if BackendCapability.CANCEL not in backend.supports:
-        return False, f"The {backend.name} backend cannot cancel persisted processes."
-    if backend.name == "direct" and not token.startswith("direct:"):
-        return (
-            False,
-            "This older direct run has no verified PID/start-time identity. "
-            "It cannot be safely killed; you can remove its history record instead.",
-        )
-    return True, None
+    reason = record.execution.backend.reference_unavailable_reason(
+        BackendCapability.CANCEL, token,
+    )
+    return reason is None, reason
 
 
 @dataclass(frozen=True)
@@ -148,6 +134,9 @@ class PersistentJob:
     target: str
     return_code: int | None
     message: str | None
+    file_state: str
+    file_failure_phase: str | None = None
+    file_message: str | None = None
     result_files_state: str | None = None
     finished_at: str | None = None
     attachable: bool = False
@@ -167,20 +156,28 @@ class PersistentJob:
 
     @property
     def is_final(self) -> bool:
-        return self.state in _FINAL_STATES or self.imported_path is not None
+        return self.file_state in _FINAL_FILE_STATES or self.imported_path is not None
+
+    @property
+    def can_delete_files(self) -> bool:
+        """A released file reservation does not prove that the process stopped."""
+        return self.is_final and (
+            self.imported_path is not None
+            or self.state in ("finished", "failed", "cancelled")
+            or (self.state == "new" and self.file_failure_phase == "preprocessing")
+        )
 
     @property
     def can_retry_download(self) -> bool:
         """Whether an explicit retry of failed output transfer is meaningful."""
-        return self.state == "failed" and self.failure_phase == "download" and self.return_code == 0
+        return self.file_state == "failed" and self.file_failure_phase == "download"
 
     @property
     def can_retry_postprocessing(self) -> bool:
         """Whether failed result processing can be retried without execution."""
         return (
-            self.state == "failed"
-            and self.failure_phase == "postprocessing"
-            and self.return_code == 0
+            self.file_state in ("ready", "postprocessing")
+            or (self.file_state == "failed" and self.file_failure_phase == "postprocessing")
         )
 
     @classmethod
@@ -194,8 +191,8 @@ class PersistentJob:
         result_files_state = record.files.state.value
         finished_at = record.finished_at
         metadata = record.metadata.get("ase2sprkkr", {})
-        attachable, reattach_unavailable_reason = _attachment_availability(record, state)
-        cancelable, cancel_unavailable_reason = _cancellation_availability(record, state)
+        attachable, reattach_unavailable_reason = _attachment_availability(record)
+        cancelable, cancel_unavailable_reason = _cancellation_availability(record)
         return cls(
             id=job_id_for_record(record),
             state=state,
@@ -207,6 +204,9 @@ class PersistentJob:
             target=_execution_target(record),
             return_code=record.return_code,
             message=record.message,
+            file_state=record.file_state.value,
+            file_failure_phase=None if record.file_failure_phase is None else record.file_failure_phase.value,
+            file_message=record.file_message,
             result_files_state=result_files_state,
             finished_at=None if finished_at is None else str(finished_at),
             attachable=attachable,
@@ -233,7 +233,7 @@ class PersistentJob:
             timestamp = "1970-01-01T00:00:00+00:00"
             files_state = "missing"
         return cls(
-            id=reference_id(key), state="imported", created_at=timestamp,
+            id=reference_id(key), state="imported", file_state="done", created_at=timestamp,
             updated_at=timestamp, task="—", directory=str(path.parent),
             dataset=path.name, target="External file", return_code=None,
             message=(
@@ -420,7 +420,7 @@ class PersistentJobSource:
         callback=None,
         output_listener=None,
     ) -> Any:
-        """Attach to an active run or explicitly retry a failed download."""
+        """Attach to native execution whose output publication is pending."""
         manager, run_id = self._target(str(job_id))
         return attach_project_run(
             manager,
@@ -495,6 +495,14 @@ class PersistentJobSource:
         removed = manager.forget(run_id, force=force)
         self.job_changed(job_id)
         return removed
+
+    def finish_files(self, job_id: str) -> Any:
+        """Finish a published run's files without an execution observer."""
+        try:
+            manager, run_id = self._target(str(job_id))
+            return finish_project_files(manager, run_id)
+        finally:
+            self.job_changed(str(job_id))
 
     def retry_postprocessing(self, job_id: str) -> Any:
         """Reprocess persisted output files without executing the run again."""

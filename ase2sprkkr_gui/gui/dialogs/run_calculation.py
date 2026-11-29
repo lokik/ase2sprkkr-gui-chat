@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from PyQt6.QtCore import QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QMessageBox
-from kkrunner import RunState
+from kkrunner import RunFileState
 from kkrunner.backends.contracts import SubmissionNotStarted
 from kkrunner.runs import DuplicateSubmissionError
 
@@ -304,17 +304,15 @@ class SprkkrRunWindow(RunMonitorWindow):
                             if not record.state.is_terminal:
                                 manager.cancel(record)
                         elif action == "fail":
-                            if not record.state.is_terminal:
-                                result = manager.transition(
+                            if record.is_active:
+                                result = manager.mark_failed(
                                     record,
-                                    state=RunState.FAILED,
-                                    expected_record=record,
                                     message=(
-                                        "Manually marked failed to clear a file "
+                                        "Manually abandoned file processing to clear a "
                                         "reservation; process termination was NOT verified."
                                     ),
                                 )
-                                if result.state != RunState.FAILED:
+                                if result.file_state != RunFileState.FAILED:
                                     raise RuntimeError(
                                         "The job could not be marked failed in its current state"
                                     )

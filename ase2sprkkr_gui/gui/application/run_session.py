@@ -35,7 +35,7 @@ class WindowReference:
 def recoverable_session_run(record):
     """Only accepted, independently running native jobs belong in a snapshot."""
     return (
-        record.project_id is None and record.detached and not record.state.is_terminal
+        record.project_id is None and record.detached and record.is_active
         and record.execution.backend_id is not None
     )
 

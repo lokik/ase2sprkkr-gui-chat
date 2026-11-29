@@ -124,3 +124,24 @@ def test_failed_attach_refreshes_metadata_without_masking_original_error():
     with pytest.raises(OSError, match="connection lost"):
         AttachedRunExecution(source, "run-1", _Cancellation()).run()
     assert source.changed == ["run-1"]
+
+
+def test_file_only_recovery_does_not_create_runner():
+    source = _Source(None)
+    result = object()
+    calls = []
+
+    def finish_files(job_id):
+        calls.append(job_id)
+        return result
+
+    source.finish_files = finish_files
+    cancellation = _Cancellation()
+    assert AttachedRunExecution(source, "run-1", cancellation, files_only=True).run() is result
+    assert calls == ["run-1"]
+    assert source.calls == []
+    assert cancellation.runner is None
+
+    with pytest.raises(ExecutionCancelled):
+        AttachedRunExecution(source, "run-1", _Cancellation(requested=True), files_only=True).run()
+    assert calls == ["run-1"]

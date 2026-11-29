@@ -26,11 +26,15 @@ def _job(
     job_id: str,
     *,
     state: str = "running",
+    file_state: str | None = None,
     updated_at: str = "2026-10-14T08:00:00+00:00",
 ) -> PersistentJob:
+    if file_state is None:
+        file_state = "failed" if state == "failed" else "done" if state in {"finished", "cancelled"} else "waiting"
     return PersistentJob(
         id=job_id,
-        state=state,
+        state="finished" if state == "failed" else state,
+        file_state=file_state,
         created_at="2026-10-14T08:00:00+00:00",
         updated_at=updated_at,
         task="SCF",
@@ -38,8 +42,8 @@ def _job(
         dataset="Fe-SCF",
         target="Local",
         message=None,
-        attachable=state not in {"finished", "failed", "cancelled"},
-        failure_phase=("download" if state == "failed" else None),
+        attachable=file_state in {"waiting", "collecting"},
+        file_failure_phase=("download" if file_state == "failed" else None),
         return_code=0 if state == "failed" else None,
     )
 
@@ -476,14 +480,14 @@ def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeyp
 def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
     from dataclasses import replace
     _application = QApplication.instance() or QApplication([])
-    job = replace(_job('retry', state='failed'), failure_phase='postprocessing')
+    job = replace(_job('retry', state='failed'), file_failure_phase='postprocessing')
     source = _Source((job,))
     result = object()
     calls = []
 
     def retry(job_id):
         calls.append(job_id)
-        source.publish(replace(job, state='finished', failure_phase=None))
+        source.publish(replace(job, state='finished', file_state='postprocessed', file_failure_phase=None))
         return result
 
     source.retry_postprocessing = retry
@@ -1165,12 +1169,13 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
 
 def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeypatch):
     app = QApplication.instance() or QApplication([])
-    interrupted = _job("interrupted", state="postprocessing")
-    live = _job("live", state="downloading")
+    interrupted = _job("interrupted", state="finished", file_state="collecting")
+    ready = _job("ready", state="finished", file_state="ready")
+    live = _job("live", state="finished", file_state="collecting")
     running = _job("running")
     session = _job("session/hidden")
     failed = _job("failed", state="failed")
-    source = _Source((interrupted, live, running, session, failed))
+    source = _Source((interrupted, live, running, session, failed, ready))
     controller = PersistentJobsController(source)
     launch = _LaunchWindow(SimpleNamespace(record=SimpleNamespace(id=live.id, store=None)))
     controller.track_launch_window(launch)
@@ -1212,3 +1217,19 @@ def test_restoring_windows_does_not_retry_terminal_download(monkeypatch):
     controller.restore_window(failed.id, None)
     controller.restore_window(running.id, None)
     assert calls == [("monitor", running.id)]
+
+
+def test_restore_ready_window_uses_local_processing(monkeypatch):
+    ready = _job("ready", state="finished", file_state="ready")
+    controller = PersistentJobsController(_Source((ready,)))
+    calls = []
+
+    def process(parent, job_id):
+        calls.append(("process", job_id))
+        return True
+
+    monkeypatch.setattr(controller, "_retry_postprocessing_requested", process)
+    monkeypatch.setattr(controller, "open_result_window", lambda job_id, parent: calls.append(("result", job_id)))
+    monkeypatch.setattr(controller, "open_monitor_window", lambda job_id: pytest.fail("No backend attachment"))
+    controller.restore_window(ready.id, None)
+    assert calls == [("process", ready.id), ("result", ready.id)]

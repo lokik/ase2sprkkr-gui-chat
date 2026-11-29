@@ -253,6 +253,7 @@ class PersistentJobsWidget(QWidget):
 
         self.detail_form = QFormLayout()
         self.status_value = QLabel("—", details)
+        self.file_state_value = QLabel("—", details)
         self.task_value = QLabel("—", details)
         self.target_value = QLabel("—", details)
         self.profile_value = QLabel("—", details)
@@ -267,7 +268,8 @@ class PersistentJobsWidget(QWidget):
         self.return_code_value = QLabel("—", details)
         self.result_files_value = QLabel("—", details)
         for label, widget in (
-            ("Status", self.status_value),
+            ("Calculation", self.status_value),
+            ("File processing", self.file_state_value),
             ("Task", self.task_value),
             ("Execution target", self.target_value),
             ("Run profile", self.profile_value),
@@ -557,7 +559,7 @@ class PersistentJobsWidget(QWidget):
 
                 item = QTreeWidgetItem([
                     job.dataset or job.id[:12],
-                    _status_label(job.state),
+                    _status_label(job.state) + (" / " + _status_label(job.file_state) if job.imported_path is None else ""),
                     _timestamp_label(None if job.imported_path else job.started_at),
                     _timestamp_label(job.finished_at),
                     job.task,
@@ -615,6 +617,7 @@ class PersistentJobsWidget(QWidget):
             self.detail_title.setText("Select a calculation job")
             for widget in (
                 self.status_value,
+                self.file_state_value,
                 self.task_value,
                 self.target_value,
                 self.profile_value,
@@ -647,6 +650,7 @@ class PersistentJobsWidget(QWidget):
             "Unknown — status unverified"
             if job.state == "unknown" else _status_label(job.state)
         )
+        self.file_state_value.setText("—" if job.imported_path is not None else _status_label(job.file_state))
         self.task_value.setText(job.task or "—")
         self.target_value.setText(job.target)
         self.profile_value.setText(_profile_label(job))
@@ -669,8 +673,11 @@ class PersistentJobsWidget(QWidget):
             if not job.result_files_verified:
                 result_files_label += " (stored, not checked)"
         self.result_files_value.setText(result_files_label)
-        self.message_value.setText(job.message or "")
-        self.message_value.setVisible(bool(job.message))
+        messages = [part for part in (
+            job.message, None if not job.file_message else "File processing: " + job.file_message,
+        ) if part]
+        self.message_value.setText("\n".join(messages))
+        self.message_value.setVisible(bool(messages))
         # Keep the action visible for unverified jobs. Otherwise users have
         # no explanation why a still-running direct SSH job cannot be reopened.
         self.monitor_button.setVisible(not job.is_final)
@@ -681,10 +688,8 @@ class PersistentJobsWidget(QWidget):
             if job.attachable
             else (reason or "Reattachment is not available for this calculation.")
         )
-        self.cancel_button.setVisible(not job.is_final)
-        self.cancel_button.setEnabled(
-            not job.is_final and job.cancelable
-        )
+        self.cancel_button.setVisible(job.cancelable)
+        self.cancel_button.setEnabled(job.cancelable)
         self.cancel_button.setToolTip(
             "Request termination of the original calculation process."
             if job.cancelable
@@ -712,6 +717,9 @@ class PersistentJobsWidget(QWidget):
         )
         self.retry_postprocessing_button.setVisible(
             job.can_retry_postprocessing
+        )
+        self.retry_postprocessing_button.setText(
+            "Process files" if job.file_state == "ready" else "Retry postprocessing"
         )
         can_load_result = (
             job.is_final

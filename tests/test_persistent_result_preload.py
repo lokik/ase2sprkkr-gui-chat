@@ -28,7 +28,7 @@ def _fail_on_warning(monkeypatch):
 
 def _job(job_id: str, updated: str = "2026-11-13T10:00:00+00:00") -> PersistentJob:
     return PersistentJob(
-        id=job_id, state="finished", created_at=updated, updated_at=updated,
+        id=job_id, state="finished", file_state="done", created_at=updated, updated_at=updated,
         finished_at=updated, task="DOS", directory="/tmp", dataset=job_id,
         target="Local", return_code=0, message=None,
     )
