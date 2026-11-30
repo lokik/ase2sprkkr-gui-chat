@@ -3,9 +3,10 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from ase import Atoms
 from ase2sprkkr import InputParameters
-from kkrunner.projects import ProjectRunManager, ProjectRepository
+from dataclasses import replace
+from kkrunner.projects import ProjectRepository
 from kkrunner.files import FileEntry, FileManifest, FileVersion
-from kkrunner import MemoryRunStore, RunManager, RunState, RunStore
+from kkrunner import MemoryRunStore, RunFileState, RunManager, RunState
 from PyQt6.QtWidgets import QApplication, QDialog, QWidget
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
@@ -25,10 +26,23 @@ def _finished_dos_run(tmp_path):
     output_path.write_text(f'          *       KKRSCF  VERSION  8.5.test      (C) 2026  *\n          programm execution  on    15/10/2026    at   18:59:12\n          FILES:\n\n          input: {input_path.name}\n          DOS: {dos_path.name}\n\n')
     projects = ProjectRepository(tmp_path / 'projects')
     project = projects.create('Test')
-    manager = ProjectRunManager(store=RunStore(tmp_path / 'runs'), project_repository=projects, project=project)
-    run = manager.new_record(directory=tmp_path, files=FileManifest(inputs=(FileEntry(local_path=str(input_path)),), stdout=FileEntry(local_path=str(output_path)), outputs=(FileEntry(local_path=str(dos_path)),), input_versions=(FileVersion.capture(input_path, require_digest=True),)), metadata={'ase2sprkkr': {'task': str('DOS').upper(), 'input_definition': str('DOS').upper()}}, processing_required=True)
-    manager.store.save(run)
-    run = manager.complete(run, state=RunState.FINISHED, return_code=0, artifacts_available=True)
+    manager = RunManager(project_repository=projects)
+    files = FileManifest(
+        input=FileEntry(input_path),
+        input_members=(FileEntry(input_path, version=FileVersion.capture(input_path, require_digest=True)),),
+        stdout=FileEntry(output_path, version=FileVersion.capture(output_path, require_digest=True),
+                         availability_state="available"),
+        outputs=(FileEntry(dos_path, version=FileVersion.capture(dos_path, require_digest=True),
+                           availability_state="available"),),
+        captured_at="2026-11-30T00:00:00+00:00",
+    )
+    run = manager.new_record(
+        directory=tmp_path, project_id=project.id, files=files,
+        metadata={"ase2sprkkr": {"task": "DOS", "input_definition": "DOS"}},
+        processing_required=True,
+    )
+    run = manager.store.save(replace(run, state=RunState.FINISHED,
+                                     file_state=RunFileState.POSTPROCESSED, return_code=0))
     return (PersistentJobSource(manager, projects=projects,
                                 session_manager=RunManager(MemoryRunStore())), run)
 

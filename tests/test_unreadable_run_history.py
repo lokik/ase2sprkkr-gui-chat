@@ -1,9 +1,10 @@
 """Unsupported execution stays visible; corrupt history is reported and skipped."""
 
 import json
+from dataclasses import replace
 
 import pytest
-from kkrunner import RunManager, RunState, RunStore
+from kkrunner import RunFileState, RunManager, RunState, RunStore
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 
@@ -12,7 +13,7 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 @pytest.mark.parametrize("state", (RunState.NEW, RunState.RUNNING, RunState.SUBMITTING))
 def test_gui_keeps_unsupported_execution_visible_without_controls(tmp_path, caplog, component, state, make_job_source):
     store = RunStore(tmp_path / "history")
-    manager = RunManager(store, submitting_grace=0)
+    manager = RunManager(store)
     for run_id in ("good", "obsolete"):
         record = manager.new_record(
             directory=tmp_path / run_id,
@@ -20,7 +21,9 @@ def test_gui_keeps_unsupported_execution_visible_without_controls(tmp_path, capl
             metadata={"ase2sprkkr": {"task": "SCF"}},
         )
         if run_id == "obsolete":
-            record = manager.transition(record, state=state)
+            record = replace(record, state=state,
+                             file_state=RunFileState.NEW if state == RunState.NEW else RunFileState.WAITING)
+            store.save(record)
         else:
             store.save(record)
 
