@@ -8,7 +8,6 @@ from typing import Any, Callable
 
 from ase2sprkkr import SPRKKR
 from kkrunner.backends.contracts import SubmissionNotStarted
-from kkrunner.files import FileManifest
 from kkrunner.runs import MpiNotFoundWarning, Run, RunRecord, RunFileState
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
@@ -119,6 +118,7 @@ class SprkkrExecution:
             empty_spheres=False,
             restart_scf=self.request.restart_scf,
             create_subdirs=True,
+            run_manager=self.execution_manager,
         )
 
     def _input_source(self, potential_file):
@@ -161,7 +161,7 @@ class SprkkrExecution:
             self._notify_persistent_job_changed(current)
             if self._submitted is not None:
                 try:
-                    path = FileManifest.from_spec(current.spec).input_file
+                    path = current.files.input_file
                     self._submitted(str(path) if path is not None else None)
                 except Exception:
                     logger.exception("Submission observer failed")
