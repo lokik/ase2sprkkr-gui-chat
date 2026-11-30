@@ -1,8 +1,8 @@
 """Normal-exit snapshots contain no project history and are consumed once."""
 from dataclasses import replace
 
-from kkrunner import MemoryRunStore, RunManager, RunState
-from kkrunner.files import FileManifest, FileVersion
+from kkrunner import MemoryRunStore, RunFileState, RunManager, RunState
+from kkrunner.files import FileEntry, FileManifest, FileVersion
 from kkrunner.runs import RunRecord
 
 from ase2sprkkr_gui.gui.application.run_session import (
@@ -15,7 +15,7 @@ def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     old = MemoryRunStore()
     manager = RunManager(old)
     record = manager.new_record(directory=tmp_path, detached=True)
-    record = manager.store.save(replace(record, state=RunState.RUNNING,
+    record = manager.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
                                         execution=record.execution.submitted("native-42")))
     refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"))
     save_session(path, (record,), refs)
@@ -54,7 +54,7 @@ def test_hidden_independent_runs_roundtrip_without_windows(tmp_path):
 
     def running(detached):
         record = manager.new_record(directory=tmp_path, detached=detached)
-        return manager.store.save(replace(record, state=RunState.RUNNING,
+        return manager.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
                                            execution=record.execution.submitted("native-" + record.id)))
 
     independent, attached = running(True), running(False)
@@ -81,7 +81,7 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path):
 
     def running():
         record = old.new_record(directory=tmp_path, detached=True)
-        return old.store.save(replace(record, state=RunState.RUNNING,
+        return old.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
                                        execution=record.execution.submitted("native-" + record.id)))
 
     visible, hidden = running(), running()
@@ -103,3 +103,55 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path):
     assert opened == ["session/" + visible.id]
     assert {record.id for record in recovered} == {visible.id, hidden.id}
     assert not path.exists()
+
+
+def test_save_visible_monitor_while_terminal_execution_still_collects_files(tmp_path):
+    from types import SimpleNamespace
+    from ase2sprkkr_gui.main import GuiApplication
+    from ase2sprkkr_gui.gui.application.persistent_jobs import job_id_for_record
+
+    path = tmp_path / "session.json"
+    store = MemoryRunStore()
+    manager = RunManager(store)
+    output = tmp_path / "run.out"
+    # The native computation ended, but OUT has not been collected.
+    record = manager.new_record(
+        directory=tmp_path, detached=True,
+        files=FileManifest(stdout=FileEntry(output)),
+    )
+    record = store.save(replace(
+        record, state=RunState.FINISHED, file_state=RunFileState.COLLECTING,
+        execution=record.execution.submitted("native-42"), return_code=0,
+    ))
+    gui = SimpleNamespace(
+        session_store=store,
+        _run_session_path=path,
+        _result_windows={},
+        persistent_jobs_controller=SimpleNamespace(
+            visible_run_ids=lambda: (job_id_for_record(record),),
+        ),
+        persistent_jobs=SimpleNamespace(record=lambda job_id: record),
+    )
+
+    GuiApplication._save_run_session(gui)
+    restored = MemoryRunStore()
+    assert take_session(path, restored) == (WindowReference("memory", record.id),)
+    assert restored.get(record.id) == record
+    assert restored.get(record.id).file_state == RunFileState.COLLECTING
+
+
+def test_output_reference_uses_only_current_captured_stdout(tmp_path):
+    from ase2sprkkr_gui.gui.application.run_session import output_reference
+
+    output = tmp_path / "run.out"
+    output.write_text("original")
+    version = FileVersion.capture(output, require_digest=True)
+    manager = RunManager(MemoryRunStore())
+    record = manager.new_record(
+        directory=tmp_path,
+        files=FileManifest(stdout=FileEntry(output, version=version)),
+    )
+    assert output_reference(record) == WindowReference.output(version)
+    output.write_text("different output")
+    assert output_reference(record) is None
+    assert output_reference(replace(record, files=FileManifest(stdout=FileEntry(output)))) is None

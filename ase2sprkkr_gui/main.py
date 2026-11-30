@@ -538,12 +538,12 @@ class GuiApplication(QObject):
                 record = self.persistent_jobs.record(job_id)
             except FileNotFoundError:
                 continue
-            if record.state.is_terminal:
+            if record.id in recoverable_ids:
+                windows.append(WindowReference("memory", record.id))
+            elif record.state.is_terminal:
                 reference = output_reference(record)
                 if reference is not None:
                     windows.append(reference)
-            elif record.id in recoverable_ids:
-                windows.append(WindowReference("memory", record.id))
         for result_id, window in self._result_windows.items():
             if not window.isVisible():
                 continue
