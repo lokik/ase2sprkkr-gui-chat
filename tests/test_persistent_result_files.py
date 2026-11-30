@@ -1,7 +1,9 @@
 """Result-file freshness checks for persistent calculation history."""
 from __future__ import annotations
 
-from kkrunner.runs import ExecutionMetadata, WorkingDirectory
+from dataclasses import replace
+from kkrunner import RunFileState, RunState, RunRecord
+from kkrunner.files import FileManifest
 from kkrunner.targets import LocalTarget
 from types import SimpleNamespace
 
@@ -9,25 +11,25 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob, Persis
 
 
 def _record(*, result_files=None):
-    return SimpleNamespace(
-        id="1234567890abcdef", store=None, project_id=None,
-        state="finished",
-        created_at="2026-10-13T06:00:00+00:00",
-        updated_at="2026-10-13T06:30:00+00:00",
-        finished_at="2026-10-13T06:20:00+00:00",
+    record = RunRecord.new(
+        run_id="1234567890abcdef", directory="/tmp/calc",
+        target=LocalTarget(), files=result_files or FileManifest(),
         metadata={"ase2sprkkr": {"task": "DOS", "dataset": "Fe-DOS"}},
-        execution=ExecutionMetadata(LocalTarget(), WorkingDirectory("/tmp/calc")),
-        failure_phase=None,
-        return_code=0,
-        message=None,
-        files=result_files,
     )
+    return replace(record, state=RunState.FINISHED,
+                   file_state=RunFileState.DONE, return_code=0)
 
 
-def test_result_file_state_is_exposed():
-    record = _record(
-        result_files=SimpleNamespace(state=SimpleNamespace(value="overwritten")),
-    )
+def test_result_file_state_is_exposed(tmp_path):
+    from kkrunner.files import FileEntry, FileVersion
+
+    output = tmp_path / "result.out"
+    output.write_text("before")
+    record = _record(result_files=FileManifest(
+        stdout=FileEntry(output, version=FileVersion.capture(output)),
+        captured_at="2026-11-30T00:00:00+00:00",
+    ))
+    output.write_text("replacement")
 
     job = PersistentJob.from_run_record(record)
 
@@ -38,7 +40,6 @@ def test_result_file_state_is_exposed():
 def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     from ase2sprkkr.outputs.task_result import TaskResult
     from kkrunner.files import FileEntry, FileManifest, FileVersion
-    from kkrunner.runs import HistoricalFileMismatchError
 
     from ase2sprkkr_gui.gui.application.result_loading import load_result
     from ase2sprkkr_gui.gui.application.result_store import ResultStore
@@ -53,7 +54,9 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     result.files.add_file("curve", str(auxiliary), "agr")
     result.files.add_file("potential", str(potential))
     result.run_record = _record(result_files=FileManifest(
-        stdout=FileEntry(str(output)), output_versions=versions,
+        stdout=FileEntry(output, version=versions[0]),
+        outputs=(FileEntry(auxiliary, version=versions[1]),
+                 FileEntry(potential, version=versions[2])),
         captured_at="2026-11-16T00:00:00+00:00",
     ))
     auxiliary.write_text("@type xy\n0 999\n&\n")
@@ -61,7 +64,7 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
 
     loaded = load_result(result, fallback_directory=None)
     assert loaded.atoms is None
-    assert isinstance(loaded.potential_error, HistoricalFileMismatchError)
+    assert isinstance(loaded.potential_error, OSError)
     record = ResultStore().add_result(
         result, structure_id=None, input_state_id=None, input_parameters=None,
         directory=str(tmp_path), output_path=output,
@@ -80,25 +83,27 @@ def test_unavailable_execution_keeps_local_history_visible(tmp_path):
     from kkrunner.targets import target_from_dict
 
     record = _record()
-    record.execution = replace(
-        record.execution, backend=BackendConfig("unknown-backend"),
-        target=target_from_dict({"kind": "unknown-connection", "host": "old-host"}),
-        backend_id="saved-id",
+    record = replace(
+        record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
+        execution=replace(record.execution, backend=BackendConfig("unknown-backend"),
+                          target=target_from_dict({"kind": "unknown-connection", "host": "old-host"}),
+                          backend_id="saved-id"),
     )
-    record.state = "running"
     job = PersistentJob.from_run_record(record)
     assert not job.attachable
     assert not job.cancelable
     assert "unavailable" in job.target
 
 
-def test_explicit_result_file_check_marks_state_as_verified(make_job_source):
-    stored = _record(
-        result_files=SimpleNamespace(state=SimpleNamespace(value="current")),
-    )
-    checked = _record(
-        result_files=SimpleNamespace(state=SimpleNamespace(value="overwritten")),
-    )
+def test_explicit_result_file_check_marks_state_as_verified(tmp_path, make_job_source):
+    from kkrunner.files import FileEntry, FileVersion
+
+    output = tmp_path / "result.out"
+    output.write_text("before")
+    stored = _record(result_files=FileManifest(
+        stdout=FileEntry(output, version=FileVersion.capture(output)),
+        captured_at="2026-11-30T00:00:00+00:00",
+    ))
 
     class Store:
         @staticmethod
@@ -108,11 +113,12 @@ def test_explicit_result_file_check_marks_state_as_verified(make_job_source):
         @staticmethod
         def get(run_id):
             assert run_id == stored.id
-            return checked
+            return stored
 
     source = make_job_source(SimpleNamespace(store=Store()))
 
     listed = source.jobs()[0]
+    output.write_text("replacement")
     verified = source.check_result_files(stored.id)
 
     assert listed.result_files_state == "current"
@@ -122,9 +128,7 @@ def test_explicit_result_file_check_marks_state_as_verified(make_job_source):
 
 
 def test_result_file_check_uses_persisted_store(make_job_source):
-    record = _record(
-        result_files=SimpleNamespace(state=SimpleNamespace(value="current")),
-    )
+    record = _record()
 
     class Store:
         @staticmethod
@@ -146,8 +150,7 @@ def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_
     output = tmp_path / "result.out"
     output.write_text("before")
     record = _record(result_files=FileManifest(
-        stdout=FileEntry(local_path=str(output)),
-        output_versions=(FileVersion.capture(output, require_digest=True),),
+        stdout=FileEntry(output, version=FileVersion.capture(output, require_digest=True)),
         captured_at="2026-10-22T12:00:00+00:00",
     ))
 

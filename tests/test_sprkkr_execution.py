@@ -495,8 +495,11 @@ def test_execution_notifies_persistent_job_id_after_submit_and_completion(
                                                      file_state=RunFileState.WAITING))
 
         def wait(self):
-            self.record = manager.store.save(replace(self.record, state=RunState.FINISHED,
-                                                     file_state=RunFileState.DONE))
+            self.record = manager.store.update(
+                self.record, lambda current: replace(
+                    current, state=RunState.FINISHED, file_state=RunFileState.DONE,
+                ),
+            )
             return object()
 
     class Calculator:
@@ -537,8 +540,11 @@ def test_persistent_job_observer_failure_does_not_fail_calculation(
                                                      file_state=RunFileState.WAITING))
 
         def wait(self):
-            self.record = manager.store.save(replace(self.record, state=RunState.FINISHED,
-                                                     file_state=RunFileState.DONE))
+            self.record = manager.store.update(
+                self.record, lambda current: replace(
+                    current, state=RunState.FINISHED, file_state=RunFileState.DONE,
+                ),
+            )
             return object()
 
     class Calculator:

@@ -7,8 +7,9 @@ from ase2sprkkr.outputs.task_result import KkrOutputReader
 from kkrunner.backends import BackendConfig
 from kkrunner.targets import LocalTarget
 from kkrunner.files import FileEntry, FileManifest, FileVersion
-from kkrunner.projects import ProjectRepository, ProjectRunManager
-from kkrunner.runs import RunState, RunStore
+from dataclasses import replace
+from kkrunner.projects import ProjectRepository
+from kkrunner import RunFileState, RunManager, RunState
 
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -35,9 +36,9 @@ def test_persistent_task_identity_round_trip_drives_recompute_editor(
 
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Test")
-    manager = ProjectRunManager(store=RunStore(tmp_path / "runs"), project_repository=projects, project=project)
+    manager = RunManager(project_repository=projects)
     run = manager.new_record(
-        directory=tmp_path,
+        directory=tmp_path, project_id=project.id,
         target=LocalTarget(),
         backend=BackendConfig("kkrunner"),
         metadata={"ase2sprkkr": {
@@ -46,16 +47,16 @@ def test_persistent_task_identity_round_trip_drives_recompute_editor(
             "dataset": "contract",
         }},
         files=FileManifest(
-            inputs=(FileEntry(local_path=str(input_path)),),
-            # An actual submitted run records the input bytes before launch.
-            # Completing a manually constructed record captures only outputs.
-            input_versions=(FileVersion.capture(input_path, require_digest=True),),
-            stdout=FileEntry(local_path=str(output_path)),
+            input=FileEntry(input_path),
+            input_members=(FileEntry(input_path, version=FileVersion.capture(input_path, require_digest=True)),),
+            stdout=FileEntry(output_path, version=FileVersion.capture(output_path, require_digest=True),
+                             availability_state="available"),
+            captured_at="2026-11-30T00:00:00+00:00",
         ),
     )
-    manager.store.save(run)
-    run = manager.complete(run, state=RunState.FINISHED, return_code=0, artifacts_available=True)
-    assert manager.input_file_is_current(run)
+    run = manager.store.save(replace(run, state=RunState.FINISHED,
+                                     file_state=RunFileState.DONE, return_code=0))
+    assert run.files.input_version(input_path).is_current()
 
     class SyntheticParser:
         def __init__(self, print_info=False, on_info=None):
