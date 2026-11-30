@@ -4,8 +4,8 @@ from dataclasses import replace
 
 from kkrunner.backends import BackendConfig
 from kkrunner.targets import LocalTarget, SshTarget
-from kkrunner.projects import ProjectRepository, ProjectRunManager
-from kkrunner.runs import RunState
+from kkrunner.projects import ProjectRepository
+from kkrunner import RunFileState, RunManager, RunState
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJob,
@@ -17,11 +17,12 @@ def test_project_manager_uses_explicit_repository_and_shared_store(tmp_path):
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Project")
     manager = project_run_manager(projects)
-    assert isinstance(manager, ProjectRunManager)
+    assert isinstance(manager, RunManager)
+    assert manager.project_repository is projects
+    assert manager.store is projects.run_store
     assert manager.store.directory == tmp_path / "projects_runs"
-    bound = manager.for_project(project.id)
-    record = bound.new_record(
-        directory=tmp_path,
+    record = manager.new_record(
+        directory=tmp_path, project_id=project.id,
         metadata={"ase2sprkkr": {
             "task": "SCF",
             "dataset": "Fe",
@@ -31,28 +32,31 @@ def test_project_manager_uses_explicit_repository_and_shared_store(tmp_path):
         backend=BackendConfig("kkrunner"),
     )
     assert record.project_id == project.id
+    other = projects.create("Other project")
+    assert manager.new_record(directory=tmp_path, project_id=other.id).project_id == other.id
+    assert manager.new_record(directory=tmp_path).project_id is None
     job = PersistentJob.from_run_record(record)
     assert job.task == "SCF"
     assert job.dataset == "Fe"
     assert job.target == "Local · supervised"
     assert not job.attachable
 
-    attached = replace(record, state=RunState.RUNNING,
+    attached = replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
                        execution=record.execution.submitted("native-id"))
     assert PersistentJob.from_run_record(attached).attachable
 
 
-def test_direct_runs_are_not_reported_as_reattachable(tmp_path):
+def test_direct_runs_without_saved_streams_are_not_reattachable(tmp_path):
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Project")
-    manager = project_run_manager(projects).for_project(project)
+    manager = project_run_manager(projects)
     record = manager.new_record(
-        directory=tmp_path,
+        directory=tmp_path, project_id=project.id,
         target=SshTarget(host="cluster.example"),
         backend=BackendConfig("direct"),
         metadata={"ase2sprkkr": {"task": "DOS"}},
     )
-    running = replace(record, state=RunState.RUNNING,
+    running = replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
                       execution=record.execution.submitted("pid:timestamp"))
     job = PersistentJob.from_run_record(running)
     assert job.target == "SSH · cluster.example"
