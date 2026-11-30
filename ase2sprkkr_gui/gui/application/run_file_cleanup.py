@@ -11,6 +11,7 @@ import posixpath
 from kkrunner.client import FileAccess
 from kkrunner.files import FileEntry
 from kkrunner.files.paths import local_path_identities
+from kkrunner.files.transport import requires_file_transfer
 from kkrunner.runs import DuplicateSubmissionError
 from kkrunner.runs import FailurePhase, RunManager, RunRecord, RunState
 from typing import Any
@@ -29,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 def _has_remote_files(record):
     target = record.execution.target
-    return target.available and target.transfers_files(shared_filesystem=record.files.shared_filesystem)
+    return target.available and requires_file_transfer(target, shared_filesystem=record.files.shared_filesystem)
 
 
 def _require_safe_cleanup(record: RunRecord) -> None:
