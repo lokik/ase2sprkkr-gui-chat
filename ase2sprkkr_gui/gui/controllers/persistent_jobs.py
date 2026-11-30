@@ -656,7 +656,7 @@ class PersistentJobsController(QObject):
         Ordinary source notifications may refer to a still-live local worker.
         """
         for job in self._source.jobs():
-            if job.file_state != "collecting" or not job.attachable:
+            if not job.is_finalizing or not job.attachable:
                 continue
             if job.id in self._monitor_windows or self._pending_launch_for_job(job.id) is not None:
                 continue

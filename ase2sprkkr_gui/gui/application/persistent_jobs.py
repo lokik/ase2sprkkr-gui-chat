@@ -86,7 +86,7 @@ def _attachment_availability(record: RunRecord) -> tuple[bool, str | None]:
         return False, "Prepared files can be processed locally."
     if record.file_state == RunFileState.POSTPROCESSING:
         return False, "Interrupted postprocessing can be retried locally."
-    if record.file_state == RunFileState.COLLECTING:
+    if record.file_state.is_finalizing:
         return (True, None) if record.execution.target.available else (
             False, "The saved filesystem target is unavailable.",
         )
@@ -166,6 +166,10 @@ class PersistentJob:
             or self.state in ("finished", "failed", "cancelled")
             or (self.state == "new" and self.file_failure_phase == "preprocessing")
         )
+
+    @property
+    def is_finalizing(self) -> bool:
+        return RunFileState(self.file_state).is_finalizing
 
     @property
     def can_retry_download(self) -> bool:
