@@ -55,7 +55,7 @@ jobs:
         with:
           repository: lokik/ase2sprkkr-chat
           ref: >-
-            ${{ contains(fromJSON('["refactor-independent-run-states", "audit/project-and-scoped-reservation-integration"]'), (github.head_ref || github.ref_name)) && 'a82ffae62e29db595b24163a6b7d7a70e44c5f75'
+            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && '5828ab429bbe30382f7b6fab7890c453da02c144'
                 || (github.head_ref || github.ref_name) == 'feature/preprocessing-session-integration' && 'calculation-preprocessing-plan'
                 || (github.head_ref || github.ref_name) == 'adopt-kkrunner-execution-api' && 'adopt-kkrunner-execution-api'
                 || (github.head_ref || github.ref_name) == 'shared-filesystem-profiles' && 'shared-filesystem-profiles'
@@ -69,11 +69,11 @@ jobs:
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor
-        if: github.repository == 'lokik/ase2sprkkr-gui-chat' && contains(fromJSON('["refactor-independent-run-states", "audit/project-and-scoped-reservation-integration"]'), (github.head_ref || github.ref_name))
+        if: github.repository == 'lokik/ase2sprkkr-gui-chat' && (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name)))
         uses: actions/checkout@v7
         with:
           repository: lokik/kkrunner-chat
-          ref: e00a681ac41878c4f7a95484f7c7bb59a7820419
+          ref: aed9c7dedaf018434f893c353e20b4f8b7887c11
           path: .ci/kkrunner
 
       - name: Install package and test dependencies
