@@ -423,8 +423,8 @@ def test_imported_embedded_result_uses_recorded_host_version(tmp_path, native_em
     host_version = FileVersion.capture(host, require_digest=True)
     cluster_version = FileVersion.capture(cluster, require_digest=True)
     result.file_manifest = FileManifest(
-        inputs=(FileEntry(local_path=str(host)), FileEntry(local_path=str(cluster))),
-        input_versions=(host_version, cluster_version),
+        input_members=(FileEntry(host, version=host_version),
+                       FileEntry(cluster, version=cluster_version)),
         captured_at="2026-11-20T00:00:00+00:00",
     )
 
