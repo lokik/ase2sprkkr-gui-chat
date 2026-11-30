@@ -75,7 +75,7 @@ def create_attached_run_monitor_window(
 ) -> RunMonitorWindow:
     """Create the monitor window for an existing persistent job."""
     title = job.dataset or job.id
-    files_only = job.file_state == "collecting" or job.can_retry_download
+    files_only = job.is_finalizing or job.can_retry_download
     return RunMonitorWindow(
         lambda cancellation: AttachedRunWorker(source, job.id, cancellation, files_only=files_only),
         parent,
