@@ -43,7 +43,7 @@ def _job(
         dataset="Fe-SCF",
         target="Local",
         message=None,
-        attachable=file_state in {"waiting", "collecting"},
+        attachable=file_state in {"waiting", "discovering", "collecting"},
         file_failure_phase=("download" if file_state == "failed" else None),
         return_code=0 if state == "failed" else None,
     )
@@ -1170,11 +1170,12 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     view.close()
 
 
-def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeypatch):
+@pytest.mark.parametrize("file_state", ["discovering", "collecting"])
+def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeypatch, file_state):
     app = QApplication.instance() or QApplication([])
-    interrupted = _job("interrupted", state="finished", file_state="collecting")
+    interrupted = _job("interrupted", state="finished", file_state=file_state)
     ready = _job("ready", state="finished", file_state="ready")
-    live = _job("live", state="finished", file_state="collecting")
+    live = _job("live", state="finished", file_state=file_state)
     running = _job("running")
     session = _job("session/hidden")
     failed = _job("failed", state="failed")
