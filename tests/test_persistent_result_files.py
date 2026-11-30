@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from kkrunner import RunFileState, RunState, RunRecord
+from kkrunner import RunFileState, RunState
+from kkrunner.runs import RunRecord
 from kkrunner.files import FileManifest
 from kkrunner.targets import LocalTarget
 from types import SimpleNamespace
