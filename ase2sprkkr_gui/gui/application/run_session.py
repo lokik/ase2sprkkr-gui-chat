@@ -33,7 +33,7 @@ class WindowReference:
 
 
 def recoverable_session_run(record):
-    """Only accepted, independently running native jobs belong in a snapshot."""
+    """Keep accepted independent runs until their file lifecycle is settled."""
     return (
         record.project_id is None and record.detached and record.is_active
         and record.execution.backend_id is not None
@@ -101,10 +101,7 @@ def take_session(path: Path, store):
 
 def output_reference(record):
     """Use the recorded output version, never a fresh snapshot of changed data."""
-    if record.files is None or record.files.output_file is None:
-        return None
-    path = Path(record.files.output_file).absolute()
-    for version in record.files.output_versions:
-        if version.path == path and version.is_current():
-            return WindowReference.output(version)
+    entry = record.files.stdout
+    if entry is not None and entry.version is not None and entry.version.is_current():
+        return WindowReference.output(entry.version)
     return None
