@@ -52,9 +52,9 @@ class AttachedRunExecution:
 
     def run(self) -> Any:
         """Follow execution or finish its published files, never both."""
+        if self._cancellation.requested:
+            raise ExecutionCancelled
         if self._files_only:
-            if self._cancellation.requested:
-                raise ExecutionCancelled
             result = self._source.finish_files(self._job_id)
             if self._cancellation.requested:
                 raise ExecutionCancelled
