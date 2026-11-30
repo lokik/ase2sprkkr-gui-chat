@@ -55,7 +55,7 @@ jobs:
         with:
           repository: lokik/ase2sprkkr-chat
           ref: >-
-            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && '97ae71ef2566e05d61acb9506276a9f4e1e81fbe'
+            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && '49932b992f6b6b73d2a50d6d03b98bf6db5ebb10'
                 || (github.head_ref || github.ref_name) == 'feature/preprocessing-session-integration' && 'calculation-preprocessing-plan'
                 || (github.head_ref || github.ref_name) == 'adopt-kkrunner-execution-api' && 'adopt-kkrunner-execution-api'
                 || (github.head_ref || github.ref_name) == 'shared-filesystem-profiles' && 'shared-filesystem-profiles'

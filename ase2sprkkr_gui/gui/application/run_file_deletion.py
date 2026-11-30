@@ -117,13 +117,10 @@ def declared_local_kinds(manifest, directory: str) -> dict[str, str]:
         if entry.local_path is None:
             continue
         path = _absolute(entry.local_path, directory)
-        kind = entry.kind
+        kind = "directory" if entry.kind == "tree" else entry.kind
         if path in result and result[path] != kind:
             raise ValueError(f"Conflicting file/directory declarations: {path}")
         result[path] = kind
-    for version in manifest.all_versions:
-        path = _absolute(version.path, directory)
-        result.setdefault(path, version.kind)
     return result
 
 
