@@ -1,9 +1,12 @@
 """Incomplete native output remains inspectable without inventing parsed data."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
-from kkrunner import RunManager, RunState, RunStore
-from kkrunner.files import FileEntry, FileManifest
+from kkrunner import RunFileState, RunManager, RunState, RunStore
+from kkrunner.execution import FailurePhase
+from kkrunner.files import FileEntry, FileManifest, FileVersion
 
 from ase2sprkkr.outputs import OutputOnlyResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result
@@ -17,12 +20,16 @@ def failed_run(tmp_path):
     record = manager.new_record(
         directory=tmp_path, run_id="run",
         metadata={"ase2sprkkr": {"task": "SCF"}},
-        files=FileManifest(stdout=FileEntry(local_path=str(output))),
+        files=FileManifest(
+            stdout=FileEntry(output, version=FileVersion.capture(output, require_digest=True),
+                             availability_state="available"),
+            captured_at="2026-11-30T00:00:00+00:00",
+        ),
     )
-    manager.store.save(record)
-    record = manager.complete(
-        record, state=RunState.FAILED, return_code=139, artifacts_available=True,
-    )
+    record = manager.store.save(replace(
+        record, state=RunState.FAILED, file_state=RunFileState.DONE,
+        failure_phase=FailurePhase.EXECUTION, return_code=139,
+    ))
     return manager, record
 
 
