@@ -416,18 +416,20 @@ def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, mak
     assert source.job(initial.id).state == "failed"
 
 
-@pytest.mark.parametrize("file_state", [RunFileState.COLLECTING, RunFileState.READY])
+@pytest.mark.parametrize("file_state", [RunFileState.DISCOVERING, RunFileState.COLLECTING, RunFileState.READY])
 def test_finalizing_run_can_be_observed_but_not_cancelled(file_state):
     job = PersistentJob.from_run_record(record(RunState.CANCELLED, file_state=file_state, return_code=-15))
-    assert job.attachable == (file_state == RunFileState.COLLECTING)
+    assert job.attachable == file_state.is_finalizing
+    assert job.is_finalizing == file_state.is_finalizing
     assert job.can_retry_postprocessing == (file_state == RunFileState.READY)
     assert not job.is_final
     assert not job.cancelable
     assert "Execution has finished" in job.cancel_unavailable_reason
 
 
-def test_file_collection_does_not_require_backend_reference():
-    item = record(RunState.FINISHED, backend_id=None, file_state=RunFileState.COLLECTING)
+@pytest.mark.parametrize("file_state", [RunFileState.DISCOVERING, RunFileState.COLLECTING])
+def test_file_collection_does_not_require_backend_reference(file_state):
+    item = record(RunState.FINISHED, backend_id=None, file_state=file_state)
     item.execution = replace(item.execution, backend=BackendConfig("not-installed"))
     job = PersistentJob.from_run_record(item)
     assert job.attachable
