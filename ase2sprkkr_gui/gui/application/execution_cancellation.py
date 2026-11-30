@@ -26,10 +26,14 @@ class Cancellation(Protocol):
 
 
 def register_runner(cancellation: Cancellation, runner: Run) -> None:
-    """Register a runner or cancel it when cancellation was already latched."""
+    """Register a runner or release it if the worker will not submit it."""
     if cancellation.register(runner):
         return
-    runner.cancel()
+    try:
+        runner.cancel()
+    finally:
+        # A prelaunch cancellation does not own application resources.
+        runner.close()
     raise ExecutionCancelled
 
 
