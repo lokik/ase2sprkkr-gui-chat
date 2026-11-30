@@ -8,12 +8,18 @@ from ase import Atoms
 from ase2sprkkr import InputParameters
 from types import SimpleNamespace
 import pytest
-from kkrunner import ExecutionOutcome, ExecutionSpec
+from dataclasses import replace
+from kkrunner import ExecutionOutcome, RunFileState
+from kkrunner.files import FileEntry, FileManifest, FileVersion
 
 from ase2sprkkr_gui.gui.application import sprkkr_execution as execution_module
 from ase2sprkkr_gui.gui.application.execution_cancellation import ExecutionCancelled
 from ase2sprkkr_gui.gui.application.sprkkr_execution import SprkkrExecution
 from ase2sprkkr_gui.gui.application.workspace_controller import CalculationRequest
+
+
+def _manifest_with_input_versions(versions):
+    return FileManifest(input_members=tuple(FileEntry(v.path, version=v) for v in versions))
 
 
 class _Cancellation:
@@ -84,7 +90,7 @@ def test_file_based_submission_uses_geometry_from_validated_launch_files(tmp_pat
     parameters = InputParameters.for_task("SCF")
     parameters.CONTROL.POTFIL = str(path)
     source = load_existing_potential_input(parameters, tmp_path)
-    manifest = FileManifest(input_versions=source.versions)
+    manifest = _manifest_with_input_versions(source.versions)
     request = CalculationRequest(
         Atoms("Cu"), parameters, str(tmp_path), None, None,
         potential=False, file_source=source,
@@ -126,11 +132,11 @@ def test_embedded_submission_keeps_both_input_versions(tmp_path, native_embedded
         potential=False, file_source=source,
     )
     execution = SprkkrExecution(request, _Cancellation())
-    execution._validate_file_input(FileManifest(input_versions=source.versions))
+    execution._validate_file_input(_manifest_with_input_versions(source.versions))
     assert execution._file_backed_input.input_versions == source.versions
     assert execution._file_backed_input.potential_version.path == tmp_path / "cluster.pot"
     with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
-        execution._validate_file_input(FileManifest(input_versions=(source.versions[0],)))
+        execution._validate_file_input(_manifest_with_input_versions((source.versions[0],)))
 
     # The source may remain unchanged locally while the remote staging target
     # contains different bytes (for example under a CHANGED synchronization policy).
@@ -141,7 +147,7 @@ def test_embedded_submission_keeps_both_input_versions(tmp_path, native_embedded
     assert source.versions[1].is_current()
     with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
         execution._validate_file_input(
-            FileManifest(input_versions=(source.versions[0], different_staged_cluster)),
+            _manifest_with_input_versions((source.versions[0], different_staged_cluster)),
         )
 
 
@@ -155,7 +161,6 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
     from ase2sprkkr.sprkkr.profile import SPRKKRProfile
     from kkrunner.client import ExecutionClient
     from kkrunner.files import FileManifest
-    from kkrunner.runs.files import snapshot_file_entries
     from kkrunner.backends.contracts import SubmissionNotStarted
 
     parameters = InputParameters.for_task("DOS")
@@ -184,7 +189,10 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
             assert str(expected.path) in manifest.input_files
 
         staged = replace(
-            manifest, input_versions=snapshot_file_entries(manifest.input_entries),
+            manifest, inputs=(), input_members=tuple(
+                replace(entry, version=FileVersion.capture(entry.local_path, require_digest=True))
+                for entry in manifest.input_entries if entry.local_path is not None
+            ),
         )
         request = CalculationRequest(
             source.potential.atoms, source.parameters, str(tmp_path),
@@ -198,10 +206,9 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
         with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
             execution._validate_file_input(staged)
     finally:
-        if runner is None:
-            prepared.close()
-        else:
+        if runner is not None:
             runner.close()
+        prepared.close()
 
 
 def test_execution_constructs_sprkkr_with_selected_profile(monkeypatch, tmp_path):
@@ -484,10 +491,12 @@ def test_execution_notifies_persistent_job_id_after_submit_and_completion(
             return self.wait()
 
         def submit(self):
-            self.record = manager.transition(manager.store.save(self.record), state=RunState.RUNNING)
+            self.record = manager.store.save(replace(self.record, state=RunState.RUNNING,
+                                                     file_state=RunFileState.WAITING))
 
         def wait(self):
-            self.record = manager.transition(self.record, state=RunState.FINISHED)
+            self.record = manager.store.save(replace(self.record, state=RunState.FINISHED,
+                                                     file_state=RunFileState.DONE))
             return object()
 
     class Calculator:
@@ -524,10 +533,12 @@ def test_persistent_job_observer_failure_does_not_fail_calculation(
             return self.wait()
 
         def submit(self):
-            self.record = manager.transition(manager.store.save(self.record), state=RunState.RUNNING)
+            self.record = manager.store.save(replace(self.record, state=RunState.RUNNING,
+                                                     file_state=RunFileState.WAITING))
 
         def wait(self):
-            self.record = manager.transition(self.record, state=RunState.FINISHED)
+            self.record = manager.store.save(replace(self.record, state=RunState.FINISHED,
+                                                     file_state=RunFileState.DONE))
             return object()
 
     class Calculator:
@@ -608,13 +619,18 @@ def test_prepare_only_uses_save_input_without_creating_a_runner(monkeypatch, tmp
         def create_run(self, **kwargs):
             raise AssertionError("Preparing files must not launch a runner")
 
-    execution = SprkkrExecution(_request(tmp_path, restart_scf=True), _Cancellation())
+    from kkrunner import RunManager, RunStore
+
+    manager = RunManager(RunStore(tmp_path / "history"))
+    execution = SprkkrExecution(_request(tmp_path, restart_scf=True), _Cancellation(),
+                                execution_manager=manager)
     monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
     assert execution.prepare_files() == ("parameters", "input.inp", "host.pot", None)
     assert captured["directory"] == str(tmp_path)
     assert captured["empty_spheres"] is False
     assert captured["restart_scf"] is True
     assert captured["output_file"] is False
+    assert captured["run_manager"] is manager
     assert captured["input_file"] == "%a_%T.inp"
     assert captured["potential_file"] == "%a.pot"
 
@@ -628,11 +644,7 @@ def test_submission_acknowledgement_precedes_completion_and_ignores_rejected_lau
 
     class Runner:
         record = None
-        spec = ExecutionSpec(
-            argv=("unused-test-executable",),
-            directory=str(tmp_path),
-            input_file=str(tmp_path / "Fe_SCF.inp"),
-        )
+        files = FileManifest(input=FileEntry(tmp_path / "Fe_SCF.inp"))
 
         def run(self, *, validate_inputs=None, on_submitted=None):
             self.submit()
@@ -738,7 +750,9 @@ def test_unassigned_gui_run_uses_session_manager(tmp_path, monkeypatch, clear_ca
 def test_execution_notifies_with_authoritative_run_record(tmp_path):
     from kkrunner import MemoryRunStore, RunManager
     manager = RunManager(MemoryRunStore())
-    record = manager.transition(manager.store.save(manager.new_record(directory=tmp_path)), state="running")
+    from kkrunner import RunState
+    record = manager.store.save(replace(manager.new_record(directory=tmp_path),
+                                        state=RunState.RUNNING, file_state=RunFileState.WAITING))
     changes = []
     execution = SprkkrExecution(_request(tmp_path), _Cancellation(),
                                 persistent_job_changed=changes.append)

@@ -473,8 +473,8 @@ def test_prepare_only_selection_writes_inputs_without_creating_run(monkeypatch, 
     )
 
     class Execution:
-        def __init__(self, request, cancellation, *, profile_name):
-            calls.append(("prepare", request.directory, profile_name))
+        def __init__(self, request, cancellation, *, profile_name, execution_manager):
+            calls.append(("prepare", request.directory, profile_name, execution_manager))
 
         def prepare_files(self):
             from types import SimpleNamespace
@@ -490,10 +490,11 @@ def test_prepare_only_selection_writes_inputs_without_creating_run(monkeypatch, 
     monkeypatch.setattr(calculation_flow.QMessageBox, "information",
                         lambda *_args: calls.append("reported"))
     history = RecentFiles(tmp_path / "recent.json")
+    manager = object()
     assert calculation_flow.run_calculation(
-        controller, history, object()
+        controller, history, object(), preparation_manager=manager,
     ) is None
-    assert calls == [("prepare", str(tmp_path), None), "reported"]
+    assert calls == [("prepare", str(tmp_path), None, manager), "reported"]
     assert history.paths("input") == (str((tmp_path / "Fe_SCF.inp").resolve()),)
 
 
