@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from kkrunner.runs import RunState, FailurePhase, ExecutionMetadata, WorkingDirectory
 from kkrunner.runs.records import RunRecord
-from kkrunner.transports import SshTransport
+from kkrunner.targets import SshTarget
 from kkrunner.backends import BackendConfig
 from kkrunner.files import FileManifest, FileEntry
 import ase2sprkkr_gui.gui.application.persistent_jobs as module
@@ -25,7 +25,7 @@ def record(state=RunState.RUNNING, *, backend_id="pid-42", failure_phase=None, r
         message=None, failure_phase=failure_phase,
         files=FileManifest(),
         execution=ExecutionMetadata(
-            SshTransport(host="cluster"),
+            SshTarget(host="cluster"),
             WorkingDirectory("/tmp/calc", "/remote/calc"), backend_id=backend_id,
             backend=BackendConfig(name="psij", options={"executor_name": "slurm"}),
         ),
@@ -58,7 +58,7 @@ def test_persistent_job_projects_validated_run_record(tmp_path):
         created_at="2026-10-19T10:00:00+00:00",
         updated_at="2026-10-19T11:00:00+00:00",
         execution=ExecutionMetadata(
-            SshTransport(host="cluster"),
+            SshTarget(host="cluster"),
             WorkingDirectory(str(tmp_path), "/remote/calc"),
             backend_id="42",
             backend=BackendConfig(name="psij", options={"executor_name": "slurm"}),
@@ -413,3 +413,41 @@ def test_finalizing_run_can_be_observed_but_not_cancelled(state):
     assert job.attachable
     assert not job.cancelable
     assert "Execution has finished" in job.cancel_unavailable_reason
+
+
+def test_history_projection_does_not_instantiate_execution_backend(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Displaying a run must not construct its backend")
+
+    from kkrunner.backends.contracts import Backend
+    monkeypatch.setattr(Backend, "__new__", forbidden)
+    item = record(RunState.RUNNING)
+    job = PersistentJob.from_run_record(item)
+    assert job.attachable
+    assert job.cancelable
+
+    item.execution = replace(item.execution, backend=BackendConfig("direct"),
+                             backend_id="direct:42:137:00000000-0000-0000-0000-000000000000")
+    item.files = FileManifest(stdout=FileEntry(
+        local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
+    ))
+    job = PersistentJob.from_run_record(item)
+    assert job.attachable and job.cancelable
+
+
+@pytest.mark.parametrize("identity", [
+    "direct:0:137:00000000-0000-0000-0000-000000000000",
+    "direct:42:bad:00000000-0000-0000-0000-000000000000",
+    "direct:42:137:bad",
+    "ps:42:time:42",
+])
+def test_direct_history_disables_cancel_for_backend_rejected_identity(identity):
+    item = record(RunState.RUNNING, backend_id=identity)
+    item.execution = replace(item.execution, backend=BackendConfig("direct"))
+    item.files = FileManifest(stdout=FileEntry(
+        local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
+    ))
+    job = PersistentJob.from_run_record(item)
+    assert job.attachable
+    assert not job.cancelable
+    assert job.cancel_unavailable_reason
