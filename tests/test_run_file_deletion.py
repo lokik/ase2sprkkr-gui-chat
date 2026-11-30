@@ -7,7 +7,7 @@ from threading import RLock
 import pytest
 from kkrunner.backends import BackendConfig
 from kkrunner.targets import SshTarget
-from kkrunner.files import CacheEntry, FileEntry, FileManifest
+from kkrunner.files import FileEntry, FileManifest, FileVersion
 from kkrunner.projects import ProjectRepository
 from kkrunner import RunFileState
 from kkrunner.runs import ExecutionMetadata, RunManager, RunState, WorkingDirectory
@@ -76,7 +76,7 @@ def test_plan_covers_inputs_outputs_caches_and_streams(tmp_path):
     manifest = FileManifest(
         inputs=(FileEntry(local_path=str(paths[0])),),
         outputs=(FileEntry(local_path=str(paths[1])),),
-        caches=(CacheEntry(file=FileEntry(local_path=str(paths[2]))),),
+        caches=(FileEntry(local_path=str(paths[2])),),
         stderr=FileEntry(local_path=str(paths[3])),
         stdout=FileEntry(local_path=str(paths[1])),
     )
@@ -740,9 +740,8 @@ def test_glob_declarations_are_references_not_deletion_candidates(tmp_path):
         declared_local_kinds, referenced_remote_paths,
     )
 
-    pattern = FileEntry(str(tmp_path / "result*.dat"), "/remote/result*.dat")
-    member = FileEntry(str(tmp_path / "result[1].dat"), "/remote/result[1].dat",
-                       source_pattern=pattern.local_path)
+    pattern = FileEntry(str(tmp_path / "result*.dat"), "/remote/result*.dat", kind="pattern")
+    member = FileEntry(str(tmp_path / "result[1].dat"), "/remote/result[1].dat")
     manifest = FileManifest(outputs=(pattern, member))
     assert referenced_paths(_record("example", tmp_path, manifest), remote=False) == {
         FileReference(pattern.local_path, pattern=True), FileReference(member.local_path),
@@ -760,7 +759,7 @@ def test_local_cleanup_protects_other_runs_globs(tmp_path, make_job_source):
         stdout=FileEntry(str(member)), outputs=(FileEntry(str(unrelated)),),
     ))
     second = _record("second", tmp_path, FileManifest(
-        outputs=(FileEntry(str(tmp_path / "result*.dat")),),
+        outputs=(FileEntry(str(tmp_path / "result*.dat"), kind="pattern"),),
         stdout=FileEntry(str(tmp_path / "stdout[1].log")),
     ))
     source, _ = _source(make_job_source, first, second)
@@ -768,3 +767,23 @@ def test_local_cleanup_protects_other_runs_globs(tmp_path, make_job_source):
     assert plan.shared == (str(member),)
     assert plan.files == (str(unrelated),)
     assert any("second" in label for label in plan.referrers(str(member)))
+
+
+def test_cleanup_candidates_use_entry_owned_versions_and_tree_roots(tmp_path):
+    primary = tmp_path / "input.inp"
+    primary.write_text("input")
+    output = tmp_path / "output[1].dat"
+    output.write_text("output")
+    tree = tmp_path / "tau"
+    manifest = FileManifest(
+        input=FileEntry(primary),
+        input_members=(FileEntry(primary, version=FileVersion.capture(primary)),),
+        outputs=(FileEntry(output, version=FileVersion.capture(output)),
+                 FileEntry(tree, kind="tree"),
+                 FileEntry(str(tmp_path / "*.dat"), kind="pattern")),
+    )
+    assert declared_local_kinds(manifest, str(tmp_path)) == {
+        str(primary): "file",
+        str(output): "file",
+        str(tree): "directory",
+    }
