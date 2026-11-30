@@ -359,6 +359,9 @@ def test_cancel_before_registration_never_submits(monkeypatch, tmp_path):
         def cancel(self):
             events.append("cancel")
 
+        def close(self):
+            events.append("close")
+
         def run(self, *, validate_inputs=None, on_submitted=None):
             self.submit()
             if on_submitted is not None:
@@ -382,7 +385,7 @@ def test_cancel_before_registration_never_submits(monkeypatch, tmp_path):
     else:  # pragma: no cover - assertion helper
         raise AssertionError("cancelled execution must not continue")
 
-    assert events == ["cancel"]
+    assert events == ["cancel", "close"]
 
 
 def test_cancel_racing_with_submit_is_not_cancelled_twice(monkeypatch, tmp_path):

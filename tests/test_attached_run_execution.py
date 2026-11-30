@@ -67,10 +67,10 @@ def test_attached_execution_honors_cancellation_before_registration():
 
     class Runner:
         def wait(self):
-            events.append("wait")
+            raise AssertionError("An abandoned attachment must not start observation")
 
-        def stop_observation(self):
-            events.append("stop_observation")
+        def close(self):
+            events.append("close")
 
         def cancel(self):
             raise AssertionError("An attached observer must not kill the job")
@@ -82,7 +82,7 @@ def test_attached_execution_honors_cancellation_before_registration():
             _Cancellation(requested=True),
         ).run()
 
-    assert events == ["stop_observation", "wait"]
+    assert events == ["close"]
 
 
 def test_attached_execution_converts_wait_failure_after_cancel_to_cancellation():

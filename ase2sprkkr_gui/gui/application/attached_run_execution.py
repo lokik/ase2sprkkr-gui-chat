@@ -41,13 +41,12 @@ class AttachedRunExecution:
             self._job_id,
             output_listener=self._output,
         )
-        # Stop on an attached observer must never kill the underlying job,
-        # including when Stop was requested before registration finished.
+        # Attachment acquires client ownership but starts no observer.
+        # If registration loses to cancellation, release the unused handle
+        # without observing or cancelling the underlying calculation.
         if not self._cancellation.register(runner):
-            runner.stop_observation()
-            # No observer was started by attach(); the explicit wait settles
-            # the already-stopped client handle without cancelling the job.
-            return runner
+            runner.close()
+            raise ExecutionCancelled
         self._attached(runner)
         return runner
 
