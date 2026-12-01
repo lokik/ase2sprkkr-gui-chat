@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import posixpath
-from kkrunner.client import FileAccess
+from kkrunner.client import inspect_remote_files, delete_remote_files
 from kkrunner.files import FileEntry
 from kkrunner.files.paths import local_path_identities
 from kkrunner.files.transport import requires_file_transfer
@@ -135,7 +135,7 @@ def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFile
         raise ValueError("This run has no separate remote filesystem")
     candidates = referenced_remote_paths(record.files)
     referrers = _remote_reference_details(manager, record)
-    replies = FileAccess(target).inspect_remote_files(record, candidates)
+    replies = inspect_remote_files(record, candidates)
     snapshots = []
     unavailable = []
     for item in replies:
@@ -233,7 +233,7 @@ def _cleanup_reserved_remote_files(manager, record, review, selected_files, snap
     if not approved:
         return tuple(skipped)
     try:
-        outcomes = FileAccess(record.execution.target).delete_remote_files(record, approved)
+        outcomes = delete_remote_files(record, approved)
     except Exception as exc:  # noqa: BLE001 - background SSH I/O boundary
         logger.warning("Remote cleanup failed on %s: %s", review.host, exc)
         outcomes = tuple(

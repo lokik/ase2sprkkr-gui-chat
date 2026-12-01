@@ -377,17 +377,16 @@ def test_ssh_preview_uses_manifest_and_detects_shared_remote_references(tmp_path
     second.execution = replace(second.execution, target=SshTarget(other_host))
     source, _store = _source(make_job_source, first, second)
 
-    class Client:
-        def inspect_remote_files(self, record, paths):
-            assert set(paths) == {path, solo}
-            return (
-                {"path": path, "status": "ok", "mtime_ns": 5,
-                 "size": 12, "device": 1, "inode": 8},
-                {"path": solo, "status": "ok", "mtime_ns": 7,
-                 "size": 22, "device": 1, "inode": 9},
-            )
+    def inspect_remote_files(record, paths):
+        assert set(paths) == {path, solo}
+        return (
+            {"path": path, "status": "ok", "mtime_ns": 5,
+             "size": 12, "device": 1, "inode": 8},
+            {"path": solo, "status": "ok", "mtime_ns": 7,
+             "size": 22, "device": 1, "inode": 9},
+        )
 
-    monkeypatch.setattr(run_file_cleanup, "FileAccess", lambda target: Client())
+    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
     review = source.remote_file_review(first.id)
     assert {item.path for item in review.snapshots} == {path, solo}
     assert review.shared == (path,)
@@ -406,15 +405,15 @@ def test_ssh_cleanup_failure_does_not_prevent_local_or_history_deletion(tmp_path
     )
     source, store = _source(make_job_source, run)
 
-    class OfflineClient:
-        def inspect_remote_files(self, record, paths):
-            return ({"path": remote, "status": "ok", "mtime_ns": 5,
-                     "size": 12, "device": 1, "inode": 8},)
+    def inspect_remote_files(record, paths):
+        return ({"path": remote, "status": "ok", "mtime_ns": 5,
+                 "size": 12, "device": 1, "inode": 8},)
 
-        def delete_remote_files(self, record, expected):
-            raise ConnectionError("SSH unreachable")
+    def delete_remote_files(record, expected):
+        raise ConnectionError("SSH unreachable")
 
-    monkeypatch.setattr(run_file_cleanup, "FileAccess", lambda target: OfflineClient())
+    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
+    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(run.id)
     plan = source.referenced_file_deletion(run.id)
     record = source.capture_remote_cleanup(run.id)
@@ -443,21 +442,21 @@ def test_ssh_cleanup_skips_newly_shared_file_without_affecting_other_files(tmp_p
     source, store = _source(make_job_source, run)
     calls = []
 
-    class Client:
-        def inspect_remote_files(self, record, paths):
-            return tuple(
-                {"path": path, "status": "ok", "mtime_ns": 5,
-                 "size": 12, "device": 1, "inode": 8}
-                for path in paths
-            )
+    def inspect_remote_files(record, paths):
+        return tuple(
+            {"path": path, "status": "ok", "mtime_ns": 5,
+             "size": 12, "device": 1, "inode": 8}
+            for path in paths
+        )
 
-        def delete_remote_files(self, record, expected):
-            calls.append(expected)
-            return tuple(
-                {"path": path, "status": "deleted"} for path in expected
-            )
+    def delete_remote_files(record, expected):
+        calls.append(expected)
+        return tuple(
+            {"path": path, "status": "deleted"} for path in expected
+        )
 
-    monkeypatch.setattr(run_file_cleanup, "FileAccess", lambda target: Client())
+    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
+    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(run.id)
     record = source.capture_remote_cleanup(run.id)
     store.records["later"] = _record(
@@ -557,20 +556,20 @@ def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_jo
     }]
     recorded = []
 
-    class Client:
-        def inspect_remote_files(self, _record, paths):
-            assert paths == (taudir,)
-            return ({
-                "path": taudir, "status": "ok", "kind": "directory",
-                "mtime_ns": 1, "size": 4, "device": 1, "inode": 1,
-                "contents": children,
-            },)
+    def inspect_remote_files(_record, paths):
+        assert paths == (taudir,)
+        return ({
+            "path": taudir, "status": "ok", "kind": "directory",
+            "mtime_ns": 1, "size": 4, "device": 1, "inode": 1,
+            "contents": children,
+        },)
 
-        def delete_remote_files(self, _record, expected):
-            recorded.append(expected)
-            return ({"path": taudir, "status": "deleted"},)
+    def delete_remote_files(_record, expected):
+        recorded.append(expected)
+        return ({"path": taudir, "status": "deleted"},)
 
-    monkeypatch.setattr(run_file_cleanup, "FileAccess", lambda target: Client())
+    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
+    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review("run")
     assert review.snapshots[0].kind == "directory"
     assert len(review.snapshots[0].contents) == 1
@@ -630,23 +629,19 @@ def test_remote_cleanup_does_not_require_original_backend(tmp_path, make_job_sou
     assert not record.execution.available
     source, _ = _source(make_job_source, record)
 
-    class Access:
-        def inspect_remote_files(self, run, paths):
-            assert run is record
-            assert paths == (remote,)
-            return ({"path": remote, "status": "ok", "mtime_ns": 5,
-                     "size": 12, "device": 1, "inode": 8},)
+    def inspect_remote_files(run, paths):
+        assert run is record
+        assert paths == (remote,)
+        return ({"path": remote, "status": "ok", "mtime_ns": 5,
+                 "size": 12, "device": 1, "inode": 8},)
 
-        def delete_remote_files(self, run, expected):
-            assert run is record
-            assert tuple(expected) == (remote,)
-            return ({"path": remote, "status": "deleted"},)
+    def delete_remote_files(run, expected):
+        assert run is record
+        assert tuple(expected) == (remote,)
+        return ({"path": remote, "status": "deleted"},)
 
-    def access(target):
-        assert target == record.execution.target
-        return Access()
-
-    monkeypatch.setattr(run_file_cleanup, "FileAccess", access)
+    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
+    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(record.id)
     captured = source.capture_remote_cleanup(record.id)
     source.forget(record.id)
@@ -699,15 +694,15 @@ def test_remote_cleanup_rejects_active_reference_even_if_confirmed(tmp_path, mak
                      state=RunState.RUNNING)
     source, _ = _source(make_job_source, old, reader)
 
-    class Access:
-        def inspect_remote_files(self, record, paths):
-            return ({"path": remote, "status": "ok", "mtime_ns": 5,
-                     "size": 12, "device": 1, "inode": 8},)
+    def inspect_remote_files(record, paths):
+        return ({"path": remote, "status": "ok", "mtime_ns": 5,
+                 "size": 12, "device": 1, "inode": 8},)
 
-        def delete_remote_files(self, record, expected):
-            pytest.fail("An active reader must prevent remote deletion")
+    def delete_remote_files(record, expected):
+        pytest.fail("An active reader must prevent remote deletion")
 
-    monkeypatch.setattr(run_file_cleanup, "FileAccess", lambda target: Access())
+    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
+    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(old.id)
     assert review.shared == (remote,)
     captured = source.capture_remote_cleanup(old.id)
