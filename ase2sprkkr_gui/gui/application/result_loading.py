@@ -89,18 +89,8 @@ class ResultImportCache:
     ) -> PotentialFileVersion:
         """Avoid rehashing identical files for every result in the same batch."""
         path = path.resolve()
-        previous = self._versions.get(path)
-        if (
-            previous is not None
-            and (not require_digest or previous.available)
-            and previous.is_current()
-        ):
-            return previous
-        # Capture through the same observation owner as ResultLoader. A fresh
-        # version must invalidate any inconsistent cached stat, otherwise the
-        # loader could reuse atoms from a different version of this path.
         version = self.loader.file_operations.capture_version(
-            path, require_digest=require_digest, refresh=True,
+            self._versions.get(path, path), require_digest=require_digest, refresh=True,
         )
         self._versions[path] = version
         return version
@@ -157,7 +147,7 @@ def load_potential_atoms(file_path: str | Path, *, embedding_host=None) -> Any:
 
 def require_potential_version_current(version: PotentialFileVersion) -> None:
     """Reject a POTFIL path that no longer contains ``version``."""
-    current = version.current()
+    current = PotentialFileVersion.capture(version)
     if not current.available or current != version:
         raise PotentialVersionChanged(
             f"Potential file changed after it was presented: {version.path}"
@@ -192,7 +182,7 @@ def load_potential_version(
             f"Potential file changed while it was being read: {version.path}"
         ) from exc
 
-    after = version.current()
+    after = PotentialFileVersion.capture(version)
     if not after.available or after != version:
         raise PotentialVersionChanged(
             f"Potential file changed while it was being read: {version.path}"

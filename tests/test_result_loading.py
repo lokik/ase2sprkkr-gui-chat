@@ -705,28 +705,34 @@ def test_import_cache_reuses_file_digest_until_file_changes(tmp_path, monkeypatc
 
     potential = tmp_path / "huge.pot"
     potential.write_text("first version")
-    original = result_loading_module.PotentialFileVersion.capture
-    called = []
+    original = os.open
+    reads = []
 
-    def capture(_cls, path, **kwargs):
-        called.append((path, kwargs))
-        return original(path, **kwargs)
+    def observe(path, *args, **kwargs):
+        if os.fspath(path) == str(potential):
+            reads.append(str(potential))
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(
-        result_loading_module.PotentialFileVersion, "capture", classmethod(capture),
-    )
+    monkeypatch.setattr(os, "open", observe)
     cache = ResultImportCache()
-    a = cache.version(potential)
-    b = cache.version(potential)
-    assert a is b
-    assert len(called) == 1
+    a = cache.version(potential, require_digest=True)
+    assert cache.version(potential) is a
+    assert reads == [str(potential)]
 
-    stat = potential.stat()
-    potential.write_text("changed content")
-    os.utime(potential, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
-    c = cache.version(potential)
-    assert c != a
-    assert len(called) == 2
+    info = potential.stat()
+    os.utime(potential, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+    b = cache.version(potential, require_digest=True)
+    assert b == a
+    assert b.fingerprint != a.fingerprint
+    assert cache.version(potential) is b
+    assert reads == [str(potential)] * 2
+
+    # A same-size replacement must be hashed once, not checked and rehashed.
+    potential.write_text("other version")
+    c = cache.version(potential, require_digest=True)
+    assert c != b
+    assert cache.version(potential) is c
+    assert reads == [str(potential)] * 3
 
 
 def test_recent_batch_checks_newer_scf_even_when_not_imported(tmp_path, monkeypatch):
