@@ -177,3 +177,67 @@ def test_uncaptured_file_cannot_be_adopted_by_old_gui_result(tmp_path):
     native = next(item for item in presentation.values if item.value is value)
     assert native.actions == ("open_directory",)
     assert native.warning is not None
+
+
+def test_reimport_with_same_out_and_changed_auxiliary_creates_new_result(tmp_path):
+    output = tmp_path / "run.out"
+    auxiliary = tmp_path / "run.dos"
+    output.write_text("unchanged OUT")
+    auxiliary.write_text("first DOS")
+    store = ResultStore()
+
+    def adopt():
+        result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
+        result.files.add_file("DOS", auxiliary, "dos")
+        return store.add_external_result(
+            result, atoms=None, input_parameters=None, directory=str(tmp_path),
+            output_path=output, potential_path=None,
+        )
+
+    old = adopt()
+    assert store.result_for_external_source(output) is old
+    auxiliary.write_text("replacement DOS")
+    assert store.result_for_external_source(output) is None
+    new = adopt()
+    assert new.id != old.id
+    assert adopt().id == new.id
+
+
+def test_cache_hit_cannot_publish_after_auxiliary_changes(tmp_path):
+    import pytest
+    from ase2sprkkr_gui.gui.application.result_loading import OutputVersionChanged
+
+    output, auxiliary = tmp_path / "run.out", tmp_path / "run.dos"
+    output.write_text("unchanged OUT")
+    auxiliary.write_text("first DOS")
+    result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
+    result.files.add_file("DOS", auxiliary, "dos")
+    store = ResultStore()
+    arguments = dict(atoms=None, input_parameters=None, directory=str(tmp_path),
+                     output_path=output, potential_path=None)
+    record = store.add_external_result(result, **arguments)
+    assert store.result_for_external_source(output) is record
+    auxiliary.write_text("replacement DOS")
+    with pytest.raises(OutputVersionChanged, match="Cached result sources changed"):
+        store.add_external_result(result, cached_record_id=record.id, **arguments)
+    assert store.results == (record,)
+
+
+def test_cache_hit_cannot_publish_after_structure_source_changes(tmp_path):
+    import pytest
+    from ase2sprkkr_gui.gui.application.result_loading import OutputVersionChanged
+    from types import SimpleNamespace
+
+    output, potential = tmp_path / "run.out", tmp_path / "Fe.pot"
+    output.write_text("unchanged OUT")
+    potential.write_text("first potential")
+    result = SimpleNamespace(task_name="DOS", produces_potential=False, output_values={})
+    store = ResultStore()
+    arguments = dict(input_parameters=None, directory=str(tmp_path),
+                     output_path=output, potential_path=potential)
+    record = store.add_external_result(result, atoms=Atoms("Fe"), **arguments)
+    assert store.result_for_external_source(output) is record
+    potential.write_text("replacement potential")
+    with pytest.raises(OutputVersionChanged, match="Cached result structure changed"):
+        store.add_external_result(result, atoms=None, cached_record_id=record.id, **arguments)
+    assert store.results == (record,)
