@@ -159,13 +159,13 @@ class SprkkrExecution:
 
         def submitted(current):
             self._notify_persistent_job_changed(current)
+            record = current.record
             if self._submitted is not None:
                 try:
-                    path = current.files.input_file
+                    path = record.files.input_file
                     self._submitted(str(path) if path is not None else None)
                 except Exception:
                     logger.exception("Submission observer failed")
-            record = current.record
             if record is not None and not record.execution.target.is_local:
                 self._status(f"Running on {record.execution.target.host}…")
             else:

@@ -47,7 +47,7 @@ def test_raw_execution_outcome_is_reported_before_result_loading(monkeypatch, tm
         stdout=FileEntry(stdout), stderr=FileEntry(stderr),
     )))
     outcome = ExecutionOutcome(files=files, return_code=code, state=RunState.FAILED)
-    runner = SimpleNamespace(record=None, run=lambda **kwargs: outcome, id="failed-run", failure_message="Native execution stopped")
+    runner = SimpleNamespace(record=SimpleNamespace(message="Native execution stopped"), run=lambda **kwargs: outcome, id="failed-run")
     statuses = []
     execution = SprkkrExecution(_request(tmp_path), _Cancellation(), status=statuses.append)
     monkeypatch.setattr(execution, "_calculator", lambda: object())
