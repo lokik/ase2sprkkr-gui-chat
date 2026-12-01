@@ -256,7 +256,7 @@ class ResultStore:
             if version is None or record.output_path is None or record.output_path.resolve() != path:
                 continue
             if any(entry.version is not None and not entry.version.is_current(entry.local_path)
-                   for entry in (*record.files.inputs, *record.files.outputs.collected())):
+                   for entry in (*record.files.inputs, *record.files.outputs.entries)):
                 continue
             if (isinstance(record.result, TaskResult)
                     and record.result._source_snapshot is not None
