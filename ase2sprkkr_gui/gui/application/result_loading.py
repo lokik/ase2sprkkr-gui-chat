@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ase2sprkkr import FileAttribution, Potential, ResultLoader, TaskResult
-from ase2sprkkr.outputs.file_provenance import result_file_manifest, result_file_version
+from ase2sprkkr.outputs.file_provenance import manifest_file_version, result_file_manifest, result_file_version
 from ase2sprkkr.potentials.potentials import PotentialFileChanged
 
 from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
@@ -264,7 +264,7 @@ def load_result(
             if manifest is not None:
                 # Historical evidence must never be replaced by a fresh
                 # filesystem snapshot.
-                version = manifest.input_version(source_path)
+                version = manifest_file_version(manifest, source_path, original_input=True)
             else:
                 try:
                     version = (

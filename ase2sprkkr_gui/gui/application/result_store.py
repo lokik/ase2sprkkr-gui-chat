@@ -6,13 +6,15 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
-from types import MappingProxyType
+from datetime import datetime, timezone
 
 from ase2sprkkr import InputParameters
-from kkrunner.files import FileState, FileVersion
+from kkrunner.files import FileEntry, FileManifest, FileState, FileVersion, OutputFiles
 from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
-from ase2sprkkr.outputs import TaskResult, capture_result_file_versions, result_file_version
+from ase2sprkkr.outputs import TaskResult
+from ase2sprkkr.outputs.file_provenance import manifest_file_version
+from ase2sprkkr.outputs.result_options import OutputFileOption
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
 from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 from ase2sprkkr_gui.physics.composition import structure_formula
@@ -125,13 +127,27 @@ class ResultRecord:
     output_state_id: int | None
     input_parameters: Any | None
     directory: str | None
-    result_files: Mapping[str, FileVersion]
+    files: FileManifest | None
     persistent_ref: str | None = None
     restart_scf: bool = False
-    output_path: Path | None = None
-    output_version: FileVersion | None = None
     potential_path: Path | None = None
     imported: bool = False
+
+    @property
+    def output_path(self) -> Path | None:
+        stdout = self.files.outputs.stdout if self.files is not None else None
+        return Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
+
+    @property
+    def output_version(self) -> FileVersion | None:
+        stdout = self.files.outputs.stdout if self.files is not None else None
+        return stdout.version if stdout is not None else None
+
+    def file_version(self, value) -> FileVersion | None:
+        if isinstance(value, OutputFileOption):
+            return manifest_file_version(self.files, value.path(),
+                                         original_input=value.name.casefold() == "input")
+        return None
 
 
 @dataclass(frozen=True)
@@ -243,27 +259,28 @@ class ResultStore:
         path = Path(output_path).expanduser().resolve()
         for record in self.results:
             version = record.output_version
-            if version is None or version.path != path:
+            if version is None or record.output_path is None or record.output_path.resolve() != path:
                 continue
             if version.state() is FileState.CURRENT:
                 return record
         return None
 
-    def current_value_for_result_file(self, result_file: FileVersion) -> Any | None:
-        """Return the known result value that owns the file currently at this path."""
+    def current_value_for_result_file(self, path: str | Path) -> Any | None:
+        """Find a recorded scientific value that owns the current bytes at path."""
+        path = Path(path).absolute()
         for record in self.results:
-            for name, candidate in record.result_files.items():
-                if candidate.path != result_file.path:
+            if not isinstance(record.result, TaskResult) or manifest_file_version(record.files, path) is None:
+                continue
+            try:
+                values = record.result.output_values
+            except Exception:  # noqa: BLE001 - optional presentation metadata
+                continue
+            for value in values.values():
+                if not isinstance(value, OutputFileOption) or Path(value.path()).absolute() != path:
                     continue
-                if candidate.state() is not FileState.CURRENT:
-                    continue
-                try:
-                    values = record.result.output_values
-                    for key, value in values.items():
-                        if str(key) == name:
-                            return value
-                except Exception:  # noqa: BLE001 - optional presentation metadata
-                    continue
+                version = record.file_version(value)
+                if version is not None and version.is_current() and value.is_current():
+                    return value
         return None
 
     def state_for_result(self, record: ResultRecord) -> CalculationStateRecord | None:
@@ -624,24 +641,16 @@ class ResultStore:
         imported: bool,
     ) -> ResultRecord:
         """Snapshot one result record completely before anything is committed."""
-        captured_files = (
-            capture_result_file_versions(result)
-            if isinstance(result, TaskResult) else MappingProxyType({})
-        )
-        output_version = None
-        if output_path is not None:
+        files = None
+        if isinstance(result, TaskResult):
+            files = result.to_file_manifest(output_path=output_path, potential_path=potential_path)
+        elif output_path is not None:
+            # Non-native operation results have no task file declarations.
             path = Path(output_path).expanduser().absolute()
-            # The stdout is normally among captured result files. Reuse its
-            # content digest instead of reading the full output a second time.
-            output_version = next(
-                (version for version in captured_files.values() if version.path == path),
-                None,
-            )
-            if output_version is None:
-                output_version = (
-                    result_file_version(result, output_path)
-                    if isinstance(result, TaskResult) else FileVersion.capture(path)
-                )
+            files = FileManifest(outputs=OutputFiles(
+                stdout=FileEntry(path, version=FileVersion.capture(path)),
+                materialized=True, captured_at=datetime.now(timezone.utc).isoformat(),
+            ))
         return ResultRecord(
             id=self._next_result_id,
             result=result,
@@ -651,11 +660,9 @@ class ResultStore:
             output_state_id=output_state_id,
             input_parameters=_snapshot_input_parameters(input_parameters),
             directory=directory,
-            result_files=captured_files,
+            files=files,
             persistent_ref=persistent_ref,
             restart_scf=restart_scf,
-            output_path=output_path,
-            output_version=output_version,
             potential_path=potential_path,
             imported=imported,
         )

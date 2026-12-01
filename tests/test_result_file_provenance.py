@@ -51,7 +51,7 @@ def test_result_store_remembers_file_version_after_overwrite(tmp_path):
     path.write_text("historical")
     _store, record, _value = _result_store(path)
 
-    result_file = record.result_files["dos"]
+    result_file = record.file_version(record.result.files["dos"])
     assert result_file.path == path.resolve()
     assert result_file.state() is FileState.CURRENT
 
@@ -108,8 +108,8 @@ def test_historical_result_uses_known_current_result_with_clear_warning(tmp_path
 
     path.write_text("new current contents")
     new_record, new_value = _add_result(store, path, "new")
-    assert new_record.result_files["dos"].state() is FileState.CURRENT
-    assert store.current_value_for_result_file(old_record.result_files["dos"]) is new_value
+    assert new_record.file_version(new_value).state() is FileState.CURRENT
+    assert store.current_value_for_result_file(path) is new_value
     assert new_value is not old_value
 
     widget.set_model(
@@ -163,3 +163,17 @@ def test_missing_native_output_preserves_only_folder_navigation(tmp_path):
     assert native.warning is not None
     assert native.actions == ("open_directory",)
     assert native.name.endswith("⚠")
+
+
+def test_uncaptured_file_cannot_be_adopted_by_old_gui_result(tmp_path):
+    path = tmp_path / "missing.dos"
+    store = ResultStore()
+    record, value = _add_result(store, path, "old")
+    path.write_text("later run")
+    presentation = present_result_record(
+        store, record, current_structure_id=record.structure_id,
+        current_state_id=record.input_state_id,
+    )
+    native = next(item for item in presentation.values if item.value is value)
+    assert native.actions == ("open_directory",)
+    assert native.warning is not None

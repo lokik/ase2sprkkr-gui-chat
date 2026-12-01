@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from ase2sprkkr_gui.ase.io import read as ase_read, write as ase_write
-from ase2sprkkr import InputParameters, PeriodicPotential, Potential, SPRKKRAtoms
+from ase2sprkkr import InputParameters, PeriodicPotential, Potential, ResultLoader, SPRKKRAtoms, TaskResult
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_ARRAY, EMBEDDING_HOST, host_atoms
 from PyQt6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
@@ -530,7 +530,13 @@ def _cached_output(
         return None
     # Scientific result files can change without the stdout changing.
     # Do not reuse parsed values when any captured artifact is now stale.
-    if any(not version.is_current() for version in record.result_files.values()):
+    if record.files is not None and any(
+        entry is not record.files.outputs.stdout
+        and entry.version is not None and not entry.version.is_current()
+        for entry in (*record.files.inputs, *record.files.outputs.collected())
+    ):
+        return None
+    if isinstance(record.result, TaskResult) and not ResultLoader().sources_are_current(record.result):
         return None
     if record.potential_path is not None:
         state = controller.result_store.state_for_result(record)
