@@ -20,7 +20,7 @@ from ase2sprkkr_gui.gui.application.historical_state import (
     resolve_historical_state,
 )
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_loading import (
     LoadedResult, PotentialVersionChanged, require_output_version_current,
     require_potential_version_current,
@@ -99,7 +99,7 @@ class CalculationRequest:
     file_source: Any | None = None
     # Exact native POTFIL backing the unchanged workspace state. A runner can
     # reference its bytes directly instead of serializing the live Atoms again.
-    reusable_potential_version: PotentialFileVersion | None = None
+    reusable_potential_version: tuple[Path, FileVersion] | None = None
 
 
 @dataclass(frozen=True)
@@ -423,7 +423,7 @@ class WorkspaceController(QObject):
             return True
         return self.scf_status() not in (None, "START")
 
-    def reusable_potential_version(self) -> PotentialFileVersion | None:
+    def reusable_potential_version(self) -> tuple[Path, FileVersion] | None:
         """Return an exact POTFIL source only for an unedited, file-backed state.
 
         GUI edits create a new state without a source path. A restart must
@@ -441,14 +441,17 @@ class WorkspaceController(QObject):
             or self.has_unsaved_structure
         ):
             return None
-        version = self._results.state(structure.state_id).potential_version
+        state = self._results.state(structure.state_id)
+        version = state.potential_version
+        path = Path(structure.potential_path).expanduser().absolute()
         if (
             version is None
             or not version.available
-            or version.path != Path(structure.potential_path).expanduser().absolute()
+            or state.potential_path is None
+            or Path(state.potential_path).expanduser().absolute() != path
         ):
             return None
-        return version
+        return path, version
 
     def create_calculation_request(self) -> CalculationRequest:
         atoms = self.atoms
@@ -874,14 +877,14 @@ class WorkspaceController(QObject):
         # Worker and GUI publication are separate phases: neither the
         # parsed stdout nor its structure dependencies may have changed.
         if loaded.parsed_output_version is not None:
-            require_output_version_current(loaded.parsed_output_version)
-        for version in (
-            (loaded.parsed_potential_version,) + loaded.source_versions
+            require_output_version_current(loaded.output_path, loaded.parsed_output_version)
+        for path, version in (
+            ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_versions
         ):
             if version is None or loaded.atoms is None:
                 continue
             try:
-                require_potential_version_current(version)
+                require_potential_version_current(path, version)
             except PotentialVersionChanged as exc:
                 # Keep the stdout history, but not a structure assembled from
                 # stale bytes. Do not re-snapshot the now overwritten POTFIL.
@@ -921,7 +924,7 @@ class WorkspaceController(QObject):
             version = source.potential_version
             structure_id, state_id = self._results.new_structure_state(
                 source.atoms,
-                potential_path=str(version.path),
+                potential_path=str(source.potential_path),
                 potential_version=version,
                 source_versions=source.input_versions,
             )
@@ -977,7 +980,7 @@ class WorkspaceController(QObject):
     def use_result_state(
         self,
         result_id: int,
-        expected_potential: PotentialFileVersion | None = None,
+        expected_potential: tuple[Path, FileVersion] | None = None,
         *,
         expected_structure_generation: Generation | None = None,
         reusable_loaded: LoadedResult | None = None,
@@ -1013,7 +1016,7 @@ class WorkspaceController(QObject):
         if isinstance(resolution, NewHistoricalPotential):
             target_state_id = self._results.new_child_state(
                 resolution.parent_state.id,
-                potential_path=str(resolution.potential_version.path),
+                potential_path=resolution.parent_state.potential_path,
                 potential_version=resolution.potential_version,
                 empty_spheres=None,
             )
@@ -1067,7 +1070,7 @@ class WorkspaceController(QObject):
         self,
         *,
         result_id: int | None = None,
-        expected_potential: PotentialFileVersion | None = None,
+        expected_potential: tuple[Path, FileVersion] | None = None,
         expected_structure_generation: Generation | None = None,
     ) -> DocumentChange:
         """Create one new calculation branch from active or historical state."""
@@ -1103,7 +1106,7 @@ class WorkspaceController(QObject):
                 atoms = resolution.atoms
                 parent_state_id = resolution.parent_state.id
                 child_kwargs = {
-                    "potential_path": str(resolution.potential_version.path),
+                    "potential_path": resolution.parent_state.potential_path,
                     "potential_version": resolution.potential_version,
                     "empty_spheres": None,
                 }

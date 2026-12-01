@@ -9,7 +9,7 @@ from ase2sprkkr import FileAttribution, Potential, ResultLoader, TaskResult
 from ase2sprkkr.outputs.file_provenance import manifest_file_version, result_file_manifest, result_file_version
 from ase2sprkkr.potentials.potentials import PotentialFileChanged
 
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 
 
 class PotentialVersionChanged(RuntimeError):
@@ -29,12 +29,16 @@ class FileBackedInput:
     """Parsed structure and all potential input versions verified at launch."""
 
     atoms: Any
-    input_versions: tuple[PotentialFileVersion, ...]
+    input_versions: tuple[tuple[Path, FileVersion], ...]
 
     @property
-    def potential_version(self) -> PotentialFileVersion:
+    def potential_version(self) -> FileVersion:
         # The cluster potential is the primary structural state for embedding.
-        return self.input_versions[-1]
+        return self.input_versions[-1][1]
+
+    @property
+    def potential_path(self) -> Path:
+        return self.input_versions[-1][0]
 
 
 @dataclass(frozen=True)
@@ -61,12 +65,12 @@ class LoadedResult:
     input_parameters_error: Exception | None = None
     persistent_ref: str | None = None
     file_backed_input: FileBackedInput | None = None
-    output_potential_version: PotentialFileVersion | None = None
+    output_potential_version: FileVersion | None = None
     # Captured before parsing and verified afterwards, for one-shot reuse.
-    parsed_potential_version: PotentialFileVersion | None = None
-    source_versions: tuple[PotentialFileVersion, ...] = ()
+    parsed_potential_version: FileVersion | None = None
+    source_versions: tuple[tuple[Path, FileVersion], ...] = ()
     # Cheap, pre-parser stdout fingerprint used to reject concurrent rewrites.
-    parsed_output_version: PotentialFileVersion | None = None
+    parsed_output_version: FileVersion | None = None
     # The GUI's existing result record, when atoms were deliberately omitted
     # because its captured structure state can be reused without re-parsing.
     cached_record_id: int | None = None
@@ -82,25 +86,19 @@ class ResultImportCache:
     def __init__(self):
         self.loader = ResultLoader()
         self.inputs = self.loader.inputs
-        self._versions: dict[Path, PotentialFileVersion] = {}
+        self._versions: dict[Path, FileVersion] = {}
 
     def version(
         self, path: Path, *, require_digest: bool = False,
-    ) -> PotentialFileVersion:
+    ) -> FileVersion:
         """Avoid rehashing identical files for every result in the same batch."""
         path = path.resolve()
         previous = self._versions.get(path)
-        if (
-            previous is not None
-            and (not require_digest or previous.available)
-            and previous.is_current()
-        ):
-            return previous
         # Capture through the same observation owner as ResultLoader. A fresh
         # version must invalidate any inconsistent cached stat, otherwise the
         # loader could reuse atoms from a different version of this path.
         version = self.loader.file_operations.capture_version(
-            path, require_digest=require_digest, refresh=True,
+            path, previous=previous, require_digest=require_digest, refresh=True,
         )
         self._versions[path] = version
         return version
@@ -155,16 +153,15 @@ def load_potential_atoms(file_path: str | Path, *, embedding_host=None) -> Any:
     return atoms
 
 
-def require_potential_version_current(version: PotentialFileVersion) -> None:
+def require_potential_version_current(path: str | Path, version: FileVersion) -> None:
     """Reject a POTFIL path that no longer contains ``version``."""
-    current = version.current()
-    if not current.available or current != version:
+    if not version.available or not version.is_current(path):
         raise PotentialVersionChanged(
-            f"Potential file changed after it was presented: {version.path}"
+            f"Potential file changed after it was presented: {path}"
         )
 
 
-def require_output_version_current(version: PotentialFileVersion) -> None:
+def require_output_version_current(path: str | Path, version: FileVersion) -> None:
     """Reject stdout modified since reading, including metadata-only snapshots.
 
     Unlike a scientific potential, a potentially large output is deliberately
@@ -172,31 +169,27 @@ def require_output_version_current(version: PotentialFileVersion) -> None:
     ``available`` in FileVersion's *content identity* sense, even when the
     recorded filesystem fingerprint still matches the current file.
     """
-    if not version.is_current():
+    if not version.is_current(path):
         raise OutputVersionChanged(
-            f"Output file changed after it was read: {version.path}"
+            f"Output file changed after it was read: {path}"
         )
 
 
 def load_potential_version(
-    version: PotentialFileVersion, *, embedding_host=None
+    path: str | Path, version: FileVersion, *, embedding_host=None
 ) -> Any:
     """Load a versioned POTFIL or CLUPOT, rejecting pre/read/post races."""
-    require_potential_version_current(version)
+    require_potential_version_current(path, version)
     try:
         atoms = load_potential_atoms(
-            version.path, embedding_host=embedding_host
+            path, embedding_host=embedding_host
         )
     except PotentialFileChanged as exc:
         raise PotentialVersionChanged(
-            f"Potential file changed while it was being read: {version.path}"
+            f"Potential file changed while it was being read: {path}"
         ) from exc
 
-    after = version.current()
-    if not after.available or after != version:
-        raise PotentialVersionChanged(
-            f"Potential file changed while it was being read: {version.path}"
-        )
+    require_potential_version_current(path, version)
     return atoms
 
 
@@ -206,7 +199,7 @@ def load_result_file(
     """Parse an external result, optionally reusing one batch's inputs and POTFILs."""
     path = Path(file_path).resolve()
     output_version = (
-        PotentialFileVersion.capture(path, digest=False) if path.is_file() else None
+        FileVersion.capture(path, digest=False) if path.is_file() else None
     )
     loader = cache.loader if cache is not None else ResultLoader()
     result = loader.load_file(path)
@@ -217,7 +210,7 @@ def load_result_file(
         import_cache=cache,
     )
     if output_version is not None:
-        require_output_version_current(output_version)
+        require_output_version_current(path, output_version)
     loaded = replace(loaded, parsed_output_version=output_version)
     # A stand-alone load must honor tied SCF ownership as well as batch loads.
     if result.produces_potential:
@@ -245,10 +238,12 @@ def load_result(
     pre_read_potential_version = None
     if potential is not None:
         try:
-            if potential.is_file():
+            if manifest is not None:
+                pre_read_potential_version = manifest_file_version(manifest, potential)
+            elif potential.is_file():
                 pre_read_potential_version = (
                     import_cache.version(potential) if import_cache is not None
-                    else PotentialFileVersion.capture(potential)
+                    else FileVersion.capture(potential)
                 )
         except OSError:
             pass  # A missing/unreadable POTFIL is reported by the normal loader.
@@ -270,7 +265,7 @@ def load_result(
                     version = (
                         import_cache.version(source_path, require_digest=True)
                         if import_cache is not None
-                        else PotentialFileVersion.capture(
+                        else FileVersion.capture(
                             source_path, require_digest=True,
                         )
                     )
@@ -278,7 +273,7 @@ def load_result(
                     dependency_error = exc
                     break
             if version is not None:
-                dependency_versions.append(version)
+                dependency_versions.append((source_path, version))
 
     atoms, potential_error = None, None
     if potential is not None:
@@ -297,19 +292,19 @@ def load_result(
     if atoms is not None and dependency_error is not None:
         atoms, potential_error = None, dependency_error
     if atoms is not None:
-        for version in dependency_versions:
-            if not version.is_current():
+        for path, version in dependency_versions:
+            if not version.is_current(path):
                 atoms, potential_error = None, PotentialVersionChanged(
-                    f"Source potential changed while the result was loaded: {version.path}"
+                    f"Source potential changed while the result was loaded: {path}"
                 )
                 break
     source_versions = tuple(dependency_versions) if atoms is not None else ()
     parsed_potential_version = None
     if atoms is not None and pre_read_potential_version is not None:
         try:
-            if not pre_read_potential_version.is_current():
+            if not pre_read_potential_version.is_current(potential):
                 atoms, potential_error = None, PotentialVersionChanged(
-                    f"Potential changed while the result was loaded: {pre_read_potential_version.path}"
+                    f"Potential changed while the result was loaded: {potential}"
                 )
             elif pre_read_potential_version.available:
                 parsed_potential_version = pre_read_potential_version

@@ -263,7 +263,7 @@ def _imported_scf_source(store: ResultStore, record: ResultRecord, imported: tup
         return None
     state = store.state_for_result(record)
     version = state.potential_version if state is not None else None
-    if version is None or not version.available or not version.is_current():
+    if version is None or not version.available or not version.is_current(state.potential_path):
         return None
 
     sources = []
@@ -277,10 +277,9 @@ def _imported_scf_source(store: ResultStore, record: ResultRecord, imported: tup
         if (
             scf_version is None
             or not scf_version.available
-            or scf_version.kind != version.kind
             or scf_version.digest != version.digest
             or scf_state.source_dependencies != state.source_dependencies
-            or not scf_version.is_current()
+            or not scf_version.is_current(scf_state.potential_path)
         ):
             continue
         sources.append(candidate)

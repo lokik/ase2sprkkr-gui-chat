@@ -36,7 +36,7 @@ def resolve_result_value(
             )
         return ResolvedResultValue(value)
 
-    state = result_file.state()
+    state = result_file.state(value.path())
     if state is FileState.OVERWRITTEN:
         current_value = (
             store.current_value_for_result_file(value.path())

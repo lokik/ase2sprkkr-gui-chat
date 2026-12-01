@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QFileDialog, QMessageBox, QWidget
 from kkrunner.projects import ProjectRepository
 
 from ase2sprkkr_gui.gui.application.execution_profiles import profile_summary_fields
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
 from ase2sprkkr_gui.gui.application.window_geometry import window_placement
@@ -572,7 +572,7 @@ def use_for_new_calculation(
     parent: QWidget,
     *,
     result_id: int | None = None,
-    expected_potential: PotentialFileVersion | None = None,
+    expected_potential: tuple[Path, FileVersion] | None = None,
 ) -> bool:
     """Confirm and atomically branch from the active or historical structure."""
     generation = controller.structure_generation

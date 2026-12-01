@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_store import (
     CalculationStateRecord,
     ResultRecord,
@@ -16,7 +17,7 @@ class ResultAction:
     """One result action already resolved against the active workspace."""
 
     label: str
-    expected_potential: PotentialFileVersion | None = None
+    expected_potential: tuple[Path, FileVersion] | None = None
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,7 @@ def result_action_availability(
 
     recorded_potential = state.potential_version if state is not None else None
     current_potential = (
-        recorded_potential.current()
+        FileVersion.capture(state.potential_path, previous=recorded_potential)
         if recorded_potential is not None and recorded_potential.available
         else None
     )
@@ -74,6 +75,7 @@ def result_action_availability(
         and active_state is not None
         and state is not None
         and active_state.structure_id == state.structure_id
+        and active_state.potential_path == state.potential_path
         and active_state.potential_version == current_potential
     )
     can_restore = snapshot_available or exact_potential_available or potential_changed
@@ -95,7 +97,8 @@ def result_action_availability(
         else:
             label = "Use this structure"
             expected = recorded_potential if exact_potential_available else None
-        use_state = ResultAction(label, expected)
+        use_state = ResultAction(label, (Path(state.potential_path).expanduser().resolve(), expected)
+                                 if expected is not None else None)
 
     can_recompute = bool(
         record.task_name

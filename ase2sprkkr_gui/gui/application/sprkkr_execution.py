@@ -132,11 +132,12 @@ class SprkkrExecution:
         if source is not None and not self.request.restart_scf:
             # A string without potential_file selects ASE2SPRKKR's existing
             # POTFIL path: it references the original bytes without rewriting.
-            if not source.available or not source.is_current():
+            path, version = source
+            if not version.available or not version.is_current(path):
                 raise PotentialVersionChanged(
-                    f"Source potential changed before calculation: {source.path}"
+                    f"Source potential changed before calculation: {path}"
                 )
-            return {"potential": str(source.path)}
+            return {"potential": str(path)}
         return {"atoms": self.request.atoms, "potential_file": potential_file}
 
     def _notify_persistent_job_changed(self, runner: Run) -> None:
@@ -203,11 +204,12 @@ class SprkkrExecution:
                 raise SubmissionNotStarted("Calculation has no reusable source potential.")
             expected_versions = (version,)
 
-        for expected in expected_versions:
-            staged = manifest.input_version(expected.path)
-            if staged is None or staged != expected or not expected.is_current():
+        for path, expected in expected_versions:
+            staged = next((entry.version for entry in manifest.input_members
+                           if entry.local_path == str(path)), None)
+            if staged is None or staged != expected or not expected.is_current(path):
                 raise SubmissionNotStarted(
-                    f"Source potential does not match the launch input: {expected.path}"
+                    f"Source potential does not match the launch input: {path}"
                 )
         if source is not None:
             self._file_backed_input = FileBackedInput(source.potential.atoms, source.versions)
