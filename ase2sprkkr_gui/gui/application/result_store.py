@@ -862,13 +862,11 @@ class ResultStore:
                          or state.potential_version == parsed_potential_version)
                 )
             )
-            if cached_record_id is not None and not (
-                same_potential and same_structure_availability and still_current
-            ):
-                from .result_loading import OutputVersionChanged
-                raise OutputVersionChanged("Cached result structure changed before adoption")
             if same_potential and same_structure_availability and still_current:
                 return existing
+            if cached_record_id is not None:
+                from .result_loading import OutputVersionChanged
+                raise OutputVersionChanged("Cached result structure changed before adoption")
             # The stdout might be unchanged even though its POTFIL was
             # overwritten or a previous ambiguous import lacked structure.
             # Retain the historical record and create the new current state.
