@@ -35,11 +35,18 @@ class _Cancellation:
 
 @pytest.mark.parametrize("code", [1, None, 0])
 def test_raw_execution_outcome_is_reported_before_result_loading(monkeypatch, tmp_path, code):
-    outcome = ExecutionOutcome(
-        output_file=str(tmp_path / "Fe_SCF.out"),
-        error_file=str(tmp_path / "Fe_SCF.out.err"),
-        return_code=code,
-    )
+    from kkrunner import RunState
+    from kkrunner.files import OutputDeclarations
+    from kkrunner.files.availability import capture_result_files
+
+    stdout = tmp_path / "Fe_SCF.out"
+    stderr = tmp_path / "Fe_SCF.out.err"
+    stdout.write_text("partial output")
+    stderr.write_text("native diagnostics")
+    files = capture_result_files(FileManifest(outputs=OutputDeclarations(
+        stdout=FileEntry(stdout), stderr=FileEntry(stderr),
+    )))
+    outcome = ExecutionOutcome(files=files, return_code=code, state=RunState.FAILED)
     runner = SimpleNamespace(record=None, run=lambda **kwargs: outcome, id="failed-run", failure_message="Native execution stopped")
     statuses = []
     execution = SprkkrExecution(_request(tmp_path), _Cancellation(), status=statuses.append)
