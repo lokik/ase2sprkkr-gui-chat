@@ -10,7 +10,7 @@ import logging
 import posixpath
 from kkrunner.client.file_access import deletion_candidates, inspect_remote_files, delete_remote_files
 from kkrunner.files import FileEntry
-from kkrunner.files.paths import local_path_identities, local_references
+from kkrunner.files.paths import file_references, local_path_identities, local_references
 from kkrunner.files.transport import requires_file_transfer
 from kkrunner.runs import DuplicateSubmissionError
 from kkrunner.runs import FailurePhase, RunManager, RunRecord, RunState
@@ -18,7 +18,7 @@ from typing import Any
 
 from kkrunner.runs.conflicts import (
     FileReference, file_reference_overlaps, filesystem_namespace, referenced_paths,
-    reservation_references, same_filesystem_namespace,
+    same_filesystem_namespace,
 )
 from ase2sprkkr_gui.gui.application.imported_project_results import assignments
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
@@ -90,7 +90,7 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     for key, imported_ref in imported.items():
         if key == ignored_key:
             continue
-        refs = reservation_references(imported_ref.files.namespace_entries(), manifest=imported_ref.files)
+        refs = file_references(imported_ref.files.namespace_entries(), manifest=imported_ref.files)
         label = f"Imported result (project {imported_ref.project_id or 'unassigned'})"
         for reference in local_references(refs, local_path_identities):
             reference_details.setdefault(reference, set()).add(label)
