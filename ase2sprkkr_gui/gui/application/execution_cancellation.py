@@ -58,7 +58,7 @@ def wait_for_runner(cancellation: Cancellation, runner: Run, operation=None) -> 
             f"SPR-KKR execution failed (exit code {code})." if code not in (None, 0)
             else "SPR-KKR execution ended without a parsed calculation result."
         )
-        reason = runner.failure_message
+        reason = runner.record.message
         if reason:
             message += f"\n{reason}"
         for label, path in (("Output", result.output_file), ("Error output", result.error_file)):
