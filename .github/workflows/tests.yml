@@ -57,7 +57,7 @@ jobs:
         with:
           repository: lokik/ase2sprkkr-chat
           ref: >-
-            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "refactor/canonical-file-membership", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && '2453e1f9f955886c8f5d6c82c608124c3f0e93c2'
+            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "refactor/canonical-file-membership", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && '97f7504b578f9ab8bff3b6432c81164c0ac36cd7'
                 || (github.head_ref || github.ref_name) == 'feature/preprocessing-session-integration' && 'calculation-preprocessing-plan'
                 || (github.head_ref || github.ref_name) == 'adopt-kkrunner-execution-api' && 'adopt-kkrunner-execution-api'
                 || (github.head_ref || github.ref_name) == 'shared-filesystem-profiles' && 'shared-filesystem-profiles'
@@ -75,7 +75,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lokik/kkrunner-chat
-          ref: fc0b51b43b02e21f9f95ffcef3f3e81bfd39c268
+          ref: d77326c22d7ea3899a727329b3cb7650d0498b6e
           path: .ci/kkrunner
 
       - name: Install package and test dependencies
