@@ -9,10 +9,10 @@ from typing import Any, Iterator
 from datetime import datetime, timezone
 
 from ase2sprkkr import InputParameters
-from kkrunner.files import FileEntry, FileManifest, FileState, FileVersion, OutputFiles
+from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
-from ase2sprkkr.outputs import TaskResult
+from ase2sprkkr.outputs import ResultLoader, TaskResult
 from ase2sprkkr.outputs.file_provenance import manifest_file_version
 from ase2sprkkr.outputs.result_options import OutputFileOption
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
@@ -244,10 +244,8 @@ class ResultStore:
     ) -> ResultRecord | None:
         """Return an already recorded result for the same persistent/source version.
 
-        A persistent run id is the strongest identity. Otherwise the exact
-        captured contents of the source output file identify an external result.
-        Re-importing an unchanged file therefore reuses its record, while a file
-        that was overwritten with new contents may legitimately create a new one.
+        A persistent run id is the strongest identity. Otherwise reuse requires
+        the captured scientific sources, not just stdout, to remain current.
         """
         if persistent_ref is not None:
             for record in self.results:
@@ -261,8 +259,14 @@ class ResultStore:
             version = record.output_version
             if version is None or record.output_path is None or record.output_path.resolve() != path:
                 continue
-            if version.state() is FileState.CURRENT:
-                return record
+            if any(entry.version is not None and not entry.version.is_current()
+                   for entry in (*record.files.inputs, *record.files.outputs.collected())):
+                continue
+            if (isinstance(record.result, TaskResult)
+                    and record.result._source_snapshot is not None
+                    and not ResultLoader().sources_are_current(record.result)):
+                continue
+            return record
         return None
 
     def current_value_for_result_file(self, path: str | Path) -> Any | None:
@@ -825,6 +829,11 @@ class ResultStore:
             output_path,
             persistent_ref=persistent_ref,
         )
+        if cached_record_id is not None and (
+            existing is None or existing.id != cached_record_id or existing.result is not result
+        ):
+            from .result_loading import OutputVersionChanged
+            raise OutputVersionChanged("Cached result sources changed before adoption")
         if existing is not None:
             if persistent_ref is not None:
                 # A persistent run has an authoritative stable identity.
@@ -855,6 +864,9 @@ class ResultStore:
             )
             if same_potential and same_structure_availability and still_current:
                 return existing
+            if cached_record_id is not None:
+                from .result_loading import OutputVersionChanged
+                raise OutputVersionChanged("Cached result structure changed before adoption")
             # The stdout might be unchanged even though its POTFIL was
             # overwritten or a previous ambiguous import lacked structure.
             # Retain the historical record and create the new current state.
