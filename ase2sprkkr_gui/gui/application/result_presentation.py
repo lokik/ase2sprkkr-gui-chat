@@ -188,7 +188,7 @@ def present_result(
     for key, value in items:
         name = str(key)
 
-        resolved = resolve_result_value(store, record, name, value)
+        resolved = resolve_result_value(store, record, value)
         has_replaced_result_file |= resolved.replaced
         has_unavailable_result_file |= resolved.unavailable
         values.append(
@@ -204,8 +204,8 @@ def present_result(
     if has_replaced_result_file:
         file_warning = (
             "⚠ Historical result files were overwritten. Showing current contents "
-            "where available; these are not the original data from the selected "
-            "calculation."
+            "only where a current recorded result is available; these are not "
+            "the original data from the selected calculation."
         )
     elif has_unavailable_result_file:
         file_warning = "⚠ Some historical result files are no longer available."

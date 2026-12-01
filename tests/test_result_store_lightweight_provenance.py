@@ -95,16 +95,19 @@ def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms(
 
 
 def test_output_file_version_reuses_already_captured_digest(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.application import result_store
-
     stdout = tmp_path / "Fe_SCF.out"
     stdout.write_text("some stdout")
     from ase2sprkkr.outputs import TaskResult
     result = TaskResult(None, None, tmp_path, output_file=stdout, task_name="DOS")
-    def repeated_capture(*_args, **_kwargs):
-        raise AssertionError("stdout digest should be reused, not captured twice")
+    from kkrunner.files import FileVersion
+    capture = FileVersion.capture
+    calls = []
 
-    monkeypatch.setattr(result_store, "result_file_version", repeated_capture)
+    def counted(path, **kwargs):
+        calls.append(path)
+        return capture(path, **kwargs)
+
+    monkeypatch.setattr(FileVersion, "capture", counted)
     store = ResultStore()
     record = store.add_result(
         result,
@@ -114,5 +117,6 @@ def test_output_file_version_reuses_already_captured_digest(tmp_path, monkeypatc
         directory=str(tmp_path),
         output_path=stdout,
     )
-    assert record.output_version is record.result_files["output"]
+    assert record.output_version is record.files.outputs.stdout.version
+    assert calls == [stdout]
     assert record.output_version.is_current()

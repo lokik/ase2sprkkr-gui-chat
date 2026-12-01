@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from kkrunner.files import FileState
+from ase2sprkkr.outputs.result_options import OutputFileOption
 from ase2sprkkr_gui.gui.application.result_store import ResultRecord, ResultStore
 
 
@@ -22,28 +24,34 @@ class ResolvedResultValue:
 def resolve_result_value(
     store: ResultStore | None,
     record: ResultRecord | None,
-    key: str,
     value: Any,
 ) -> ResolvedResultValue:
     """Resolve one captured output value without involving a Qt view."""
-    result_file = record.result_files.get(key) if record is not None else None
+    result_file = record.file_version(value) if record is not None else None
     if result_file is None:
+        if record is not None and record.files is not None and isinstance(value, OutputFileOption):
+            return ResolvedResultValue(
+                value, warning="No file identity was captured for this result.",
+                disable_actions=True, unavailable=True,
+            )
         return ResolvedResultValue(value)
 
     state = result_file.state()
     if state is FileState.OVERWRITTEN:
         current_value = (
-            store.current_value_for_result_file(result_file)
+            store.current_value_for_result_file(value.path())
             if store is not None
             else None
         )
         return ResolvedResultValue(
             current_value if current_value is not None else value,
             warning=(
-                "The historical result file was overwritten. Showing the current "
-                f"contents of {result_file.path.name}; these are not the original "
-                "data from the selected calculation."
+                f"The historical result file {Path(value.path()).name} was overwritten. "
+                + ("Showing the current contents; these are not the original data "
+                   "from the selected calculation." if current_value is not None
+                   else "The original data are unavailable.")
             ),
+            disable_actions=current_value is None,
             replaced=True,
         )
     if state is FileState.MISSING:

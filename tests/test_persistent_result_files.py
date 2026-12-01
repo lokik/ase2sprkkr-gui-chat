@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from kkrunner import RunFileState, RunState
 from kkrunner.runs import RunRecord
-from kkrunner.files import FileManifest
+from kkrunner.files import FileManifest, OutputFiles
 from kkrunner.targets import LocalTarget
 from types import SimpleNamespace
 
@@ -27,8 +27,8 @@ def test_result_file_state_is_exposed(tmp_path):
     output = tmp_path / "result.out"
     output.write_text("before")
     record = _record(result_files=FileManifest(
-        stdout=FileEntry(output, version=FileVersion.capture(output)),
-        captured_at="2026-11-30T00:00:00+00:00",
+        outputs=OutputFiles(stdout=FileEntry(output, version=FileVersion.capture(output)),
+                            materialized=True, captured_at="2026-11-30T00:00:00+00:00"),
     ))
     output.write_text("replacement")
 
@@ -55,10 +55,12 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     result.files.add_file("curve", str(auxiliary), "agr")
     result.files.add_file("potential", str(potential))
     result.run_record = _record(result_files=FileManifest(
-        stdout=FileEntry(output, version=versions[0]),
-        outputs=(FileEntry(auxiliary, version=versions[1]),
-                 FileEntry(potential, version=versions[2])),
-        captured_at="2026-11-16T00:00:00+00:00",
+        outputs=OutputFiles(
+            stdout=FileEntry(output, version=versions[0]),
+            entries=(FileEntry(auxiliary, version=versions[1]),
+                     FileEntry(potential, version=versions[2])),
+            materialized=True, captured_at="2026-11-16T00:00:00+00:00",
+        ),
     ))
     auxiliary.write_text("@type xy\n0 999\n&\n")
     potential.write_text("new potential")
@@ -71,9 +73,10 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
         directory=str(tmp_path), output_path=output,
     )
     assert record.output_version == versions[0]
-    assert record.result_files["curve"] == versions[1]
-    assert record.result_files["potential"] == versions[2]
-    assert record.result_files["curve"].state().value == "overwritten"
+    assert record.files is result.run_record.files
+    assert record.file_version(result.files["curve"]) == versions[1]
+    assert record.file_version(result.files["potential"]) == versions[2]
+    assert record.file_version(result.files["curve"]).state().value == "overwritten"
     assert result.files["curve"].actions() == ("open_directory",)
 
 
@@ -102,8 +105,8 @@ def test_explicit_result_file_check_marks_state_as_verified(tmp_path, make_job_s
     output = tmp_path / "result.out"
     output.write_text("before")
     stored = _record(result_files=FileManifest(
-        stdout=FileEntry(output, version=FileVersion.capture(output)),
-        captured_at="2026-11-30T00:00:00+00:00",
+        outputs=OutputFiles(stdout=FileEntry(output, version=FileVersion.capture(output)),
+                            materialized=True, captured_at="2026-11-30T00:00:00+00:00"),
     ))
 
     class Store:
@@ -151,8 +154,8 @@ def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_
     output = tmp_path / "result.out"
     output.write_text("before")
     record = _record(result_files=FileManifest(
-        stdout=FileEntry(output, version=FileVersion.capture(output, require_digest=True)),
-        captured_at="2026-10-22T12:00:00+00:00",
+        outputs=OutputFiles(stdout=FileEntry(output, version=FileVersion.capture(output, require_digest=True)),
+                            materialized=True, captured_at="2026-10-22T12:00:00+00:00"),
     ))
 
     class Store:
