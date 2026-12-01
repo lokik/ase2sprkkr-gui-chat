@@ -123,3 +123,48 @@ def test_result_selector_does_not_expose_internal_branch_nodes():
         for index in range(structure.childCount())
     )
     widget.close()
+
+
+def test_imported_results_observe_each_scf_once_per_tree(tmp_path, monkeypatch):
+    from kkrunner.files import FileVersion
+
+    store = ResultStore()
+
+    def add(task, name):
+        output = tmp_path / f"{name}.out"
+        potential = tmp_path / f"{name}.pot"
+        output.write_text(name)
+        potential.write_text("same potential")
+        record = store.add_external_result(
+            _ui_result(task, name), atoms=Atoms("Fe"), input_parameters=None,
+            directory=str(tmp_path), output_path=output, potential_path=potential,
+        )
+        return record, potential
+
+    dos, _ = add("dos", "dos")
+    jxc, _ = add("jxc", "jxc")
+    scf, potential = add("scf", "scf")
+    seen = []
+    is_current = FileVersion.is_current
+
+    def observe(self, path, *args, **kwargs):
+        if os.fspath(path) == str(potential):
+            seen.append(path)
+        return is_current(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(FileVersion, "is_current", observe)
+
+    def parents():
+        root, = _model(store, selected_result_id=dos.id).roots
+        return {node.result_id: {child.result_id for child in node.children}
+                for node in root.children}
+
+    assert parents() == {scf.id: {dos.id, jxc.id}}
+    assert len(seen) == 1
+
+    duplicate, _ = add("scf", "duplicate")
+    assert parents() == {scf.id: set(), duplicate.id: set(), dos.id: set(), jxc.id: set()}
+
+    # A new tree must make a fresh observation, not retain the old match.
+    potential.write_text("replacement potential")
+    assert parents() == {scf.id: set(), duplicate.id: {dos.id, jxc.id}}

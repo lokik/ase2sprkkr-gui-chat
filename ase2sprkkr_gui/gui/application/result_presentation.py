@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -250,42 +251,50 @@ def present_result_record(
     return presentation
 
 
-def _imported_scf_source(store: ResultStore, record: ResultRecord, imported: tuple[ResultRecord, ...]) -> ResultRecord | None:
-    """Find a uniquely identifiable SCF source for an imported result.
+def _imported_scf_sources(store: ResultStore, imported: tuple[ResultRecord, ...]) -> dict[int, ResultRecord]:
+    """Group imported results by a unique current SCF source for this tree only.
 
-    Imported files have independent structure states: do not rewrite their
-    scientific provenance merely to group them in a history tree. A source
-    may be inferred for presentation only when both results still have
-    usable, current potential snapshots with identical content. Paths may
-    differ (e.g. a copied POTFIL), but ambiguous SCFs never become parents.
+    Matching does not change provenance. Copied potentials may match by digest,
+    but additional structure dependencies must agree and ambiguous SCFs cannot
+    become parents.
     """
-    if not record.imported or record.task_name in {"scf", "empty_spheres"}:
-        return None
-    state = store.state_for_result(record)
-    version = state.potential_version if state is not None else None
-    if version is None or not version.available or not version.is_current(state.potential_path):
-        return None
-
-    sources = []
-    for candidate in imported:
-        if candidate.id == record.id or candidate.task_name != "scf":
-            continue
-        if candidate.output_state_id is None:
-            continue
-        scf_state = store.state(candidate.output_state_id)
-        scf_version = scf_state.potential_version
-        if (
-            scf_version is None
-            or not scf_version.available
-            or scf_version.digest != version.digest
-            or scf_state.source_dependencies != state.source_dependencies
-            or not scf_version.is_current(scf_state.potential_path)
+    candidates = {}
+    consumers = []
+    for record in imported:
+        if record.task_name == "empty_spheres" or (
+            record.task_name == "scf" and record.output_state_id is None
         ):
             continue
-        sources.append(candidate)
-        if len(sources) > 1:
-            return None
-    return sources[0] if sources else None
+        state = store.state_for_result(record)
+        if state is None or state.potential_version is None or not state.potential_version.available:
+            continue
+        if record.task_name == "scf":
+            candidates.setdefault(state.potential_version.digest, []).append((record, state))
+        else:
+            consumers.append((record, state))
+
+    @cache
+    def current(state_id):
+        state = store.state(state_id)
+        return state.potential_version.is_current(state.potential_path)
+
+    sources = {}
+    for record, state in consumers:
+        matching = candidates.get(state.potential_version.digest, ())
+        if not matching or not current(state.id):
+            continue
+        source = None
+        for candidate, scf_state in matching:
+            if scf_state.source_dependencies != state.source_dependencies or not current(scf_state.id):
+                continue
+            if source is not None:
+                break
+            source = candidate
+        else:
+            if source is not None:
+                sources[record.id] = source
+    return sources
+
 
 def present_result_tree(
     store: ResultStore,
@@ -312,8 +321,9 @@ def present_result_tree(
             result_nodes[record.id] = _MutableTreeNode(
                 _result_label(record), result_id=record.id,
             )
+        sources = _imported_scf_sources(store, imported)
         for record in imported:
-            source = _imported_scf_source(store, record, imported)
+            source = sources.get(record.id)
             parent = result_nodes.get(source.id) if source is not None else None
             (parent.children if parent is not None else directory_node.children).append(
                 result_nodes[record.id]
