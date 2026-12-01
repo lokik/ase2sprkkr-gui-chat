@@ -12,7 +12,7 @@ from ase2sprkkr_gui.gui.application.historical_state import (
     NewHistoricalPotential,
     resolve_historical_state,
 )
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -56,7 +56,7 @@ def test_potential_loader_delegates_stable_read_to_ase2sprkkr(tmp_path, monkeypa
 def test_exact_potential_loader_translates_backend_change(tmp_path, monkeypatch):
     path = tmp_path / "Fe.pot"
     path.write_text("stable")
-    version = PotentialFileVersion.capture(path)
+    version = FileVersion.capture(path)
 
     def changed(_path, *, embedding_host=None):
         raise PotentialFileChanged("changed")
@@ -64,13 +64,13 @@ def test_exact_potential_loader_translates_backend_change(tmp_path, monkeypatch)
     monkeypatch.setattr(result_loading, "load_potential_atoms", changed)
 
     with pytest.raises(PotentialVersionChanged, match="while it was being read"):
-        result_loading.load_potential_version(version)
+        result_loading.load_potential_version(path, version)
 
 
 def test_exact_potential_loader_rejects_change_before_parse(tmp_path, monkeypatch):
     path = tmp_path / "Fe.pot"
     path.write_text("stable")
-    version = PotentialFileVersion.capture(path)
+    version = FileVersion.capture(path)
     path.write_text("changed after approval")
     monkeypatch.setattr(
         result_loading,
@@ -79,7 +79,7 @@ def test_exact_potential_loader_rejects_change_before_parse(tmp_path, monkeypatc
     )
 
     with pytest.raises(PotentialVersionChanged, match="after it was presented"):
-        result_loading.load_potential_version(version)
+        result_loading.load_potential_version(path, version)
 
 
 def test_potential_structure_flow_reads_periodic_potential_once(
@@ -230,16 +230,16 @@ def test_historical_resolution_of_unknown_current_potfil_is_read_only(
     )
 
     path.write_text("externally modified current potential is a different version")
-    current_version = PotentialFileVersion.capture(path)
+    current_version = FileVersion.capture(path)
     loaded_atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
     monkeypatch.setattr(
         "ase2sprkkr_gui.gui.application.historical_state.load_potential_version",
-        lambda version: loaded_atoms,
+        lambda path, version: loaded_atoms,
     )
 
     assert (
         controller.result_store.state_for_potential_version(
-            current_version,
+            path, current_version,
             structure_id=structure_id,
         )
         is None
@@ -248,7 +248,7 @@ def test_historical_resolution_of_unknown_current_potfil_is_read_only(
         controller.result_store,
         result.id,
         active_state_id=controller.state_id,
-        expected_potential=current_version,
+        expected_potential=(path, current_version),
     )
 
     assert isinstance(resolution, NewHistoricalPotential)
@@ -258,7 +258,7 @@ def test_historical_resolution_of_unknown_current_potfil_is_read_only(
     assert controller.state_id == historical_state_id
     assert (
         controller.result_store.state_for_potential_version(
-            current_version,
+            path, current_version,
             structure_id=structure_id,
         )
         is None
@@ -296,7 +296,7 @@ def test_unknown_current_potfil_version_stays_in_structure_lineage(
     )
 
     path.write_text("externally modified current potential is a different version")
-    current_version = PotentialFileVersion.capture(path)
+    current_version = FileVersion.capture(path)
     assert current_version.available
     assert current_version != historical_version
 
@@ -304,7 +304,7 @@ def test_unknown_current_potfil_version_stays_in_structure_lineage(
     loaded_atoms._potential = SimpleNamespace(atoms=loaded_atoms)
     calls = []
 
-    def load(version):
+    def load(path, version):
         calls.append(version)
         return loaded_atoms
 
@@ -313,7 +313,7 @@ def test_unknown_current_potfil_version_stays_in_structure_lineage(
         load,
     )
 
-    controller.use_result_state(result.id, expected_potential=current_version)
+    controller.use_result_state(result.id, expected_potential=(path, current_version))
 
     assert calls == [current_version]
     assert controller.atoms is loaded_atoms

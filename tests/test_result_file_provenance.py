@@ -52,14 +52,13 @@ def test_result_store_remembers_file_version_after_overwrite(tmp_path):
     _store, record, _value = _result_store(path)
 
     result_file = record.file_version(record.result.files["dos"])
-    assert result_file.path == path.resolve()
-    assert result_file.state() is FileState.CURRENT
+    assert result_file.state(path) is FileState.CURRENT
 
     path.write_text("new current contents")
-    assert result_file.state() is FileState.OVERWRITTEN
+    assert result_file.state(path) is FileState.OVERWRITTEN
 
     path.unlink()
-    assert result_file.state() is FileState.MISSING
+    assert result_file.state(path) is FileState.MISSING
 
 
 def test_missing_historical_result_file_disables_value_actions(tmp_path):
@@ -108,7 +107,7 @@ def test_historical_result_uses_known_current_result_with_clear_warning(tmp_path
 
     path.write_text("new current contents")
     new_record, new_value = _add_result(store, path, "new")
-    assert new_record.file_version(new_value).state() is FileState.CURRENT
+    assert new_record.file_version(new_value).state(path) is FileState.CURRENT
     assert store.current_value_for_result_file(path) is new_value
     assert new_value is not old_value
 

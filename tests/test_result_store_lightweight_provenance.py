@@ -119,4 +119,4 @@ def test_output_file_version_reuses_already_captured_digest(tmp_path, monkeypatc
     )
     assert record.output_version is record.files.outputs.stdout.version
     assert calls == [stdout]
-    assert record.output_version.is_current()
+    assert record.output_version.is_current(record.output_path)

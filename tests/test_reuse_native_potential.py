@@ -124,13 +124,15 @@ def test_modified_source_is_rejected_before_any_files_are_written(tmp_path):
 def test_staged_manifest_must_match_original_potential_version(tmp_path):
     source, controller = _file_backed_workspace(tmp_path)
     request = controller.create_calculation_request()
-    version = request.reusable_potential_version
-    assert version is not None
+    assert request.reusable_potential_version is not None
+    path, version = request.reusable_potential_version
+    assert path == source
     execution = _execution(request)
-    good_manifest = SimpleNamespace(input_version=lambda path: version if path == source else None)
+    from kkrunner.files import FileEntry, FileManifest
+    good_manifest = FileManifest(input_declarations=None, input_members=(FileEntry(source, version=version),))
     execution._validate_file_input(good_manifest)
 
-    missing_manifest = SimpleNamespace(input_version=lambda path: None)
+    missing_manifest = FileManifest(input_declarations=None)
     with pytest.raises(SubmissionNotStarted, match="does not match"):
         execution._validate_file_input(missing_manifest)
 

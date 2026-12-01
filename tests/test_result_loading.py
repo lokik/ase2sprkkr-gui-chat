@@ -94,8 +94,8 @@ def test_imported_embedded_dos_restores_cluster_and_offers_edit_not_build(
     assert state is not None
     assert state.potential_path == str(cluster_file.resolve())
 
-    def read_state(version, *, embedding_host):
-        assert version.path == cluster_file.resolve()
+    def read_state(path, version, *, embedding_host):
+        assert Path(path) == cluster_file.resolve()
         assert embedding_host is host_potential
         return embedded_atoms
 
@@ -365,15 +365,15 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     assert loaded.potential_error is None
     assert loaded.atoms is not None
     assert len(loaded.source_versions) == 1
-    assert loaded.source_versions[0].path == host
-    assert loaded.source_versions[0].is_current()
+    assert loaded.source_versions[0][0] == host
+    assert loaded.source_versions[0][1].is_current(host)
 
     controller = WorkspaceController(WorkspaceState())
     record = controller.adopt_external_result(loaded).record
     state = controller.result_store.state_for_result(record)
     assert state.potential_path == str(cluster)
     assert state.source_dependencies == loaded.source_versions
-    assert state.potential_version.path == cluster
+    assert state.potential_path == str(cluster)
 
     host.write_text("changed host potential")
     with pytest.raises(PotentialVersionChanged, match="changed"):
@@ -411,7 +411,7 @@ def test_imported_embedded_result_uses_recorded_host_version(tmp_path, native_em
     """Do not replace historical host evidence with a new disk snapshot."""
     from ase2sprkkr import InputParameters
     from ase2sprkkr.outputs.readers.dos import DosResult
-    from kkrunner.files import FileEntry, FileManifest, FileVersion
+    from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 
     host, cluster = native_embedded_potentials
 
@@ -423,15 +423,16 @@ def test_imported_embedded_result_uses_recorded_host_version(tmp_path, native_em
     host_version = FileVersion.capture(host, require_digest=True)
     cluster_version = FileVersion.capture(cluster, require_digest=True)
     result.file_manifest = FileManifest(
+        input_declarations=None,
         input_members=(FileEntry(host, version=host_version),
                        FileEntry(cluster, version=cluster_version)),
-        captured_at="2026-11-20T00:00:00+00:00",
+        outputs=OutputFiles(declarations=None, captured_at="2026-11-20T00:00:00+00:00"),
     )
 
     loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.potential_error is None
-    assert loaded.source_versions == (host_version,)
-    assert loaded.source_versions[0] is host_version
+    assert loaded.source_versions == ((host, host_version),)
+    assert loaded.source_versions[0][1] is host_version
 
 
 
@@ -705,16 +706,15 @@ def test_import_cache_reuses_file_digest_until_file_changes(tmp_path, monkeypatc
 
     potential = tmp_path / "huge.pot"
     potential.write_text("first version")
-    original = result_loading_module.PotentialFileVersion.capture
+    original = os.open
     called = []
 
-    def capture(_cls, path, **kwargs):
-        called.append((path, kwargs))
-        return original(path, **kwargs)
+    def opened(path, *args, **kwargs):
+        if Path(path) == potential:
+            called.append(path)
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(
-        result_loading_module.PotentialFileVersion, "capture", classmethod(capture),
-    )
+    monkeypatch.setattr(os, "open", opened)
     cache = ResultImportCache()
     a = cache.version(potential)
     b = cache.version(potential)
@@ -769,13 +769,13 @@ def test_recent_batch_checks_newer_scf_even_when_not_imported(tmp_path, monkeypa
 
 def test_import_rejects_structure_changed_after_worker_read(tmp_path):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+    from kkrunner.files import FileVersion
 
     potential = tmp_path / "Fe.pot"
     potential.write_text("original")
     out = tmp_path / "Fe.out"
     out.write_text("SCF result")
-    version = PotentialFileVersion.capture(potential)
+    version = FileVersion.capture(potential)
     loaded = LoadedResult(
         result=SimpleNamespace(
             task_name="scf", produces_potential=True, output_values={},
@@ -795,11 +795,11 @@ def test_import_rejects_structure_changed_after_worker_read(tmp_path):
 
 def test_import_preserves_preparsed_potential_version(tmp_path):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+    from kkrunner.files import FileVersion
 
     potential = tmp_path / "Fe.pot"
     potential.write_text("original")
-    version = PotentialFileVersion.capture(potential)
+    version = FileVersion.capture(potential)
     loaded = LoadedResult(
         result=SimpleNamespace(
             task_name="scf", produces_potential=True, output_values={},
@@ -832,7 +832,7 @@ def test_import_unchanged_spleed_stdout_accepts_metadata_only_version(tmp_path, 
     assert loaded.parsed_output_version is not None
     assert loaded.parsed_output_version.fingerprint is not None
     assert loaded.parsed_output_version.digest is None
-    assert loaded.parsed_output_version.is_current()
+    assert loaded.parsed_output_version.is_current(output)
     controller = WorkspaceController()
     adoption = controller.adopt_external_result(loaded, select_result=True)
     assert adoption.record is not None
@@ -861,11 +861,11 @@ def test_import_detects_stdout_changed_during_parsing(tmp_path, monkeypatch):
 
 def test_import_rejects_stdout_modified_after_worker_read(tmp_path):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+    from kkrunner.files import FileVersion
 
     path = tmp_path / "Fe.out"
     path.write_text("old stdout")
-    preparse = PotentialFileVersion.capture(path, digest=False)
+    preparse = FileVersion.capture(path, digest=False)
     loaded = LoadedResult(
         result=SimpleNamespace(
             task_name="scf", produces_potential=True, output_values={},
@@ -887,7 +887,7 @@ def test_import_rejects_stdout_modified_after_worker_read(tmp_path):
 def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_path):
     """Unchanged stdout does not authorize reusing a stale structural record."""
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+    from kkrunner.files import FileVersion
 
     output = tmp_path / "Fe.out"
     output.write_text("same old stdout")
@@ -899,7 +899,7 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
     )
 
     def adopt():
-        version = PotentialFileVersion.capture(pot)
+        version = FileVersion.capture(pot)
         return controller.adopt_external_result(LoadedResult(
             result=result, output_path=output, potential_path=pot,
             atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
@@ -915,8 +915,8 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
     assert latest.id != earlier.id
     assert len(controller.result_store.results) == 2
     assert old_state.potential_version != latest_state.potential_version
-    assert not old_state.potential_version.is_current()
-    assert latest_state.potential_version.is_current()
+    assert not old_state.potential_version.is_current(old_state.potential_path)
+    assert latest_state.potential_version.is_current(latest_state.potential_path)
     assert adopt().id == latest.id
 
 
@@ -939,10 +939,10 @@ def test_disambiguation_assesses_attribution_only_once(tmp_path, monkeypatch):
     checks = []
     actual_state = FileVersion.state
 
-    def counted(self):
+    def counted(self, path):
         if self is observed:
             checks.append(self)
-        return actual_state(self)
+        return actual_state(self, path)
 
     monkeypatch.setattr(FileVersion, "state", counted)
     loaded = LoadedResult(
