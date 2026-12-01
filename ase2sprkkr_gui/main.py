@@ -20,7 +20,7 @@ from ase2sprkkr_gui.gui.application.imported_project_results import assign
 from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJobSource, is_session_job_id, job_id_for_record,
 )
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 from ase2sprkkr_gui.gui.application.result_loading import (
@@ -334,7 +334,7 @@ class GuiApplication(QObject):
         self,
         presenter: ResultActionsPresenter,
         result_id: int,
-        expected_potential: PotentialFileVersion | None,
+        expected_potential: tuple[Path, FileVersion] | None,
     ) -> None:
         """Route a presenter-validated restore intent to the workspace mutation."""
         try:

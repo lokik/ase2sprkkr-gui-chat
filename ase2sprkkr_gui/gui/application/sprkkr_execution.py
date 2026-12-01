@@ -163,7 +163,7 @@ class SprkkrExecution:
             record = current.record
             if self._submitted is not None:
                 try:
-                    path = record.files.input_file
+                    path = record.files.input_path
                     self._submitted(str(path) if path is not None else None)
                 except Exception:
                     logger.exception("Submission observer failed")
