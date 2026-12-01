@@ -108,32 +108,6 @@ def _absolute(path: str, directory: str) -> str:
     return os.path.abspath(os.path.join(directory, os.fspath(path)))
 
 
-def declared_local_kinds(manifest, directory: str) -> dict[str, str]:
-    """Concrete deletion candidates and their recorded filesystem kinds."""
-    if manifest is None:
-        return {}
-    result = {}
-    for entry in manifest.concrete_entries:
-        if entry.local_path is None:
-            continue
-        path = _absolute(entry.local_path, directory)
-        kind = "directory" if entry.kind == "tree" else entry.kind
-        if path in result and result[path] != kind:
-            raise ValueError(f"Conflicting file/directory declarations: {path}")
-        result[path] = kind
-    return result
-
-
-def referenced_remote_paths(manifest) -> tuple[str, ...]:
-    """Collect exact target-side manifest paths for an optional SSH cleanup."""
-    if manifest is None:
-        return ()
-    return tuple(sorted({
-        entry.remote_path for entry in manifest.concrete_entries
-        if entry.remote_path is not None
-    }))
-
-
 def plan_file_deletion(
     candidates: Iterable[str],
     *,

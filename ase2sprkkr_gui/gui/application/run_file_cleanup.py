@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import logging
 import posixpath
-from kkrunner.client import inspect_remote_files, delete_remote_files
+from kkrunner.client.file_access import deletion_candidates, inspect_remote_files, delete_remote_files
 from kkrunner.files import FileEntry
-from kkrunner.files.paths import local_path_identities
+from kkrunner.files.paths import local_path_identities, local_references
 from kkrunner.files.transport import requires_file_transfer
 from kkrunner.runs import DuplicateSubmissionError
 from kkrunner.runs import FailurePhase, RunManager, RunRecord, RunState
@@ -18,11 +18,12 @@ from typing import Any
 
 from kkrunner.runs.conflicts import (
     FileReference, file_reference_overlaps, filesystem_namespace, referenced_paths,
+    reservation_references, same_filesystem_namespace,
 )
 from ase2sprkkr_gui.gui.application.imported_project_results import assignments
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
-    FileDeletionPlan, RemoteFileReview, declared_local_kinds, delete_local_files,
-    expected_identity, plan_file_deletion, referenced_remote_paths, snapshot_from_review,
+    FileDeletionPlan, RemoteFileReview, delete_local_files,
+    expected_identity, plan_file_deletion, snapshot_from_review,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,13 +69,9 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     else:
         record = manager.store.get(job_id)
         _require_safe_cleanup(record)
-        directory = str(record.execution.directory.local)
-        candidate_kinds = declared_local_kinds(record.files, directory)
+        candidate_kinds = deletion_candidates(record.files)
         candidates = tuple(candidate_kinds)
-        remote = (
-            referenced_remote_paths(record.files)
-            if _has_remote_files(record) else ()
-        )
+        remote = tuple(sorted(deletion_candidates(record.files, remote=True))) if _has_remote_files(record) else ()
         ignored_key = None
         ignored_run_key = record.key
 
@@ -90,14 +87,13 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
         for reference in referenced_paths(record, remote=False):
             reference_details.setdefault(reference, set()).add(label)
 
-    for key, project_id in imported.items():
+    for key, imported_ref in imported.items():
         if key == ignored_key:
             continue
-        path = key.split("::", 1)[0]
-        for identity in local_path_identities(path):
-            reference_details.setdefault(FileReference(identity), set()).add(
-                f"Imported result (project {project_id or 'unassigned'})"
-            )
+        refs = reservation_references(imported_ref.files.namespace_entries(), manifest=imported_ref.files)
+        label = f"Imported result (project {imported_ref.project_id or 'unassigned'})"
+        for reference in local_references(refs, local_path_identities):
+            reference_details.setdefault(reference, set()).add(label)
     return plan_file_deletion(
         candidates, other_references=reference_details, remote_references=remote,
         reference_details=reference_details, expected_kinds=candidate_kinds,
@@ -107,11 +103,12 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
 def _remote_reference_details(manager: RunManager, record: RunRecord) -> dict[FileReference, tuple[str, ...]]:
     """Other persisted runs referencing the same execution filesystem."""
     references: dict[FileReference, set[str]] = {}
+    namespace = filesystem_namespace(record)
     for other in manager.file_reference_records():
         if (
             other.key == record.key
             or other.execution.target.is_local
-            or filesystem_namespace(other) != filesystem_namespace(record)
+            or not same_filesystem_namespace(namespace, filesystem_namespace(other))
         ):
             continue
         metadata = other.metadata.get("ase2sprkkr", {})
@@ -124,6 +121,15 @@ def _remote_reference_details(manager: RunManager, record: RunRecord) -> dict[Fi
     return {reference: tuple(sorted(labels)) for reference, labels in references.items()}
 
 
+def _reference_labels(references, snapshot):
+    path = posixpath.normpath(snapshot.path)
+    return tuple(sorted({
+        label for reference, labels in references.items()
+        if file_reference_overlaps(path, reference, directory=snapshot.kind == "directory")
+        for label in labels
+    }))
+
+
 def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFileReview:
     """Inspect remote files; the caller runs blocking SSH work off the GUI thread."""
     if job is None or job.imported_path is not None or not job.is_final:
@@ -133,7 +139,7 @@ def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFile
     target = record.execution.target
     if not _has_remote_files(record):
         raise ValueError("This run has no separate remote filesystem")
-    candidates = referenced_remote_paths(record.files)
+    candidates = tuple(sorted(deletion_candidates(record.files, remote=True)))
     referrers = _remote_reference_details(manager, record)
     replies = inspect_remote_files(record, candidates)
     snapshots = []
@@ -145,17 +151,9 @@ def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFile
             unavailable.append((
                 item["path"], item.get("message") or item["status"],
             ))
-    def referencing_runs(snapshot):
-        path = posixpath.normpath(snapshot.path)
-        labels = set()
-        for reference, names in referrers.items():
-            if file_reference_overlaps(path, reference, directory=snapshot.kind == "directory"):
-                labels.update(names)
-        return tuple(sorted(labels))
-
     details = tuple(
-        (snap.path, referencing_runs(snap))
-        for snap in snapshots if referencing_runs(snap)
+        (snap.path, labels) for snap in snapshots
+        if (labels := _reference_labels(referrers, snap))
     )
     shared = tuple(sorted(path for path, _labels in details))
     return RemoteFileReview(
@@ -207,12 +205,7 @@ def _cleanup_reserved_remote_files(manager, record, review, selected_files, snap
                             "message": "Not present in the inspected remote file list"})
             continue
         before = review.referrers_for(path)
-        norm = posixpath.normpath(path)
-        current_labels = set()
-        for reference, labels in references.items():
-            if file_reference_overlaps(norm, reference, directory=snapshot.kind == "directory"):
-                current_labels.update(labels)
-        if before != tuple(sorted(current_labels)):
+        if before != _reference_labels(references, snapshot):
             skipped.append({"path": path, "status": "skipped",
                             "message": "Other run references changed since confirmation"})
             continue
