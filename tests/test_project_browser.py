@@ -200,6 +200,7 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
         (
             _job("parent-run", dataset="Parent", project_id=root.id),
             _job("child-run", dataset="Child", project_id=child.id),
+            _job("free", dataset="Free"),
         )
     )
 
@@ -207,50 +208,18 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
 
     root_item = _find_project_item(dialog, "Root")
     assert root_item.child(0).text(0) == "Child"
+    assert root_item.text(1) == "1"
     assert [job.id for job in dialog.jobs.visible_jobs] == ["parent-run"]
 
     dialog.project_tree.setCurrentItem(root_item.child(0))
     assert [job.id for job in dialog.jobs.visible_jobs] == ["child-run"]
     assert dialog.jobs.detail_title.text() == "Child"
-    dialog.close()
-
-
-def test_unassigned_runs_are_identified_from_authoritative_run_project(tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Project")
-    source = _JobSource((
-        _job("owned", dataset="Owned", project_id=project.id),
-        _job("free", dataset="Free"),
-    ))
-    dialog = _dialog(repository, source)
-    item = _find_project_item(dialog, "Project")
-    assert item.text(1) == "1"
-    assert [job.id for job in dialog.jobs.visible_jobs] == ["owned"]
     unassigned = _find_project_item(dialog, "Unassigned")
     assert unassigned.text(1) == "1"
     dialog.project_tree.setCurrentItem(unassigned)
     assert [job.id for job in dialog.jobs.visible_jobs] == ["free"]
-    dialog.close()
-
-
-def test_job_source_change_recomputes_project_projection(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    repository.create("Project")
-    source = _JobSource((_job("free-1", dataset="First"),))
-    dialog = _dialog(repository, source)
-
-    assert _find_project_item(dialog, "Unassigned").text(1) == "1"
-
-    source.replace_jobs(
-        (
-            _job("free-1", dataset="First"),
-            _job("free-2", dataset="Second"),
-        ),
-        "free-2",
-    )
-    application.processEvents()
-
+    source.replace_jobs(source.jobs() + (_job("free-2", dataset="Second"),), "free-2")
+    QApplication.instance().processEvents()
     assert _find_project_item(dialog, "Unassigned").text(1) == "2"
     dialog.close()
 

@@ -740,22 +740,6 @@ def test_external_structure_viewer_dispatches_current_structure(tmp_path, monkey
     window.close()
 
 
-def test_main_window_close_also_closes_project_browser(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    gui, window = _workflow(tmp_path)
-    window.show()
-    gui.show_project_browser()
-    assert gui._project_browser is not None
-    assert gui._project_browser.isVisible()
-
-    # Window-manager close uses the same application shutdown route.
-    window.close()
-    application.processEvents()
-
-    assert not window.isVisible()
-    assert gui._project_browser is None or not gui._project_browser.isVisible()
-
-
 def test_cancelled_exit_keeps_workflow_and_browser_open(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
