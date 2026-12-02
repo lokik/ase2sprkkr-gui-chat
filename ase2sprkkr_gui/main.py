@@ -296,7 +296,7 @@ class GuiApplication(QObject):
             fallback_directory=None if job is None else job.directory,
             persistent_ref=persistent_ref,
         )
-        self.controller.adopt_external_result(
+        self.controller.adopt_result(
             loaded,
             select_result=select_result,
         )
@@ -551,7 +551,7 @@ class GuiApplication(QObject):
                             raise ValueError("Saved output changed during session restore")
                         return loaded
                     loaded = run_modal_task(parent, load, title="Restoring Results")
-                    record = self.controller.adopt_external_result(loaded, select_result=False).record
+                    record = self.controller.adopt_result(loaded, select_result=False).record
                     self._show_result_window(record.id)
             except Exception:
                 logger.warning("Could not restore result window %s", reference.value, exc_info=True)
