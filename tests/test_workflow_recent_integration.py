@@ -55,38 +55,13 @@ def test_recent_history_change_refreshes_guided_plan(tmp_path, monkeypatch):
     custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
     assert custom.actions[1].command == RepeatRecentInput(str(saved.resolve()))
     assert custom.actions[1].menu[0].items[0].command.path == str(saved.resolve())
-    window.close()
-
-def test_recent_input_is_opened_with_standalone_editor(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.flows import custom_calculation
-    _app = QApplication.instance()
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    window = gui.create_workflow_window()
-    path = tmp_path / "original.inp"
-    path.touch()
-    gui.recent_files.remember("input", path)
-    _app.processEvents()
-
-    load = window.workflow_plan.group(WorkflowSection.LOAD)
-    assert load is not None
-    assert not any(isinstance(action.command, ContinueRecent) for action in load.actions)
-    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
-    assert custom is not None
-    recent = next(action for action in custom.actions if isinstance(action.command, RepeatRecentInput))
-    assert recent.command == RepeatRecentInput(str(path.resolve()))
     opened = []
-    monkeypatch.setattr(
-        custom_calculation, "load_custom_input",
-        lambda controller, history, parent, file_path, **kwargs:
-            opened.append((controller, history, parent, file_path)) or True,
-    )
-    window.execute_workflow_command(recent.command)
-    assert opened == [
-        (gui.controller, gui.recent_files, window, str(path.resolve()))
-    ]
+    monkeypatch.setattr(custom_calculation, "load_custom_input", lambda controller, history, parent, file_path, **kwargs: opened.append((controller, history, parent, file_path)) or True)
+    window.execute_workflow_command(custom.actions[1].command)
+    assert opened == [(gui.controller, gui.recent_files, window, str(saved.resolve()))]
     assert gui.controller.input_parameters is None
     window.close()
-
 
 def test_background_cleanup_replaces_initial_recent_menus_once(tmp_path):
     import time

@@ -1404,6 +1404,10 @@ def test_real_preview_click_selects_matching_table_site_and_edits_only_it(
     preview = dialog.local_preview
     preview.projection.setCurrentIndex(projection)
     target = HostSite(2, (0,) * dimension)
+    if dimension == 3 and projection == 0:
+        selected = dialog._selected_site
+        click_preview(preview, target.position(atoms), drag=(20, 0))
+        assert dialog._selected_site == selected
     click_preview(preview, target.position(atoms))
     assert dialog._selected_site == target
     assert dialog._site_rows[dialog.sites.currentRow()] == target
@@ -1411,15 +1415,6 @@ def test_real_preview_click_selects_matching_table_site_and_edits_only_it(
     assert set(dialog.draft.entries) == {target}
     assert dialog.draft.entries[target].occupation == {"Ni": 1.0}
     assert atoms.get_chemical_symbols() == ["Cu"] * 3
-
-
-def test_preview_rotation_drag_does_not_select_another_site():
-    atoms = Atoms("Cu2", positions=[[0, 0, 0], [1, 1, 1]], cell=[2] * 3, pbc=True)
-    dialog = BuildEmbeddingDialog(atoms)
-    dialog._render()
-    selected = dialog._selected_site
-    click_preview(dialog.local_preview, atoms.positions[1], drag=(20, 0))
-    assert dialog._selected_site == selected
 
 
 def test_overlapping_projection_selects_frontmost_site():

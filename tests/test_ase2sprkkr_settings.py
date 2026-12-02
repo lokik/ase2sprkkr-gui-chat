@@ -376,25 +376,15 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
     page.save()
     assert configuration.default_profile() is None
     assert len(saved) == 2
-    page.close()
-
-
-def test_deleting_explicit_default_reverts_to_automatic(monkeypatch):
-    from ase2sprkkr_gui.gui.application.execution_profiles import ExecutionProfileStore
-    from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
-
-    _application = _app()
-    configuration = _configuration()
-    configuration.default_profile.set("local")
-    saved = _capture_saves(monkeypatch, configuration)
-    page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
+    page.make_default_button.click()
+    page.save()
     page.delete_button.click()
     assert page._editor.default_profile is None
-    assert configuration.default_profile() == "local"  # Still staged.
+    assert configuration.default_profile() == "local"
     page.save()
     assert configuration.default_profile() is None
     assert "local" not in configuration.profiles
-    assert len(saved) == 1
+    assert len(saved) == 4
     page.close()
 
 

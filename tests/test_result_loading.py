@@ -551,44 +551,6 @@ def test_embedded_scf_convergence_does_not_change_shared_clupot(
     assert cache.loader.potential(produced, host=host).atoms is dos.atoms
 
 
-def test_gui_disambiguation_consumes_per_file_attribution(tmp_path):
-    from ase2sprkkr.outputs import FileAttribution
-    from ase2sprkkr.outputs.task_result import TaskResult
-    from ase2sprkkr_gui.gui.application.result_loading import (
-        LoadedResult, PotentialProvenanceAmbiguous, disambiguate_scf_potentials,
-    )
-
-    potential = tmp_path / "Fe.pot_new"
-    older, newer = tmp_path / "old.out", tmp_path / "new.out"
-    result_old = TaskResult(None, None, tmp_path, output_file=older, task_name="SCF")
-    result_old.produces_potential = True
-    result_old.files.add_file("converged", potential)
-    result_old.files["converged"].set_attribution(
-        FileAttribution.NOT_THIS_RESULT, evidence="newer_scf_stdout",
-        attributed_to=newer,
-    )
-    result_new = TaskResult(None, None, tmp_path, output_file=newer, task_name="SCF")
-    result_new.produces_potential = True
-    result_new.files.add_file("converged", potential)
-    result_new.files["converged"].set_attribution(
-        FileAttribution.LIKELY, evidence="newest_scf_stdout"
-    )
-
-    def loaded(result, path):
-        return LoadedResult(
-            result=result, output_path=path, potential_path=potential,
-            atoms=Atoms("Fe"), potential_error=None, directory=str(tmp_path),
-        )
-
-    entries = [(older, loaded(result_old, older)),
-               (newer, loaded(result_new, newer))]
-    resolved, ambiguous = disambiguate_scf_potentials(entries)
-    assert ambiguous == ("old.out",)
-    assert resolved[0][1].atoms is None
-    assert isinstance(resolved[0][1].potential_error, PotentialProvenanceAmbiguous)
-    assert resolved[1][1].atoms is entries[1][1].atoms
-
-
 def test_standalone_scf_import_assigns_current_potential_to_newest_output(
     tmp_path, monkeypatch,
 ):

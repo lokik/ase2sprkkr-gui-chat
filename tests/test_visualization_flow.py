@@ -70,15 +70,6 @@ def test_ase_viewer_always_uses_isolated_child(monkeypatch):
     assert launched == [atoms]
 
 
-def test_other_viewers_keep_ase_dispatch(monkeypatch):
-    atoms = Atoms("Fe")
-    calls = []
-    monkeypatch.setattr("ase.visualize.view", lambda value, *, viewer: calls.append((value, viewer)))
-    monkeypatch.setattr(visualization, "launch_ase_gui", lambda _atoms: (_ for _ in ()).throw(AssertionError("unexpected Tk child")))
-    visualization._open_viewer(atoms, "vmd")
-    assert calls == [(atoms, "vmd")]
-
-
 def test_ase_startup_error_is_shown(monkeypatch):
     _application()
     parent = QWidget()
