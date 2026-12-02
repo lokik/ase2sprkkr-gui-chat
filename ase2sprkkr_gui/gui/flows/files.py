@@ -283,71 +283,49 @@ def choose_and_load_output(
     return bool(file_path and load_output(controller, recent_files, file_path, parent))
 
 
-def _read_output_batch(
-    paths: tuple[Path, ...] | list[Path], *, cache: ResultLoader | None = None,
-):
-    """One parse/cache/SCF-association pipeline for recent and directory imports."""
-    if cache is None:
-        cache = ResultLoader()
-    loaded, failures = [], []
-    for path in paths:
-        try:
-            loaded.append((path, load_result_file(path, cache=cache)))
-        except Exception as exc:  # independent outputs need not block the batch
-            failures.append((path.name, str(exc)))
-    return loaded, failures, [(path.name, str(item.potential_error))
-                              for path, item in loaded if item.potential_error is not None]
-
-
-def load_all_recent_outputs(
-    controller: WorkspaceController,
-    recent_files: RecentFiles,
-    parent: QWidget,
-) -> tuple[Path, ...]:
-    """Import current recent results in one batch, preserving the workspace.
-
-    Parse off the GUI thread and adopt each result on the GUI thread.
-    Process oldest first, so the newest successful result is selected.
-    """
-    paths = tuple(Path(path) for path in reversed(recent_files.paths("output")))
-    if not paths:
-        return ()
+def _import_outputs(controller, recent_files, parent, paths, *, cache=None, folder=None):
+    """Parse once, publish independent results, then update recent files once."""
+    title = "Loading Recent Results" if folder is None else "Output Directory"
 
     def read_all():
-        return _read_output_batch(paths)
+        loader = cache if cache is not None else ResultLoader()
+        loaded, failures = [], []
+        for path in paths:
+            try:
+                loaded.append((path, load_result_file(path, cache=loader)))
+            except Exception as exc:  # independent outputs need not block the batch
+                failures.append((path.name, str(exc)))
+        return loaded, failures
 
     def publish(read_results):
-        loaded, failures, ambiguous = read_results
-        imported: list[Path] = []
-        potential_entries: list[tuple[RecentKind, Path]] = []
-        selected_id = None
+        loaded, failures = read_results
+        imported, entries, ambiguous = [], [], []
         with controller.batch_external_results():
             for path, result in loaded:
                 try:
-                    adoption = controller.adopt_external_result(result)
-                    if adoption.record is not None:
-                        selected_id = adoption.record.id
-                    if adoption.potential_path is not None and adoption.potential_error is None:
-                        potential_entries.append(("structure", adoption.potential_path))
-                    imported.append(path)
-                except Exception as exc:  # noqa: BLE001 - independent results
+                    adoption = controller.adopt_external_result(result, select_result=True)
+                except Exception as exc:  # independent outputs need not block the batch
                     failures.append((path.name, str(exc)))
-
-        # One result-tree rebuild, followed by one recent-files update.
-        recent_files.remember_many(potential_entries, preserve_last_kind=True)
-        if selected_id is not None:
-            controller.resultSelectionRequested.emit(selected_id)
+                    continue
+                if adoption.potential_error is not None:
+                    ambiguous.append((path.name, str(adoption.potential_error)))
+                elif adoption.potential_path is not None:
+                    entries.append(("structure", adoption.potential_path))
+                if folder is not None:
+                    entries.append(("output", path))
+                imported.append(path)
+        recent_files.remember_many(entries, preserve_last_kind=folder is None)
         return imported, failures, ambiguous
 
     try:
         imported, failures, ambiguous = run_modal_task(
             parent, read_all,
-            title="Loading Recent Results",
-            label="Reading recent SPR-KKR results…",
+            title="Loading Recent Results" if folder is None else "Importing Results",
+            label="Reading SPR-KKR results…",
             on_success=publish,
         )
-    except Exception as exc:  # noqa: BLE001 - reader or presentation error
-        QMessageBox.critical(parent, "Loading Recent Results Failed", str(exc))
+    except Exception as exc:  # reader or presentation error
+        QMessageBox.critical(parent, "Loading Recent Results Failed" if folder is None else "Directory Import Failed", str(exc))
         return ()
 
     if failures or ambiguous:
@@ -360,8 +338,20 @@ def load_all_recent_outputs(
                 "Results without a reusable structure:\n"
                 + "\n".join(f"{name}: {reason}" for name, reason in ambiguous[:8])
             )
-        QMessageBox.warning(parent, "Loading Recent Results", "\n\n".join(messages))
+        QMessageBox.warning(parent, title, "\n\n".join(messages))
+    elif folder is not None and imported:
+        QMessageBox.information(parent, title, f"Imported {len(imported)} result(s) from:\n{folder}")
     return tuple(imported)
+
+
+def load_all_recent_outputs(
+    controller: WorkspaceController,
+    recent_files: RecentFiles,
+    parent: QWidget,
+) -> tuple[Path, ...]:
+    """Import recent results oldest first, preserving the workspace."""
+    paths = tuple(Path(path) for path in reversed(recent_files.paths("output")))
+    return _import_outputs(controller, recent_files, parent, paths) if paths else ()
 
 
 def load_output_directory(
@@ -374,8 +364,6 @@ def load_output_directory(
     folder = Path(directory).expanduser().resolve()
     if not folder.is_dir():
         raise NotADirectoryError(folder)
-    # Use the backend's directory index for both discovery and parsing.
-    # The cache is handed to the worker only after this GUI-side selection.
     cache = ResultLoader()
     candidates = cache.find_outputs(folder)
     if not candidates:
@@ -383,60 +371,7 @@ def load_output_directory(
             parent, "No Output Files", f"No output files found in:\n{folder}"
         )
         return ()
-
-    def read_all():
-        return _read_output_batch(candidates, cache=cache)
-
-    def publish(read_results):
-        loaded, failures, ambiguous = read_results
-        imported = []
-        entries: list[tuple[RecentKind, Path]] = []
-        with controller.batch_external_results():
-            for index, (path, result) in enumerate(loaded):
-                try:
-                    adoption = controller.adopt_external_result(
-                        result, select_result=index == len(loaded) - 1
-                    )
-                except Exception as exc:  # noqa: BLE001 - independent outputs
-                    failures.append((path.name, str(exc)))
-                    continue
-                if adoption.potential_path is not None and adoption.potential_error is None:
-                    entries.append(("structure", adoption.potential_path))
-                entries.append(("output", path))
-                imported.append(path)
-        recent_files.remember_many(entries)
-        return imported, failures, ambiguous
-
-    try:
-        imported, failures, ambiguous = run_modal_task(
-            parent, read_all,
-            title="Importing Results",
-            label="Reading SPR-KKR outputs…",
-            on_success=publish,
-        )
-    except Exception as exc:  # noqa: BLE001 - backend or presentation errors
-        QMessageBox.critical(parent, "Directory Import Failed", str(exc))
-        return ()
-
-    if failures or ambiguous:
-        messages = [f"Imported {len(imported)} result(s)."]
-        if failures:
-            summary = "\n".join(
-                f"{name}: {reason}" for name, reason in failures[:8]
-            )
-            messages.append(f"Skipped {len(failures)} file(s):\n{summary}")
-        if ambiguous:
-            messages.append(
-                "Results without a reusable structure:\n"
-                + "\n".join(f"{name}: {reason}" for name, reason in ambiguous[:8])
-            )
-        QMessageBox.warning(parent, "Output Directory", "\n\n".join(messages))
-    elif imported:
-        QMessageBox.information(
-            parent, "Output Directory",
-            f"Imported {len(imported)} result(s) from:\n{folder}",
-        )
-    return tuple(imported)
+    return _import_outputs(controller, recent_files, parent, candidates, cache=cache, folder=folder)
 
 
 def choose_and_load_output_directory(
