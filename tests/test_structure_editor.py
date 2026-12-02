@@ -150,7 +150,7 @@ def test_embedded_page_edits_host_and_hides_shared_preview():
     dialog.close()
 
 
-@pytest.mark.parametrize("edit", [False, True])
+@pytest.mark.parametrize("edit", [None, "before", "after"])
 def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatch, edit):
     from ase2sprkkr.potentials.potential_base import Potential
 
@@ -162,6 +162,9 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
     monkeypatch.setattr(editor_module.QMessageBox, "question",
                         lambda *a, **kw: editor_module.QMessageBox.StandardButton.Yes)
     assert not dialog.cluster_actions.isHidden()
+    if edit == "before":
+        dialog.tabs.setCurrentWidget(dialog._lattice_page)
+        dialog.lattice_spinboxes[0][0].setValue(3.5)
     dialog.tabs.setCurrentWidget(dialog._transform_page)
     dialog.discard_cluster_button.click()
     assert dialog.tabs.currentWidget() is dialog.overview
@@ -171,7 +174,10 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
     assert "sprkkr_embedding" in cluster.arrays
     assert cluster.embedding_host is host
     assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
-    if edit:
+    if edit == "before":
+        np.testing.assert_allclose(dialog._working_atoms.cell[0, 0], 3.5)
+        np.testing.assert_allclose(host.atoms.cell[0, 0], 2.0)
+    elif edit == "after":
         dialog.tabs.setCurrentWidget(dialog._lattice_page)
         dialog.lattice_spinboxes[0][0].setValue(3.5)
     warnings = []
@@ -329,27 +335,6 @@ def test_embedded_preview_uses_uncommitted_host_occupations():
     assert "Ni" in widget.sites.item(widget._site_rows.index(site), 1).text()
     assert host[0].symbol == "Fe"
     editor_module.QDialog.reject(dialog)
-
-
-def test_discard_cluster_keeps_pending_host_geometry(monkeypatch):
-    cluster = _cluster()
-    old_host = cluster.embedding_host
-    dialog = _dialog(cluster)
-    dialog.tabs.setCurrentWidget(dialog._lattice_page)
-    dialog.lattice_spinboxes[0][0].setValue(4.0)
-    monkeypatch.setattr(
-        editor_module.QMessageBox, "question",
-        lambda *_args, **_kwargs: editor_module.QMessageBox.StandardButton.Yes,
-    )
-    dialog.discard_cluster_button.click()
-    assert dialog.tabs.currentWidget() is dialog.overview
-    assert dialog._embedded_editor is None
-    np.testing.assert_allclose(dialog._working_atoms.cell[0, 0], 4.0)
-    np.testing.assert_allclose(old_host.cell[0, 0], 2.0)
-    dialog._on_ok()
-    assert dialog._result is not None
-    np.testing.assert_allclose(dialog._result.cell[0, 0], 4.0)
-    dialog.close()
 
 
 @pytest.mark.parametrize("window_close", [False, True])

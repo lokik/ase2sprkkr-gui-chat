@@ -105,6 +105,12 @@ def test_search_fetch_and_open_use_one_provider_flow():
     assert dialog._open_button.isEnabled()
     assert dialog._downloaded is downloaded
     assert len(provider.fetch_calls) == 2
+    dialog._search_token = 3
+    dialog._search_failed(3, "A long provider error " * 20)
+
+    assert dialog._results_stack.currentWidget() is dialog._status_panel
+    assert dialog._search_status.wordWrap()
+    assert "A long provider error" in dialog._search_status.text()
     dialog.close()
     application.processEvents()
 
@@ -190,44 +196,6 @@ def test_advanced_controls_build_one_normalized_query():
     application.processEvents()
 
 
-def test_provider_specific_editor_adds_typed_condition():
-    application = QApplication.instance() or QApplication([])
-    dialog = OnlineStructureDialog()
-    nomad_index = dialog._provider_combo.findData("nomad")
-    dialog._provider_combo.setCurrentIndex(nomad_index)
-    application.processEvents()
-
-    editor = dialog._provider_filter_editor
-    program_index = editor.property_combo.findData("program")
-    editor.property_combo.setCurrentIndex(program_index)
-    contains_index = editor.operator_combo.findData("CONTAINS")
-    editor.operator_combo.setCurrentIndex(contains_index)
-    editor.value_edit.setText("VASP")
-    editor._add_filter()
-
-    query = dialog._query()
-
-    assert len(query.property_filters) == 1
-    assert query.property_filters[0].key == "program"
-    assert query.property_filters[0].operator == "CONTAINS"
-    assert query.property_filters[0].value == "VASP"
-    dialog.close()
-    application.processEvents()
-
-
-def test_search_error_replaces_table_and_wraps():
-    dialog = OnlineStructureDialog(providers=(_FakeProvider(),))
-    dialog._show_results("Previous successful result.")
-
-    dialog._search_token = 3
-    dialog._search_failed(3, "A long provider error " * 20)
-
-    assert dialog._results_stack.currentWidget() is dialog._status_panel
-    assert dialog._search_status.wordWrap()
-    assert "A long provider error" in dialog._search_status.text()
-    dialog.close()
-
-
 def test_default_dialog_lists_all_supported_providers():
     application = QApplication.instance() or QApplication([])
     dialog = OnlineStructureDialog()
@@ -251,6 +219,20 @@ def test_default_dialog_lists_all_supported_providers():
     assert not dialog._hide_duplicates.isEnabled()
     assert "NOMAD entry ID" in dialog._text_edit.placeholderText()
     assert dialog._query_mode.findData("anonymous") >= 0
+    editor = dialog._provider_filter_editor
+    program_index = editor.property_combo.findData("program")
+    editor.property_combo.setCurrentIndex(program_index)
+    contains_index = editor.operator_combo.findData("CONTAINS")
+    editor.operator_combo.setCurrentIndex(contains_index)
+    editor.value_edit.setText("VASP")
+    editor._add_filter()
+
+    query = dialog._query()
+
+    assert len(query.property_filters) == 1
+    assert query.property_filters[0].key == "program"
+    assert query.property_filters[0].operator == "CONTAINS"
+    assert query.property_filters[0].value == "VASP"
 
     materials_cloud_index = dialog._provider_combo.findData(
         "materials-cloud-mc3d-pbe"

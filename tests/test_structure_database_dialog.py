@@ -1,8 +1,3 @@
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
-
 from PyQt6.QtCore import QCoreApplication, QEvent
 
 from ase2sprkkr_gui.gui.dialogs.structures.spacegroup_selector import SpaceGroupSelectorDialog
@@ -68,6 +63,14 @@ def test_structure_editor_deferred_gui_work_is_object_owned(_qt_application):
     wyckoff = next(iter(dialog._wyckoff_widgets.values()))
     assert wyckoff._focus_filter.parent() is wyckoff
     assert wyckoff._focus_filter._leave_timer.parent() is wyckoff._focus_filter
+    dialog.show()
+
+    dialog.focus_lattice_parameters()
+    _qt_application.processEvents()
+
+    assert _qt_application.focusWidget() is dialog._lat_vars["a"]
+    dialog.load_prototype(prototype)
+    assert dialog._draw_timer.isActive()
 
     # Deleting the dialog must cancel its pending redraw rather than leaving a
     # Python callback that can run against an already-destroyed Qt widget tree.
@@ -76,16 +79,3 @@ def test_structure_editor_deferred_gui_work_is_object_owned(_qt_application):
     _qt_application.processEvents()
 
 
-def test_database_editor_focuses_first_editable_lattice_parameter(_qt_application):
-    dialog = SpaceGroupSelectorDialog()
-    prototype = next(
-        item for item in load_structure_database() if item.name.startswith("C4 ")
-    )
-    dialog.load_prototype(prototype)
-    dialog.show()
-
-    dialog.focus_lattice_parameters()
-    _qt_application.processEvents()
-
-    assert _qt_application.focusWidget() is dialog._lat_vars["a"]
-    dialog.close()
