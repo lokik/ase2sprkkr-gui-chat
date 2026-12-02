@@ -126,7 +126,7 @@ class ResultStore:
         self._states: dict[int, CalculationStateRecord] = {}
         self._results: dict[int, ResultRecord] = {}
         self._continued_states: set[int] = set()
-        self._result_ids_by_state: dict[int, list[int]] = {}
+        self._latest_results: dict[int, ResultRecord] = {}
 
     def __len__(self) -> int:
         return len(self._results)
@@ -191,19 +191,8 @@ class ResultStore:
         state = self.state_for_result(record)
         return state.branch_id if state is not None else None
 
-    def results_for_state(self, state_id: int) -> tuple[ResultRecord, ...]:
-        return tuple(
-            self._results[result_id]
-            for result_id in self._result_ids_by_state.get(state_id, ())
-        )
-
     def latest_result_for_state(self, state_id: int | None) -> ResultRecord | None:
-        if state_id is None:
-            return None
-        result_ids = self._result_ids_by_state.get(state_id, ())
-        if not result_ids:
-            return None
-        return self._results[result_ids[-1]]
+        return self._latest_results.get(state_id) if state_id is not None else None
 
     def _add_state(
         self,
@@ -394,5 +383,5 @@ class ResultStore:
 
         state_id = record.output_state_id or record.input_state_id
         if state_id is not None:
-            self._result_ids_by_state.setdefault(state_id, []).append(record.id)
+            self._latest_results[state_id] = record
         return record
