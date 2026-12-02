@@ -184,16 +184,3 @@ def test_guided_initial_plan_exposes_shell_only_without_structure():
         action.command != CreateStructure(CreateStructureKind.SHELL)
         for group in active.groups for action in group.actions
     )
-
-
-def test_shell_history_is_part_of_console():
-    dialog = shell.StructureShellDialog()
-    _enter(dialog, "x = 1")
-    _enter(dialog, "x = 2")
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Up)
-    assert dialog.console.input_buffer() == "x = 2"
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Up)
-    assert dialog.console.input_buffer() == "x = 1"
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Down)
-    assert dialog.console.input_buffer() == "x = 2"
-    dialog.reject()

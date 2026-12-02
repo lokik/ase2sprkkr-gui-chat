@@ -108,18 +108,16 @@ def test_persistent_commands_are_restored_without_execution(tmp_path):
     QTest.keyClick(second.console.edit, Qt.Key.Key_Up)
     assert second.console.input_buffer() == "x = 42"
     assert "x" not in second.console.interpreter.locals
-    second.reject()
-
-
-def test_last_use_command_is_saved_after_dialog_acceptance(tmp_path):
-    dialog, history, repl = _dialog(tmp_path)
-    _enter(dialog, "atoms = Atoms('Fe')")
-    _enter(dialog, "use(atoms)")
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert isinstance(dialog.candidate, Atoms)
-    expected = ["atoms = Atoms('Fe')", "use(atoms)"]
-    assert history.load() == expected
-    assert repl.load() == expected
+    QTest.keyClick(second.console.edit, Qt.Key.Key_Down)
+    assert second.console.input_buffer() == "raise ValueError('bad')"
+    second.console.clear_input_buffer()
+    block = "if True:\n    atoms = Atoms('Fe')\nprint(atoms)"
+    _enter(second, block)
+    _enter(second, "use(atoms)")
+    assert second.result() == QDialog.DialogCode.Accepted
+    assert isinstance(second.candidate, Atoms)
+    expected = ["x = 42", "raise ValueError('bad')", block, "use(atoms)"]
+    assert history.load() == repl.load() == expected
 
 
 def test_sharing_disabled_still_restores_and_saves_ase2sprkkr_gui_history(tmp_path):
@@ -160,15 +158,6 @@ def test_shared_python_commands_load_but_are_not_copied_to_private_store(tmp_pat
     assert "python_only" not in dialog.console.interpreter.locals
     dialog.reject()
     assert own.load() == ["own_only = 1"]
-
-
-def test_multiline_shell_input_is_shared_as_one_command(tmp_path):
-    dialog, own, repl = _dialog(tmp_path)
-    block = "if True:\n    x = 5\nprint(x)"
-    _enter(dialog, block)
-    assert own.load() == [block]
-    assert repl.load() == [block]
-    dialog.reject()
 
 
 def test_history_share_setting_defaults_true_and_round_trips(tmp_path):
