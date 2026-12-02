@@ -74,12 +74,12 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
 
     if selected is not None and (selected != candidate_kinds or len(selected) != len(reviewed)):
         raise RuntimeError("Referenced files changed since confirmation; review them again")
-    reference_details = _run_references(manager.file_reference_records(), ignored_run_key)
+    reference_details = _run_references(manager.file_reference_records(), ignored_run_key, describe=reviewed is None)
     for key, imported_ref in imported.items():
         if key == ignored_key:
             continue
         refs = file_references(imported_ref.files.namespace_entries(), manifest=imported_ref.files)
-        label = f"Imported result (project {imported_ref.project_id or 'unassigned'})"
+        label = f"Imported result (project {imported_ref.project_id or 'unassigned'})" if reviewed is None else None
         for reference in local_references(refs, local_path_identities):
             reference_details.setdefault(reference, {})["import", key] = label
     if reviewed is not None:
@@ -87,7 +87,7 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     return plan_file_deletion(candidate_kinds, references=reference_details, host=host)
 
 
-def _run_references(runs, ignored_key, *, remote_of=None):
+def _run_references(runs, ignored_key, *, remote_of=None, describe=True):
     references = {}
     namespace = filesystem_namespace(remote_of) if remote_of is not None else None
     for record in runs:
@@ -98,11 +98,10 @@ def _run_references(runs, ignored_key, *, remote_of=None):
             or not same_filesystem_namespace(namespace, filesystem_namespace(record))
         ):
             continue
-        metadata = record.metadata.get("ase2sprkkr", {})
         label = (
-            f"Run {record.id} ({metadata.get('dataset') or 'unknown dataset'}, "
+            f"Run {record.id} ({record.metadata.get('ase2sprkkr', {}).get('dataset') or 'unknown dataset'}, "
             f"project {record.project_id or 'unassigned'})"
-        )
+        ) if describe else None
         for reference in referenced_paths(record, remote=remote_of is not None):
             references.setdefault(reference, {})["run", record.key] = label
     return references
@@ -133,7 +132,7 @@ def cleanup_remote_files(manager, record, confirmed: FileDeletionPlan) -> tuple[
         with manager.file_mutation(entries, remote_of=record):
             current = classify_deletion(
                 confirmed.observations,
-                _run_references(manager.file_reference_records(), record.key, remote_of=record),
+                _run_references(manager.file_reference_records(), record.key, remote_of=record, describe=False),
             )
             for item in confirmed.observations:
                 path = item["path"]

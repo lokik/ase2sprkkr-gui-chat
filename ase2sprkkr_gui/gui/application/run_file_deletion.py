@@ -21,12 +21,6 @@ class FileDeletionPlan:
     shared_referrers: Mapping[str, Mapping] = field(default_factory=dict)
     host: str | None = None
 
-    def select(self, *, status="ok", kind=None, shared=None) -> tuple[dict, ...]:
-        return tuple(item for item in self.observations
-                     if item["status"] == status
-                     and (kind is None or item.get("kind") == kind)
-                     and (shared is None or (item["path"] in self.shared_referrers) == shared))
-
     def referrers(self, path: str) -> tuple[str, ...]:
         return tuple(sorted(set(self.shared_referrers.get(path, {}).values())))
 
