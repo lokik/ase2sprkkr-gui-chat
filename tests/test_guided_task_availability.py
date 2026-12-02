@@ -43,51 +43,17 @@ def test_missing_backend_task_becomes_unavailable_before_materialization(monkeyp
     assert created == []
 
 
-def test_backend_task_import_error_becomes_unavailable(monkeypatch):
-    error = ImportError("missing backend module")
-    monkeypatch.setattr(
-        guided_input_module.InputParameters,
-        "is_task_name",
-        lambda _task: "SCF",
-    )
+@pytest.mark.parametrize("error", [ImportError("missing backend module"), KeyError("broken definition"), RuntimeError("broken task definition")])
+def test_only_backend_import_error_becomes_unavailable(monkeypatch, error):
+    monkeypatch.setattr(guided_input_module.InputParameters, "is_task_name", lambda _task: "SCF")
 
     def fail_create(_task):
         raise error
 
     monkeypatch.setattr(guided_input_module.InputParameters, "create", fail_create)
-
-    with pytest.raises(GuidedTaskUnavailable) as raised:
-        guided_input_module.select_guided_input_parameters(
-            "scf",
-            dataset_default_mode="auto",
-        )
-
-    assert raised.value.__cause__ is error
-
-
-@pytest.mark.parametrize(
-    "error",
-    (KeyError("broken definition"), RuntimeError("broken task definition")),
-)
-def test_backend_task_programming_errors_propagate(monkeypatch, error):
-    monkeypatch.setattr(
-        guided_input_module.InputParameters,
-        "is_task_name",
-        lambda _task: "SCF",
-    )
-
-    def fail_create(_task):
-        raise error
-
-    monkeypatch.setattr(guided_input_module.InputParameters, "create", fail_create)
-
-    with pytest.raises(type(error)) as raised:
-        guided_input_module.select_guided_input_parameters(
-            "scf",
-            dataset_default_mode="auto",
-        )
-
-    assert raised.value is error
+    with pytest.raises(GuidedTaskUnavailable if isinstance(error, ImportError) else type(error)) as raised:
+        guided_input_module.select_guided_input_parameters("scf", dataset_default_mode="auto")
+    assert (raised.value.__cause__ if isinstance(error, ImportError) else raised.value) is error
 
 
 def test_expected_guided_task_unavailability_is_reported(monkeypatch, tmp_path):
