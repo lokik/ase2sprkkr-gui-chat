@@ -85,29 +85,24 @@ def test_guided_spleed_inherits_the_exact_potential_version(tmp_path):
     assert _execution(request)._input_source("Fe2.pot") == {"potential": str(source)}
 
 
-def test_structure_edit_invalidates_direct_file_reuse(tmp_path):
+@pytest.mark.parametrize("restart", [False, True])
+def test_edit_or_restart_invalidates_direct_file_reuse(tmp_path, restart):
     _source, controller = _file_backed_workspace(tmp_path)
-    def change_geometry(atoms):
-        atoms.positions[0, 0] += 0.2
-        return atoms
-    controller.apply_structure_edit(
-        change_geometry, expected_structure_generation=controller.structure_generation
-    )
+    if restart:
+        controller.use_for_new_calculation()
+        assert controller.restarted
+    else:
+        def change_geometry(atoms):
+            atoms.positions[0, 0] += 0.2
+            return atoms
+        controller.apply_structure_edit(
+            change_geometry, expected_structure_generation=controller.structure_generation
+        )
     assert controller.reusable_potential_version() is None
     request = controller.create_calculation_request()
     assert request.reusable_potential_version is None
-    assert _execution(request)._input_source("Fe2.pot") == {
-        "atoms": request.atoms, "potential_file": "Fe2.pot"
-    }
-
-
-def test_restart_scf_never_bypasses_potential_serialization(tmp_path):
-    _source, controller = _file_backed_workspace(tmp_path)
-    controller.use_for_new_calculation()
-    assert controller.restarted
-    assert controller.reusable_potential_version() is None
-    request = controller.create_calculation_request()
-    assert request.restart_scf
+    if restart:
+        assert request.restart_scf
     assert _execution(request)._input_source("Fe2.pot") == {
         "atoms": request.atoms, "potential_file": "Fe2.pot"
     }

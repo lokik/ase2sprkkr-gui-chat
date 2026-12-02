@@ -24,17 +24,6 @@ def _record(*, result_files=None):
     )
 
 
-def test_result_file_state_is_exposed():
-    record = _record(
-        result_files=SimpleNamespace(state=SimpleNamespace(value="overwritten")),
-    )
-
-    job = PersistentJob.from_run_record(record)
-
-    assert job.result_files_state == "overwritten"
-    assert not job.result_files_verified
-
-
 def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     from ase2sprkkr.outputs.task_result import TaskResult
     from kkrunner.files import FileEntry, FileManifest, FileVersion
@@ -121,25 +110,6 @@ def test_explicit_result_file_check_marks_state_as_verified(make_job_source):
     assert verified.result_files_verified
 
 
-def test_result_file_check_uses_persisted_store(make_job_source):
-    record = _record(
-        result_files=SimpleNamespace(state=SimpleNamespace(value="current")),
-    )
-
-    class Store:
-        @staticmethod
-        def runs(*, on_error=None):
-            return (record,)
-
-        @staticmethod
-        def get(run_id):
-            assert run_id == record.id
-            return record
-
-    source = make_job_source(SimpleNamespace(store=Store()))
-
-    assert source.check_result_files(record.id).result_files_verified
-
 def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_source):
     from kkrunner.files import FileEntry, FileManifest, FileVersion
 
@@ -160,6 +130,11 @@ def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_
             return record
 
     source = make_job_source(SimpleNamespace(store=Store()))
+    listed = source.jobs()[0]
+    assert listed.result_files_state == "current"
+    assert not listed.result_files_verified
+    checked = source.check_result_files(record.id)
+    assert checked.result_files_state == "current" and checked.result_files_verified
     output.write_text("after")
     checked = source.check_result_files(record.id)
     assert checked.result_files_state == "overwritten"

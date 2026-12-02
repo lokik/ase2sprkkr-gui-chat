@@ -113,7 +113,10 @@ def test_preloading_stays_off_gui_thread_and_never_adopts(monkeypatch):
     controller._executor.shutdown(wait=True, cancel_futures=True)
 
 
-def test_background_errors_are_not_cached_and_manual_loading_can_retry(monkeypatch):
+@pytest.mark.parametrize("retry", ["manual", "revision"])
+def test_preload_error_retries_only_on_explicit_request_or_result_change(monkeypatch, retry):
+    from dataclasses import replace
+
     app = QApplication.instance() or QApplication([])
     source = _Source()
     source.release.set()
@@ -121,6 +124,8 @@ def test_background_errors_are_not_cached_and_manual_loading_can_retry(monkeypat
 
     def flaky(job_id):
         attempts.append(job_id)
+        if retry == "revision":
+            raise EOFError("Unexpected end of output")
         if len(attempts) == 1:
             raise ValueError("invalid output")
         return {"ok": job_id}
@@ -131,17 +136,29 @@ def test_background_errors_are_not_cached_and_manual_loading_can_retry(monkeypat
     controller.bind_view(view)
     controller.preload_results(("first",))
     _spin_until(app, lambda: "Result unavailable:" in view.result_widget._empty_label.text())
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
-        lambda _view, operation, **kwargs: (
-            kwargs["on_success"](operation())
-            if "on_success" in kwargs else operation()
-        ),
-    )
-    published = []
-    monkeypatch.setattr(controller, "_publish_result", lambda *args, **kw: published.append((args, kw)))
-    controller._load_result_requested(view, "first")
-    assert published and published[0][0] == ("first", {"ok": "first"})
+    source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00")
+    for _ in range(5):
+        controller._source_changed("first")
+        controller.preload_results(("first",))
+        app.processEvents()
+    assert attempts.count("first") == 1
+    if retry == "revision":
+        assert "Unexpected end of output" in view.result_widget._empty_label.text()
+        source.metadata["first"] = replace(source.metadata["first"], return_code=139)
+        controller._source_changed("first")
+        _spin_until(app, lambda: attempts.count("first") == 2)
+    else:
+        monkeypatch.setattr(
+            "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
+            lambda _view, operation, **kwargs: (
+                kwargs["on_success"](operation()) if "on_success" in kwargs else operation()
+            ),
+        )
+        published = []
+        monkeypatch.setattr(controller, "_publish_result", lambda *args, **kw: published.append((args, kw)))
+        controller._load_result_requested(view, "first")
+        assert published and published[0][0] == ("first", {"ok": "first"})
+    controller.unbind_view(view)
     view.close()
     controller._executor.shutdown(wait=True, cancel_futures=True)
 
@@ -186,46 +203,6 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     assert opened == ["first"]
     controller._load_result_requested(view, "first")
     assert parsed == ["first", "first"]  # Load uses the refreshed cache.
-    view.close()
-    controller._executor.shutdown(wait=True, cancel_futures=True)
-
-
-def test_failed_result_parse_is_not_requeued_by_project_reprojection():
-    from dataclasses import replace
-
-    app = QApplication.instance() or QApplication([])
-    source = _Source()
-    source.release.set()
-    attempts = []
-
-    def fail_parse(job_id):
-        attempts.append(job_id)
-        raise EOFError("Unexpected end of output")
-
-    source.load_result = fail_parse
-    controller = PersistentJobsController(source)
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
-    controller.bind_view(view)
-    controller.preload_results(("first",))
-    _spin_until(app, lambda: "Result unavailable:" in view.result_widget._empty_label.text())
-    assert attempts.count("first") == 1
-
-    # Project projection and status timestamps do not change a captured result.
-    source.metadata["first"] = replace(
-        source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00"
-    )
-    for _ in range(5):
-        controller._source_changed("first")
-        controller.preload_results(("first",))
-        app.processEvents()
-    assert attempts.count("first") == 1
-    assert "Unexpected end of output" in view.result_widget._empty_label.text()
-
-    # A result-relevant revision change permits one new attempt.
-    source.metadata["first"] = replace(source.metadata["first"], return_code=139)
-    controller._source_changed("first")
-    _spin_until(app, lambda: attempts.count("first") == 2)
-    controller.unbind_view(view)
     view.close()
     controller._executor.shutdown(wait=True, cancel_futures=True)
 

@@ -88,16 +88,17 @@ def test_terminal_runs_cannot_be_attached(state):
     assert not job.attachable
 
 
-def test_submitting_run_without_backend_identity_cannot_be_attached():
-    assert not PersistentJob.from_run_record(record(RunState.SUBMITTING, backend_id=None)).attachable
-
-
 def test_download_retry_is_explicit_and_requires_successful_execution():
     job = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.DOWNLOAD, return_code=0))
     assert job.is_final
     assert job.can_retry_download
     assert not job.attachable
-    assert not PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1)).can_retry_download
+    execution_failure = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1))
+    assert not execution_failure.can_retry_download
+    assert not execution_failure.can_retry_postprocessing
+    ready = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.POSTPROCESSING, return_code=0))
+    assert ready.can_retry_postprocessing
+    assert not PersistentJob.from_run_record(record(RunState.FINISHED)).can_retry_postprocessing
 
 
 def test_source_tracks_authoritative_changes(make_job_source):
@@ -132,17 +133,6 @@ def test_attach_and_load_delegate_to_backend_api(monkeypatch, make_job_source):
     assert source.load_result(item.id) is result
     assert calls == [("attach", item.id), ("load", item.id, {"allow_unparsed": True})]
 
-def test_postprocessing_retry_requires_successful_execution():
-    ready = PersistentJob.from_run_record(
-        record(RunState.FAILED, failure_phase=FailurePhase.POSTPROCESSING, return_code=0)
-    )
-    assert ready.can_retry_postprocessing
-    assert not PersistentJob.from_run_record(
-        record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1)
-    ).can_retry_postprocessing
-    assert not PersistentJob.from_run_record(record(RunState.FINISHED)).can_retry_postprocessing
-
-
 def test_history_excludes_records_from_other_applications(make_job_source):
     foreign = record(RunState.FINISHED)
     foreign.metadata = {"other_application": {"task": "DOS"}}
@@ -168,23 +158,20 @@ def test_explicit_postprocessing_retry_delegates_to_application(monkeypatch, mak
     assert calls == [(manager, item.id)]
     assert store.calls == [item.id]
 
-def test_unknown_supervised_ssh_run_can_be_reattached_after_restart():
+@pytest.mark.parametrize("backend", ["kkrunner", "direct"])
+def test_unknown_ssh_run_explains_backend_reattachment_capability(backend):
     item = record(RunState.UNKNOWN)
-    item.execution = replace(item.execution, backend=BackendConfig("kkrunner"))
+    item.execution = replace(item.execution, backend=BackendConfig(backend))
     restored = PersistentJob.from_run_record(item)
-    assert restored.attachable
-    assert restored.reattach_unavailable_reason is None
     assert not restored.is_final
-
-
-def test_unknown_direct_ssh_run_explains_why_it_cannot_be_reattached():
-    item = record(RunState.UNKNOWN)
-    item.execution = replace(item.execution, backend=BackendConfig("direct"))
-    restored = PersistentJob.from_run_record(item)
-    assert not restored.attachable
-    assert "no saved output" in restored.reattach_unavailable_reason.lower()
-    assert not restored.cancelable
-    assert "verified PID" in restored.cancel_unavailable_reason
+    if backend == "kkrunner":
+        assert restored.attachable
+        assert restored.reattach_unavailable_reason is None
+    else:
+        assert not restored.attachable
+        assert "no saved output" in restored.reattach_unavailable_reason.lower()
+        assert not restored.cancelable
+        assert "verified PID" in restored.cancel_unavailable_reason
 
 
 def test_submitting_run_explains_missing_backend_identity():

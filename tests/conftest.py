@@ -1,6 +1,11 @@
 """Shared pytest fixtures for GUI tests."""
 from __future__ import annotations
 
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
+
 import pytest
 from PyQt6.QtCore import QCoreApplication, QEvent
 from PyQt6.QtWidgets import QApplication
@@ -11,6 +16,11 @@ def _qt_application() -> QApplication:
     """Keep the process-wide Qt application alive for the whole test session."""
     application = QApplication.instance() or QApplication([])
     return application
+
+
+@pytest.fixture
+def application(_qt_application):
+    return _qt_application
 
 
 @pytest.fixture(autouse=True)

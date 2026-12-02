@@ -97,6 +97,10 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     delete_local_files(plan.files, snapshots=plan.snapshots)
     assert not own.exists()
     assert shared.exists() and link.is_symlink() and directory.exists()
+    own.write_text("data")  # Check a live symlink, not only a dangling one.
+    plan = plan_file_deletion((str(link),), other_references=(str(link),))
+    assert plan.selectable_files == ()
+    assert plan.unsafe == (str(link),)
 
 
 def test_run_cleanup_keeps_files_referenced_by_other_runs(tmp_path, make_job_source):
@@ -232,21 +236,29 @@ def test_imported_reference_cannot_delete_a_tracked_runs_file(tmp_path, make_job
     assert output.exists()
 
 
-def test_file_changed_since_confirmation_cannot_be_deleted(tmp_path, make_job_source):
-    output = tmp_path / "important.out"
-    output.write_text("before")
-    first = _record("run", tmp_path, FileManifest(stdout=FileEntry(local_path=str(output))))
-    source, store = _source(make_job_source, first)
-    old_plan = source.referenced_file_deletion(first.id)
-    output.write_text("contents replaced after dialog opened")
+@pytest.mark.parametrize("directory", [False, True])
+def test_changed_file_or_directory_requires_new_confirmation(tmp_path, make_job_source, directory):
+    path = tmp_path / "output"
+    if directory:
+        path.mkdir()
+        (path / "original.tau").write_text("before")
+    else:
+        path.write_text("before")
+    run = _record("run", tmp_path, FileManifest(outputs=(
+        FileEntry(local_path=str(path), kind="directory" if directory else "file"),
+    )))
+    source, store = _source(make_job_source, run)
+    plan = source.referenced_file_deletion(run.id)
+    changed = path / "unexpected.tau" if directory else path
+    changed.write_text("contents replaced after dialog opened")
     with pytest.raises(RuntimeError, match="last-modified times"):
         source.forget(
-            first.id, delete_files=True, expected_files=old_plan.files,
-            expected_file_snapshots=old_plan.snapshots,
+            run.id, delete_files=True,
+            expected_files=plan.directories if directory else plan.files,
+            expected_file_snapshots=plan.directory_snapshots if directory else plan.snapshots,
         )
-    assert output.read_text() == "contents replaced after dialog opened"
+    assert changed.read_text() == "contents replaced after dialog opened"
     assert "run" in store.records
-
 
 
 def test_partial_selection_removes_only_checked_files(tmp_path, make_job_source):
@@ -328,17 +340,6 @@ def test_new_other_run_reference_after_preview_forces_review(tmp_path, make_job_
             allow_shared_files=True,
         )
     assert file.exists() and "first" in store.records
-
-
-def test_symlink_cannot_be_selected_even_when_other_run_references_it(tmp_path):
-    target = tmp_path / "result.dos"
-    target.write_text("target")
-    link = tmp_path / "alias.dos"
-    link.symlink_to(target)
-    plan = plan_file_deletion((str(link),), other_references=(str(link),))
-    assert plan.selectable_files == ()
-    assert plan.unsafe == (str(link),)
-
 
 
 @pytest.mark.parametrize("other_host", ("cluster", "cluster-alias"))
@@ -510,27 +511,6 @@ def test_declared_directory_becomes_shared_when_other_run_uses_descendant(tmp_pa
             expected_shared_files=(str(taudir),),
         )
     assert taudir.exists() and "first" in store.records
-
-
-def test_directory_changed_after_confirmation_is_not_deleted(tmp_path, make_job_source):
-    taudir = tmp_path / "tau"
-    taudir.mkdir()
-    (taudir / "original.tau").write_text("before")
-    run = _record(
-        "run", tmp_path,
-        FileManifest(outputs=(FileEntry(local_path=str(taudir), kind="directory"),)),
-    )
-    source, store = _source(make_job_source, run)
-    plan = source.referenced_file_deletion("run")
-    (taudir / "unexpected.tau").write_text("new file")
-    with pytest.raises(RuntimeError, match="last-modified times"):
-        source.forget(
-            "run", delete_files=True,
-            expected_files=plan.directories,
-            expected_file_snapshots=plan.directory_snapshots,
-        )
-    assert (taudir / "unexpected.tau").exists()
-    assert "run" in store.records
 
 
 def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_job_source):

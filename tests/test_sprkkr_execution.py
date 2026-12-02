@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from ase2sprkkr import InputParameters
@@ -203,12 +201,20 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
             runner.close()
 
 
-def test_execution_constructs_sprkkr_with_selected_profile(monkeypatch, tmp_path):
+@pytest.mark.parametrize("project_id", [None, "project-17", "standalone"])
+@pytest.mark.parametrize("clear_cache", [False, True])
+def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp_path, project_id, clear_cache):
+    from kkrunner import MemoryRunStore, RunManager
+    manager = RunManager(MemoryRunStore())
+    bound_manager = object()
+    project_ids = []
     captured = {}
+    backend_result, loaded_result = object(), object()
 
-    class Calculator:
-        def create_run(self, **_kwargs):
-            return Runner()
+    class Manager:
+        def for_project(self, selected):
+            project_ids.append(selected)
+            return bound_manager
 
     class Runner:
         record = None
@@ -218,22 +224,39 @@ def test_execution_constructs_sprkkr_with_selected_profile(monkeypatch, tmp_path
             pass
 
         def wait(self):
-            return object()
+            return backend_result
+
+    class Calculator:
+        def create_run(self, **kwargs):
+            captured.update(kwargs)
+            return Runner()
 
     def make_calculator(*, profile):
-        captured["profile"] = profile
+        assert profile == "cluster"
         return Calculator()
 
+    def load_result(result, *, fallback_directory, persistent_ref):
+        assert result is backend_result
+        assert fallback_directory == str(tmp_path)
+        assert persistent_ref == ("run-1" if selected else None)
+        return loaded_result
+
     monkeypatch.setattr(execution_module, "SPRKKR", make_calculator)
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-
-    SprkkrExecution(
-        _request(tmp_path),
-        _Cancellation(),
+    monkeypatch.setattr(execution_module, "load_result", load_result)
+    standalone = project_id == "standalone"
+    selected = None if standalone else project_id
+    execution = SprkkrExecution(
+        _request(tmp_path, clear_cache=clear_cache), _Cancellation(),
         profile_name="cluster",
-    ).run()
-
-    assert captured == {"profile": "cluster"}
+        execution_manager=None if standalone else Manager() if selected else manager,
+        project_id=selected,
+    )
+    assert execution.run() is loaded_result
+    assert captured["project"] is (None if standalone else bound_manager if selected else manager)
+    assert project_ids == ([selected] if selected else [])
+    assert captured["print_output"] is False
+    assert captured["empty_spheres"] is False
+    assert captured["clear_cache"] is clear_cache
 
 
 def test_execution_retains_request_structure_without_copying(monkeypatch, tmp_path):
@@ -263,117 +286,14 @@ def test_execution_retains_request_structure_without_copying(monkeypatch, tmp_pa
     assert all(atoms is request.atoms for atoms in captured)
 
 
-def test_execution_requests_persistent_backend_run(monkeypatch, tmp_path):
-    captured = {}
-
-    class Runner:
-        record = None
-        id = "run-1"
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return object()
-
-    class Calculator:
-        def create_run(self, **kwargs):
-            captured.update(kwargs)
-            return Runner()
-
-    execution = SprkkrExecution(_request(tmp_path, clear_cache=True), _Cancellation())
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-
-    execution.run()
-
-    assert captured["project"] is None
-    assert captured["print_output"] is False
-    assert captured["empty_spheres"] is False
-    assert captured["clear_cache"] is True
-
-
-def test_execution_binds_persistent_manager_to_launch_project(monkeypatch, tmp_path):
-    captured = {}
-    bound_manager = object()
-    project_ids = []
-
-    class Manager:
-        def for_project(self, project_id):
-            project_ids.append(project_id)
-            return bound_manager
-
-    manager = Manager()
-
-    class Runner:
-        id = "run-1"
-        record = SimpleNamespace(
-            execution=SimpleNamespace(
-                transport=SimpleNamespace(is_local=True, host=None)
-            )
-        )
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return object()
-
-    class Calculator:
-        def create_run(self, **kwargs):
-            captured.update(kwargs)
-            return Runner()
-
-    execution = SprkkrExecution(
-        _request(tmp_path),
-        _Cancellation(),
-        execution_manager=manager,
-        project_id="project-17",
-    )
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-
-    execution.run()
-
-    assert captured["project"] is bound_manager
-    assert project_ids == ["project-17"]
-
-
-def test_cancel_before_registration_never_submits(monkeypatch, tmp_path):
-    cancellation = _Cancellation(requested=True)
+@pytest.mark.parametrize("before_registration", [True, False])
+def test_cancellation_before_or_during_submission_is_handled_once(monkeypatch, tmp_path, before_registration):
+    cancellation = _Cancellation(requested=before_registration)
     events = []
 
     class Runner:
         record = None
-        def cancel(self):
-            events.append("cancel")
 
-        def submit(self):  # pragma: no cover - contract forbids this
-            events.append("submit")
-
-    class Calculator:
-        def create_run(self, **_kwargs):
-            return Runner()
-
-    execution = SprkkrExecution(_request(tmp_path), cancellation)
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-
-    try:
-        execution.run()
-    except ExecutionCancelled:
-        pass
-    else:  # pragma: no cover - assertion helper
-        raise AssertionError("cancelled execution must not continue")
-
-    assert events == ["cancel"]
-
-
-def test_cancel_racing_with_submit_is_not_cancelled_twice(monkeypatch, tmp_path):
-    cancellation = _Cancellation()
-    events = []
-
-    class Runner:
-        record = None
         def submit(self):
             events.append("submit")
             cancellation.requested = True
@@ -391,50 +311,14 @@ def test_cancel_racing_with_submit_is_not_cancelled_twice(monkeypatch, tmp_path)
 
     execution = SprkkrExecution(_request(tmp_path), cancellation)
     monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-
-    try:
+    with pytest.raises(ExecutionCancelled):
         execution.run()
-    except ExecutionCancelled:
-        pass
-    else:  # pragma: no cover - assertion helper
-        raise AssertionError("cancelled execution must not continue")
-
-    assert events == ["submit", "cancel", "wait"]
+    assert events == (["cancel"] if before_registration else ["submit", "cancel", "wait"])
 
 
-def test_persistent_reference_is_forwarded_to_result_loader(monkeypatch, tmp_path):
-    backend_result = object()
-    loaded_result = object()
-    calls = []
-
-    class Runner:
-        record = None
-        id = "persistent-run-42"
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return backend_result
-
-    class Calculator:
-        def create_run(self, **_kwargs):
-            return Runner()
-
-    def load_result(result, *, fallback_directory, persistent_ref):
-        calls.append((result, fallback_directory, persistent_ref))
-        return loaded_result
-
-    execution = SprkkrExecution(_request(tmp_path), _Cancellation())
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", load_result)
-
-    assert execution.run() is loaded_result
-    assert calls == [(backend_result, str(tmp_path), None)]
-
-
-def test_execution_notifies_persistent_job_id_after_submit_and_completion(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize("broken_observer", [False, True])
+def test_execution_notifies_authoritative_records_even_if_observer_fails(
+    monkeypatch, tmp_path, broken_observer,
 ):
     changes = []
 
@@ -456,52 +340,21 @@ def test_execution_notifies_persistent_job_id_after_submit_and_completion(
         def create_run(self, **_kwargs):
             return Runner()
 
-    execution = SprkkrExecution(
-        _request(tmp_path),
-        _Cancellation(),
-        persistent_job_changed=changes.append,
-    )
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-
-    execution.run()
-
-    assert [record.state for record in changes] == [RunState.RUNNING, RunState.FINISHED]
-
-
-def test_persistent_job_observer_failure_does_not_fail_calculation(
-    monkeypatch, tmp_path
-):
-    from kkrunner import MemoryRunStore, RunManager, RunState
-    manager = RunManager(MemoryRunStore())
-
-    class Runner:
-        record = manager.new_record(directory=tmp_path)
-        id = record.id
-
-        def submit(self):
-            self.record = manager.transition(self.record, state=RunState.RUNNING)
-
-        def wait(self):
-            self.record = manager.transition(self.record, state=RunState.FINISHED)
-            return object()
-
-    class Calculator:
-        def create_run(self, **_kwargs):
-            return Runner()
-
-    def broken_observer(_job_id):
-        raise RuntimeError("observer failure")
+    def observer(record):
+        changes.append(record)
+        if broken_observer:
+            raise RuntimeError("observer failure")
 
     execution = SprkkrExecution(
-        _request(tmp_path),
-        _Cancellation(),
-        persistent_job_changed=broken_observer,
+        _request(tmp_path), _Cancellation(), persistent_job_changed=observer,
     )
     monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
     monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
 
     assert execution.run() is not None
+
+    assert [record.state for record in changes] == [RunState.RUNNING, RunState.FINISHED]
+    assert all(record.store is manager.store for record in changes)
 
 
 def test_embedded_execution_uses_native_result_interpretation(
@@ -640,45 +493,3 @@ def test_run_monitor_forwards_worker_submit_signal_on_gui_thread(tmp_path):
     window.close()
 
 
-@pytest.mark.parametrize("clear_cache", [False, True])
-def test_unassigned_gui_run_uses_session_manager(tmp_path, monkeypatch, clear_cache):
-    from kkrunner import MemoryRunStore, RunManager
-    manager = RunManager(MemoryRunStore())
-    captured = {}
-
-    class Runner:
-        record = None
-        id = "run-1"
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return object()
-
-    class Calculator:
-        def create_run(self, **kwargs):
-            captured.update(kwargs)
-            return Runner()
-
-    execution = SprkkrExecution(
-        _request(tmp_path, clear_cache=clear_cache), _Cancellation(),
-        execution_manager=manager,
-    )
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-    execution.run()
-    assert captured["project"] is manager
-    assert captured["clear_cache"] is clear_cache
-
-
-def test_execution_notifies_with_authoritative_run_record(tmp_path):
-    from kkrunner import MemoryRunStore, RunManager
-    manager = RunManager(MemoryRunStore())
-    record = manager.transition(manager.new_record(directory=tmp_path), state="running")
-    changes = []
-    execution = SprkkrExecution(_request(tmp_path), _Cancellation(),
-                                persistent_job_changed=changes.append)
-    execution._notify_persistent_job_changed(SimpleNamespace(id=record.id, record=record))
-    assert changes == [record]
-    assert changes[0].store is manager.store

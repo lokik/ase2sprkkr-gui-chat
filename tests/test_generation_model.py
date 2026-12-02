@@ -254,22 +254,6 @@ def test_calculation_context_rejects_conflict_without_partial_changes(tmp_path):
     assert [item.component for item in conflicts[0]] == ["active project"]
 
 
-def test_result_publication_does_not_advance_workspace_generations(tmp_path):
-    controller = _controller(tmp_path)
-    generations = _generations(controller)
-    request = controller.create_calculation_request()
-    result = _result("DOS")
-
-    adoption = controller.adopt_calculation_result(
-        _loaded(result, directory=str(tmp_path)),
-        request=request,
-    )
-
-    assert not adoption.workspace_updated
-    assert _generations(controller) == generations
-    assert controller.result_store.results[0].result is result
-
-
 def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(tmp_path):
     controller = _controller(tmp_path)
     generations = _generations(controller)
@@ -280,6 +264,8 @@ def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(t
 
     adoption = controller.adopt_calculation_result(_loaded(first, atoms=Atoms("Cu")), request=request_a)
     assert not adoption.workspace_updated
+    assert _generations(controller) == generations
+    assert controller.result_store.results[0].result is first
     assert controller.atoms.get_chemical_symbols() == ["Fe"]
     controller.adopt_calculation_result(_loaded(second), request=request_b)
 

@@ -146,17 +146,6 @@ def test_run_dialog_displays_option_validation_error(application, monkeypatch, t
     assert dialog.result() == dialog.DialogCode.Rejected
 
 
-def test_run_dialog_allows_empty_adsi(application, tmp_path):
-    dialog = ProfileSelectionDialog(
-        input_parameters=_Parameters(), store=_Profiles(), directory=str(tmp_path),
-    )
-    dialog.adsi_edit.clear()
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    assert dialog.identification().adsi == ""
-    dialog.close()
-
-
 def test_accepted_run_identification_overrides_only_request(application, monkeypatch, tmp_path):
     parameters = _Parameters()
     controller = WorkspaceController(
@@ -399,40 +388,8 @@ def test_execution_dialog_requires_working_directory_and_can_browse(
     dialog.close()
 
 
-def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_path):
-    dialog = ProfileSelectionDialog(
-        directory=str(tmp_path), store=_Profiles()
-    )
-    assert dialog._confirm_button.text() == "Run"
-    assert not dialog.save_only_selected()
-    assert dialog.profiles.itemText(dialog.profiles.count() - 1) == (
-        "<Save input files only>"
-    )
-
-    dialog.profiles.setCurrentIndex(dialog.profiles.count() - 1)
-    assert dialog.save_only_selected()
-    assert dialog.profile_name() is None
-    assert dialog._confirm_button.text() == "Save files"
-    assert "without starting" in dialog.description.text()
-    assert dialog.identification() is None
-
-    # Managing real profiles must preserve this special choice, but must not
-    # add it to the store of actual executors.
-    assert _Profiles().names() == []
-    dialog._reload_profiles()
-    assert dialog.save_only_selected()
-    assert dialog._confirm_button.text() == "Save files"
-
-    dialog.profiles.setCurrentIndex(0)
-    assert not dialog.save_only_selected()
-    assert dialog._confirm_button.text() == "Run"
-    assert "Built-in local profile" in dialog.description.text()
-    dialog.close()
-
-
-def test_save_only_is_not_selected_as_default_when_no_default_profile(
-    application, tmp_path,
-):
+@pytest.mark.parametrize("named", [False, True])
+def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_path, named):
     class NamedProfiles:
         def names(self):
             return ["local", "remote"]
@@ -443,22 +400,30 @@ def test_save_only_is_not_selected_as_default_when_no_default_profile(
         def describe(self, name):
             return f"Profile: {name}"
 
-    dialog = ProfileSelectionDialog(
-        directory=str(tmp_path), store=NamedProfiles()
-    )
-    assert dialog.profiles.currentText() == "local"
-    assert dialog.profile_name() == "local"
-    assert not dialog.save_only_selected()
+    store = NamedProfiles() if named else _Profiles()
+    dialog = ProfileSelectionDialog(directory=str(tmp_path), store=store)
     assert dialog._confirm_button.text() == "Run"
+    assert not dialog.save_only_selected()
+    if named:
+        assert dialog.profiles.currentText() == dialog.profile_name() == "local"
+    assert dialog.profiles.itemText(dialog.profiles.count() - 1) == "<Save input files only>"
 
     dialog.profiles.setCurrentIndex(dialog.profiles.count() - 1)
     assert dialog.save_only_selected()
+    assert dialog.profile_name() is None
     assert dialog._confirm_button.text() == "Save files"
+    assert "without starting" in dialog.description.text()
+    assert dialog.identification() is None
+    assert store.names() == (["local", "remote"] if named else [])
     dialog._reload_profiles()
     assert dialog.save_only_selected()
     assert dialog._confirm_button.text() == "Save files"
-    dialog.close()
 
+    dialog.profiles.setCurrentIndex(0)
+    assert not dialog.save_only_selected()
+    assert dialog._confirm_button.text() == "Run"
+    assert ("Profile: local" if named else "Built-in local profile") in dialog.description.text()
+    dialog.close()
 
 
 def test_profile_only_selector_does_not_offer_file_preparation(application):

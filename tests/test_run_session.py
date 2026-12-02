@@ -15,26 +15,20 @@ def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     record = manager.new_record(directory=tmp_path, detached=True)
     record = manager.transition(record, state=RunState.RUNNING,
                                 execution=record.execution.submitted("native-42"))
-    refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"))
+    out = tmp_path / "out"
+    out.write_text("original")
+    output_ref = WindowReference.output(FileVersion.capture(out, require_digest=True))
+    refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"), output_ref)
     save_session(path, (record,), refs)
+    out.write_text("overwritten")
     new = MemoryRunStore()
-    assert take_session(path, new) == refs
+    restored = take_session(path, new)
+    assert restored == refs
+    assert not restored[-1].version.is_current()
     assert new.get(record.id) == record
     assert new.get(record.id).store is new
     assert take_session(path, MemoryRunStore()) == ()
     assert not path.exists()
-
-
-def test_session_output_reference_retains_original_version(tmp_path):
-    path = tmp_path / "session.json"
-    out = tmp_path / "out"
-    out.write_text("original")
-    ref = WindowReference.output(FileVersion.capture(out, require_digest=True))
-    save_session(path, (), (ref,))
-    out.write_text("overwritten")
-    restored, = take_session(path, MemoryRunStore())
-    assert restored == ref
-    assert not restored.version.is_current()
 
 
 def test_invalid_session_entry_does_not_prevent_other_windows(tmp_path):

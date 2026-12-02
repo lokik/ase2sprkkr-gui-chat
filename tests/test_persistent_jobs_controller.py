@@ -178,6 +178,9 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
     assert monitor_window.show_calls == 2
     assert monitor_window.raise_calls == 1
     assert monitor_window.activate_calls == 1
+    source.publish(_job("second", updated_at="2026-10-14T09:00:00+00:00"))
+    assert {item.id for item in first.all_jobs} == {job.id, "second"}
+    assert {item.id for item in second.all_jobs} == {job.id, "second"}
 
 
 def test_finalization_retry_uses_attached_monitor_without_marking_job_active(monkeypatch):
@@ -293,45 +296,27 @@ def test_launch_monitor_is_owned_before_id_and_publishes_lifecycle_updates(monke
     assert launch_window.activate_calls == 1
 
 
-def test_two_launch_monitors_cannot_claim_same_persistent_job():
+@pytest.mark.parametrize("attached", [False, True])
+def test_launch_cannot_claim_job_owned_by_another_monitor(monkeypatch, attached):
     job = _job("run-17")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    first = _LaunchWindow()
+    controller = PersistentJobsController(_Source((job,)))
+    if attached:
+        first = _MonitorWindow()
+        monkeypatch.setattr(controller_module, "create_attached_run_monitor_window", lambda *a, **kw: first)
+        controller.open_monitor_window(job.id)
+    else:
+        first = _LaunchWindow()
+        controller.track_launch_window(first)
+        first.persistentJobChanged.emit(job.id)
+
     second = _LaunchWindow()
-    controller.track_launch_window(first)
     controller.track_launch_window(second)
-
-    first.persistentJobChanged.emit(job.id)
-
     with pytest.raises(ValueError, match="another monitor window"):
         controller.register_launch_job(job.id, second)
 
     assert controller._monitor_windows == {job.id: first}
     assert second in controller._pending_monitor_windows
-    assert second.close_calls == 0
-
-
-def test_launch_cannot_replace_existing_attached_monitor(monkeypatch):
-    job = _job("run-17")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    attached_window = _MonitorWindow()
-    monkeypatch.setattr(
-        controller_module,
-        "create_attached_run_monitor_window",
-        lambda *_args, **_kwargs: attached_window,
-    )
-    controller.open_monitor_window(job.id)
-
-    launch_window = _LaunchWindow()
-    controller.track_launch_window(launch_window)
-    with pytest.raises(ValueError, match="another monitor window"):
-        controller.register_launch_job(job.id, launch_window)
-
-    assert controller._monitor_windows == {job.id: attached_window}
-    assert launch_window in controller._pending_monitor_windows
-    assert attached_window.close_calls == 0
+    assert first.close_calls == second.close_calls == 0
 
 
 def test_failed_first_reload_publishes_later_successful_lifecycle_updates():
@@ -368,20 +353,6 @@ def test_failed_first_reload_publishes_later_successful_lifecycle_updates():
 
     launch_window.persistentJobChanged.emit(job.id)
     assert updates == [(job.id, launch_window), (job.id, launch_window)]
-
-
-def test_source_change_upserts_job_in_all_bound_views():
-    source = _Source((_job("first"),))
-    controller = PersistentJobsController(source)
-    first = _view()
-    second = _view()
-    controller.bind_view(first)
-    controller.bind_view(second)
-
-    source.publish(_job("second", updated_at="2026-10-14T09:00:00+00:00"))
-
-    assert {job.id for job in first.all_jobs} == {"first", "second"}
-    assert {job.id for job in second.all_jobs} == {"first", "second"}
 
 
 def test_metadata_updates_do_not_clear_loaded_result(monkeypatch):
@@ -517,14 +488,7 @@ def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
     assert not view.reattach_notice.isHidden()
     assert "Direct backend" in view.reattach_notice.text()
     assert "status unverified" in view.status_value.text()
-
-
-def test_reconnect_action_is_enabled_for_unknown_supervised_run():
-    _application = QApplication.instance() or QApplication([])
-    view = _view()
-    view.set_jobs(
-        (_job("supervised-run", state="unknown"),),
-    )
+    view.set_jobs((_job("supervised-run", state="unknown"),))
     assert not view.monitor_button.isHidden()
     assert view.monitor_button.isEnabled()
     assert view.reattach_notice.isHidden()

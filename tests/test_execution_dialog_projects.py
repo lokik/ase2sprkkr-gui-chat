@@ -39,20 +39,6 @@ def test_execution_dialog_lists_projects_and_preselects_active(application, tmp_
         dialog.project_selector.findData(other.id)
     )
     assert dialog.project_id() == other.id
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-
-
-def test_execution_dialog_can_explicitly_select_unassigned(application, tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    active = repository.create("Current")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=active.id,
-        directory=str(tmp_path),
-    )
-    assert dialog.project_id() == active.id
     dialog.project_selector.setCurrentIndex(0)
     assert dialog.project_id() is None
     dialog.accept()
@@ -375,8 +361,12 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
     project = repository.create("Empty")
     directory = str(tmp_path / "workspace")
     dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id, directory=directory,
+        project_repository=repository, active_project_id=project.id, directory=None,
     )
+    assert dialog.directory_name() is None
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    dialog.directory_edit.setText(directory)
+    assert dialog.assign_directory_checkbox.isEnabled()
     assert dialog.assign_directory_checkbox.isChecked()
     assert dialog.directory_name() == directory
     assert repository.project(project.id).directory is None
@@ -541,24 +531,6 @@ def test_assign_directory_disabled_when_same_as_project(
     dialog.close()
 
 
-def test_assignment_stays_unavailable_until_working_directory_is_set(
-    application, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Empty")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id,
-        directory=None,
-    )
-
-    assert dialog.directory_name() is None
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    dialog.directory_edit.setText(str(tmp_path / "run"))
-    assert dialog.assign_directory_checkbox.isEnabled()
-    assert dialog.assign_directory_checkbox.isChecked()
-    dialog.close()
-
-
 def test_editing_project_to_current_directory_disables_assignment(
     application, monkeypatch, tmp_path
 ):
@@ -657,6 +629,7 @@ def test_reopened_run_setup_preserves_profile_identifiers_and_explicit_directory
         project_repository=repo,
         directory=custom,
         active_project_id=initial.id,
+        initial_clear_cache=True,
         selected_profile_name="remote-profile",
         initial_identification=identification,
         directory_is_explicit=True,
@@ -666,6 +639,7 @@ def test_reopened_run_setup_preserves_profile_identifiers_and_explicit_directory
     assert dialog.project_id() == initial.id
     assert dialog.profile_name() == "remote-profile"
     assert dialog.identification() == identification
+    assert dialog.clear_cache_selected()
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(other.id))
     assert dialog.directory_name() == custom
     dialog.close()
@@ -689,11 +663,3 @@ def test_clear_cache_is_a_run_setting_not_profile(application, tmp_path):
     dialog.close()
 
 
-def test_clear_cache_is_restored_when_reopening_setup(application, tmp_path):
-    dialog = ProfileSelectionDialog(
-        project_repository=ProjectRepository(tmp_path / "projects"),
-        directory=str(tmp_path),
-        initial_clear_cache=True,
-    )
-    assert dialog.clear_cache_selected()
-    dialog.close()

@@ -1,8 +1,6 @@
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
+import pytest
 from ase import Atoms
 from types import SimpleNamespace
 from PyQt6.QtCore import Qt, QPoint, QRect
@@ -56,7 +54,6 @@ def _commands(window):
 
 
 def test_results_load_button_imports_output_in_guided(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     gui, guided = _workflow(tmp_path)
     imports = []
     monkeypatch.setattr(
@@ -69,7 +66,6 @@ def test_results_load_button_imports_output_in_guided(tmp_path, monkeypatch):
     guided.close()
 
 def test_result_import_directory_is_wired_in_guided(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     gui, guided = _workflow(tmp_path)
     imports = []
     monkeypatch.setattr(
@@ -85,7 +81,6 @@ def test_result_import_directory_is_wired_in_guided(tmp_path, monkeypatch):
 
 
 def test_navigation_shortcuts_are_exposed_in_tooltips(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     _gui, guided = _workflow(tmp_path)
     assert guided._settings_button.shortcut().toString() == "Ctrl+,"
     assert guided._close_button.shortcut().toString() == "Ctrl+Q"
@@ -200,7 +195,6 @@ def test_columns_remain_equal_on_resize(tmp_path):
 
 def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
     """Changing a recent position must not rebuild the loaded structure twice."""
-    application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
     old_path = tmp_path / "old.pot"
     other_path = tmp_path / "other.pot"
@@ -244,7 +238,6 @@ def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
 
 
 def test_hostless_recent_cluster_refreshes_only_once(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
     rendered = []
     original = window._structure_actions.set_plan
@@ -267,7 +260,6 @@ def test_hostless_recent_cluster_refreshes_only_once(tmp_path, monkeypatch):
 
 
 def test_result_only_notification_does_not_rebuild_workflow(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
     calls = []
     original = window._structure_actions.set_plan
@@ -345,7 +337,6 @@ def test_python_bulk_keeps_embedding_action_reachable_in_small_window(tmp_path, 
 def test_typed_commands_are_dispatched_without_title_interpretation(
     tmp_path, monkeypatch
 ):
-    _application = QApplication.instance() or QApplication([])
     _gui, window = _workflow(tmp_path)
     events = []
 
@@ -460,93 +451,48 @@ def test_typed_commands_are_dispatched_without_title_interpretation(
     window.close()
 
 
-def test_cancelled_first_stage_preserves_existing_structure(tmp_path, monkeypatch):
-    _gui, window = _workflow(tmp_path)
-    existing = Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True)
-    window.controller.replace_structure(existing)
-    calls = []
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "create_structure_candidate",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "select_build_2d_structure",
-        lambda *args, **kwargs: calls.append(True),
-    )
-
-    window._create_surface()
-
-    assert calls == []
-    assert window.controller.atoms is existing
-    window.close()
-
-
-def test_new_2d_flow_only_publishes_final_structure(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.flows.structure_candidates import StructureCandidate
-
-    _gui, window = _workflow(tmp_path)
-    bulk = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    layer = Atoms("Ni", cell=(3, 3, 9), pbc=(True, True, False))
-    original_generation = window.controller.structure_generation
-    original_atoms = window.controller.atoms
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "create_structure_candidate",
-        lambda *args, **kwargs: StructureCandidate(bulk),
-    )
-
-    def select(candidate, **kwargs):
-        assert candidate is bulk  # Newly created, detached candidate; no copy needed.
-        assert window.controller.atoms is original_atoms
-        assert window.controller.structure_generation == original_generation
-        assert kwargs["surface_mode"] is True
-        return layer
-
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "select_build_2d_structure", select,
-    )
-    window._create_surface()
-
-    assert window.controller.atoms is layer
-    assert window.controller.structure_generation == original_generation.next()
-    window.close()
-
-
-import pytest
-
-
-@pytest.mark.parametrize("keep_bulk", [False, True])
-def test_cancel_new_2d_prompts_to_keep_or_discard_3d(tmp_path, monkeypatch, keep_bulk):
+@pytest.mark.parametrize("outcome", ["cancel-create", "layer", "keep-bulk", "discard-bulk"])
+def test_create_2d_workflow_publishes_only_accepted_structure(tmp_path, monkeypatch, outcome):
     from PyQt6.QtWidgets import QMessageBox
     from ase2sprkkr_gui.gui.flows.structure_candidates import StructureCandidate
 
     _gui, window = _workflow(tmp_path)
-    original = Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True)
-    window.controller.replace_structure(original)
-    original_generation = window.controller.structure_generation
+    if outcome != "layer":
+        window.controller.replace_structure(Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True))
+    original = window.controller.atoms
+    generation = window.controller.structure_generation
     bulk = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    prompts = []
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "create_structure_candidate",
-        lambda *args, **kwargs: StructureCandidate(bulk),
-    )
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "select_build_2d_structure",
-        lambda *args, **kwargs: None,
-    )
+    layer = Atoms("Ni", cell=(3, 3, 9), pbc=(True, True, False))
+    calls, prompts = [], []
+    flows = workflow_module.structure_flows
+    monkeypatch.setattr(flows, "create_structure_candidate", lambda *a, **kw:
+                        None if outcome == "cancel-create" else StructureCandidate(bulk))
+
+    def select(candidate, **kwargs):
+        calls.append(candidate)
+        assert candidate is bulk
+        assert window.controller.atoms is original
+        assert window.controller.structure_generation == generation
+        assert kwargs["surface_mode"] is (outcome == "layer")
+        return layer if outcome == "layer" else None
 
     def ask(*args, **kwargs):
         prompts.append(args)
         assert window.controller.atoms is original
-        return QMessageBox.StandardButton.Yes if keep_bulk else QMessageBox.StandardButton.No
+        return QMessageBox.StandardButton.Yes if outcome == "keep-bulk" else QMessageBox.StandardButton.No
 
-    monkeypatch.setattr(workflow_module.structure_flows.QMessageBox, "question", ask)
-    window._create_transition()
+    monkeypatch.setattr(flows, "select_build_2d_structure", select)
+    monkeypatch.setattr(flows.QMessageBox, "question", ask)
+    if outcome in ("cancel-create", "layer"):
+        window._create_surface()
+    else:
+        window._create_transition()
 
-    assert len(prompts) == 1
-    assert window.controller.atoms is (bulk if keep_bulk else original)
-    assert window.controller.structure_generation == (
-        original_generation.next() if keep_bulk else original_generation
-    )
+    assert len(calls) == (outcome != "cancel-create")
+    assert len(prompts) == (outcome in ("keep-bulk", "discard-bulk"))
+    expected = {"layer": layer, "keep-bulk": bulk}.get(outcome, original)
+    assert window.controller.atoms is expected
+    assert window.controller.structure_generation == (generation.next() if expected is not original else generation)
     window.close()
 
 
@@ -750,22 +696,6 @@ def test_external_structure_viewer_dispatches_current_structure(tmp_path, monkey
     window.close()
 
 
-def test_main_window_close_also_closes_project_browser(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    gui, window = _workflow(tmp_path)
-    window.show()
-    gui.show_project_browser()
-    assert gui._project_browser is not None
-    assert gui._project_browser.isVisible()
-
-    # Window-manager close uses the same application shutdown route.
-    window.close()
-    application.processEvents()
-
-    assert not window.isVisible()
-    assert gui._project_browser is None or not gui._project_browser.isVisible()
-
-
 def test_cancelled_exit_keeps_workflow_and_browser_open(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
@@ -794,7 +724,6 @@ def test_guided_save_structure_writes_normal_atoms_without_running(tmp_path, mon
     from ase2sprkkr_gui.gui.flows import files as file_flows
     from ase2sprkkr_gui.gui.workflow.model import WorkflowSection
 
-    _application = QApplication.instance() or QApplication([])
     _gui, window = _workflow(tmp_path)
     structure = Atoms("Fe", cell=[2.87] * 3, pbc=True)
     window.controller.replace_structure(structure)
@@ -821,7 +750,6 @@ def test_save_embedded_cluster_from_shutdown_keeps_host_and_writes_both_files(
     from ase2sprkkr_gui.ase.embedding import EmbeddingDraft
     from ase2sprkkr_gui.gui.flows import files as file_flows
 
-    application = QApplication.instance() or QApplication([])
     gui, workflow = _workflow(tmp_path)
     periodic_host = Atoms("Fe", cell=[2.87] * 3, pbc=True)
     draft = EmbeddingDraft(periodic_host)

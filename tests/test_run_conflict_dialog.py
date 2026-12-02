@@ -1,10 +1,10 @@
 """Regression tests for the persistent file-conflict resolution workflow."""
 from __future__ import annotations
 
-import os
+import pytest
+
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from ase2sprkkr import InputParameters
@@ -122,55 +122,31 @@ def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, t
     assert ended == [True]
 
 
-def test_mark_failed_updates_only_history_and_keeps_dialog_open(monkeypatch, tmp_path):
+@pytest.mark.parametrize("delete", [False, True])
+def test_resolving_selected_job_preserves_other_conflicts(monkeypatch, tmp_path, delete):
     app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path, count=2)
     window, dialog = _window(tmp_path, manager, conflict)
-    ids = [record.id for record in conflict.conflicts]
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
-
-    _select(dialog)
-    dialog.failed_button.click()
-
-    failed = manager.store.get(ids[0])
-    assert failed.state == RunState.FAILED
-    assert "Manually marked failed" in failed.message
-    assert failed.return_code is None
-    assert manager.store.get(ids[1]).state == RunState.RUNNING
-    assert dialog.details.topLevelItemCount() == 1
-    assert not dialog.calculate_button.isEnabled()
-    assert dialog.result() == QDialog.DialogCode.Rejected
-    assert not window._background_operations
-    assert app is QApplication.instance()
-
-
-def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path, count=2)
-    _window_obj, dialog = _window(tmp_path, manager, conflict)
     first, second = (r.id for r in conflict.conflicts)
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
 
     _select(dialog, 0)
-    dialog.delete_button.click()
-
-    try:
-        manager.store.get(first)
-    except FileNotFoundError:
-        pass
+    if delete:
+        dialog.delete_button.click()
+        with pytest.raises(FileNotFoundError):
+            manager.store.get(first)
     else:
-        raise AssertionError("selected record must be removed")
+        dialog.failed_button.click()
+        failed = manager.store.get(first)
+        assert failed.state == RunState.FAILED
+        assert "Manually marked failed" in failed.message
+        assert failed.return_code is None
+
     assert manager.store.get(second).state == RunState.RUNNING
     assert dialog.details.topLevelItemCount() == 1
     assert not dialog.calculate_button.isEnabled()
     assert dialog.result() == QDialog.DialogCode.Rejected
-
+    assert not window._background_operations
     _select(dialog)
     dialog.failed_button.click()
     assert not dialog._conflict.conflicts
@@ -179,53 +155,39 @@ def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_pat
     assert app is QApplication.instance()
 
 
-def test_failed_cancellation_remains_selectable_for_other_actions(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
+@pytest.mark.parametrize("outcome", ["failed", "pending", "confirmed"])
+def test_backend_stop_only_enables_calculation_when_confirmed(monkeypatch, tmp_path, outcome):
     manager, conflict = _conflict(tmp_path)
     _window_obj, dialog = _window(tmp_path, manager, conflict)
-    old_id = conflict.conflicts[0].id
+    original = conflict.conflicts[0]
 
-    def cannot_cancel(record):
-        assert record.id == old_id
-        raise NotImplementedError("No verified PID")
+    def cancel(record):
+        assert record.id == original.id
+        if outcome == "failed":
+            raise NotImplementedError("No verified PID")
+        if outcome == "confirmed":
+            return manager.transition(record, state=RunState.CANCELLED)
+        return manager.store.get(record.id)
 
-    monkeypatch.setattr(manager, "cancel", cannot_cancel)
+    monkeypatch.setattr(manager, "cancel", cancel)
     _select(dialog)
     dialog.stop_button.click()
 
-    assert not dialog.calculate_button.isEnabled()
-    assert dialog.details.topLevelItemCount() == 1
-    assert "No verified PID" in dialog.details.topLevelItem(0).child(0).text(1)
-    assert dialog.failed_button.isEnabled()
-    assert dialog.delete_button.isEnabled()
-    assert manager.store.get(old_id).state == RunState.RUNNING
-    assert app is QApplication.instance()
-
-
-def test_confirmed_cancellation_enables_calculate_but_does_not_autostart(
-    monkeypatch, tmp_path
-):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path)
-    _window_obj, dialog = _window(tmp_path, manager, conflict)
-    old_id = conflict.conflicts[0].id
-
-    def confirmed_cancel(record):
-        assert record.id == old_id
-        return manager.transition(record, state=RunState.CANCELLED)
-
-    monkeypatch.setattr(manager, "cancel", confirmed_cancel)
-    _select(dialog)
-    dialog.stop_button.click()
-
-    assert manager.store.get(old_id).state == RunState.CANCELLED
-    assert dialog.calculate_button.isEnabled()
     assert dialog.result() == QDialog.DialogCode.Rejected
-    # Confirmed cancellation did not manually override job history.
-    assert not dialog._manual_override
-    dialog.calculate_button.click()
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert app is QApplication.instance()
+    if outcome == "confirmed":
+        assert manager.store.get(original.id).state == RunState.CANCELLED
+        assert dialog.calculate_button.isEnabled()
+        assert not dialog._manual_override
+        dialog.calculate_button.click()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+    else:
+        assert manager.store.get(original.id).state == RunState.RUNNING
+        assert dialog.details.topLevelItemCount() == 1
+        assert not dialog.calculate_button.isEnabled()
+        if outcome == "failed":
+            assert "No verified PID" in dialog.details.topLevelItem(0).child(0).text(1)
+            assert dialog.failed_button.isEnabled()
+            assert dialog.delete_button.isEnabled()
 
 
 def test_manual_clear_requires_second_confirmation_before_calculate(
@@ -345,29 +307,6 @@ def test_calculate_action_launches_only_after_resolution(monkeypatch, tmp_path):
     assert started == [True]
     assert app is QApplication.instance()
 
-
-
-def test_pending_backend_stop_does_not_close_dialog_or_allow_calculation(
-    monkeypatch, tmp_path
-):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path)
-    _window_obj, dialog = _window(tmp_path, manager, conflict)
-    original = conflict.conflicts[0]
-
-    def pending_cancel(record):
-        assert record.id == original.id
-        return manager.store.get(record.id)
-
-    monkeypatch.setattr(manager, "cancel", pending_cancel)
-    _select(dialog)
-    dialog.stop_button.click()
-
-    assert manager.store.get(original.id).state == RunState.RUNNING
-    assert dialog.details.topLevelItemCount() == 1
-    assert not dialog.calculate_button.isEnabled()
-    assert dialog.result() == QDialog.DialogCode.Rejected
-    assert app is QApplication.instance()
 
 
 def test_conflict_actions_use_foreign_store(tmp_path, monkeypatch):

@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import os
 import time
 from threading import Event
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QTreeWidgetItem, QWidget
@@ -167,7 +165,6 @@ def test_project_browser_paints_loading_state_before_repository_read_finishes(tm
 
 
 def test_project_browser_reloads_changes_during_initial_load(tmp_path):
-    app = QApplication.instance() or QApplication([])
     started = Event()
     release = Event()
 
@@ -196,7 +193,6 @@ def test_project_browser_reloads_changes_during_initial_load(tmp_path):
 
 
 def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     repository = ProjectRepository(tmp_path / "projects")
     root = repository.create("Root")
     child = repository.create("Child", parent_id=root.id)
@@ -204,6 +200,7 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
         (
             _job("parent-run", dataset="Parent", project_id=root.id),
             _job("child-run", dataset="Child", project_id=child.id),
+            _job("free", dataset="Free"),
         )
     )
 
@@ -216,46 +213,12 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     dialog.project_tree.setCurrentItem(root_item.child(0))
     assert [job.id for job in dialog.jobs.visible_jobs] == ["child-run"]
     assert dialog.jobs.detail_title.text() == "Child"
-    dialog.close()
-
-
-def test_unassigned_runs_are_identified_from_authoritative_run_project(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Project")
-    source = _JobSource((
-        _job("owned", dataset="Owned", project_id=project.id),
-        _job("free", dataset="Free"),
-    ))
-    dialog = _dialog(repository, source)
-    item = _find_project_item(dialog, "Project")
-    assert item.text(1) == "1"
-    assert [job.id for job in dialog.jobs.visible_jobs] == ["owned"]
     unassigned = _find_project_item(dialog, "Unassigned")
     assert unassigned.text(1) == "1"
     dialog.project_tree.setCurrentItem(unassigned)
     assert [job.id for job in dialog.jobs.visible_jobs] == ["free"]
-    dialog.close()
-
-
-def test_job_source_change_recomputes_project_projection(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    repository.create("Project")
-    source = _JobSource((_job("free-1", dataset="First"),))
-    dialog = _dialog(repository, source)
-
-    assert _find_project_item(dialog, "Unassigned").text(1) == "1"
-
-    source.replace_jobs(
-        (
-            _job("free-1", dataset="First"),
-            _job("free-2", dataset="Second"),
-        ),
-        "free-2",
-    )
-    application.processEvents()
-
+    source.replace_jobs(source.jobs() + (_job("free-2", dataset="Second"),), "free-2")
+    QApplication.instance().processEvents()
     assert _find_project_item(dialog, "Unassigned").text(1) == "2"
     dialog.close()
 
@@ -290,7 +253,6 @@ def test_manual_refresh_reads_external_project_changes_once(tmp_path, monkeypatc
 
 
 def test_conflict_replays_only_requested_project_change(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     directory = tmp_path / "projects"
     repository = ProjectRepository(directory)
     project = repository.create("Original")
@@ -320,7 +282,6 @@ def test_conflict_replays_only_requested_project_change(tmp_path, monkeypatch):
 
 
 def test_failed_conflict_retry_reloads_external_project_state(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     directory = tmp_path / "projects"
     repository = ProjectRepository(directory)
     project = repository.create("Original")
@@ -366,7 +327,6 @@ def test_failed_conflict_retry_reloads_external_project_state(tmp_path, monkeypa
 def test_project_edit_changes_name_and_directory(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.dialogs.project_edit import ProjectEditDialog
 
-    _application = QApplication.instance() or QApplication([])
     repository = ProjectRepository(tmp_path / "projects")
     original = repository.create("Original")
     dialog = _dialog(repository, _JobSource(()))
@@ -527,7 +487,6 @@ def test_project_browser_is_an_independent_non_modal_window(tmp_path):
 
 
 def test_project_browser_displays_historical_execution_profile(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Project")
     source = _JobSource((
@@ -569,7 +528,6 @@ def test_project_browser_can_request_file_import_for_selected_project(tmp_path):
 
 
 def test_job_headers_group_without_losing_bulk_selection(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Project")
     source = _JobSource((
@@ -652,7 +610,6 @@ def test_imported_result_groups_by_estimated_finish_time(tmp_path):
 
 
 def test_closing_browser_unbinds_its_shared_controller(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Project")
     source = _JobSource((_job("one", dataset="One", project_id=project.id),))

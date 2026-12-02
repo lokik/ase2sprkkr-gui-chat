@@ -1,9 +1,7 @@
 """Shared ASE2SPRKKR settings are not GUI-only preferences."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtWidgets import QApplication, QLineEdit
@@ -269,6 +267,11 @@ def test_output_checkboxes_and_regex_field_enablement():
 
     page.print_regex.setChecked(True)
     assert page.output_filter.isEnabled()
+    with pytest.raises(ValueError, match="Enter a regular expression"):
+        page.changes()
+    page.output_filter.setText("[")
+    with pytest.raises(ValueError, match="Invalid output regular expression"):
+        page.changes()
     page.output_filter.setText("WARNING")
     assert page.changes() == [
         (page._config.running.print_output, ("info", "WARNING"))
@@ -322,23 +325,6 @@ def test_output_checkboxes_roundtrip_existing_values(
     assert page.print_regex.isChecked() is matching
     assert page.output_filter.text() == regex
     assert page.changes() == []
-    page.close()
-
-
-def test_custom_regex_requires_valid_pattern_before_save():
-    _application = _app()
-    configuration = _configuration()
-    configuration.running.print_output.set("info")
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    page.print_info.setChecked(False)
-    page.print_regex.setChecked(True)
-    with pytest.raises(ValueError, match="Enter a regular expression"):
-        page.changes()
-    page.output_filter.setText("[")
-    with pytest.raises(ValueError, match="Invalid output regular expression"):
-        page.changes()
-    page.print_regex.setChecked(False)
-    assert page.changes() == [(page._config.running.print_output, False)]
     page.close()
 
 

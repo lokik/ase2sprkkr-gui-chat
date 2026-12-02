@@ -1,10 +1,10 @@
 """Tests for the generic run monitor and persistent attach adapter."""
 from __future__ import annotations
 
-import os
+import pytest
+
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QFileDialog, QLabel, QMessageBox, QPlainTextEdit
 
@@ -115,7 +115,6 @@ def test_detached_monitor_close_hides_without_cancelling():
 
 
 def test_generic_monitor_wraps_and_bounds_plain_text_output():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
     assert window._info_page is None
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
@@ -137,7 +136,6 @@ def test_generic_monitor_wraps_and_bounds_plain_text_output():
 
 
 def test_attached_monitor_stop_button_describes_observation_only():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), observation_only=True, autostart=False,
     )
@@ -146,7 +144,6 @@ def test_attached_monitor_stop_button_describes_observation_only():
 
 
 def test_monitor_header_aligns_two_label_value_groups_per_row():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda _cancellation: object(),
         header_fields=(
@@ -180,7 +177,6 @@ def test_monitor_header_aligns_two_label_value_groups_per_row():
 
 
 def test_attached_monitor_displays_selectable_persistent_job_id():
-    app = QApplication.instance() or QApplication([])
     job = _job()
     window = create_attached_run_monitor_window(job, _Source(None), autostart=False)
 
@@ -193,7 +189,6 @@ def test_attached_monitor_displays_selectable_persistent_job_id():
 
 
 def test_new_run_displays_job_id_when_persistent_id_arrives():
-    app = QApplication.instance() or QApplication([])
     window = SprkkrRunWindow(SimpleNamespace(directory="/tmp/calc"))
     ids = []
     window.persistentJobChanged.connect(ids.append)
@@ -207,7 +202,6 @@ def test_new_run_displays_job_id_when_persistent_id_arrives():
 
 
 def test_attached_scf_monitor_shows_info_and_accepts_replayed_iterations():
-    app = QApplication.instance() or QApplication([])
     window = create_attached_run_monitor_window(_job(), _Source(None), autostart=False)
     assert window._info_page is not None
 
@@ -221,7 +215,6 @@ def test_attached_scf_monitor_shows_info_and_accepts_replayed_iterations():
 
 
 def test_jxc_monitor_uses_task_specific_info_events():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="JXC", autostart=False
     )
@@ -245,7 +238,6 @@ def test_jxc_monitor_uses_task_specific_info_events():
 
 
 def test_dos_monitor_uses_structured_progress_and_preserves_raw_output():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="DOS", autostart=False
     )
@@ -331,7 +323,6 @@ def test_run_monitor_save_cancel_and_error_do_not_discard_output(tmp_path, monke
 
 
 def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(),
         task_name="DOS",
@@ -354,7 +345,6 @@ def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
 
 
 def test_dos_info_unknown_total_does_not_show_percentage():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="DOS", autostart=False
     )
@@ -595,46 +585,33 @@ def test_saved_result_window_reuses_completed_run_pages(_qt_application):
     _qt_application.processEvents()
 
 
-def test_reopened_spleed_result_restores_info_and_stdout(tmp_path, _qt_application):
+@pytest.mark.parametrize("available", [True, False])
+def test_reopened_spleed_result(tmp_path, _qt_application, available):
+    from ase2sprkkr import TaskResult
     from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
     from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
 
     output = tmp_path / "Fe2_SPLEED.out"
     row = "  ".join(f"{value:12.5E}" for value in (11., .5, 0., 0., 0., 0.))
-    output.write_text(
-        row + "\nnext output section\n"
-        "program stopped regularly via STOP_REGULAR\n",
-        encoding="utf-8",
-    )
-    from ase2sprkkr import TaskResult
+    if available:
+        output.write_text(
+            row + "\nnext output section\n"
+            "program stopped regularly via STOP_REGULAR\n", encoding="utf-8",
+        )
     result = TaskResult(None, None, tmp_path, output_file=output, task_name="SPLEED")
     saved_output = read_saved_output(result)
-    assert saved_output.warning is None
-
     window = CompletedResultWindow(result, saved_output=saved_output)
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
         "INFO", "Output", "Result Overview",
     ]
-    assert "SPLEED calculation finished" in window._info_page.last_info.text()
-    assert "spectral output" in window._info_page.events.toPlainText()
-    assert window._output.toPlainText().splitlines()[0] == row
-    window.close()
-
-
-def test_reopened_spleed_shows_warning_instead_of_replaying_missing_output(
-    tmp_path, _qt_application,
-):
-    from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    from ase2sprkkr import TaskResult
-    result = TaskResult(None, None, tmp_path, output_file="missing.out", task_name="SPLEED")
-    window = CompletedResultWindow(result, saved_output=read_saved_output(result))
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "INFO", "Output", "Result Overview",
-    ]
-    assert "unavailable" in window._info_page.text()
-    assert "unavailable" in window._output.toPlainText()
+    if available:
+        assert saved_output.warning is None
+        assert "SPLEED calculation finished" in window._info_page.last_info.text()
+        assert "spectral output" in window._info_page.events.toPlainText()
+        assert window._output.toPlainText().splitlines()[0] == row
+    else:
+        assert "unavailable" in window._info_page.text()
+        assert "unavailable" in window._output.toPlainText()
     window.close()
 
 
@@ -864,40 +841,8 @@ def test_close_waits_for_refresh_result_before_destroying_monitor(_qt_applicatio
     assert sip.isdeleted(window)
 
 
-def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application):
-    from PyQt6.QtCore import QTimer
-    from PyQt6.QtWidgets import QWidget
-    from ase2sprkkr_gui.main import GuiApplication
-
-    class DeferredThread:
-        def __init__(self, *, target, **_kwargs):
-            self.target = target
-
-        def start(self):
-            QTimer.singleShot(0, self.target)
-
-    parent = QWidget()
-    window = RunMonitorWindow(
-        lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
-    )
-    window._cancellation.register(SimpleNamespace(state="finished", detached=True))
-    received = []
-    window.refreshed.connect(received.append)
-    window._refresh_btn.click()
-    gui = SimpleNamespace(
-        persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: (window,)),
-        _workflow_window=parent,
-    )
-    assert received == []
-    assert GuiApplication._stop_run_monitors_for_exit(gui)
-    assert received == ["Finished"]
-    window._on_refresh()
-    assert not window._background_operations
-    window.close()
-    parent.close()
-
-
-def test_failed_refresh_releases_monitor_and_allows_exit(_qt_application):
+@pytest.mark.parametrize("failed", [False, True])
+def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application, failed):
     from asyncio import CancelledError
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QWidget
@@ -915,7 +860,9 @@ def test_failed_refresh_releases_monitor_and_allows_exit(_qt_application):
 
         @property
         def state(self):
-            raise CancelledError("status request cancelled")
+            if failed:
+                raise CancelledError("status request cancelled")
+            return "finished"
 
     parent = QWidget()
     window = RunMonitorWindow(
@@ -929,8 +876,13 @@ def test_failed_refresh_releases_monitor_and_allows_exit(_qt_application):
         persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: (window,)),
         _workflow_window=parent,
     )
+    assert received == []
     assert GuiApplication._stop_run_monitors_for_exit(gui)
-    assert received == ["Refresh failed: status request cancelled"]
+    assert received == ["Refresh failed: status request cancelled" if failed else "Finished"]
+    if not failed:
+        window._on_refresh()
     assert not window._background_operations
     window.close()
     parent.close()
+
+
