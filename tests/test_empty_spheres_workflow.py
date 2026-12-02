@@ -15,7 +15,8 @@ from ase2sprkkr_gui.gui.workspace_semantics import EmptySpheresAction
 
 
 def test_empty_sphere_search_state_allows_repeated_failed_search(monkeypatch):
-    workspace = WorkspaceState(atoms=Atoms("Fe"))
+    atoms = Atoms("Fe")
+    workspace = WorkspaceState(atoms=atoms, potential_path="Fe.pot")
     controller = WorkspaceController(workspace)
     assert controller.empty_spheres_action() is EmptySpheresAction.ADD
 
@@ -39,6 +40,9 @@ def test_empty_sphere_search_state_allows_repeated_failed_search(monkeypatch):
     first_state = controller.result_store.state(first_output_state_id)
     assert first_state.parent_id == input_state_id
     assert first_state.empty_spheres == controller.empty_spheres
+    assert controller.atoms is atoms
+    assert first_state.structure_snapshot is not None
+    assert first_state.potential_path == controller.potential_path == "Fe.pot"
     assert controller.structure_generation == generation.next()
 
     second_generation = controller.structure_generation
@@ -104,6 +108,13 @@ def test_empty_sphere_search_state_allows_repeated_failed_search(monkeypatch):
     assert controller.result_store.results[0].result is result
     assert controller.result_store.results[1].result == EmptySpheresResult(found=0)
     assert controller.empty_spheres is state
+    assert dict(controller.empty_spheres.parameters) == search_parameters
+    controller.replace_structure(Atoms("Ni"), potential_path="Ni.pot")
+    assert controller.empty_spheres is None
+    controller.use_result_state(second_record.id)
+    assert controller.state_id == second_record.output_state_id
+    assert controller.potential_path == "Fe.pot"
+    assert controller.empty_spheres.count == 0
     assert dict(controller.empty_spheres.parameters) == search_parameters
 
 
