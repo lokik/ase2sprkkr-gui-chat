@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from kkrunner.runs import RunFileState, RunState, FailurePhase, ExecutionMetadata, WorkingDirectory
 from kkrunner.runs.records import CorruptRunRecord, RunRecord
-from kkrunner.targets import SshTarget
+from kkrunner.targets import LocalTarget, SshTarget
 from kkrunner.backends import BackendConfig
 from kkrunner.files import FileManifest, FileEntry, FileVersion, OutputFiles
 import ase2sprkkr_gui.gui.application.persistent_jobs as module
@@ -111,11 +111,41 @@ def test_download_retry_is_explicit_and_independent_of_execution():
     assert ready.can_retry_postprocessing
 
 
-def test_source_tracks_authoritative_changes(make_job_source, tmp_path):
-    initial = record()
+def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypatch):
+    def local_record(state, backend_id=None, file_state=RunFileState.WAITING):
+        item = record(state, backend_id=backend_id, file_state=file_state)
+        item.execution = ExecutionMetadata(LocalTarget(), WorkingDirectory("/tmp/calc"), backend_id,
+                                           backend=BackendConfig("kkrunner"))
+        return item
+
+    initial = local_record(RunState.SUBMITTING)
     store = Store(initial)
-    source = make_job_source(SimpleNamespace(store=store))
-    assert source.jobs()[0].state == "running"
+    calls = []
+
+    def refresh(**kwargs):
+        calls.append(store.current.state)
+        if store.current.state == RunState.SUBMITTING:
+            store.current = local_record(RunState.RUNNING, "pid-42")
+
+    def unexpected_recovery(*args, **kwargs):
+        pytest.fail("Metadata source must not start or recover a native runner")
+
+    manager = SimpleNamespace(store=store, refresh=refresh, recover_submitting=unexpected_recovery)
+    monkeypatch.setattr(module, "attach_project_run", unexpected_recovery)
+    source = make_job_source(manager)
+    assert source.jobs()[0].state == "submitting"
+    assert not source.jobs()[0].attachable
+    source.reload()
+    assert calls == []
+    assert source.refresh()[0].attachable
+    assert source.refresh()[0].state == "running"
+    assert calls == [RunState.SUBMITTING, RunState.RUNNING]
+    store.current = local_record(RunState.FINISHED, "pid-42", RunFileState.POSTPROCESSING)
+    source.job_changed(initial.id)
+    source.reload()
+    assert source.refresh()[0].file_state == "postprocessing"
+    assert calls == [RunState.SUBMITTING, RunState.RUNNING, RunState.FINISHED]
+    store.calls.clear()
     updates = []
     source.subscribe(updates.append)
     store.current = record(RunState.FINISHED)
@@ -151,18 +181,19 @@ def test_attach_and_load_delegate_to_backend_api(monkeypatch, make_job_source):
     item = record(RunState.FINISHED)
     store = Store(item)
     calls = []
+    runner = object()
     result = SimpleNamespace(run_record=item)
     manager = SimpleNamespace(
         store=store,
         attach=lambda *args, **kwargs: None,
         retrieve_result_files=lambda *_args: None,
     )
-    monkeypatch.setattr(module, "attach_project_run", lambda _manager, ref, **kwargs: calls.append("attach") or object())
+    monkeypatch.setattr(module, "attach_project_run", lambda _manager, ref, **kwargs: calls.append(("attach", ref)) or runner)
     monkeypatch.setattr(module, "load_project_result", lambda _manager, ref, **kwargs: calls.append(("load", kwargs)) or result)
     source = make_job_source(manager)
-    source.attach(item.id)
+    assert source.attach(item.id) is runner
     assert source.load_result(item.id) is result
-    assert calls == ["attach", ("load", {"allow_unparsed": True})]
+    assert calls == [("attach", item.id), ("load", {"allow_unparsed": True})]
 
 def test_history_excludes_records_from_other_applications(make_job_source):
     foreign = record(RunState.FINISHED)

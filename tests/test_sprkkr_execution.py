@@ -251,25 +251,42 @@ def test_execution_retains_request_structure_without_copying(monkeypatch, tmp_pa
 
 @pytest.mark.parametrize("project, profile, clear_cache", [(None, None, False), (None, "cluster", True), ("project-17", "cluster", True)])
 def test_execution_passes_captured_request_and_manager(monkeypatch, tmp_path, project, profile, clear_cache):
+    import warnings
     from kkrunner import MemoryRunStore, RunManager, RunStore
+    from kkrunner.runs import MpiNotFoundWarning
 
     manager = RunManager(MemoryRunStore() if project is None else RunStore(tmp_path / "history"))
     request = _request(tmp_path, clear_cache=clear_cache)
-    captured = {}
+    captured, seen = {}, []
+    backend_result, loaded_result = object(), object()
+    monkeypatch.setattr(request.atoms, "copy", lambda: pytest.fail("Do not copy authoritative structure"))
+
+    def run(**kwargs):
+        warnings.warn("No MPI launcher on remote host", MpiNotFoundWarning)
+        return backend_result
 
     class Calculator:
         def create_run(self, **kwargs):
             captured.update(kwargs)
-            return SimpleNamespace(record=None, id="run-1", run=lambda **kwargs: object())
+            return SimpleNamespace(record=None, id="run-1", run=run)
 
     def calculator(**kwargs):
         assert kwargs == ({} if profile is None else {"profile": profile})
         return Calculator()
 
     monkeypatch.setattr(execution_module, "SPRKKR", calculator)
-    monkeypatch.setattr(execution_module, "load_result", lambda *args, **kwargs: object())
-    SprkkrExecution(request, _Cancellation(), profile_name=profile,
-                    execution_manager=manager, project_id=project).run()
+    def load_result(result, *, fallback_directory, persistent_ref):
+        assert result is backend_result
+        assert fallback_directory == str(tmp_path)
+        assert persistent_ref == ("run-1" if project is not None else None)
+        return loaded_result
+
+    monkeypatch.setattr(execution_module, "load_result", load_result)
+    execution = SprkkrExecution(request, _Cancellation(), profile_name=profile,
+                                execution_manager=manager, project_id=project, warning=seen.append)
+    assert execution.run() is loaded_result
+    assert execution.request is request
+    assert seen == ["No MPI launcher on remote host"]
     assert captured["project"] == project
     assert captured["execution_manager"] is manager
     assert captured["clear_cache"] is clear_cache
@@ -316,43 +333,6 @@ def test_cancellation_before_or_during_submission_is_handled_once(monkeypatch, t
     with pytest.raises(ExecutionCancelled):
         execution.run()
     assert events == (["close"] if before_registration else ["submit", "cancel", "wait"])
-
-
-def test_persistent_reference_is_forwarded_to_result_loader(monkeypatch, tmp_path):
-    backend_result = object()
-    loaded_result = object()
-    calls = []
-
-    class Runner:
-        record = None
-        id = "persistent-run-42"
-
-        def run(self, *, validate_inputs=None, on_submitted=None):
-            self.submit()
-            if on_submitted is not None:
-                on_submitted(self)
-            return self.wait()
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return backend_result
-
-    class Calculator:
-        def create_run(self, **_kwargs):
-            return Runner()
-
-    def load_result(result, *, fallback_directory, persistent_ref):
-        calls.append((result, fallback_directory, persistent_ref))
-        return loaded_result
-
-    execution = SprkkrExecution(_request(tmp_path), _Cancellation())
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", load_result)
-
-    assert execution.run() is loaded_result
-    assert calls == [(backend_result, str(tmp_path), None)]
 
 
 @pytest.mark.parametrize("broken_observer", [False, True])
