@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from ase import Atoms
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import (
     CalculationRequest,
@@ -20,27 +19,6 @@ def _result(*, produces_potential: bool):
         produces_potential=produces_potential,
         output_values={},
     )
-
-
-def test_result_store_ignores_output_atoms_for_non_potential_result():
-    store = ResultStore()
-    structure_id, state_id = store.new_structure_state(
-        Atoms("Fe"),
-        potential_path=None,
-    )
-
-    record = store.add_result(
-        _result(produces_potential=False),
-        input_state_id=state_id,
-        input_parameters=None,
-        directory=None,
-        output_atoms=Atoms("Cu"),
-        output_potential_path="unexpected.pot",
-    )
-
-    assert record.output_state_id is None
-    assert store.state_for_result(record).id == state_id
-    assert store.results_for_state(state_id) == (record,)
 
 
 def test_non_potential_result_does_not_advance_workspace():
@@ -73,6 +51,7 @@ def test_non_potential_result_does_not_advance_workspace():
     assert not adoption.workspace_updated
     assert controller.atoms is original_atoms
     assert controller.state_id == original_state_id
+    assert controller.result_store.results_for_state(original_state_id) == (adoption.record,)
 
 
 def test_controller_fast_forwards_potential_producing_result_with_atoms(tmp_path):
