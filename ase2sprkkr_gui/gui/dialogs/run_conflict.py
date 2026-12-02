@@ -193,7 +193,8 @@ class SubmissionConflictDialog(QDialog):
         )
         self._update_buttons()
 
-    def set_busy(self, busy: bool, *, local=False) -> None:
+    def set_busy(self, busy: bool, *, local=False, force=False) -> None:
+        self._manual_override |= force
         if local:
             self._local_busy = busy
             if busy:
@@ -237,10 +238,8 @@ class SubmissionConflictDialog(QDialog):
             )
             if response != QMessageBox.StandardButton.Yes:
                 return
-            # Remember the acknowledged risk even if the subsequent local
-            # conflict recheck fails and must be repeated.
-            self._manual_override = True
-        self.set_busy(True, local=local)
+        # Remember acknowledged risk even if the local recheck must be repeated.
+        self.set_busy(True, local=local, force=action == "delete")
         self.actionRequested.emit(action, selected)
 
     def _calculate(self) -> None:

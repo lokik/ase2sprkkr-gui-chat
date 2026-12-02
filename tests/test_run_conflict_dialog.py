@@ -599,3 +599,20 @@ def test_corrupt_history_can_be_forgotten_only_after_confirmation(monkeypatch, t
     assert not path.exists()
     assert not manager.conflicts(conflict.record)
     assert app is QApplication.instance()
+
+
+def test_corrupt_history_during_conflict_recheck_uses_same_local_resolution(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    manager, conflict = _conflict(tmp_path)
+    window, dialog = _window(tmp_path, manager, conflict)
+    record = conflict.conflicts[0]
+    path = manager.store._path(record)
+    path.write_text("invalid history")
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
+    dialog.refresh_button.click()
+    assert not dialog.calculate_button.isEnabled()
+    app.processEvents()
+    assert not path.exists()
+    assert dialog.calculate_button.isEnabled()
+    assert dialog._manual_override
+    assert not window._background_operations

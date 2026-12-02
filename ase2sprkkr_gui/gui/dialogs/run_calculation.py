@@ -267,35 +267,49 @@ class SprkkrRunWindow(RunMonitorWindow):
     @pyqtSlot(object)
     def _on_corrupt_history(self, error: CorruptRunRecord) -> None:
         """Offer explicit removal of the damaged entry; never restart a run here."""
-        if self._shutting_down:
+        if self._shutting_down or error.path.suffix != ".json":
             return
+        dialog = self._conflict_dialog
         response = QMessageBox.warning(
-            self._conflict_dialog or self, "Unreadable run history",
+            dialog or self, "Unreadable run history",
             f"{error}\n\nForce forget this history file? Its process or file operation "
             "may still be active. This does not stop it or remove its result files.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
-        if response == QMessageBox.StandardButton.Yes:
-            def finished(_result, failure):
-                if failure is not None:
-                    QMessageBox.critical(self, "Could not forget record", str(failure))
-                else:
-                    self._set_status("Corrupt record removed — return to run setup to retry")
+        if response != QMessageBox.StandardButton.Yes:
+            return
+        if dialog is not None:
+            if self._conflict_dialog is dialog:
+                dialog.set_busy(True, local=True, force=True)
+                self._start_conflict_action(dialog, "delete", (error,))
+            return
 
-            self._start_background_operation(
-                "forget-corrupt-history",
-                lambda: self._conflict_manager().forget(error, force=True), finished,
-            )
+        def finished(_result, failure):
+            if failure is not None:
+                QMessageBox.critical(self, "Could not forget record", str(failure))
+            else:
+                self._set_status("Corrupt record removed — return to run setup to retry")
+
+        self._start_background_operation(
+            "forget-corrupt-history",
+            lambda: self._conflict_manager().forget(error, force=True), finished,
+        )
 
     @pyqtSlot(str, object)
     def _on_conflict_action(self, action: str, selected: object) -> None:
         dialog = self._conflict_dialog
         if self._shutting_down or dialog is None:
             return
+        selected = set(selected)
+        self._start_conflict_action(
+            dialog, action, tuple(record for record in dialog.conflicting_records
+                                  if record.key in selected),
+        )
+
+    def _start_conflict_action(self, dialog, action, selected) -> None:
         local = action in ("delete", "abandon")
-        proposed, records = dialog.proposed_record, dialog.conflicting_records
-        revision = dialog.revision
+        proposed, revision = dialog.proposed_record, dialog.revision
 
         def finished(outcome, error):
             # A local recovery may supersede a slow remote query. Its obsolete
@@ -306,12 +320,12 @@ class SprkkrRunWindow(RunMonitorWindow):
 
         self._start_background_operation(
             f"resolve-conflicting-runs/{id(dialog)}/{local}",
-            lambda: self._resolve_conflict_action(action, tuple(selected), proposed, records),
+            lambda: self._resolve_conflict_action(action, selected, proposed),
             finished,
         )
 
     def _resolve_conflict_action(
-        self, action: str, selected: tuple, proposed, records
+        self, action: str, selected: tuple, proposed
     ) -> tuple:
         """Resolve only selected records, then recheck the global reservations.
 
@@ -333,11 +347,8 @@ class SprkkrRunWindow(RunMonitorWindow):
                     logger.exception("Failed to refresh conflicting job statuses")
                     errors["Refresh"] = str(exc)
             elif action in ("stop", "delete", "abandon"):
-                by_key = {record.key: record for record in records}
-                for key in selected:
-                    record = by_key.get(key)
-                    if record is None:
-                        continue
+                for record in selected:
+                    key = str(record.path) if isinstance(record, CorruptRunRecord) else record.key
                     try:
                         if action == "delete":
                             manager.forget(record, force=True)
@@ -381,7 +392,10 @@ class SprkkrRunWindow(RunMonitorWindow):
             if error is not None:
                 dialog.set_verification_error({"Conflict resolution": str(error)})
                 if isinstance(error, CorruptRunRecord):
-                    self._on_corrupt_history(error)
+                    # Release the completed operation before opening another
+                    # modal confirmation or starting a local recovery.
+                    QTimer.singleShot(0, lambda: self._on_corrupt_history(error)
+                                      if self._conflict_dialog is dialog else None)
                 return
             conflicts, errors = outcome
             if conflicts is not None:
