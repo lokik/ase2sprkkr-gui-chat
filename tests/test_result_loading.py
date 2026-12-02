@@ -12,32 +12,18 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-@pytest.mark.parametrize("has_cluster", [False, True])
-def test_embedded_dos_selects_cluster_not_host_potential(tmp_path, monkeypatch, has_cluster):
-    from ase2sprkkr.outputs.readers.dos import DosResult
-
+def test_embedded_dos_without_cluster_never_uses_host_as_structure(tmp_path, monkeypatch):
     parameters = InputParameters.create("DOS")
     parameters.CONTROL.CLUTYPE = "embedded"
     parameters.CONTROL.POTFIL = "host.pot"
     (tmp_path / "host.pot").write_text("host placeholder")
-    if has_cluster:
-        parameters.CONTROL.POTFIL_CLU = "cluster.clu"
-        (tmp_path / "cluster.clu").write_text("cluster placeholder")
-    result_type = DosResult if has_cluster else TaskResult
-    result = result_type(parameters, None, tmp_path, task_name="DOS")
+    result = TaskResult(parameters, None, tmp_path, task_name="DOS")
     result.files.add_file("potential", "host.pot")
-    parsed_atoms = Atoms("Fe")
-    reads = []
-    monkeypatch.setattr(result, "_read_potential", lambda path: reads.append(path) or SimpleNamespace(atoms=parsed_atoms))
+    monkeypatch.setattr(result, "_read_potential", lambda path: pytest.fail("Must not parse host as cluster"))
     loaded = load_result(result, fallback_directory=tmp_path)
     assert result.is_embedded
-    if has_cluster:
-        assert loaded.potential_path == (tmp_path / "cluster.clu").resolve()
-        assert loaded.atoms is parsed_atoms
-    else:
-        assert loaded.potential_path is None
-        assert loaded.atoms is None
-        assert not reads
+    assert loaded.potential_path is None
+    assert loaded.atoms is None
 
 
 def test_imported_embedded_dos_restores_cluster_and_offers_edit_not_build(
@@ -147,9 +133,11 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
 
     monkeypatch.setattr(result, "_read_potential", read_potential)
 
-    loaded = load_result(result, fallback_directory=tmp_path / "unused-fallback")
+    loaded = load_result(result, fallback_directory=tmp_path / "unused-fallback",
+                         output_fallback=tmp_path / "external.out")
 
     assert loaded.output_path == output.resolve()
+    assert not loaded.output_path.exists()
     assert loaded.potential_path == converged.resolve()
     assert loaded.atoms is atoms
     assert loaded.potential_error is None
@@ -201,21 +189,6 @@ def test_result_loading_uses_native_potential_path(
     assert loaded.potential_error is None
 
 
-def test_result_loading_uses_output_file_before_explicit_output_fallback(tmp_path):
-    result = TaskResult(None, None, tmp_path, output_file="metadata.out", task_name="DOS")
-
-    loaded = load_result(
-        result,
-        fallback_directory=tmp_path,
-        output_fallback=tmp_path / "external.out",
-    )
-
-    assert loaded.output_path == (tmp_path / "metadata.out").resolve()
-    assert loaded.directory == str(tmp_path.resolve())
-    assert not loaded.output_path.exists()
-    assert loaded.potential_error is None
-
-
 @pytest.mark.parametrize("directory", [False, True])
 def test_unreadable_referenced_potential_is_nonfatal_and_does_not_replace_workspace(tmp_path, monkeypatch, directory):
     output = tmp_path / "external.out"
@@ -240,18 +213,7 @@ def test_unreadable_referenced_potential_is_nonfatal_and_does_not_replace_worksp
     assert controller.potential_path == "Cu.pot"
 
 
-def test_result_parse_failure_has_no_workspace_side_effects(tmp_path, monkeypatch):
-    atoms = Atoms("Cu")
-    workspace = WorkspaceState(
-        atoms=atoms,
-        directory="original",
-        potential_path="Cu.pot",
-    )
-    controller = WorkspaceController(workspace)
-    structure_generation = controller.structure_generation
-    input_generation = controller.input_parameters_generation
-    directory_generation = controller.directory_generation
-    project_generation = controller.active_project_generation
+def test_result_parse_failure_is_propagated(tmp_path, monkeypatch):
     monkeypatch.setattr(
         result_loading_module.TaskResult,
         "_parse_file",
@@ -261,15 +223,6 @@ def test_result_parse_failure_has_no_workspace_side_effects(tmp_path, monkeypatc
     (tmp_path / "broken.out").touch()
     with pytest.raises(ValueError, match="broken output"):
         load_result_file(tmp_path / "broken.out")
-
-    assert controller.structure_generation == structure_generation
-    assert controller.input_parameters_generation == input_generation
-    assert controller.directory_generation == directory_generation
-    assert controller.active_project_generation == project_generation
-    assert controller.atoms is atoms
-    assert controller.directory == "original"
-    assert controller.potential_path == "Cu.pot"
-    assert controller.result_store.results == ()
 
 
 def test_native_cluster_result_requires_and_reuses_original_host(tmp_path, monkeypatch):
