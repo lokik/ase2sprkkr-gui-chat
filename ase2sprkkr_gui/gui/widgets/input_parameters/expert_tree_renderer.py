@@ -288,7 +288,7 @@ class ExpertTreeRenderer:
         shape: ValueShape,
     ) -> None:
         self._install_editor(item, binding, placement)
-        self._render_array_children(binding, placement, grammar, item, path, shape=shape)
+        self._render_array_children(binding, grammar, item, path, shape=shape)
 
     def _render_sequence(
         self,
@@ -337,10 +337,10 @@ class ExpertTreeRenderer:
         self._clear_children(item)
         detail = shape.detail
         self._set_value_label(item, "<Data>" if detail == "opaque" else "<Table>")
-        if detail is None or detail == "opaque" or len(detail) != 3:
+        if detail is None or detail == "opaque":
             return
 
-        _, names, rows = detail
+        names, rows = detail
         types = grammar.sequence.types
         labels = names or grammar.names or ()
         for row, row_shapes in enumerate(rows):
@@ -370,85 +370,36 @@ class ExpertTreeRenderer:
         grammar = option._definition.type
         self._clear_children(item)
         if shape.kind == "repeated-dict":
-            (_, default_shape), *entries = shape.detail
-            default = mapping_value_binding(
-                root,
-                "def",
-                placement,
-                value_type=grammar,
-                default=option.default_value,
-                allows_unset=True,
-            )
-            if isinstance(grammar, Array) and grammar.array_access:
-                whole_placement = replace(placement, editor="text")
-                self._install_editor(item, default, whole_placement)
-            else:
-                self._render_value(
-                    default,
-                    placement,
-                    grammar,
-                    item,
-                    path,
-                    append=False,
-                    shape=default_shape,
+            for key, child_shape in shape.detail:
+                is_default = key == "def"
+                child_placement = (
+                    placement if is_default else
+                    FieldPlacement(path, f"[{key}]", editor=placement.editor)
                 )
-            if isinstance(grammar, Array) and grammar.array_access:
-                group = self._new_item(
-                    item,
-                    "Default items",
-                    str(grammar.type),
-                    "Items of the default value",
-                )
-                self._render_array_children(
-                    default,
-                    placement,
-                    grammar,
-                    group,
-                    path,
-                    shape=default_shape,
-                )
-                group.setData(0, ExpertTreeRole.COLLAPSE, True)
-            for key, child_shape in entries:
-                child_placement = FieldPlacement(path, f"[{key}]", editor=placement.editor)
                 binding = mapping_value_binding(
-                    root,
-                    key,
-                    child_placement,
-                    value_type=grammar,
-                    default=option.default_value,
-                    allows_unset=True,
+                    root, key, child_placement, value_type=grammar,
+                    default=option.default_value, allows_unset=True,
                 )
-                child = self._new_item(item, child_placement.label, str(grammar))
-                if isinstance(grammar, Array) and grammar.array_access:
-                    child.setData(0, ExpertTreeRole.COLLAPSE, True)
-                    whole_placement = replace(child_placement, editor="text")
-                    self._install_editor(child, binding, whole_placement)
-                    self._render_array_children(
-                        binding,
-                        child_placement,
-                        grammar,
-                        child,
-                        path,
-                        shape=child_shape,
-                    )
+                child = item if is_default else self._new_item(
+                    item, child_placement.label, str(grammar),
+                )
+                if child_shape is not None and child_shape.kind == "array":
+                    self._install_editor(child, binding, replace(child_placement, editor="text"))
+                    group = self._new_item(
+                        child, "Default items", str(grammar.type), "Items of the default value",
+                    ) if is_default else child
+                    self._render_array_children(binding, grammar, group, path, shape=child_shape)
+                    group.setData(0, ExpertTreeRole.COLLAPSE, True)
                 else:
                     self._render_value(
-                        binding,
-                        child_placement,
-                        grammar,
-                        child,
-                        path,
-                        shape=child_shape,
+                        binding, child_placement, grammar, child, path, shape=child_shape,
                     )
-                self._install_action(
-                    child,
-                    "Remove repeated value",
-                    f"Remove repeated value {key}",
-                    lambda current=binding: current.set_value(None),
-                    remove=True,
-                )
-            numeric = [key for key, _ in entries if isinstance(key, int)]
-            next_key = max(numeric, default=0) + 1
+                if not is_default:
+                    self._install_action(
+                        child, "Remove repeated value", f"Remove repeated value {key}",
+                        lambda current=binding: current.set_value(None), remove=True,
+                    )
+            next_key = max((key for key, _ in shape.detail if isinstance(key, int)), default=0) + 1
             append_placement = FieldPlacement(
                 path,
                 f"[{next_key}]",
@@ -478,7 +429,6 @@ class ExpertTreeRenderer:
             if isinstance(grammar, Array) and grammar.array_access:
                 self._render_array_children(
                     append_binding,
-                    append_placement,
                     grammar,
                     append_item,
                     path,
@@ -510,7 +460,6 @@ class ExpertTreeRenderer:
     def _render_array_children(
         self,
         binding: Any,
-        placement: FieldPlacement,
         grammar: Any,
         item: QTreeWidgetItem,
         path: InputParameterPath,
@@ -524,7 +473,7 @@ class ExpertTreeRenderer:
         if shape is None or shape.kind != "array":
             raise RuntimeError("Array child rendering requires an array ValueShape")
 
-        display_length, _fixed, can_append, incomplete, child_shapes = shape.detail
+        can_append, incomplete, child_shapes = shape.detail
         draft = (FixedArrayDraft(binding, grammar.min_length,
                                  binding.model_value_from(binding.parameters))
                  if incomplete else None)
@@ -545,7 +494,7 @@ class ExpertTreeRenderer:
                 child_binding, child_placement, grammar.type, child, path, shape=child_shape,
             )
         if can_append:
-            index = display_length
+            index = len(child_shapes)
             child_placement = FieldPlacement(
                 path,
                 f"[{index}]",
@@ -609,7 +558,6 @@ class ExpertTreeRenderer:
                 item.setData(0, ExpertTreeRole.COLLAPSE, True)
                 self._render_array_children(
                     binding,
-                    placement,
                     grammar,
                     item,
                     path,

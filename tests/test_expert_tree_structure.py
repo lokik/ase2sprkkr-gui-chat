@@ -53,34 +53,19 @@ def test_table_shape_tracks_rows_and_cell_shapes():
     assert describe_value(grammar, one_row) != describe_value(grammar, two_rows)
 
 
-def test_repeated_dict_shape_tracks_keys_without_promoting_append_draft():
+def test_repeated_dict_shape_tracks_keys_and_drafts_not_scalar_values():
     grammar = Array(Real(), length=2)
 
-    first = describe_repeated(
-        grammar,
-        {"def": [1.0, 2.0], 2: [3.0, 4.0]},
-        is_dict=True,
-        default_value=[0.0, 0.0],
-    )
-    scalar_change = describe_repeated(
-        grammar,
-        {"def": [9.0, 8.0], 2: [7.0, 6.0]},
-        is_dict=True,
-        default_value=[0.0, 0.0],
-    )
-    extra_key = describe_repeated(
-        grammar,
-        {"def": [9.0, 8.0], 2: [7.0, 6.0], 3: [5.0, 4.0]},
-        is_dict=True,
-        default_value=[0.0, 0.0],
-    )
+    def shape(values):
+        return describe_repeated(grammar, values, is_dict=True,
+                                 default_value=[0.0, 0.0], editor="text")
 
-    assert first == scalar_change
-    assert first != extra_key
-    # The empty append occurrence is presentation-only.  It must not mark the
-    # represented model subtree as draft and force stable existing editors to
-    # be rebuilt after scalar value changes.
+    first = shape({"def": [1.0, 2.0], 2: [3.0, 4.0]})
+    assert first == shape({"def": [9.0, 8.0], 2: [7.0, 6.0]})
+    assert first != shape({"def": [9.0, 8.0], 2: [7.0, 6.0], 3: [5.0, 4.0]})
     assert not first.contains_draft
+    incomplete = shape({"def": [1.0], 2: [3.0, 4.0]})
+    assert incomplete != first and incomplete.contains_draft
 
 
 def test_repeated_sequence_fixed_array_has_no_append_component_draft():
@@ -100,26 +85,4 @@ def test_repeated_sequence_fixed_array_has_no_append_component_draft():
     )
 
     assert not shape.contains_draft
-    assert incomplete.contains_draft
-
-
-def test_repeated_array_shape_ignores_whole_value_editor_for_children():
-    grammar = Array(Real(), length=2)
-
-    complete = describe_repeated(
-        grammar,
-        {"def": [1.0, 2.0]},
-        is_dict=True,
-        default_value=[0.0, 0.0],
-        editor="text",
-    )
-    incomplete = describe_repeated(
-        grammar,
-        {"def": [1.0]},
-        is_dict=True,
-        default_value=[0.0, 0.0],
-        editor="text",
-    )
-
-    assert complete != incomplete
     assert incomplete.contains_draft
