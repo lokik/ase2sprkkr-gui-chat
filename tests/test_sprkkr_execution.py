@@ -223,45 +223,6 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
         prepared.close()
 
 
-def test_execution_constructs_sprkkr_with_selected_profile(monkeypatch, tmp_path):
-    captured = {}
-
-    class Calculator:
-        def create_run(self, **_kwargs):
-            return Runner()
-
-    class Runner:
-        record = None
-        id = "run-1"
-
-        def run(self, *, validate_inputs=None, on_submitted=None):
-            self.submit()
-            if on_submitted is not None:
-                on_submitted(self)
-            return self.wait()
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return object()
-
-    def make_calculator(*, profile):
-        captured["profile"] = profile
-        return Calculator()
-
-    monkeypatch.setattr(execution_module, "SPRKKR", make_calculator)
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-
-    SprkkrExecution(
-        _request(tmp_path),
-        _Cancellation(),
-        profile_name="cluster",
-    ).run()
-
-    assert captured == {"profile": "cluster"}
-
-
 def test_execution_retains_request_structure_without_copying(monkeypatch, tmp_path):
     request = _request(tmp_path)
 
@@ -289,84 +250,33 @@ def test_execution_retains_request_structure_without_copying(monkeypatch, tmp_pa
     assert all(atoms is request.atoms for atoms in captured)
 
 
-def test_execution_requests_persistent_backend_run(monkeypatch, tmp_path):
+@pytest.mark.parametrize("project, profile, clear_cache", [(None, None, False), (None, "cluster", True), ("project-17", "cluster", True)])
+def test_execution_passes_captured_request_and_manager(monkeypatch, tmp_path, project, profile, clear_cache):
+    from kkrunner import MemoryRunStore, RunManager, RunStore
+
+    manager = RunManager(MemoryRunStore() if project is None else RunStore(tmp_path / "history"))
+    request = _request(tmp_path, clear_cache=clear_cache)
     captured = {}
-
-    class Runner:
-        record = None
-        id = "run-1"
-
-        def run(self, *, validate_inputs=None, on_submitted=None):
-            self.submit()
-            if on_submitted is not None:
-                on_submitted(self)
-            return self.wait()
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return object()
 
     class Calculator:
         def create_run(self, **kwargs):
             captured.update(kwargs)
-            return Runner()
+            return SimpleNamespace(record=None, id="run-1", run=lambda **kwargs: object())
 
-    execution = SprkkrExecution(_request(tmp_path, clear_cache=True), _Cancellation())
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
+    def calculator(**kwargs):
+        assert kwargs == ({} if profile is None else {"profile": profile})
+        return Calculator()
 
-    execution.run()
-
-    assert captured["project"] is None
-    assert captured["print_output"] is False
-    assert captured["empty_spheres"] is False
-    assert captured["clear_cache"] is True
-
-
-def test_execution_passes_manager_and_project_separately(monkeypatch, tmp_path):
-    captured = {}
-    manager = object()
-
-    class Runner:
-        id = "run-1"
-        record = SimpleNamespace(
-            execution=SimpleNamespace(
-                target=SimpleNamespace(is_local=True, host=None)
-            )
-        )
-
-        def run(self, *, validate_inputs=None, on_submitted=None):
-            self.submit()
-            if on_submitted is not None:
-                on_submitted(self)
-            return self.wait()
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return object()
-
-    class Calculator:
-        def create_run(self, **kwargs):
-            captured.update(kwargs)
-            return Runner()
-
-    execution = SprkkrExecution(
-        _request(tmp_path),
-        _Cancellation(),
-        execution_manager=manager,
-        project_id="project-17",
-    )
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-
-    execution.run()
-
-    assert captured["project"] == "project-17"
+    monkeypatch.setattr(execution_module, "SPRKKR", calculator)
+    monkeypatch.setattr(execution_module, "load_result", lambda *args, **kwargs: object())
+    SprkkrExecution(request, _Cancellation(), profile_name=profile,
+                    execution_manager=manager, project_id=project).run()
+    assert captured["project"] == project
     assert captured["execution_manager"] is manager
+    assert captured["clear_cache"] is clear_cache
+    assert captured["print_output"] is captured["empty_spheres"] is False
+    assert captured["atoms"] is request.atoms
+    assert captured["input_parameters"] is request.input_parameters
 
 
 def test_cancel_before_registration_never_submits(monkeypatch, tmp_path):
@@ -725,45 +635,6 @@ def test_run_monitor_forwards_worker_submit_signal_on_gui_thread(tmp_path):
     app.processEvents()
     assert observed == [str(tmp_path / "Fe_SCF.inp")]
     window.close()
-
-
-@pytest.mark.parametrize("clear_cache", [False, True])
-def test_unassigned_gui_run_uses_session_manager(tmp_path, monkeypatch, clear_cache):
-    from kkrunner import MemoryRunStore, RunManager
-    manager = RunManager(MemoryRunStore())
-    captured = {}
-
-    class Runner:
-        record = None
-        id = "run-1"
-
-        def run(self, *, validate_inputs=None, on_submitted=None):
-            self.submit()
-            if on_submitted is not None:
-                on_submitted(self)
-            return self.wait()
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return object()
-
-    class Calculator:
-        def create_run(self, **kwargs):
-            captured.update(kwargs)
-            return Runner()
-
-    execution = SprkkrExecution(
-        _request(tmp_path, clear_cache=clear_cache), _Cancellation(),
-        execution_manager=manager,
-    )
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-    execution.run()
-    assert captured["project"] is None
-    assert captured["execution_manager"] is manager
-    assert captured["clear_cache"] is clear_cache
 
 
 def test_execution_notifies_with_authoritative_run_record(tmp_path):
