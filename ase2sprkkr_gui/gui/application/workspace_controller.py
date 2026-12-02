@@ -392,12 +392,11 @@ class WorkspaceController(QObject):
     def structure_change_requires_scf_restart(self) -> bool:
         return self.is_scf_converged() or self.scf_status() not in (None, "START")
 
-    def create_calculation_request(self, parameters=None, *, restart_scf=False) -> CalculationRequest:
-        """Capture workspace inputs before choosing the execution directory."""
+    def create_calculation_request(self, owned_parameters=None, *, restart_scf=False) -> CalculationRequest:
+        """Capture workspace inputs or take ownership of an accepted editor draft."""
         atoms = self.atoms
         directory = self.directory
-        if parameters is None:
-            parameters = self.input_parameters
+        parameters = self.input_parameters if owned_parameters is None else owned_parameters
         state_id = self.state_id
         if (
             atoms is None
@@ -412,7 +411,8 @@ class WorkspaceController(QObject):
                 "An embedded calculation requires a host SPR-KKR Potential."
             )
         restart_scf = self.restarted or restart_scf
-        parameters = parameters.copy(copy_values=True)
+        if owned_parameters is None:
+            parameters = parameters.copy(copy_values=True)
         sources = ()
         # Reuse an unchanged periodic POTFIL; embedded or restarted inputs
         # require native preparation of their current atoms and potentials.
