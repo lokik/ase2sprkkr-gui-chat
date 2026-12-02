@@ -229,8 +229,9 @@ def test_active_project_directory_is_default_on_dialog_open(application, tmp_pat
     dialog.close()
 
 
-def test_browsed_directory_is_explicit_even_after_project_change(
-    application, monkeypatch, tmp_path
+@pytest.mark.parametrize("browse", [True, False])
+def test_explicit_run_directory_survives_project_change(
+    application, monkeypatch, tmp_path, browse,
 ):
     repository = ProjectRepository(tmp_path / "projects")
     first = repository.create("First", directory=tmp_path / "first")
@@ -241,35 +242,16 @@ def test_browsed_directory_is_explicit_even_after_project_change(
     assert dialog.directory_name() == str(tmp_path / "first")
 
     chosen = str(tmp_path / "chosen")
-    monkeypatch.setattr(
-        profiles_module.QFileDialog, "getExistingDirectory",
-        lambda *_args: chosen,
-    )
-    dialog._browse_directory()
+    if browse:
+        monkeypatch.setattr(profiles_module.QFileDialog, "getExistingDirectory", lambda *_args: chosen)
+        dialog._browse_directory()
+    else:
+        from PyQt6.QtTest import QTest
+        dialog.directory_edit.clear()
+        QTest.keyClicks(dialog.directory_edit, chosen)
     assert dialog.directory_name() == chosen
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
     assert dialog.directory_name() == chosen
-    dialog.close()
-
-
-def test_typing_directory_after_project_selection_overrides_project(
-    application, tmp_path
-):
-    from PyQt6.QtTest import QTest
-
-    repository = ProjectRepository(tmp_path / "projects")
-    first = repository.create("First", directory=tmp_path / "first")
-    second = repository.create("Second", directory=tmp_path / "second")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=first.id
-    )
-    assert dialog.directory_name() == str(tmp_path / "first")
-
-    dialog.directory_edit.clear()
-    QTest.keyClicks(dialog.directory_edit, str(tmp_path / "manual"))
-    assert dialog.directory_name() == str(tmp_path / "manual")
-    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
-    assert dialog.directory_name() == str(tmp_path / "manual")
     dialog.close()
 
 
@@ -318,8 +300,9 @@ def test_project_editing_controls_and_directory_defaults(application, tmp_path):
     dialog.close()
 
 
-def test_edit_current_project_updates_label_and_directory(
-    application, monkeypatch, tmp_path
+@pytest.mark.parametrize("explicit", [False, True])
+def test_edit_current_project_updates_label_and_default_directory(
+    application, monkeypatch, tmp_path, explicit,
 ):
     repository = ProjectRepository(tmp_path / "projects")
     current = repository.create("Original", directory=tmp_path / "old")
@@ -327,6 +310,11 @@ def test_edit_current_project_updates_label_and_directory(
         project_repository=repository, active_project_id=current.id,
         directory=str(tmp_path / "workspace"),
     )
+
+    manual = str(tmp_path / "manual")
+    if explicit:
+        dialog.directory_edit.setText(manual)
+        dialog._directory_edited(manual)
 
     def edit(project_dialog):
         assert project_dialog.name_edit.text() == "Original"
@@ -343,31 +331,8 @@ def test_edit_current_project_updates_label_and_directory(
     assert saved.directory == str(tmp_path / "new")
     assert dialog.project_id() == current.id
     assert dialog.project_selector.currentText() == "Renamed"
-    assert dialog.directory_name() == str(tmp_path / "new")
+    assert dialog.directory_name() == (manual if explicit else str(tmp_path / "new"))
     assert not dialog.assign_directory_checkbox.isChecked()
-    dialog.close()
-
-
-def test_edit_project_does_not_override_explicit_run_directory(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    current = repository.create("Original", directory=tmp_path / "old")
-    manual = str(tmp_path / "manual")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=current.id,
-    )
-    dialog.directory_edit.setText(manual)
-    dialog._directory_edited(manual)
-
-    def edit(project_dialog):
-        project_dialog.directory_edit.setText(str(tmp_path / "new"))
-        return project_dialog.DialogCode.Accepted
-
-    monkeypatch.setattr(ProjectEditDialog, "exec", edit)
-    dialog.edit_project_button.click()
-    assert repository.project(current.id).directory == str(tmp_path / "new")
-    assert dialog.directory_name() == manual
     dialog.close()
 
 
@@ -421,8 +386,9 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
     dialog.close()
 
 
-def test_assign_directory_does_not_modify_project_when_unchecked(
-    application, tmp_path
+@pytest.mark.parametrize("assign", [False, True])
+def test_explicit_directory_assignment_controls_project_update(
+    application, tmp_path, assign,
 ):
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Existing", directory=tmp_path / "project")
@@ -433,28 +399,11 @@ def test_assign_directory_does_not_modify_project_when_unchecked(
     dialog.directory_edit.setText(manual)
     dialog._directory_edited(manual)
     assert not dialog.assign_directory_checkbox.isChecked()
+    dialog.assign_directory_checkbox.setChecked(assign)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     assert dialog.directory_name() == manual
-    assert repository.project(project.id).directory == str(tmp_path / "project")
-    dialog.close()
-
-
-def test_assign_directory_checkbox_can_update_existing_project(
-    application, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Existing", directory=tmp_path / "project")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id,
-    )
-    manual = str(tmp_path / "new-default")
-    dialog.directory_edit.setText(manual)
-    dialog._directory_edited(manual)
-    dialog.assign_directory_checkbox.setChecked(True)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    assert repository.project(project.id).directory == manual
+    assert repository.project(project.id).directory == (manual if assign else str(tmp_path / "project"))
     dialog.close()
 
 

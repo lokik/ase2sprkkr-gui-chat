@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
+from ase import Atoms
 from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
@@ -31,13 +32,18 @@ def test_commit_pending_applies_unfinished_text_draft(application):
 
 
 def test_commit_pending_does_not_materialize_implicit_defaults(application):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
+    dialog = GuidedInputParametersDialog(
+        "scf", InputParameters.create("scf"),
+        atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
+    )
+    assert dialog.session.value(("SCF", "QIONSCL")) is None
     option = dialog.session.option(("SCF", "MIX"))
     assert not option.is_set()
 
     assert dialog._commit_pending()
 
     assert not dialog.session.option(("SCF", "MIX")).is_set()
+    assert dialog.session.value(("SCF", "QIONSCL")) is None
     assert not dialog.session.is_modified()
     dialog.close()
 

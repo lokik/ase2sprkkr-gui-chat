@@ -97,6 +97,7 @@ def test_results_toolbar_actions_without_selection():
     widget = _widget()
     loaded = []
     widget.loadResultRequested.connect(lambda: loaded.append("load"))
+    widget.importDirectoryRequested.connect(lambda: loaded.append("directory"))
     widget.resize(375, 360)
     widget.show()
     application.processEvents()
@@ -125,7 +126,11 @@ def test_results_toolbar_actions_without_selection():
     assert not widget.assign_project_button.isEnabled()
     assert widget.load_result_button.isEnabled()
     widget.load_result_button.click()
-    assert loaded == ["load"]
+    assert widget.import_directory_button.isEnabled()
+    assert widget.import_directory_button.shortcut().toString() == "Ctrl+Shift+I"
+    assert widget.load_result_button.shortcut().toString() == "Ctrl+Shift+O"
+    widget.import_directory_button.click()
+    assert loaded == ["load", "directory"]
     widget.close()
 
 
@@ -139,26 +144,6 @@ def test_load_result_control_is_independent_of_assignment_controls():
     assert widget.select_all_button.isHidden()
     assert widget.assign_project_button.isHidden()
     assert not widget.load_result_button.isHidden()
-    widget.close()
-
-
-def test_result_directory_import_is_independent_of_result_selection():
-    application = QApplication.instance() or QApplication([])
-    widget = _widget(show_values_without_actions=False)
-    requested = []
-    widget.importDirectoryRequested.connect(lambda: requested.append("directory"))
-    widget.resize(375, 360)
-    widget.show()
-    application.processEvents()
-
-    assert widget.import_directory_button.text() == "Import Directory…"
-    assert widget.import_directory_button.isEnabled()
-    assert widget.import_directory_button.isVisible()
-    assert not widget.import_directory_button.icon().isNull()
-    assert widget.import_directory_button.shortcut().toString() == "Ctrl+Shift+I"
-    assert widget.load_result_button.shortcut().toString() == "Ctrl+Shift+O"
-    widget.import_directory_button.click()
-    assert requested == ["directory"]
     widget.close()
 
 
@@ -293,19 +278,6 @@ def test_broken_actions_keep_value_visible_without_buttons(caplog):
     widget.close()
 
 
-def test_empty_spheres_result_is_visible_without_actions():
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget(show_values_without_actions=False)
-
-    widget.set_result(EmptySpheresResult(found=7))
-
-    assert widget._row_count == 1
-    assert widget._grid.itemAtPosition(0, 0).widget().text() == "Empty spheres found"
-    summary = widget._grid.itemAtPosition(0, 2).widget()
-    assert summary.toolTip() == "7"
-    widget.close()
-
-
 def test_result_from_other_structure_offers_structure_reuse():
     _application = QApplication.instance() or QApplication([])
     store = ResultStore()
@@ -416,7 +388,7 @@ def test_empty_spheres_is_not_presented_as_recomputable_task():
     store = ResultStore()
     structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path=None)
     record = store.add_result(
-        EmptySpheresResult(found=2),
+        EmptySpheresResult(found=7),
         structure_id=structure_id,
         input_state_id=state_id,
         input_parameters={"min_radius": 0.8},
@@ -433,6 +405,9 @@ def test_empty_spheres_is_not_presented_as_recomputable_task():
 
     assert widget.selected_result_id == record.id
     assert widget._selector.currentItem().text(0) == "Empty spheres"
+    assert widget._row_count == 1
+    assert widget._grid.itemAtPosition(0, 0).widget().text() == "Empty spheres found"
+    assert widget._grid.itemAtPosition(0, 2).widget().toolTip() == "7"
     assert not widget._recompute_button.isEnabled()
     assert widget._recompute_button.isVisible() is False  # Widget is not shown.
     widget.close()

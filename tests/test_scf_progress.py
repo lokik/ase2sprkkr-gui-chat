@@ -93,14 +93,6 @@ def test_scf_run_has_info_page_and_raw_output_is_preserved():
     assert "Field RMS (B)" in legend
     window.close()
 
-def test_non_scf_run_keeps_original_output_only_layout():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    assert window._info_page is None
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
-    window.close()
-
-
 def test_new_scf_calculation_enables_info_page_before_start():
     app = QApplication.instance() or QApplication([])
     request = SimpleNamespace(

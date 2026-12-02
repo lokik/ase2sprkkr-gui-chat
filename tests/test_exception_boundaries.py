@@ -122,86 +122,27 @@ def test_guided_expert_does_not_hide_dialog_error(monkeypatch, application):
     dialog.close()
 
 
-def test_workspace_structure_load_does_not_hide_controller_error(
-    monkeypatch, tmp_path, application
-):
-    class Controller:
-        structure_generation = object()
-        directory_generation = object()
-
-        def replace_structure(self, *_args, **_kwargs):
-            raise RuntimeError("controller invariant")
-
-    monkeypatch.setattr(workspace_file_flows, "ase_read", lambda _path: Atoms("Fe"))
-    messages = []
-    monkeypatch.setattr(
-        workspace_file_flows.QMessageBox,
-        "critical",
-        lambda _parent, _title, text: messages.append(text),
-    )
-
-    with pytest.raises(RuntimeError, match="controller invariant"):
-        workspace_file_flows.load_structure(
-            Controller(), object(), tmp_path / "Fe.cif", None
-        )
-    assert messages == []
-
-
-def test_workspace_input_load_does_not_hide_controller_error(
-    monkeypatch, tmp_path, application
-):
-    parameters = object()
-
-    class Controller:
-        input_parameters_generation = object()
-        directory_generation = object()
-
-        def replace_input_parameters(self, *_args, **_kwargs):
-            raise RuntimeError("controller invariant")
-
-    monkeypatch.setattr(
-        workspace_file_flows.InputParameters,
-        "from_file",
-        lambda _path: parameters,
-    )
-    messages = []
-    monkeypatch.setattr(
-        workspace_file_flows.QMessageBox,
-        "critical",
-        lambda _parent, _title, text: messages.append(text),
-    )
-
-    with pytest.raises(RuntimeError, match="controller invariant"):
-        workspace_file_flows.load_input_parameters(
-            Controller(), object(), tmp_path / "Fe.inp", None
-        )
-    assert messages == []
-
-
-def test_workspace_output_load_does_not_hide_controller_error(
-    monkeypatch, tmp_path, application
-):
-    loaded = SimpleNamespace(potential_path=None, output_path=None)
+@pytest.mark.parametrize("kind", ["structure", "input", "output"])
+def test_workspace_load_does_not_hide_controller_error(monkeypatch, tmp_path, application, kind):
     controller = WorkspaceController()
-    monkeypatch.setattr(
-        controller, "adopt_external_result",
-        lambda *_args, **_kwargs: _raise(RuntimeError("controller invariant")),
-    )
-
-    monkeypatch.setattr(
-        workspace_file_flows, "load_result_file", lambda _path, **_kwargs: loaded
-    )
+    fail = lambda *_args, **_kwargs: _raise(RuntimeError("controller invariant"))
+    if kind == "structure":
+        monkeypatch.setattr(controller, "replace_structure", fail)
+        monkeypatch.setattr(workspace_file_flows, "ase_read", lambda _path: Atoms("Fe"))
+        load, path = workspace_file_flows.load_structure, tmp_path / "Fe.cif"
+    elif kind == "input":
+        monkeypatch.setattr(controller, "replace_input_parameters", fail)
+        monkeypatch.setattr(workspace_file_flows.InputParameters, "from_file", lambda _path: object())
+        load, path = workspace_file_flows.load_input_parameters, tmp_path / "Fe.inp"
+    else:
+        monkeypatch.setattr(controller, "adopt_external_result", fail)
+        loaded = SimpleNamespace(potential_path=None, output_path=None)
+        monkeypatch.setattr(workspace_file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
+        load, path = workspace_file_flows.load_output, tmp_path / "Fe.out"
     messages = []
-    monkeypatch.setattr(
-        workspace_file_flows.QMessageBox,
-        "critical",
-        lambda _parent, _title, text: messages.append(text),
-    )
-
+    monkeypatch.setattr(workspace_file_flows.QMessageBox, "critical", lambda _parent, _title, text: messages.append(text))
     with pytest.raises(RuntimeError, match="controller invariant"):
-        workspace_file_flows.load_output(
-            controller, object(), tmp_path / "Fe.out", None
-        )
+        load(controller, object(), path, None)
     assert messages == []
 
 

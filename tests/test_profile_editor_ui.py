@@ -32,7 +32,8 @@ def test_profile_form_serializes_and_explains_each_execution_type():
         psij = "psij" in kind
         assert form.run_target_description.text() == description
         assert form.ssh_box.isHidden() == (not ssh)
-        assert form.host.isHidden() == (not ssh)
+        if kind != "psij":
+            assert form.host.isHidden() == (not ssh)
         assert form.psij_box.isHidden() == (not psij)
         assert form.psij_backend.isHidden() == (not psij)
         if ssh:

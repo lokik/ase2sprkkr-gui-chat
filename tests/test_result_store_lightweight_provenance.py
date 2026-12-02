@@ -22,28 +22,6 @@ def _atoms() -> Atoms:
     return atoms
 
 
-def test_state_without_usable_potential_keeps_only_lightweight_structure_snapshot():
-    atoms = _atoms()
-    atoms.potential = object()
-    store = ResultStore()
-
-    _, state_id = store.new_structure_state(atoms, potential_path=None)
-    state = store.state(state_id)
-
-    assert not hasattr(state, "atoms")
-    assert state.structure_snapshot is not None
-
-    atoms.positions[:] = 9
-    atoms.info["occupancy"]["0"]["Fe"] = 0.0
-    restored = state.structure_snapshot.to_atoms()
-
-    assert np.allclose(restored.positions, ((0, 0, 0), (1, 1, 1)))
-    assert restored.arrays["spacegroup_kinds"].tolist() == [0, 1]
-    assert restored.arrays["labels"].tolist() == ["a", "b"]
-    assert restored.info["occupancy"]["0"] == {"Fe": 0.75, "Co": 0.25}
-    assert not hasattr(restored, "potential")
-
-
 def test_state_with_usable_potential_does_not_retain_structure_snapshot(tmp_path):
     potential = tmp_path / "Fe.pot"
     potential.write_text("potential", encoding="utf-8")
@@ -68,6 +46,7 @@ def test_result_store_api_has_no_ignored_atoms_arguments():
 
 def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms():
     original = _atoms()
+    original.potential = object()
     controller = WorkspaceController(WorkspaceState(atoms=original))
     structure_id = controller.structure_id
     state_id = controller.state_id
@@ -85,6 +64,11 @@ def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms(
         input_parameters={},
         directory=None,
     )
+    state = controller.result_store.state(state_id)
+    assert not hasattr(state, "atoms")
+    assert state.structure_snapshot is not None
+    original.positions[:] = 9
+    original.info["occupancy"]["0"]["Fe"] = 0.0
     controller.replace_structure(Atoms("Cu"))
 
     controller.use_result_state(record.id)
@@ -92,6 +76,10 @@ def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms(
     assert controller.atoms is not original
     assert controller.atoms.get_chemical_symbols() == ["Fe", "Ni"]
     assert controller.atoms.info["occupancy"]["0"] == {"Fe": 0.75, "Co": 0.25}
+    assert np.allclose(controller.atoms.positions, ((0, 0, 0), (1, 1, 1)))
+    assert controller.atoms.arrays["spacegroup_kinds"].tolist() == [0, 1]
+    assert controller.atoms.arrays["labels"].tolist() == ["a", "b"]
+    assert not hasattr(controller.atoms, "potential")
 
 
 def test_output_file_version_reuses_already_captured_digest(tmp_path, monkeypatch):
