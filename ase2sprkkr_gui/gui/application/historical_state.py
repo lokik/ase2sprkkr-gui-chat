@@ -52,14 +52,13 @@ def _state_for_result(store: ResultStore, result_id: int) -> CalculationStateRec
 
 
 def _require_source_versions(state: CalculationStateRecord) -> None:
-    for path, version in state.source_versions:
+    for path, version in state.source_dependencies:
         require_potential_version_current(path, version)
 
 
 def _load_state_version(
     version: FileVersion, state: CalculationStateRecord
 ) -> Any:
-    _require_source_versions(state)
     snapshot = state.structure_snapshot
     host = (
         snapshot.info.get("sprkkr_embedding_host")
@@ -149,6 +148,7 @@ def resolve_historical_state(
             source_dependencies=state.source_dependencies,
         )
 
+    _require_source_versions(target_state or state)
     atoms = _load_state_version(expected_version, target_state or state)
     if target_state is not None:
         return ExistingHistoricalState(atoms=atoms, state=target_state)
