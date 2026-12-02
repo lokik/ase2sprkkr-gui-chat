@@ -190,7 +190,7 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
                                            ((primary, old), (host, host_version))),
         input_parameters=None, directory=str(tmp_path), restart_scf=False,
     )
-    record = controller.adopt_calculation_result(loaded, request=request).record
+    record = controller.adopt_result(loaded, request=request).record
     store = controller.result_store
     state = store.state_for_result(record)
     assert state.potential_version == old
