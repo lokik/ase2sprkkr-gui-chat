@@ -22,14 +22,26 @@ def test_search_prioritizes_name_over_info_even_when_preference_sort_disagrees()
     chooser._records = (
         TaskChoice("ABSFZ", False, "Yes", "Other", preferred=True, supported=True),
         TaskChoice("BSFEXTRA", False, "Yes", "Other"),
+        TaskChoice("BSF-1", False, "Yes", "other", preferred=True),
+        TaskChoice("BSF-2", False, "Yes", "other", preferred=False),
         TaskChoice("BSF", True, "No", "Spectrum"),
         TaskChoice("BAND", False, "Yes", "Not BSF or EKREL", preferred=True),
         TaskChoice("EKREL", False, "Yes", "Use BSF for disorder", supported=True),
         TaskChoice("DETAIL_ONLY", False, "Yes", "Other", details="Long BSF description"),
     )
     chooser.search.setText("bSf")
-    assert _names(chooser) == ["BSF", "BSFEXTRA", "ABSFZ", "BAND", "EKREL"]
-    assert "DETAIL_ONLY" not in _names(chooser)
+    names = _names(chooser)
+    assert [name for name in names if name not in ("BSF-1", "BSF-2")] == [
+        "BSF", "BSFEXTRA", "ABSFZ", "BAND", "EKREL"
+    ]
+    assert names.index("BSF-1") < names.index("BSF-2") < names.index("ABSFZ")
+    for field in ("name", "info"):
+        delegate = chooser.table.itemDelegateForColumn(chooser._fields.index(field))
+        assert isinstance(delegate, (MatchHighlightDelegate, QStyledItemDelegate))
+        assert isinstance(delegate, MatchHighlightDelegate)
+    assert chooser.table.itemDelegateForColumn(
+        chooser._fields.index("supported")
+    ) is not chooser._match_delegate
     chooser.close()
 
 
@@ -50,18 +62,6 @@ def test_search_matches_only_short_info_or_name_not_long_details():
     chooser.close()
 
 
-def test_name_and_info_both_have_highlighting_delegates():
-    chooser = TaskChooserDialog()
-    for field in ("name", "info"):
-        delegate = chooser.table.itemDelegateForColumn(chooser._fields.index(field))
-        assert isinstance(delegate, MatchHighlightDelegate)
-        assert isinstance(delegate, QStyledItemDelegate)
-    assert chooser.table.itemDelegateForColumn(
-        chooser._fields.index("supported")
-    ) is not chooser._match_delegate
-    chooser.close()
-
-
 def test_case_insensitive_highlight_spans_and_unicode_offsets():
     assert _matching_spans("BSF and bSf", "bsf") == [(0, 3), (8, 3)]
     assert _matching_spans("Use BSF for disorder", "bsf") == [(4, 3)]
@@ -70,13 +70,3 @@ def test_case_insensitive_highlight_spans_and_unicode_offsets():
     assert _matching_spans("Straße", "SS") == [(4, 1)]
 
 
-def test_filter_uses_existing_sort_within_each_match_tier():
-    chooser = TaskChooserDialog()
-    chooser._records = (
-        TaskChoice("BSF-2", False, "Yes", "other", preferred=False),
-        TaskChoice("BSF-1", False, "Yes", "other", preferred=True),
-        TaskChoice("XBSF", False, "Yes", "other"),
-    )
-    chooser.search.setText("bsf")
-    assert _names(chooser) == ["BSF-1", "BSF-2", "XBSF"]
-    chooser.close()

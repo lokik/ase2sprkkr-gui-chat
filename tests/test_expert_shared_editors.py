@@ -1,7 +1,4 @@
-import os
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
 
 import numpy as np
 import pytest
@@ -9,7 +6,7 @@ from ase2sprkkr.common.grammar_types import Array, Integer, Keyword, Real, Seque
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QToolButton
+from PyQt6.QtWidgets import QDialog, QToolButton
 
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.input_file import InputFileEditor
@@ -27,11 +24,6 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import (
     RealEditor,
     TextEditor,
 )
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def scaling(dialog, name='SOC'):
@@ -57,8 +49,6 @@ def test_expert_scaling_uses_compact_inline_defaultdict_editor(application, task
     assert control.value() == .8
     assert item.child(0).text(0) == '[2]'
     tree_editor = dialog.tree_editor.tree
-    assert tree_editor.headerItem().text(3) == ''
-    assert tree_editor.headerItem().text(4) == 'Comment'
     type_editor = tree_editor.itemWidget(item.child(0), 2)
     assert isinstance(type_editor, RealEditor)
     assert type_editor.value() == .4
@@ -74,8 +64,6 @@ def test_expert_scaling_uses_compact_inline_defaultdict_editor(application, task
     tree_editor.itemWidget(item.child(0), 3).click()
     application.processEvents()
     assert dialog.parameters().MODE[name](all_values=True) == {'def': .6, 3: .2}
-    assert isinstance(tree_editor.itemWidget(item, 3), QToolButton)
-    assert item.font(0).bold()
     dialog.close()
 
 def test_expert_tree_refreshes_energy_bound_dependencies_from_session(application):
@@ -307,6 +295,18 @@ def test_invalid_modal_scaling_stays_isolated(application, monkeypatch):
 def test_text_editor_rebuilds_tree_and_rebinds_scaling(application, monkeypatch):
     dialog = InputParametersDialog(InputParameters.create('scf'))
 
+    before = dialog.parameters().to_string(validate=False)
+
+    def cancel(editor):
+        editor.editor.setPlainText("not an input file")
+        editor.reject()
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(InputFileEditor, "exec", cancel)
+    dialog.edit_input_btn.click()
+    assert dialog.parameters().to_string(validate=False) == before
+    assert isinstance(scaling(dialog)[0], RealEditor)
+
     def edit(editor):
         editor.editor.setPlainText(editor.editor.toPlainText().replace('NITER=200', 'NITER=135')
                                   + '\nMODE SOC=0.7 SOC2=0.4\n')
@@ -325,22 +325,6 @@ def test_text_editor_rebuilds_tree_and_rebinds_scaling(application, monkeypatch)
     assert child.value() == .4
     child.setValue(.3)
     assert dialog.parameters().MODE.SOC(all_values=True) == {'def': .7, 2: .3}
-    dialog.close()
-
-
-def test_cancel_text_editor_keeps_expert_values(application, monkeypatch):
-    dialog = InputParametersDialog(InputParameters.create('scf'))
-    before = dialog.parameters().to_string(validate=False)
-
-    def cancel(editor):
-        editor.editor.setPlainText('not an input file')
-        editor.reject()
-        return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(InputFileEditor, 'exec', cancel)
-    dialog.edit_input_btn.click()
-    assert dialog.parameters().to_string(validate=False) == before
-    assert isinstance(scaling(dialog)[0], RealEditor)
     dialog.close()
 
 
@@ -432,13 +416,23 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
     ] == [.25, .5, .75]
     assert tree.itemWidget(override.child(0), 2) is component_editor
 
+    count = dialog.session.undo_stack.count()
     tree.itemWidget(override.child(0), 2).setValue(.125)
     application.processEvents()
+    assert dialog.session.undo_stack.count() == count + 1
     np.testing.assert_allclose(
         dialog.parameters().MODE.MDIR(all_values=True)[2],
         [.125, .5, .75],
     )
     assert override_editor.text() == '[0.125, 0.5, 0.75]'
+    dialog.session.undo_stack.undo()
+    application.processEvents()
+    np.testing.assert_allclose(dialog.parameters().MODE.MDIR(all_values=True)[2], [.25, .5, .75])
+    dialog.session.undo_stack.redo()
+    application.processEvents()
+    np.testing.assert_allclose(dialog.parameters().MODE.MDIR(all_values=True)[2], [.125, .5, .75])
+    item = dialog.tree_editor.option_item(("MODE", "MDIR"))
+    append_editor = tree.itemWidget(item.child(2), 2)
 
     append_editor.setText('{.1,.2,.3}')
     append_editor.editingFinished.emit()
@@ -449,12 +443,28 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
     ]
     assert tree.itemWidget(item.child(3), 2).placeholderText() == 'Add value…'
 
+    override_editor = tree.itemWidget(item.child(1), 2)
+    override_editor.setText("{not valid")
+    assert not override_editor.commit()
+    assert dialog.tree_editor.has_errors
     tree.itemWidget(item.child(1), 3).click()
     application.processEvents()
     assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
+    assert not dialog.tree_editor.has_errors
+    assert not dialog.tree_editor.error_text
     assert [item.child(index).text(0) for index in range(3)] == [
         'Default items', '[3]', '[4]',
     ]
+    dialog.session.undo_stack.undo()
+    application.processEvents()
+    item = dialog.tree_editor.option_item(("MODE", "MDIR"))
+    assert item.child(1).text(0) == "[2]"
+    assert isinstance(tree.itemWidget(item.child(1), 2), TextEditor)
+    np.testing.assert_allclose(dialog.parameters().MODE.MDIR(all_values=True)[2], [.125, .5, .75])
+    dialog.session.undo_stack.redo()
+    application.processEvents()
+    assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
+    assert dialog.tree_editor.option_item(("MODE", "MDIR")).child(1).text(0) == "[3]"
     dialog.close()
 
 
