@@ -334,7 +334,6 @@ class WorkspaceController(QObject):
         different host reference (or switching away from the cluster) prevents
         adoption. The previous cluster SCF is no longer considered converged.
         """
-        from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
 
         if not isinstance(new_host, PeriodicPotential):
             raise TypeError("Host SCF must produce a periodic SPR-KKR Potential.")
@@ -364,7 +363,7 @@ class WorkspaceController(QObject):
         state_id = self._results.new_child_state(
             parent_id,
             potential_path=None,
-            structure_snapshot=StructureSnapshot.capture(updated),
+            atoms=updated,
             empty_spheres=None,
             new_branch=True,
         )
