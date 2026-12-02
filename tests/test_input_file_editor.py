@@ -1,41 +1,24 @@
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
-
 import pytest
-from PyQt6.QtWidgets import QApplication, QDialog
+from PyQt6.QtWidgets import QDialog
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.dialogs.input_file import InputFileEditor
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 
 
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
-
-
-def test_ok_parses_text_and_cancel_leaves_original_unchanged(application):
-    parameters = InputParameters.create("scf")
-    editor = InputFileEditor(parameters)
-    editor.editor.setPlainText(editor.editor.toPlainText().replace("NITER=200", "NITER=135"))
-    editor.accept()
-    assert editor.result() == QDialog.DialogCode.Accepted
-    assert editor.parameters.SCF.NITER() == 135
-    assert parameters.SCF.NITER() == 200
-    editor = InputFileEditor(parameters)
-    editor.editor.setPlainText("garbage")
-    editor.reject()
-    assert editor.parameters is None
-    assert parameters.SCF.NITER() == 200
-
-
-def test_parse_error_highlights_suspected_line_and_keeps_draft(application):
+def test_parse_error_highlights_suspected_line_and_keeps_draft(application, monkeypatch):
     parameters = InputParameters.create("scf")
     editor = InputFileEditor(parameters)
     editor.show()
-    source = editor.editor.toPlainText().replace("NITER=200", "NITER=invalid")
+    original_text = editor.editor.toPlainText()
+    editor.editor.setPlainText(InputParameters.create("dos").to_string(validate=False))
+    editor.accept()
+    assert editor.parameters is None
+    assert editor.error_label.text()
+    def broken_copy(*args, **kwargs):
+        raise AssertionError("text parsing must not copy the original model")
+    monkeypatch.setattr(type(parameters), "copy", broken_copy)
+    source = original_text.replace("NITER=200", "NITER=invalid")
     expected_line = next(i for i, line in enumerate(source.splitlines(), 1) if "NITER=invalid" in line)
     editor.editor.setPlainText(source)
     editor.accept()
@@ -49,20 +32,21 @@ def test_parse_error_highlights_suspected_line_and_keeps_draft(application):
     editor.editor.setPlainText(source.replace("NITER=invalid", "NITER=135"))
     assert not editor.editor.extraSelections()
     editor.accept()
+    assert editor.result() == QDialog.DialogCode.Accepted
     assert editor.parameters.SCF.NITER() == 135
-
-
-def test_different_task_is_rejected(application):
-    editor = InputFileEditor(InputParameters.create("scf"))
-    editor.editor.setPlainText(InputParameters.create("dos").to_string(validate=False))
-    editor.accept()
-    assert editor.parameters is None
-    assert editor.error_label.text()
+    assert editor.parameters is not parameters
+    assert editor.parameters.task_name == "SCF"
+    assert parameters.SCF.NITER() == 200
 
 
 def test_text_edit_is_one_undoable_session_change(application, monkeypatch):
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    monkeypatch.setattr(InputFileEditor, "exec", lambda editor: QDialog.DialogCode.Rejected)
+    def cancel(editor):
+        editor.editor.setPlainText("garbage")
+        editor.reject()
+        assert editor.parameters is None
+        return editor.result()
+    monkeypatch.setattr(InputFileEditor, "exec", cancel)
     dialog.edit_input_button.click()
     assert dialog.session.undo_stack.count() == 0
     assert not dialog.session.is_modified()
@@ -106,21 +90,6 @@ def test_apply_callback_error_propagates_without_becoming_input_error(applicatio
     assert editor.error_line is None
     assert not editor.error_label.text()
     assert not editor.editor.extraSelections()
-
-
-def test_text_editor_uses_from_file_without_copying_original(application, monkeypatch):
-    parameters = InputParameters.create("scf")
-
-    def broken_copy(self, *, copy_values):
-        raise AssertionError("text parsing must not copy the original model")
-
-    monkeypatch.setattr(type(parameters), "copy", broken_copy)
-    editor = InputFileEditor(parameters)
-    editor.accept()
-
-    assert editor.parameters is not None
-    assert editor.parameters is not parameters
-    assert editor.parameters.task_name == "SCF"
 
 
 def test_same_input_schema_can_change_effective_task(application):

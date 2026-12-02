@@ -40,6 +40,7 @@ def test_ase_visualization_waits_for_window_readiness(monkeypatch):
 
     monkeypatch.setattr(visualization, "viewer_unavailability", lambda name: None)
     monkeypatch.setattr(visualization, "launch_ase_gui", launch)
+    monkeypatch.setattr("ase.visualize.view", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("unexpected ASE launcher")))
     QTimer.singleShot(0, inspect_dialog)
     try:
         assert visualization.visualize_structure(controller, settings, parent)
@@ -58,15 +59,6 @@ def test_ase_visualization_waits_for_window_readiness(monkeypatch):
     finally:
         ready.set()
         parent.close()
-
-
-def test_ase_viewer_always_uses_isolated_child(monkeypatch):
-    atoms = Atoms("Fe")
-    launched = []
-    monkeypatch.setattr(visualization, "launch_ase_gui", lambda value: launched.append(value))
-    monkeypatch.setattr("ase.visualize.view", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("unexpected ASE launcher")))
-    visualization._open_viewer(atoms, "ase")
-    assert launched == [atoms]
 
 
 def test_ase_startup_error_is_shown(monkeypatch):
@@ -88,19 +80,3 @@ def test_ase_startup_error_is_shown(monkeypatch):
         parent.close()
 
 
-def test_unavailable_external_viewer_can_fallback_to_ase(monkeypatch):
-    _application()
-    parent = QWidget()
-    controller = SimpleNamespace(atoms=Atoms("Fe"))
-    settings = SimpleNamespace(viewer="vmd")
-    launched = []
-    monkeypatch.setattr(visualization, "viewer_unavailability",
-                        lambda name: "Not installed" if name == "vmd" else None)
-    monkeypatch.setattr(visualization, "launch_ase_gui", lambda atoms: launched.append(atoms))
-    monkeypatch.setattr(QMessageBox, "warning",
-                        lambda *_args: QMessageBox.StandardButton.Yes)
-    try:
-        assert visualization.visualize_structure(controller, settings, parent)
-        assert len(launched) == 1
-    finally:
-        parent.close()

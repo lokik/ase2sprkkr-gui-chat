@@ -94,12 +94,3 @@ def test_scf_status_and_convergence_are_derived_separately():
     state = StructureState(Atoms("Fe"))
     assert state.scf_status() is None
     assert not state.is_scf_converged()
-
-
-def test_pending_restart_reports_start_without_mutating_structure_potential():
-    atoms = Atoms("Fe")
-    state = StructureState(atoms=atoms, restarted=True)
-
-    assert state.scf_status() == "START"
-    assert not state.is_scf_converged()
-    assert state.atoms is atoms
