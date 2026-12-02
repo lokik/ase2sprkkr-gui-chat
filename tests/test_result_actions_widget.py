@@ -332,7 +332,6 @@ def test_result_from_other_structure_offers_structure_reuse():
     result = _record_result("dos")
     record = store.add_result(
         result,
-        structure_id=first_structure,
         input_state_id=first_state,
         input_parameters=object(),
         directory=None,
@@ -364,7 +363,7 @@ def test_recompute_width_matches_selection_button_and_checkbox_is_independent():
         Atoms("Fe"), potential_path="Fe.pot"
     )
     record = store.add_result(
-        _record_result("dos"), structure_id=structure_id,
+        _record_result("dos"),
         input_state_id=state_id, input_parameters=object(), directory=None,
     )
     widget = _widget(show_values_without_actions=False)
@@ -412,7 +411,6 @@ def test_result_from_other_state_of_same_structure_offers_potential_reuse(tmp_pa
     result = _record_result("dos")
     record = store.add_result(
         result,
-        structure_id=structure_id,
         input_state_id=historical_state,
         input_parameters=object(),
         directory=None,
@@ -439,7 +437,6 @@ def test_empty_spheres_is_not_presented_as_recomputable_task():
     structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path=None)
     record = store.add_result(
         EmptySpheresResult(found=2),
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters={"min_radius": 0.8},
         directory=None,

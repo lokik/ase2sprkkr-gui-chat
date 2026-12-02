@@ -478,47 +478,10 @@ class ResultStore:
         if state_id is not None:
             self._result_ids_by_state.setdefault(state_id, []).append(record.id)
 
-    def _prepare_result_record(
-        self,
-        result: ResultCapabilities,
-        *,
-        structure_id: int | None,
-        input_state_id: int | None,
-        output_state_id: int | None,
-        input_parameters: Any | None,
-        directory: str | None,
-        persistent_ref: str | None,
-        restart_scf: bool,
-        output_path: Path | None,
-        potential_path: Path | None,
-        imported: bool,
-    ) -> ResultRecord:
-        """Snapshot one result record completely before anything is committed."""
-        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
-        if files is None and (output_path is not None or
-                              isinstance(result, TaskResult) and result.output_file is not None):
-            raise ValueError("An output result must be assembled before publication")
-        return ResultRecord(
-            id=len(self._results) + 1,
-            result=result,
-            task_name=_task_name(result),
-            structure_id=structure_id,
-            input_state_id=input_state_id,
-            output_state_id=output_state_id,
-            input_parameters=_snapshot_input_parameters(input_parameters),
-            directory=directory,
-            files=files,
-            persistent_ref=persistent_ref,
-            restart_scf=restart_scf,
-            potential_path=potential_path,
-            imported=imported,
-        )
-
     def add_result(
         self,
         result: ResultCapabilities,
         *,
-        structure_id: int | None,
         input_state_id: int | None,
         input_parameters: Any | None,
         directory: str | None,
@@ -535,7 +498,6 @@ class ResultStore:
         """Record one native operation result and its optional state transition."""
         return self._add_result(
             result,
-            structure_id=structure_id,
             input_state_id=input_state_id,
             input_parameters=input_parameters,
             directory=directory,
@@ -555,7 +517,6 @@ class ResultStore:
         self,
         result: ResultCapabilities,
         *,
-        structure_id: int | None,
         input_state_id: int | None,
         input_parameters: Any | None,
         directory: str | None,
@@ -570,20 +531,8 @@ class ResultStore:
         source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
         imported: bool,
     ) -> ResultRecord:
-        if (structure_id is None) != (input_state_id is None):
-            raise ValueError(
-                "Result provenance requires structure_id and input_state_id together."
-            )
-
-        input_state = None
-        if input_state_id is not None:
-            input_state = self.state(input_state_id)
-            if input_state.structure_id != structure_id:
-                raise AssertionError(
-                    "Result provenance mismatch: input state "
-                    f"{input_state_id} belongs to structure "
-                    f"{input_state.structure_id}, not {structure_id}."
-                )
+        input_state = self.state(input_state_id) if input_state_id is not None else None
+        structure_id = input_state.structure_id if input_state is not None else None
 
         result_id = len(self._results) + 1
         potential_source_result_id = (
@@ -637,16 +586,22 @@ class ResultStore:
             else:
                 input_state_id = prepared_state.state.id
 
-        record = self._prepare_result_record(
-            result,
+        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
+        if files is None and (output_path is not None or
+                              isinstance(result, TaskResult) and result.output_file is not None):
+            raise ValueError("An output result must be assembled before publication")
+        record = ResultRecord(
+            id=result_id,
+            result=result,
+            task_name=_task_name(result),
             structure_id=structure_id,
             input_state_id=input_state_id,
             output_state_id=output_state_id,
-            input_parameters=input_parameters,
+            input_parameters=_snapshot_input_parameters(input_parameters),
             directory=directory,
+            files=files,
             persistent_ref=persistent_ref,
             restart_scf=restart_scf,
-            output_path=output_path,
             potential_path=potential_path,
             imported=imported,
         )
@@ -689,7 +644,6 @@ class ResultStore:
 
         return self._add_result(
             result,
-            structure_id=None,
             input_state_id=None,
             input_parameters=input_parameters,
             directory=directory,

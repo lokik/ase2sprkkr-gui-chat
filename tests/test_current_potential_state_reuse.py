@@ -51,7 +51,6 @@ def _make_two_scf_versions(controller, potential, tmp_path):
     potential.write_text("version one", encoding="utf-8")
     scf1 = store.add_result(
         _result("scf"),
-        structure_id=structure_id,
         input_state_id=initial_state_id,
         input_parameters=None,
         directory=str(tmp_path),
@@ -64,7 +63,6 @@ def _make_two_scf_versions(controller, potential, tmp_path):
     potential.write_text("version two is deliberately longer", encoding="utf-8")
     scf2 = store.add_result(
         _result("scf"),
-        structure_id=structure_id,
         input_state_id=scf1.output_state_id,
         input_parameters=None,
         directory=str(tmp_path),
@@ -84,7 +82,6 @@ def test_potential_source_uses_result_capability_not_task_name(tmp_path):
 
     record = store.add_result(
         _result("not-scf", produces_potential=True),
-        structure_id=controller.structure_id,
         input_state_id=controller.state_id,
         input_parameters=None,
         directory=str(tmp_path),
@@ -135,7 +132,6 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
 
     dos = store.add_result(
         _result("dos"),
-        structure_id=controller.structure_id,
         input_state_id=controller.state_id,
         input_parameters=None,
         directory=str(tmp_path),

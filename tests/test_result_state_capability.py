@@ -31,7 +31,6 @@ def test_result_store_ignores_output_atoms_for_non_potential_result():
 
     record = store.add_result(
         _result(produces_potential=False),
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters=None,
         directory=None,

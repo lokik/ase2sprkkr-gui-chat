@@ -42,60 +42,22 @@ def _result(task_name: str, *, produces_potential: bool = False):
     )
 
 
-@pytest.mark.parametrize(
-    ("structure_id", "input_state_id"),
-    ((1, None), (None, 1)),
-)
-def test_add_result_rejects_partial_provenance(structure_id, input_state_id):
+def test_add_result_uses_input_state_lineage():
     store = ResultStore()
-
-    with pytest.raises(ValueError, match="requires structure_id and input_state_id together"):
-        store.add_result(
-            _result("dos"),
-            structure_id=structure_id,
-            input_state_id=input_state_id,
-            input_parameters=None,
-            directory=None,
-        )
-
-    assert len(store) == 0
-
-
-def test_add_result_rejects_cross_structure_input_state_atomically():
-    store = ResultStore()
-    first_structure, _first_state = store.new_structure_state(
-        Atoms("Fe"), potential_path=None
-    )
-    second_structure, second_state = store.new_structure_state(
-        Atoms("Cu"), potential_path=None
-    )
-    result = _result("dos")
-
-    with pytest.raises(AssertionError, match="Result provenance mismatch"):
-        store.add_result(
-            result,
-            structure_id=first_structure,
-            input_state_id=second_state,
-            input_parameters=None,
-            directory=None,
-        )
-
-    assert len(store) == 0
-    assert store.results_for_state(second_state) == ()
-
-    record = store.add_result(
-        result,
-        structure_id=second_structure,
-        input_state_id=second_state,
-        input_parameters=None,
-        directory=None,
-    )
+    store.new_structure_state(Atoms("Fe"), potential_path=None)
+    structure, state = store.new_structure_state(Atoms("Cu"), potential_path=None)
+    with pytest.raises(KeyError):
+        store.add_result(_result("dos"), input_state_id=999, input_parameters=None, directory=None)
+    assert not store.results
+    record = store.add_result(_result("dos"), input_state_id=state, input_parameters=None, directory=None)
     assert record.id == 1
+    assert record.structure_id == structure
+    assert store.results_for_state(state) == (record,)
 
 
 def test_add_result_snapshot_failure_does_not_commit_state_or_result(failing_parameters):
     store = ResultStore()
-    structure_id, state_id = store.new_structure_state(
+    _, state_id = store.new_structure_state(
         Atoms("Fe"), potential_path=None
     )
     result = _result("scf", produces_potential=True)
@@ -103,7 +65,6 @@ def test_add_result_snapshot_failure_does_not_commit_state_or_result(failing_par
     with pytest.raises(ValueError, match="parameter snapshot failed"):
         store.add_result(
             result,
-            structure_id=structure_id,
             input_state_id=state_id,
             input_parameters=failing_parameters,
             directory=None,
@@ -115,7 +76,6 @@ def test_add_result_snapshot_failure_does_not_commit_state_or_result(failing_par
 
     record = store.add_result(
         result,
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters=None,
         directory=None,
@@ -240,7 +200,7 @@ def test_apply_structure_edit_store_failure_keeps_workspace_unchanged(monkeypatc
 
 def test_result_record_snapshots_task_name_and_input_parameters():
     store = ResultStore()
-    structure_id, state_id = store.new_structure_state(
+    _, state_id = store.new_structure_state(
         Atoms("Fe"), potential_path=None
     )
     parameters = _Parameters(task_name="dos", value=7)
@@ -248,7 +208,6 @@ def test_result_record_snapshots_task_name_and_input_parameters():
 
     record = store.add_result(
         result,
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters=parameters,
         directory=None,
@@ -270,14 +229,13 @@ def test_result_record_snapshots_task_name_and_input_parameters():
 
 def test_result_record_deep_copies_generic_mapping_parameters():
     store = ResultStore()
-    structure_id, state_id = store.new_structure_state(
+    _, state_id = store.new_structure_state(
         Atoms("Fe"), potential_path=None
     )
     parameters = {"mesh": [10, 20, 30]}
 
     record = store.add_result(
         _result("empty-spheres"),
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters=parameters,
         directory=None,

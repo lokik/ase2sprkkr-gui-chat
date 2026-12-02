@@ -52,14 +52,12 @@ def test_result_selector_groups_by_formula_and_switches_displayed_result():
     newest = _ui_result("jxc", "new")
     older_record = store.add_result(
         older,
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters=None,
         directory=None,
     )
     newest_record = store.add_result(
         newest,
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters=None,
         directory=None,
@@ -92,7 +90,6 @@ def test_result_selector_does_not_expose_internal_branch_nodes():
 
     first = store.add_result(
         _ui_result("scf", "a"),
-        structure_id=structure_id,
         input_state_id=root_state,
         input_parameters=None,
         directory=None,
@@ -101,7 +98,6 @@ def test_result_selector_does_not_expose_internal_branch_nodes():
     )
     second = store.add_result(
         _ui_result("scf", "b"),
-        structure_id=structure_id,
         input_state_id=root_state,
         input_parameters=None,
         directory=None,

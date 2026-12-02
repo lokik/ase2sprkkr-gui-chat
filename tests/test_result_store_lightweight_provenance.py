@@ -76,7 +76,6 @@ def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms(
             produces_potential=False,
             output_values={},
         ),
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters={},
         directory=None,
@@ -97,7 +96,7 @@ def test_history_publication_uses_recorded_native_membership(tmp_path):
     stdout.write_text("original stdout")
     result = TaskResult(None, None, tmp_path, output_file=stdout, task_name="DOS")
     store = ResultStore()
-    kwargs = dict(structure_id=None, input_state_id=None, input_parameters=None,
+    kwargs = dict(input_state_id=None, input_parameters=None,
                   directory=str(tmp_path), output_path=stdout)
 
     # Publishing is not an implicit import.

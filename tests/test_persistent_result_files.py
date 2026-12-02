@@ -70,7 +70,7 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     assert loaded.atoms is None
     assert isinstance(loaded.potential_error, OSError)
     record = ResultStore().add_result(
-        result, structure_id=None, input_state_id=None, input_parameters=None,
+        result, input_state_id=None, input_parameters=None,
         directory=str(tmp_path), output_path=output,
     )
     assert record.output_version == versions[0]
