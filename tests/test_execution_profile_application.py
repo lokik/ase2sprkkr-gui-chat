@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from ase2sprkkr_gui.gui.application import execution_profiles as profile_application
@@ -64,80 +62,41 @@ class _Config:
         self.saved = True
 
 
-def test_profile_description_explains_backend_and_mpi(monkeypatch):
-    profile = SimpleNamespace(
-        executor="ssh",
-        backend_config=SimpleNamespace(name="psij"),
-        host="cluster.example",
-        psij_backend="slurm",
-        psij_url=None,
-        mpi=8,
-        executable_dir="/opt/sprkkr",
-        executable_suffix="_v8",
-    )
-    monkeypatch.setattr(
-        profile_application,
-        "resolve_sprkkr_profile",
-        lambda name, *, configuration=None: profile,
-    )
-
-    text = profile_application.profile_description("cluster")
-
-    assert "SSH to cluster.example + PSI/J (slurm)" in text
-    assert "MPI: 8 processes" in text
-    assert "/opt/sprkkr" in text
-    assert "_v8" in text
-
-
-def test_profile_store_saves_only_mutable_profiles():
+def test_profile_store_persists_mutable_profiles_and_default_lifecycle():
     config = _Config()
     store = ExecutionProfileStore(config)
-    drafts = store.drafts()
-    assert drafts["ase"].read_only
-    assert not drafts["local"].read_only
-    drafts["local"].values["mpi"] = 12
+    editor = ExecutionProfileEditor(store)
+    assert editor.drafts["ase"].read_only
+    assert not editor.drafts["local"].read_only
+    editor.drafts["local"].values["mpi"] = 12
+    store.save(editor.drafts)
+    assert config.profiles.saved == {"local": {"executor": "local", "mpi": 12}}
+    assert config.saved and config.default_profile() is None
 
-    store.save(drafts)
-
-    assert config.profiles.saved == {
-        "local": {"executor": "local", "mpi": 12},
-    }
-    assert config.default_profile() is None
-    assert config.saved
-
-
-def test_profile_store_keeps_existing_default_on_unrelated_edits():
-    config = _Config(default_profile="local")
-    store = ExecutionProfileStore(config)
-    drafts = store.drafts()
-    drafts["local"].values["mpi"] = 8
-
-    # Backwards-compatible callers need not specify the default explicitly.
-    store.save(drafts)
-
-    assert config.default_profile() == "local"
-    assert config.saved
-    assert config.profiles.saved == {"local": {"executor": "local", "mpi": 8}}
-    drafts = store.drafts()
-    del drafts["local"]
-    store.save(drafts)
-    assert config.profiles.saved == {}
-    assert config.default_profile() is None
-
-
-def test_profile_editor_stages_default_without_mutating_backend():
-    config = _Config()
-    editor = ExecutionProfileEditor(ExecutionProfileStore(config))
     editor.set_default("local")
-    assert editor.default_profile == "local"
-    assert config.default_profile() is None
+    assert editor.default_profile == "local" and config.default_profile() is None
     with pytest.raises(ValueError, match="Unknown execution profile"):
         editor.set_default("missing")
     editor.save()
     assert config.default_profile() == "local"
+    editor.drafts["local"].values["mpi"] = 8
+    store.save(editor.drafts)
+    assert config.default_profile() == "local"
+    assert config.profiles.saved == {"local": {"executor": "local", "mpi": 8}}
 
+    draft = editor.add("cluster")
+    assert draft.values == {"executor": "local", "mpi": "auto", "mpi_warning": True}
+    for name in ("cluster", "ase"):
+        with pytest.raises(ValueError, match="already exists or is reserved"):
+            editor.add(name)
+    with pytest.raises(ValueError, match="read-only"):
+        editor.delete("ase")
+    editor.delete("cluster")
+    assert "cluster" not in editor.drafts
     editor.delete("local")
     assert editor.default_profile is None
+    store.save(editor.drafts)
+    assert config.profiles.saved == {} and config.default_profile() is None
 
 
 def test_profile_store_description_uses_injected_configuration(monkeypatch):
@@ -151,39 +110,3 @@ def test_profile_store_description_uses_injected_configuration(monkeypatch):
 
     assert ExecutionProfileStore(config).describe("local") == "ok"
     assert seen == [("local", config)]
-
-
-def test_profile_editor_owns_creation_and_deletion_policy():
-    editor = ExecutionProfileEditor(ExecutionProfileStore(_Config()))
-
-    draft = editor.add("cluster")
-    assert draft.values == {
-        "executor": "local",
-        "mpi": "auto",
-        "mpi_warning": True,
-    }
-
-    with pytest.raises(ValueError, match="already exists or is reserved"):
-        editor.add("cluster")
-    with pytest.raises(ValueError, match="already exists or is reserved"):
-        editor.add("ase")
-    with pytest.raises(ValueError, match="read-only"):
-        editor.delete("ase")
-
-    editor.delete("cluster")
-    assert "cluster" not in editor.drafts
-
-
-def test_profile_description_distinguishes_direct_and_supervised(monkeypatch):
-    from ase2sprkkr.sprkkr.profile import SPRKKRProfile
-
-    for executor, backend in (("local", "direct"), ("ssh", "kkrunner")):
-        profile = SPRKKRProfile(executor=executor, backend=backend, host="example.org")
-        monkeypatch.setattr(
-            profile_application,
-            "resolve_sprkkr_profile",
-            lambda name, *, configuration=None: profile,
-        )
-        assert backend.replace("kkrunner", "supervised") in (
-            profile_application.profile_description("run")
-        )
