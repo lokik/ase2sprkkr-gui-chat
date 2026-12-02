@@ -115,7 +115,7 @@ class SprkkrExecution:
         )
 
     def _input_source(self, potential_file):
-        if self.request.potential is False:
+        if self.request.file_source is not None:
             # The parsed atoms establish geometry, but the native POTFIL files
             # remain authoritative and must never be regenerated from them.
             return {"potential": False, "atoms": self.request.atoms}
@@ -178,9 +178,7 @@ class SprkkrExecution:
 
     def _reused_versions(self):
         request = self.request
-        if request.potential is False:
-            if request.file_source is None:
-                raise SubmissionNotStarted("File-backed calculation has no validated input source.")
+        if request.file_source is not None:
             return request.file_source.versions
         if request.potential is None and not request.restart_scf and request.reusable_potential_version is not None:
             return (request.reusable_potential_version,)

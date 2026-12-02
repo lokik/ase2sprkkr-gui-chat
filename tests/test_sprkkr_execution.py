@@ -111,7 +111,7 @@ def test_file_based_submission_uses_geometry_from_validated_launch_files(tmp_pat
     manifest = _manifest_with_input_versions(source.versions)
     request = CalculationRequest(
         Atoms("Cu"), parameters, str(tmp_path), None,
-        potential=False, file_source=source,
+        file_source=source,
     )
     execution = SprkkrExecution(request, _Cancellation())
     launched = []
@@ -146,7 +146,7 @@ def test_embedded_submission_keeps_both_input_versions(tmp_path, native_embedded
     source = load_existing_potential_input(params, tmp_path)
     request = CalculationRequest(
         source.potential.atoms, source.parameters, str(tmp_path), None,
-        potential=False, file_source=source,
+        file_source=source,
     )
     execution = SprkkrExecution(request, _Cancellation())
     execution._validate_file_input(_manifest_with_input_versions(source.versions))
@@ -208,7 +208,7 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
         )
         request = CalculationRequest(
             source.potential.atoms, source.parameters, str(tmp_path),
-            None, potential=False, file_source=source,
+            None, file_source=source,
         )
         execution = SprkkrExecution(request, _Cancellation())
         execution._validate_file_input(staged)
