@@ -57,10 +57,12 @@ class InputParametersDialog(QDialog):
         directory: str | Path | None = None,
         recent_files: RecentFiles | None = None,
         preset_scope: str | None = None,
+        allow_incomplete: bool = False,
     ) -> None:
         super().__init__(parent)
         self.recent_files = recent_files
         self._preset_scope = preset_scope
+        self._allow_incomplete = allow_incomplete
         self.atoms = atoms
         self.directory = directory or file_source_directory
         self._calculation_mode = calculation_mode
@@ -223,6 +225,9 @@ class InputParametersDialog(QDialog):
             if preset_flows.save_preset(self.session, self, scope=self._preset_scope):
                 self.accept()
             return
+        if self._allow_incomplete:
+            self.accept()
+            return
         try:
             reason = (self._update_calculation_availability() if self._calculation_mode
                       else validate_setup(self.session.working_parameters))
@@ -271,6 +276,7 @@ def edit_input_parameters_session(
     atoms: Any = None,
     directory: str | Path | None = None,
     recent_files: RecentFiles | None = None,
+    allow_incomplete: bool = False,
 ) -> InputParametersSession | None:
     """Run Expert over an isolated fork and return the fork only on Accept."""
     dialog = InputParametersDialog(
@@ -280,6 +286,7 @@ def edit_input_parameters_session(
         atoms=atoms,
         directory=directory,
         recent_files=recent_files,
+        allow_incomplete=allow_incomplete,
     )
     code = dialog.exec()
     if code == QDialog.DialogCode.Accepted:

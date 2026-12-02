@@ -355,26 +355,38 @@ def test_manage_presets_without_structure(tmp_path, monkeypatch):
                         lambda *_args: warnings.append(_args[-1]))
 
     def edit(dialog):
-        if not store.list():
-            dialog.session.set_value(("ENERGY", "NE"), 471)
+        assert dialog.calculate_button.text() == "Save preset"
+        if "task:dos.first" not in store.list():
+            dialog._open_expert_settings()
             dialog.session.set_value(("CONTROL", "DATASET"), "template")
         else:
             assert int(dialog.parameters().ENERGY.NE()[0]) == 471
             assert dialog.parameters().CONTROL.DATASET() == "template"
             dialog.session.set_value(("ENERGY", "NE"), 472)
-            dialog.ok_btn.click()
+            dialog.calculate_button.click()
             assert dialog.result() != QDialog.DialogCode.Accepted
-            assert store.list() == ("task:dos.first",)
+            assert store.list() == ("input_parameters:scf.other", "task:dos.first")
+        dialog.calculate_button.click()
+        return dialog.result()
+
+    def expert(dialog):
+        dialog.session.set_value(("ENERGY", "NE"), 471)
         dialog.ok_btn.click()
         return dialog.result()
 
-    monkeypatch.setattr(InputParametersDialog, "exec", edit)
+    monkeypatch.setattr(InputParametersDialog, "exec", expert)
+    monkeypatch.setattr(GuidedInputParametersDialog, "exec", edit)
+    InputParameters.for_task("SCF").save_preset("other", store=store)
     page = PresetsSettingsPage()
-    page.add_button.click()
-    assert store.list() == ("task:dos.first",)
+    assert page.scopes.count() == 1
+    page.new_scope_button.click()
+    assert page.scopes.count() == 2
+    assert page.presets.count() == 1
+    assert store.list() == ("input_parameters:scf.other", "task:dos.first")
     page.copy_button.click()
     assert len(warnings) == 1
-    assert store.list() == ("task:dos.copy", "task:dos.first")
+    assert store.list() == ("input_parameters:scf.other", "task:dos.copy", "task:dos.first")
+    assert page.presets.count() == 2
     for identifier, ne in (("task:dos.first", 471), ("task:dos.copy", 472)):
         parameters = InputParameters.for_task("DOS")
         parameters.load_preset(identifier, load_structural_info=True, store=store)
@@ -382,8 +394,11 @@ def test_manage_presets_without_structure(tmp_path, monkeypatch):
         assert parameters.CONTROL.DATASET() == "template"
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.No)
     page.remove_button.click()
-    assert len(store.list()) == 2
+    assert len(store.list()) == 3
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
     page.remove_button.click()
-    assert store.list() == ("task:dos.first",)
+    assert store.list() == ("input_parameters:scf.other", "task:dos.first")
+    page.remove_button.click()
+    assert page.scopes.count() == 1
+    assert page.presets.item(0).text() == "other"
     page.close()
