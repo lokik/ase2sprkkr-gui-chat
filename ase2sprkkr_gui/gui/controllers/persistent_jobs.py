@@ -16,6 +16,7 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJob, PersistentJobSource, is_session_job_id, job_id_for_record,
 )
 from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadError
+from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 from ase2sprkkr_gui.gui.dialogs.attached_run import create_attached_run_monitor_window
 from ase2sprkkr_gui.gui.dialogs.delete_run_record import DeleteRunRecordDialog
@@ -83,7 +84,7 @@ class PersistentJobsController(QObject):
         self._launch_monitor_windows: set[SprkkrRunWindow] = set()
         self._pending_monitor_windows: set[SprkkrRunWindow] = set()
         self._monitor_windows: dict[str, RunMonitorWindow] = {}
-        self._result_windows: dict[str, CompletedResultWindow] = {}
+        self._result_windows: dict[str | int, CompletedResultWindow] = {}
         self._result_cache = ResultLRU()
         self._loads: dict[tuple[str, tuple[Any, ...] | None], Future[Any]] = {}
         self._result_signals = _ResultSignals(self)
@@ -296,7 +297,7 @@ class PersistentJobsController(QObject):
             return None
         return job_id_for_record(runner.record)
 
-    def visible_run_ids(self):
+    def visible_window_ids(self):
         """Return the identities of visible monitors and result windows."""
         visible = {
             job_id for windows in (self._result_windows, self._monitor_windows)
@@ -306,7 +307,7 @@ class PersistentJobsController(QObject):
             job_id = self._runner_job_id(window.runner)
             if window.isVisible() and job_id is not None:
                 visible.add(job_id)
-        return tuple(sorted(visible))
+        return tuple(visible)
 
     def restore_window(self, job_id, parent):
         """Reopen a recorded result or attach without launching a new job."""
@@ -632,42 +633,43 @@ class PersistentJobsController(QObject):
             return
         self._create_attached_monitor(job)
 
-    def open_result_window(self, job_id: str, parent: QWidget) -> None:
-        """Show completed result tabs using the existing monitor or saved files."""
-        job_id = str(job_id)
-        monitor = self._monitor_windows.get(job_id)
-        if monitor is not None:
-            # A live monitor already has the original output and INFO pages.
-            self._show_monitor_window(monitor)
-            return
-        window = self._result_windows.get(job_id)
+    def open_result_window(self, key: str | int, parent: QWidget, *, record: ResultRecord | None = None) -> None:
+        """Show one window for a recorded run or an already loaded workspace result."""
+        window = self._monitor_windows.get(key) or self._result_windows.get(key)
         if window is not None:
             self._show_monitor_window(window)
             return
-
-        job = self._source.job(job_id)
-        if not _can_load_result(job):
+        job = self._source.job(key) if record is None else None
+        if record is None and not _can_load_result(job):
             return
 
-        def display(loaded: tuple[Any, Any]) -> None:
+        def display(loaded):
             result, saved_output = loaded
-            self._ensure_current_result(job_id, job)
-            # Parsing has its own completion; reading saved output is presentation.
-            self._complete_read(job_id, job.result_version, future)
-            window = CompletedResultWindow(
-                result, title=f"Results — {job.dataset or job.id}",
-                saved_output=saved_output, task_name=job.task,
-            )
-            self._result_windows[job_id] = window
-            window.destroyed.connect(
-                lambda *_args, key=job_id, target=window:
-                    self._result_window_destroyed(key, target)
-            )
+            if job is not None:
+                self._ensure_current_result(key, job)
+                self._complete_read(key, job.result_version, future)
+            # Another nested GUI operation may already have opened this result.
+            window = self._result_windows.get(key)
+            if window is None:
+                task = job.task if job is not None else record.task_name
+                label = (job.dataset or job.id) if job is not None else task.upper()
+                window = CompletedResultWindow(
+                    result, title=f"Results — {label}", record=record,
+                    saved_output=saved_output, task_name=task,
+                )
+                self._result_windows[key] = window
+                window.destroyed.connect(
+                    lambda *_args, key=key, target=window:
+                        self._result_window_destroyed(key, target)
+                )
             self._show_monitor_window(window)
 
         try:
-            future = self._result_future(job_id, job)
-
+            if record is None:
+                future = self._result_future(key, job)
+            else:
+                future = Future()
+                future.set_result(record.result)
             output = Future()
 
             def load_output(completed):
@@ -676,7 +678,7 @@ class PersistentJobsController(QObject):
                 except BaseException as exc:
                     output.set_exception(exc)
                 else:
-                    start_future(output, lambda: (result, read_saved_output(result)),
+                    start_future(output, lambda: (result, read_saved_output(result, record=record)),
                                  name="ase2sprkkr_gui-saved-output")
 
             future.add_done_callback(load_output)
@@ -689,11 +691,9 @@ class PersistentJobsController(QObject):
         except Exception as exc:  # noqa: BLE001 - saved-result presentation boundary
             QMessageBox.warning(parent, "Cannot Open Result Window", str(exc))
 
-    def _result_window_destroyed(
-        self, job_id: str, window: CompletedResultWindow,
-    ) -> None:
-        if self._result_windows.get(job_id) is window:
-            self._result_windows.pop(job_id, None)
+    def _result_window_destroyed(self, key: str | int, window: CompletedResultWindow) -> None:
+        if self._result_windows.get(key) is window:
+            self._result_windows.pop(key, None)
 
     def open_job(self, job_id: str, parent: QWidget) -> bool:
         """Open a saved job by ID, following active runs and loading final results.

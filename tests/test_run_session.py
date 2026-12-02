@@ -126,9 +126,8 @@ def test_save_visible_monitor_while_terminal_execution_still_collects_files(tmp_
     gui = SimpleNamespace(
         session_store=store,
         _run_session_path=path,
-        _result_windows={},
         persistent_jobs_controller=SimpleNamespace(
-            visible_run_ids=lambda: (job_id_for_record(record),),
+            visible_window_ids=lambda: (job_id_for_record(record),),
         ),
         persistent_jobs=SimpleNamespace(record=lambda job_id: record),
     )

@@ -23,7 +23,6 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import (
 )
 from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 from ase2sprkkr_gui.gui.application.result_loading import (
     PotentialVersionChanged,
     load_result_file,
@@ -41,7 +40,6 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.dialogs.project_browser import ProjectBrowserDialog
 from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
-from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
 from ase2sprkkr_gui.gui.dialogs.workflow_window import WorkflowWindow
 from ase2sprkkr_gui.gui.misc.icons import application_icon
 from ase2sprkkr_gui.gui.misc.modal_task import active_modal_task, run_modal_task
@@ -110,7 +108,6 @@ class GuiApplication(QObject):
         )
         self._workflow_window: WorkflowWindow | None = None
         self._project_browser: ProjectBrowserDialog | None = None
-        self._result_windows: dict[int, CompletedResultWindow] = {}
         self.persistent_jobs_controller.resultOpened.connect(self._show_loaded_result)
         self._exit_in_progress = False
         self._exit_approved = False
@@ -242,35 +239,7 @@ class GuiApplication(QObject):
                 self.persistent_jobs_controller.open_result_window(job_id, parent)
                 return
 
-        existing = self._result_windows.get(result_id)
-        if existing is not None:
-            self._show_window(existing)
-            return
-        saved_output = run_modal_task(
-            parent,
-            lambda: read_saved_output(record.result, record=record),
-            title="Loading Saved Output",
-            label="Restoring output and INFO pages…",
-        )
-        result_window = CompletedResultWindow(
-            record.result,
-            title=f"Results — {record.task_name.upper()}",
-            record=record,
-            saved_output=saved_output,
-            task_name=record.task_name,
-        )
-        self._result_windows[result_id] = result_window
-        result_window.destroyed.connect(
-            lambda *_args, key=result_id, target=result_window:
-                self._result_window_destroyed(key, target)
-        )
-        self._show_window(result_window)
-
-    def _result_window_destroyed(
-        self, result_id: int, window: CompletedResultWindow,
-    ) -> None:
-        if self._result_windows.get(result_id) is window:
-            self._result_windows.pop(result_id, None)
+        self.persistent_jobs_controller.open_result_window(result_id, parent, record=record)
 
     def _assign_results_to_project(self, result_ids, parent: QWidget) -> None:
         from ase2sprkkr_gui.gui.dialogs.assign_results import assign_results_to_project
@@ -532,31 +501,29 @@ class GuiApplication(QObject):
                         if recoverable_session_run(record))
         recoverable_ids = {record.id for record in records}
         windows = []
-        for job_id in self.persistent_jobs_controller.visible_run_ids():
-            if not is_session_job_id(job_id):
-                windows.append(WindowReference("persistent", job_id))
-                continue
-            try:
-                record = self.persistent_jobs.record(job_id)
-            except FileNotFoundError:
-                continue
-            if record.id in recoverable_ids:
-                windows.append(WindowReference("memory", record.id))
-            elif record.state.is_terminal:
-                reference = output_reference(record)
-                if reference is not None:
-                    windows.append(reference)
-        for result_id, window in self._result_windows.items():
-            if not window.isVisible():
-                continue
-            try:
-                record = self.controller.result_store.result(result_id)
-            except KeyError:
-                continue
-            if record.persistent_ref is not None:
-                windows.append(WindowReference("persistent", record.persistent_ref))
-            elif record.output_version is not None and record.output_version.is_current(record.output_path):
-                windows.append(WindowReference.output(record.output_path, record.output_version))
+        for key in self.persistent_jobs_controller.visible_window_ids():
+            if isinstance(key, int):
+                try:
+                    record = self.controller.result_store.result(key)
+                except KeyError:
+                    continue
+                if record.persistent_ref is not None:
+                    windows.append(WindowReference("persistent", record.persistent_ref))
+                elif record.output_version is not None and record.output_version.is_current(record.output_path):
+                    windows.append(WindowReference.output(record.output_path, record.output_version))
+            elif not is_session_job_id(key):
+                windows.append(WindowReference("persistent", key))
+            else:
+                try:
+                    record = self.persistent_jobs.record(key)
+                except FileNotFoundError:
+                    continue
+                if record.id in recoverable_ids:
+                    windows.append(WindowReference("memory", record.id))
+                elif record.state.is_terminal:
+                    reference = output_reference(record)
+                    if reference is not None:
+                        windows.append(reference)
         try:
             save_session(self._run_session_path, records, windows)
         except (OSError, TypeError, ValueError):
