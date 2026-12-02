@@ -148,6 +148,15 @@ class PersistentJob:
     imported_key: str | None = None
 
     @property
+    def result_version(self) -> tuple[Any, ...]:
+        """Metadata affecting the parsed result, excluding file-check bookkeeping."""
+        return (
+            self.state, self.file_state, self.finished_at, self.result_files_state,
+            self.failure_phase, self.file_failure_phase, self.return_code,
+            self.directory, self.dataset, self.task, self.imported_key,
+        )
+
+    @property
     def started_at(self) -> str:
         return self.created_at
 
