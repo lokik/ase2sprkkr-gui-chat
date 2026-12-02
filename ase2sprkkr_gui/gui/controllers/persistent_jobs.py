@@ -262,8 +262,7 @@ class PersistentJobsController(QObject):
                 self._result_cache.store(job_id, version, ResultReadError(message))
                 self._show_result_error(job_id, message)
             else:
-                self._result_cache.store(job_id, version, result)
-                self._set_result_in_views(job_id, result)
+                self._publish_result(job, result)
         for selected in self._selected_preview_ids():
             if selected != job_id or not current:
                 self._load_in_background(selected)
@@ -428,29 +427,8 @@ class PersistentJobsController(QObject):
     def _job_selected(
         self, job_id: object, view: PersistentJobsWidget | None = None
     ) -> None:
-        if view is not None and view.auto_load_results:
-            if job_id is not None and _can_load_result(
-                self._source.job(str(job_id))
-            ):
-                self._load_in_background(str(job_id))
-                return
-        if job_id is None:
-            return
-        job = self._source.job(str(job_id))
-        if (
-            job is None
-            or not job.is_final
-            or job.can_retry_download
-            or job.result_files_verified
-        ):
-            return
-        try:
-            checked = self._source.check_result_files(job.id)
-        except (OSError, RuntimeError, ValueError):
-            return
-        if self._source.job(job.id) != checked:
-            for view in self._live_views():
-                view.update_job(checked)
+        if job_id is not None and view is not None and view.auto_load_results:
+            self._load_in_background(str(job_id))
 
     def _refresh_requested(self, view: PersistentJobsWidget) -> None:
         try:
@@ -608,8 +586,11 @@ class PersistentJobsController(QObject):
         def finished(result: Any) -> None:
             # Automatic recovery updates history without adopting an unseen
             # result into the workspace. An opened monitor behaves normally.
+            current = self._source.job(job_id)
+            if _can_load_result(current):
+                self._publish_result(current, result)
             if visible or monitor_window.isVisible():
-                self._publish_result(job_id, result, select_result=False)
+                self._adopt_result(job_id, result, select_result=False)
 
         monitor_window = create_attached_run_monitor_window(
             job,
@@ -801,23 +782,16 @@ class PersistentJobsController(QObject):
             self._reload_job(job.id)
             QMessageBox.warning(view, "Postprocessing Failed", str(exc))
             return False
-        self._reload_job(job.id)
-        self._result_cache.invalidate(job.id)
-        self._publish_result(job.id, result, select_result=False)
+        current = self._source.job(job.id)
+        if _can_load_result(current):
+            self._publish_result(current, result)
+        self._adopt_result(job.id, result, select_result=False)
         return True
 
-    def _publish_result(
-        self,
-        job_id: str,
-        result: Any,
-        *,
-        select_result: bool,
-    ) -> None:
-        job = self._source.job(job_id)
-        if _can_load_result(job):
-            self._result_cache.store(job_id, job.result_version, result)
-        self._adopt_result(job_id, result, select_result=select_result)
-        self._set_result_in_views(job_id, result)
+    def _publish_result(self, job: PersistentJob, result: Any) -> None:
+        """Publish an already obtained result, independent of how it was produced."""
+        self._result_cache.store(job.id, job.result_version, result)
+        self._set_result_in_views(job.id, result)
 
     def _adopt_result(self, job_id, result, *, select_result):
         if self._result_adopter is not None:

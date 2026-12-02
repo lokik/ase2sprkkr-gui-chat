@@ -665,8 +665,7 @@ class PersistentJobsWidget(QWidget):
             result_files_label = "—"
         else:
             result_files_label = _status_label(job.result_files_state)
-            if not job.result_files_verified:
-                result_files_label += " (stored, not checked)"
+
         self.result_files_value.setText(result_files_label)
         messages = [part for part in (
             job.message, None if not job.file_message else "File processing: " + job.file_message,
