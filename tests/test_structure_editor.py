@@ -192,38 +192,6 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
     dialog.close()
 
 
-def test_navigation_preserves_embedded_draft_and_undo(monkeypatch):
-    cluster = _cluster()
-    dialog = _dialog(cluster)
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    embedded = dialog._embedded_editor
-    undo_stack = embedded.undo_stack
-    site = next(iter(embedded.draft.entries))
-    assert undo_stack.apply(
-        lambda: embedded.draft.set_occupation([site], {"Fe": 1.0}),
-        "Change cluster occupation",
-    )
-    assert embedded.has_unapplied_changes()
-    saved_index = undo_stack.index()
-    monkeypatch.setattr(
-        dialog, "_confirm_close_changes",
-        lambda: (_ for _ in ()).throw(AssertionError("navigation must not prompt")),
-    )
-    for destination in (dialog.overview, dialog._sites_page,
-                        dialog._lattice_page, dialog._embedded_page):
-        dialog.tabs.setCurrentWidget(destination)
-        assert dialog._embedded_editor is embedded
-        assert embedded.undo_stack is undo_stack
-        assert undo_stack.index() == saved_index
-    assert dialog._working_atoms is cluster
-    assert dialog._result is None
-    assert "Fe" in dialog._candidate().sites[0].occupation.to_dict(True)
-    undo_stack.undo()
-    assert embedded.draft.is_unchanged()
-    assert not dialog._has_unapplied_changes()
-    editor_module.QDialog.reject(dialog)
-
-
 def test_incomplete_cluster_field_allows_navigation_but_blocks_final_apply(monkeypatch):
     dialog = _dialog(_cluster())
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
@@ -251,7 +219,7 @@ def test_incomplete_cluster_field_allows_navigation_but_blocks_final_apply(monke
     editor_module.QDialog.reject(dialog)
 
 
-def test_embedded_host_preview_tracks_lattice_and_preserves_undo():
+def test_embedded_host_preview_tracks_lattice_and_preserves_undo(monkeypatch):
     cluster = _cluster()
     dialog = _dialog(cluster)
     widget = dialog._embedded_editor
@@ -264,6 +232,16 @@ def test_embedded_host_preview_tracks_lattice_and_preserves_undo():
         "Edit occupation",
     )
     index = saved_undo.index()
+    assert widget.has_unapplied_changes()
+    monkeypatch.setattr(dialog, "_confirm_close_changes",
+                        lambda: pytest.fail("navigation must not prompt"))
+    for destination in (dialog.overview, dialog._sites_page, dialog._lattice_page, dialog._embedded_page):
+        dialog.tabs.setCurrentWidget(destination)
+        assert dialog._embedded_editor is widget
+        assert widget.undo_stack is saved_undo
+        assert saved_undo.index() == index
+    assert dialog._working_atoms is cluster and dialog._result is None
+    assert "Fe" in dialog._candidate().sites[0].occupation.to_dict(True)
     dialog.tabs.setCurrentWidget(dialog._lattice_page)
     dialog.lattice_spinboxes[0][0].setValue(4.0)
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
