@@ -462,17 +462,7 @@ class GuidedInputParametersDialog(QDialog):
 
     def _commit_pending(self) -> bool:
         """Synchronously commit editor drafts and reveal tracked errors."""
-        for view in self.form.field_views:
-            view.editor.commit()
-
-        errors = self.form.errors
-        if errors:
-            path = next(iter(errors))
-            view = self.form.error_view(path)
-            self.select_page(view.page_id)
-            view.reveal_error()
-            return False
-        return True
+        return self.form.commit_pending()
 
     def _accept(self) -> None:
         if not self._commit_pending():
