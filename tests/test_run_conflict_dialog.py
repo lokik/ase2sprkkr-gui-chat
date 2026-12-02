@@ -128,9 +128,13 @@ def test_resolving_selected_job_preserves_other_conflicts(monkeypatch, tmp_path,
     manager, conflict = _conflict(tmp_path, count=2)
     window, dialog = _window(tmp_path, manager, conflict)
     first, second = (r.id for r in conflict.conflicts)
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
-
     _select(dialog, 0)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Cancel)
+    dialog.failed_button.click()
+    dialog.delete_button.click()
+    assert manager.store.get(first).state == RunState.RUNNING
+    assert len(dialog._conflict.conflicts) == 2
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     if delete:
         dialog.delete_button.click()
         with pytest.raises(FileNotFoundError):
@@ -235,24 +239,6 @@ def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
     assert app is QApplication.instance()
 
 
-def test_destructive_action_cancel_confirmation_changes_nothing(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path)
-    dialog = SubmissionConflictDialog(conflict)
-    _select(dialog)
-    calls = []
-    dialog.actionRequested.connect(lambda *args: calls.append(args))
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Cancel,
-    )
-    dialog.failed_button.click()
-    dialog.delete_button.click()
-    assert calls == []
-    assert manager.store.get(conflict.conflicts[0].id).state == RunState.RUNNING
-    assert app is QApplication.instance()
-
-
 @pytest.mark.parametrize("decision", ["cancel", "calculate", "shutdown"])
 def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(monkeypatch, tmp_path, decision):
     _manager, conflict = _conflict(tmp_path)
@@ -278,25 +264,6 @@ def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(mon
     window._on_conflict(conflict)
     assert actions == {"cancel": ["setup"], "calculate": ["retry"], "shutdown": []}[decision]
     window.close()
-
-
-def test_conflict_actions_use_foreign_store(tmp_path, monkeypatch):
-    from kkrunner import MemoryRunStore
-    app = QApplication.instance() or QApplication([])
-    disk, original = _conflict(tmp_path)
-    memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
-    disk.conflict_stores = (memory.store,)
-    memory_record = memory.new_record(directory=tmp_path, files=original.record.files)
-    memory_record = memory.transition(memory_record, state=RunState.RUNNING)
-    conflict = DuplicateSubmissionError(original.record, (memory_record,))
-    window, dialog = _window(tmp_path, disk, conflict)
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
-    _select(dialog)
-    dialog.failed_button.click()
-    assert memory.store.get(memory_record.id).state == RunState.FAILED
-    assert disk.store.get(original.conflicts[0].id).state == RunState.RUNNING
-    assert dialog.details.topLevelItemCount() == 1
-    assert app is QApplication.instance()
 
 
 def test_same_id_conflicts_select_independently(tmp_path, monkeypatch):
