@@ -162,15 +162,24 @@ def test_flow_acceptance_creates_cluster_with_native_host(
 ):
     parent = host()
     controller = WorkspaceController(WorkspaceState(atoms=parent, input_parameters=object()))
+    revision = controller.structure_generation
+    selector = "ase2sprkkr_gui.gui.dialogs.structures.embedding.select_build_embedding_structure"
+    monkeypatch.setattr(selector, lambda *args: None)
+    assert structure_flows.build_embedding_structure(controller, None) is None
+    assert controller.atoms is parent
+    assert controller.structure_generation == revision
+
     def accept_cluster(candidate, _parent):
-        native_host, existing = embedding_source(candidate)
-        generated = EmbeddingDraft(native_host, existing)
-        generated.set_occupation([generated.center], {"Fe": 1.0})
-        return generated.to_atoms()
+        dialog = BuildEmbeddingDialog(candidate)
+        dialog.occupation.set_occupation({"Fe": 1.0})
+        dialog._assign_occupation()
+        assert len(dialog.draft.entries) == 1
+        dialog._accept()
+        assert dialog.result_atoms.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
+        return dialog.result_atoms
 
     monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.dialogs.structures.embedding.select_build_embedding_structure",
-        accept_cluster,
+        selector, accept_cluster,
     )
     result = structure_flows.build_embedding_structure(controller, None)
     assert result is controller.atoms
@@ -179,6 +188,13 @@ def test_flow_acceptance_creates_cluster_with_native_host(
     assert controller.structure_kind() == "0d"
     assert controller.can_run_embedding()
     assert controller.can_calculate()
+    assert parent.get_chemical_symbols() == ["Cu"]
+
+    revision = controller.structure_generation
+    monkeypatch.setattr(selector, lambda source, _parent: source)
+    assert structure_flows.build_embedding_structure(controller, None) is None
+    assert controller.atoms is result
+    assert controller.structure_generation == revision
 
 
 def test_uncomputed_embedded_structure_saves_cluster_and_generated_host(monkeypatch, tmp_path):
@@ -206,38 +222,17 @@ def test_uncomputed_embedded_structure_saves_cluster_and_generated_host(monkeypa
     assert cluster.embedding_host is draft.host
     assert not controller.has_unsaved_structure
 
-
-
-def test_embedded_structure_missing_host_cannot_silently_export_as_ase(
-    monkeypatch, tmp_path,
-):
-    from ase2sprkkr_gui.gui.flows import files as file_flows
-
-    draft = EmbeddingDraft(host())
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    # Simulate a corrupted in-memory reference after a valid structure was
-    # registered; the result-store snapshot deliberately rejects such input.
     cluster.info.pop("sprkkr_embedding_host")
     messages = []
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "warning",
-        lambda *_args: messages.append(_args),
-    )
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getSaveFileName",
-        lambda *_args: pytest.fail("No save dialog for an invalid embedded host"),
-    )
-    monkeypatch.setattr(
-        file_flows, "ase_write",
-        lambda *_args, **_kwargs: pytest.fail("Embedding metadata was lost"),
-    )
-
+    monkeypatch.setattr(file_flows.QMessageBox, "warning", lambda *args: messages.append(args))
+    monkeypatch.setattr(file_flows.QFileDialog, "getSaveFileName",
+                        lambda *args: pytest.fail("No save dialog for missing host"))
+    monkeypatch.setattr(file_flows, "ase_write",
+                        lambda *args, **kwargs: pytest.fail("Embedding metadata was lost"))
     assert not file_flows.save_structure(controller, None, None)
     assert messages and "Host of embedded structure is missing" in messages[0][2]
     assert not hasattr(file_flows, "save_orphan_cluster")
-    assert not (tmp_path / "cluster.xyz").exists()
+
 
 
 def test_native_structure_save_uses_cluster_potential_writer(monkeypatch, tmp_path):
