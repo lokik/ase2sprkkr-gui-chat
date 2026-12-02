@@ -259,12 +259,12 @@ class SprkkrRunWindow(RunMonitorWindow):
 
         return project_run_manager(default_project_repository())
 
-    @pyqtSlot(str, object)
-    def _on_conflict_action(self, action: str, selected: object) -> None:
+    @pyqtSlot(object)
+    def _on_conflict_action(self, operation) -> None:
         if self._shutting_down or self._conflict_dialog is None:
             return
         dialog = self._conflict_dialog
-        operation = dialog.operation
+        action, selected = operation
         proposed = dialog.proposed_record
 
         def finished(outcome, error):
@@ -345,7 +345,7 @@ class SprkkrRunWindow(RunMonitorWindow):
                 # A failed store check cannot justify enabling Calculate.
                 dialog.set_verification_error(errors)
         finally:
-            dialog.set_busy()
+            dialog.set_operation()
             if self._shutting_down:
                 dialog.reject()
 

@@ -91,7 +91,7 @@ def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
     assert dialog.cancel_button.isDefault()
 
     requests = []
-    dialog.actionRequested.connect(lambda action, ids: requests.append((action, ids)))
+    dialog.actionRequested.connect(requests.append)
     _select(dialog)
     assert dialog.delete_button.isEnabled()
     dialog.stop_button.click()
@@ -115,10 +115,17 @@ def test_temporary_file_reservation_can_be_forcibly_forgotten(tmp_path, monkeypa
         _select(dialog)
         assert not dialog.stop_button.isEnabled()
         assert dialog.delete_button.isEnabled()
-        monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
+        warnings = []
+        def confirm(*args):
+            warnings.append(args)
+            return QMessageBox.StandardButton.Yes
+        monkeypatch.setattr(QMessageBox, "warning", confirm)
         dialog.delete_button.click()
         assert dialog.calculate_button.isEnabled()
         assert not manager.conflicts(proposed)
+        dialog.calculate_button.click()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert len(warnings) == 1
     assert app is QApplication.instance()
 
 
@@ -221,36 +228,8 @@ def test_confirmed_cancellation_enables_calculate_but_does_not_autostart(
     assert manager.store.get(old_id).state == RunState.CANCELLED
     assert dialog.calculate_button.isEnabled()
     assert dialog.result() == QDialog.DialogCode.Rejected
-    # Confirmed cancellation did not manually override job history.
-    assert not dialog._manual_override
     dialog.calculate_button.click()
     assert dialog.result() == QDialog.DialogCode.Accepted
-    assert app is QApplication.instance()
-
-
-def test_manual_clear_requires_second_confirmation_before_calculate(
-    monkeypatch, tmp_path
-):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path)
-    window, dialog = _window(tmp_path, manager, conflict)
-    responses = [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Cancel,
-                 QMessageBox.StandardButton.Yes]
-    warnings = []
-
-    def warn(_parent, _title, message, *_args):
-        warnings.append(message)
-        return responses.pop(0)
-
-    monkeypatch.setattr(QMessageBox, "warning", warn)
-    _select(dialog)
-    dialog.delete_button.click()
-    assert dialog.calculate_button.isEnabled()
-    dialog.calculate_button.click()
-    assert dialog.result() == QDialog.DialogCode.Rejected
-    dialog.calculate_button.click()
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert all("still" in warning and "processes" in warning for warning in warnings[1:])
     assert app is QApplication.instance()
 
 
@@ -428,7 +407,7 @@ def test_submission_thread_end_cannot_destroy_open_conflict_dialog(monkeypatch, 
         assert window.isVisible()
         assert not window.close()
         assert not window.shutdown_blocked
-        dialog.set_busy("refresh")
+        dialog.set_operation(("refresh", ()))
         window._on_conflict_action_finished((conflict, {}), None)
         assert dialog.cancel_button.isEnabled()
         dialog.reject()

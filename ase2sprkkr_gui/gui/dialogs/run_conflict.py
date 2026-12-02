@@ -23,7 +23,7 @@ class SubmissionConflictDialog(QDialog):
     conflict check, including conflicts created while this dialog was open.
     """
 
-    actionRequested = pyqtSignal(str, object)
+    actionRequested = pyqtSignal(object)
 
     def __init__(self, conflict, parent=None) -> None:
         super().__init__(parent)
@@ -32,7 +32,6 @@ class SubmissionConflictDialog(QDialog):
         self._conflict = conflict
         self.operation = None
         self._verified = True
-        self._manual_override = False
         self._errors: dict[tuple | str, str] = {}
 
         layout = QVBoxLayout(self)
@@ -59,9 +58,7 @@ class SubmissionConflictDialog(QDialog):
 
         caution = QLabel(
             "Force forget removes history or file reservations, not their owners. "
-            "Processes and file operations may still be writing to these files. "
-            "Calculate will require confirmation if "
-            "you manually clear any reservation.",
+            "Processes and file operations may still be writing to these files.",
             self,
         )
         caution.setWordWrap(True)
@@ -99,12 +96,12 @@ class SubmissionConflictDialog(QDialog):
 
     def selected_records(self, *, runs_only=False) -> tuple:
         return tuple(
-            item.data(0, Qt.ItemDataRole.UserRole)
+            record
             for index in range(self.details.topLevelItemCount())
             for item in (self.details.topLevelItem(index),)
-            if item.data(0, Qt.ItemDataRole.UserRole) is not None
-            and (not runs_only or isinstance(item.data(0, Qt.ItemDataRole.UserRole), RunRecord))
-            and item.checkState(0) == Qt.CheckState.Checked
+            if item.checkState(0) == Qt.CheckState.Checked
+            for record in (item.data(0, Qt.ItemDataRole.UserRole),)
+            if record is not None and (not runs_only or isinstance(record, RunRecord))
         )
 
     def set_conflicts(self, conflict, *, errors=None) -> None:
@@ -190,9 +187,9 @@ class SubmissionConflictDialog(QDialog):
     def deleting(self):
         return self.operation is not None and self.operation[0] == "delete"
 
-    def set_busy(self, action=None) -> None:
-        self.operation = (action, object()) if action else None
-        if action:
+    def set_operation(self, operation=None) -> None:
+        self.operation = operation
+        if operation is not None:
             self._verified = False
             self.status_label.setText("Checking or updating existing jobs…")
         self._update_buttons()
@@ -227,26 +224,13 @@ class SubmissionConflictDialog(QDialog):
             )
             if response != QMessageBox.StandardButton.Yes:
                 return
-            self._manual_override = True
-        self.set_busy(action)
-        self.actionRequested.emit(action, selected)
+        operation = (action, selected)
+        self.set_operation(operation)
+        self.actionRequested.emit(operation)
 
     def _calculate(self) -> None:
         if self.operation is not None or not self._verified or self._conflict.conflicts:
             return
-        if self._manual_override:
-            response = QMessageBox.warning(
-                self,
-                "Original processes may still be running",
-                "You forcibly removed previous records or reservations. "
-                "This does NOT prove their processes have stopped. Starting now "
-                "may overwrite files that those processes still use.\n\n"
-                "Start the new calculation anyway?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
-            if response != QMessageBox.StandardButton.Yes:
-                return
         self.accept()
 
     def reject(self) -> None:
