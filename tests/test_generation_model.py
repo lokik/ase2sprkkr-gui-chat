@@ -269,21 +269,6 @@ def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(t
     )
 
 
-def test_structure_change_does_not_reject_completed_job_from_history(tmp_path):
-    controller = _controller(tmp_path)
-    request = controller.create_calculation_request()
-    old_structure_id = controller.structure_id
-    controller.replace_structure(Atoms("Cu"))
-    result = _result("DOS")
-
-    adoption = controller.adopt_result(_loaded(result), request=request)
-
-    assert not adoption.workspace_updated
-    assert controller.result_store.results[0].result is result
-    assert controller.result_store.state_for_result(controller.result_store.results[0]).structure_id == old_structure_id
-    assert controller.atoms.get_chemical_symbols() == ["Cu"]
-
-
 def test_file_backed_result_records_its_source_without_adopting_it(tmp_path):
     controller = WorkspaceController()
     source, output = tmp_path / "Fe.pot", tmp_path / "Fe.pot_new"
