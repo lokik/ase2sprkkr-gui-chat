@@ -15,47 +15,6 @@ from ase2sprkkr_gui.main import GuiApplication
 from ase2sprkkr_gui.gui.workflow.model import Build2D, UpdateEmptySpheres
 
 
-def test_controller_exposes_structure_operation_capabilities(monkeypatch):
-    controller = WorkspaceController(WorkspaceState())
-    assert not controller.can_build_2d()
-
-    controller.replace_structure(
-        Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    )
-    assert controller.can_build_2d()
-
-    controller.replace_structure(
-        Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=(True, True, False))
-    )
-    assert not controller.can_build_2d()
-
-    monkeypatch.setattr(controller, "is_scf_converged", lambda: False)
-    monkeypatch.setattr(controller, "scf_status", lambda: None)
-    assert not controller.structure_change_requires_scf_restart()
-
-    monkeypatch.setattr(controller, "scf_status", lambda: "START")
-    assert not controller.structure_change_requires_scf_restart()
-
-    monkeypatch.setattr(controller, "scf_status", lambda: "ITR")
-    assert controller.structure_change_requires_scf_restart()
-
-    monkeypatch.setattr(controller, "scf_status", lambda: "CUSTOM-STAGE")
-    assert controller.structure_change_requires_scf_restart()
-
-    monkeypatch.setattr(controller, "is_scf_converged", lambda: True)
-    assert controller.structure_change_requires_scf_restart()
-
-
-def test_restarted_workspace_does_not_require_another_scf_reset(monkeypatch):
-    controller = WorkspaceController(
-        WorkspaceState(atoms=Atoms("Fe"), restarted=True)
-    )
-    monkeypatch.setattr(controller, "is_scf_converged", lambda: True)
-    monkeypatch.setattr(controller, "scf_status", lambda: "ITR")
-
-    assert not controller.structure_change_requires_scf_restart()
-
-
 def test_build2d_flow_rejects_non_3d_structure(tmp_path, monkeypatch):
     _application = QApplication.instance() or QApplication([])
     controller = WorkspaceController(
@@ -108,23 +67,35 @@ def test_workflow_hides_empty_spheres_when_scf_restart_is_required(
                          settings_path=tmp_path / "settings.json")
     workflow = gui.create_workflow_window()
     controller = gui.controller
+    assert not controller.can_build_2d()
     controller.replace_structure(
         Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
     )
+    assert controller.can_build_2d()
     monkeypatch.setattr(controller, "is_scf_converged", lambda: False)
+    monkeypatch.setattr(controller, "scf_status", lambda: None)
+    assert not controller.structure_change_requires_scf_restart()
     monkeypatch.setattr(controller, "scf_status", lambda: "START")
+    assert not controller.structure_change_requires_scf_restart()
     workflow._refresh()
     assert any(isinstance(command, UpdateEmptySpheres)
                for command in _commands(workflow))
 
     assert any(isinstance(command, Build2D) for command in _commands(workflow))
+    monkeypatch.setattr(controller, "scf_status", lambda: "ITR")
+    assert controller.structure_change_requires_scf_restart()
     monkeypatch.setattr(controller, "scf_status", lambda: "CUSTOM-STAGE")
     workflow._refresh()
     assert controller.structure_change_requires_scf_restart()
     assert not any(isinstance(command, UpdateEmptySpheres)
                    for command in _commands(workflow))
+    monkeypatch.setattr(controller, "is_scf_converged", lambda: True)
+    assert controller.structure_change_requires_scf_restart()
+    controller.use_for_new_calculation(expected_structure_generation=controller.structure_generation)
+    assert not controller.structure_change_requires_scf_restart()
     controller.replace_structure(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=(True, True, False)))
     workflow._refresh()
+    assert not controller.can_build_2d()
     assert not any(isinstance(command, Build2D) for command in _commands(workflow))
     workflow.close()
 

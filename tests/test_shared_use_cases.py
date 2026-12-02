@@ -46,6 +46,8 @@ class _RunWindow:
 def test_workspace_calculation_input_completeness_requires_all_inputs():
     controller = WorkspaceController(WorkspaceState())
     assert not controller.can_calculate()
+    with pytest.raises(CalculationNotReady):
+        controller.create_calculation_request()
 
     controller.replace_structure(Atoms("Fe"))
     assert not controller.can_calculate()
@@ -55,13 +57,6 @@ def test_workspace_calculation_input_completeness_requires_all_inputs():
 
     controller.change_directory("calculation")
     assert controller.can_calculate()
-
-
-def test_create_calculation_request_reports_missing_preconditions():
-    controller = WorkspaceController(WorkspaceState())
-
-    with pytest.raises(CalculationNotReady):
-        controller.create_calculation_request()
 
 
 def test_run_calculation_does_not_hide_parameter_copy_value_error(tmp_path):

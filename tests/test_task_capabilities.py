@@ -72,33 +72,19 @@ def test_guided_workflow_stages_are_presentation_metadata():
     )
 
 
-def test_use_for_new_calculation_does_not_disable_expert_task():
+def test_run_calculation_does_not_apply_guided_stage_policy(monkeypatch, tmp_path):
     controller = WorkspaceController(
         WorkspaceState(
             atoms=_scf_atoms(),
             input_parameters=InputParameters.create("TORQUE"),
-            directory="calculation",
-        )
-    )
-
-    assert controller.can_calculate()
-
-    controller.use_for_new_calculation(
-        expected_structure_generation=controller.structure_generation
-    )
-
-    assert controller.scf_status() == "START"
-    assert controller.can_calculate()
-
-
-def test_run_calculation_does_not_apply_guided_stage_policy(monkeypatch, tmp_path):
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-            input_parameters=InputParameters.create("TORQUE"),
             directory=str(tmp_path),
         )
     )
+
+    assert controller.can_calculate()
+    controller.use_for_new_calculation(expected_structure_generation=controller.structure_generation)
+    assert controller.scf_status() == "START"
+    assert controller.can_calculate()
 
     class RunWindow:
         def __init__(self, **kwargs):
