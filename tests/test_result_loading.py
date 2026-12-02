@@ -367,8 +367,8 @@ def test_imported_embedded_result_uses_recorded_host_version(tmp_path, native_em
     params.CONTROL.POTFIL = host.name
     params.CONTROL.POTFIL_CLU = cluster.name
     result = DosResult(params, None, tmp_path, task_name="dos")
-    host_version = FileVersion.capture(host, require_digest=True)
-    cluster_version = FileVersion.capture(cluster, require_digest=True)
+    host_version = FileVersion.capture(host, strict=True)
+    cluster_version = FileVersion.capture(cluster, strict=True)
     result.file_manifest = FileManifest(
         input_declarations=None,
         input_members=(FileEntry(host, version=host_version),

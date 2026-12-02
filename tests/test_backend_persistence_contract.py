@@ -48,8 +48,8 @@ def test_persistent_task_identity_round_trip_drives_recompute_editor(
         }},
         files=FileManifest(
             input=FileEntry(input_path),
-            input_members=(FileEntry(input_path, version=FileVersion.capture(input_path, require_digest=True)),),
-            stdout=FileEntry(output_path, version=FileVersion.capture(output_path, require_digest=True),
+            input_members=(FileEntry(input_path, version=FileVersion.capture(input_path, strict=True)),),
+            stdout=FileEntry(output_path, version=FileVersion.capture(output_path, strict=True),
                              availability_state="available"),
             captured_at="2026-11-30T00:00:00+00:00",
         ),

@@ -49,7 +49,7 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     output.write_text("old OUT")
     auxiliary.write_text("@type xy\n0 1\n&\n")
     potential.write_text("old potential")
-    versions = tuple(FileVersion.capture(path, require_digest=True)
+    versions = tuple(FileVersion.capture(path, strict=True)
                      for path in (output, auxiliary, potential))
     result = TaskResult(None, None, str(tmp_path), output_file=str(output), task_name="DOS")
     result.files.add_file("curve", str(auxiliary), "agr")
@@ -155,7 +155,7 @@ def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_
     output = tmp_path / "result.out"
     output.write_text("before")
     record = _record(result_files=FileManifest(
-        outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=FileVersion.capture(output, require_digest=True)),),
+        outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=FileVersion.capture(output, strict=True)),),
                             stdout_index=0, captured_at="2026-10-22T12:00:00+00:00"),
     ))
 
