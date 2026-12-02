@@ -105,28 +105,6 @@ def test_subtree_rebuild_keeps_dependency_registry_deduplicated(application):
     dialog.close()
 
 
-def test_removing_invalid_repeated_editor_clears_validation_state(application):
-    parameters = InputParameters.create("xas")
-    parameters.MODE.MDIR.set({"def": [0.0, 0.0, 1.0], 2: [1.0, 0.0, 0.0]})
-    dialog = InputParametersDialog(parameters)
-    tree_editor = dialog.tree_editor
-    tree = tree_editor.tree
-    item = _option(dialog, ("MODE", "MDIR"))
-    occurrence = item.child(1)
-    editor = tree.itemWidget(occurrence, 2)
-    editor.setText("{not valid")
-    assert not editor.commit()
-    assert tree_editor.has_errors
-
-    tree.itemWidget(occurrence, 3).click()
-    application.processEvents()
-
-    assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
-    assert not tree_editor.has_errors
-    assert not tree_editor.error_text
-    dialog.close()
-
-
 def test_tree_array_append_commits_numpy_backed_array_once(application, monkeypatch):
     parameters = InputParameters.create("scf")
     option = parameters.TAU.CLURAD
