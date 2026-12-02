@@ -88,62 +88,29 @@ def test_default_sort_then_column_primary_keeps_other_tie_breakers():
     ]
 
 
-def test_info_column_uses_short_summary_and_full_help_only_in_tooltip(monkeypatch):
-    _app()
-    task = SimpleNamespace(
-        name="TEST", experimental=False, executable="kkrgen",
-        supports={"3d"},
-    )
+@pytest.mark.parametrize("summary", ["Short purpose of the calculation.", ""])
+def test_info_column_uses_short_summary_or_first_sentence_and_full_help_in_tooltip(monkeypatch, summary):
+    task = SimpleNamespace(name="TEST", experimental=False, executable="kkrgen", supports={"3d"})
 
     class Registry(dict):
         def names(self):
             return tuple(self)
 
-    schema = SimpleNamespace(
-        info=lambda: "Short purpose of the calculation.",
-        description=lambda: "Long technical help about this calculation. More limitations.",
-    )
+    description = "An informative first sentence. Extended instructions."
+    schema = SimpleNamespace(info=lambda: summary, description=lambda: description)
     monkeypatch.setattr(task_metadata.InputParameters, "task_registry", Registry(TEST=task))
-    monkeypatch.setattr(
-        task_metadata.InputParameters, "input_parameters_registry",
-        SimpleNamespace(definition_for_task=lambda _task: schema),
-    )
+    monkeypatch.setattr(task_metadata.InputParameters, "input_parameters_registry",
+                        SimpleNamespace(definition_for_task=lambda _task: schema))
     monkeypatch.setattr(task_metadata, "system_kind_for_atoms", lambda _atoms: "3d")
-
     chooser = TaskChooserDialog(object())
-    info_col = chooser._fields.index("info")
-    info_item = chooser.table.item(0, info_col)
-    assert info_item.text() == "Short purpose of the calculation."
-    assert info_item.toolTip() == "Long technical help about this calculation. More limitations."
-    chooser.search.setText("limitations")
-    assert _names(chooser.table) == []  # Full help is tooltip-only.
-    chooser.search.setText("purpose")
+    info_item = chooser.table.item(0, chooser._fields.index("info"))
+    assert info_item.text() == (summary or "An informative first sentence.")
+    assert info_item.toolTip() == description
+    chooser.search.setText("instructions")
+    assert _names(chooser.table) == []
+    chooser.search.setText("purpose" if summary else "informative")
     assert _names(chooser.table) == ["TEST"]
     chooser.close()
-
-
-def test_info_falls_back_to_first_sentence_when_short_summary_is_missing(monkeypatch):
-    task = SimpleNamespace(
-        name="TEST", experimental=False, executable="kkrgen",
-        supports={"3d"},
-    )
-
-    class Registry(dict):
-        def names(self):
-            return tuple(self)
-
-    schema = SimpleNamespace(
-        info=lambda: "", description=lambda: "An informative first sentence. Extended instructions.",
-    )
-    monkeypatch.setattr(task_metadata.InputParameters, "task_registry", Registry(TEST=task))
-    monkeypatch.setattr(
-        task_metadata.InputParameters, "input_parameters_registry",
-        SimpleNamespace(definition_for_task=lambda _task: schema),
-    )
-    rows = task_metadata.task_choices()
-    assert len(rows) == 1
-    assert rows[0].info == "An informative first sentence."
-    assert rows[0].details == "An informative first sentence. Extended instructions."
 
 
 def test_applicability_is_not_conflated_with_execution_readiness():

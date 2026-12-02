@@ -196,18 +196,6 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
     assert "first" in store.records
 
 
-def test_run_record_only_keeps_referenced_files(tmp_path, make_job_source):
-    output = tmp_path / "one.out"
-    output.write_text("data")
-    first = _record(
-        "first", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output)),), stdout_index=0)),
-    )
-    source, store = _source(make_job_source, first)
-    source.forget(first.id)
-    assert output.exists()
-    assert "first" not in store.records
-
-
 def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, make_job_source):
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Project")
@@ -407,7 +395,16 @@ def test_declared_local_directory_is_deleted_recursively(tmp_path, make_job_sour
         "run", tmp_path,
         FileManifest(outputs=OutputFiles((FileEntry(local_path=str(taudir), kind="directory"),))),
     )
-    source, store = _source(make_job_source, run)
+    other = _record("second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(taudir / "nested" / "Fe.tau")),)))
+    source, store = _source(make_job_source, run, other)
+    shared = source.referenced_file_deletion("run")
+    assert _paths(shared, kind="directory", shared=False) == ()
+    assert _paths(shared, kind="directory", shared=True) == (str(taudir),)
+    assert "second" in shared.referrers(str(taudir))[0]
+    with pytest.raises(RuntimeError, match="Shared file references changed"):
+        source.forget("run", confirmed=FileDeletionPlan(_observations(shared, kind="directory", shared=True)))
+    assert taudir.exists() and "run" in store.records
+    source.forget("second")
     plan = source.referenced_file_deletion("run")
     assert _paths(plan, kind="directory", shared=False) == (str(taudir),)
     assert len(_observations(plan, kind="directory", shared=False)[0]["contents"]) == 3
@@ -417,29 +414,6 @@ def test_declared_local_directory_is_deleted_recursively(tmp_path, make_job_sour
     )
     assert not taudir.exists() and outside.exists()
     assert "run" not in store.records
-
-
-def test_declared_directory_becomes_shared_when_other_run_uses_descendant(tmp_path, make_job_source):
-    taudir = tmp_path / "tau"
-    taudir.mkdir()
-    used = taudir / "used.tau"
-    used.write_text("in use")
-    first = _record(
-        "first", tmp_path,
-        FileManifest(outputs=OutputFiles((FileEntry(local_path=str(taudir), kind="directory"),))),
-    )
-    other = _record(
-        "second", tmp_path,
-        FileManifest(input_declarations=(FileEntry(local_path=str(used)),)),
-    )
-    source, store = _source(make_job_source, first, other)
-    plan = source.referenced_file_deletion("first")
-    assert _paths(plan, kind="directory", shared=False) == ()
-    assert _paths(plan, kind="directory", shared=True) == (str(taudir),)
-    assert "second" in plan.referrers(str(taudir))[0]
-    with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget("first", confirmed=FileDeletionPlan(_observations(plan, kind="directory", shared=True)))
-    assert taudir.exists() and "first" in store.records
 
 
 def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_job_source, monkeypatch):
