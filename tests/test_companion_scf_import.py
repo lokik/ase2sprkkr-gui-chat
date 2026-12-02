@@ -149,6 +149,7 @@ def test_companion_loading_delegates_to_backend_without_rereading_potential(
 
     monkeypatch.setattr(result_loading.ResultLoader, "companion_scf", companion)
     cache = result_loading.ResultLoader()
+    cache.associate_result(scf)
     parses = []
 
     def raw_potential(_cls, path, *, atoms, check_file_unchanged, host=None):
