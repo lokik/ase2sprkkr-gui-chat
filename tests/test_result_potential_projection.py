@@ -151,14 +151,15 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
     potential = Path(directory) / "Fe.pot"
     potential.parent.mkdir()
     potential.write_text("potential")
-    imported_scf = store.add_external_result(
+    imported_scf = store.add_result(
         _result("scf", "imported"),
-        atoms=Atoms("Fe"),
+        imported=True, input_state_id=None,
+        output_atoms=Atoms("Fe"),
         input_parameters=object(),
         directory=directory,
         output_path=None,
         potential_path=potential,
-        parsed_potential_version=FileVersion.capture(potential),
+        output_potential_version=FileVersion.capture(potential),
     )
     state_id = imported_scf.output_state_id
     assert state_id is not None
@@ -202,14 +203,15 @@ def _import_scf_and_dos(
     imported = {}
 
     def add(task, name, potential):
-        return store.add_external_result(
+        return store.add_result(
             _result(task, name),
-            atoms=Atoms("Fe"),
+            imported=True, input_state_id=None,
+            output_atoms=Atoms("Fe"),
             input_parameters=None,
             directory=str(directory),
             output_path=None,
             potential_path=potential,
-            parsed_potential_version=FileVersion.capture(potential),
+            output_potential_version=FileVersion.capture(potential),
         )
 
     entries = [
@@ -251,14 +253,15 @@ def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
     potential = Path(directory) / "Fe.pot"
     potential.parent.mkdir()
     potential.write_text("potential")
-    imported_scf = store.add_external_result(
+    imported_scf = store.add_result(
         _result("scf", "imported"),
-        atoms=Atoms("Fe"),
+        imported=True, input_state_id=None,
+        output_atoms=Atoms("Fe"),
         input_parameters=object(),
         directory=directory,
         output_path=None,
         potential_path=potential,
-        parsed_potential_version=FileVersion.capture(potential),
+        output_potential_version=FileVersion.capture(potential),
     )
     imported_state = imported_scf.output_state_id
     assert imported_state is not None
