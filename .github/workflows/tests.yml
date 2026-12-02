@@ -75,7 +75,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lokik/kkrunner-chat
-          ref: 90c0a25bc37197680b06db7bf337f17d240fbb69
+          ref: 4bec192cc4c9e5bed09cc09c1756fec0371693b7
           path: .ci/kkrunner
 
       - name: Install package and test dependencies

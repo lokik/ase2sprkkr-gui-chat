@@ -100,7 +100,7 @@ def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
     assert app is QApplication.instance()
 
 
-def test_temporary_file_reservation_is_not_a_job_action(tmp_path):
+def test_temporary_file_reservation_can_be_forcibly_forgotten(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     manager = RunManager(RunStore(tmp_path / "history"))
     path = str(tmp_path / "same.out")
@@ -112,11 +112,13 @@ def test_temporary_file_reservation_is_not_a_job_action(tmp_path):
         assert item.text(0) == "Active file operation"
         assert path in item.child(0).text(0)
         assert not dialog.calculate_button.isEnabled()
+        _select(dialog)
         assert not dialog.stop_button.isEnabled()
-        assert not dialog.delete_button.isEnabled()
-        dialog.refresh_button.click()
-        assert not dialog.calculate_button.isEnabled()
-    dialog.refresh_button.click()
+        assert dialog.delete_button.isEnabled()
+        monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
+        dialog.delete_button.click()
+        assert dialog.calculate_button.isEnabled()
+        assert not manager.conflicts(proposed)
     assert dialog.calculate_button.isEnabled()
     assert app is QApplication.instance()
 
@@ -532,4 +534,45 @@ def test_conflict_action_failure_releases_dialog_and_prevents_calculate(monkeypa
     assert window.request_shutdown() == ()
     window._conflict_dialog = None
     window.close()
+    assert app is QApplication.instance()
+
+
+def test_force_forget_does_not_wait_for_pending_refresh_or_reapply_its_result(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    manager, conflict = _conflict(tmp_path)
+    window, dialog = _window(tmp_path, manager, conflict)
+    pending = []
+
+    class DeferredRemote:
+        def __init__(self, *, target, name, **kwargs):
+            self.target, self.name = target, name
+
+        def start(self):
+            if self.name.endswith("/False"):
+                pending.append(self.target)
+            else:
+                self.target()
+
+    window._background_thread_factory = DeferredRemote
+    original = window._resolve_conflict_action
+
+    def resolve(action, *args):
+        if action == "refresh":
+            return "refresh", conflict, {}, False
+        return original(action, *args)
+
+    monkeypatch.setattr(window, "_resolve_conflict_action", resolve)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
+    _select(dialog)
+    dialog.refresh_button.click()
+    assert pending and not dialog.calculate_button.isEnabled()
+    assert dialog.delete_button.isEnabled() and dialog.cancel_button.isEnabled()
+    with manager.store.observation_lock(conflict.conflicts[0]):
+        dialog.delete_button.click()
+        assert dialog.calculate_button.isEnabled()
+        assert not manager.conflicts(conflict.record)
+    pending.pop()()
+    assert dialog.calculate_button.isEnabled()
+    assert not dialog.conflicting_records
+    assert not window._background_operations
     assert app is QApplication.instance()
