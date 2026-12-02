@@ -58,14 +58,14 @@ def test_use_result_state_never_substitutes_current_atoms_for_historical_state(t
     historical_request = controller.create_calculation_request()
 
     current_atoms = _atoms_with_potential("current", x=0.1)
-    current = controller.adopt_calculation_result(
+    current = controller.adopt_result(
         _loaded_scf(current_atoms),
         request=current_request,
     )
     assert current.workspace_updated
 
     historical_atoms = _atoms_with_potential("historical", x=0.2)
-    historical = controller.adopt_calculation_result(
+    historical = controller.adopt_result(
         _loaded_scf(historical_atoms),
         request=historical_request,
     )
@@ -97,14 +97,14 @@ def test_restore_uses_presented_version_even_if_file_is_overwritten(tmp_path):
         )
     )
     historical_request = controller.create_calculation_request()
-    historical = controller.adopt_calculation_result(
+    historical = controller.adopt_result(
         _loaded_scf(_atoms_with_potential("historical"), historical_path),
         request=historical_request,
     )
     assert historical.workspace_updated
 
     current_request = controller.create_calculation_request()
-    current = controller.adopt_calculation_result(
+    current = controller.adopt_result(
         _loaded_scf(_atoms_with_potential("current"), current_path),
         request=current_request,
     )
