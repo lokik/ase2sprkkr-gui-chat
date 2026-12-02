@@ -352,6 +352,9 @@ class ResultStore:
             source_dependencies = source_dependencies or ()
 
         files = result_file_manifest(result) if isinstance(result, TaskResult) else None
+        if files is None and (output_path is not None or
+                              isinstance(result, TaskResult) and result.output_file is not None):
+            raise ValueError("An output result must be assembled before publication")
         if imported and persistent_ref is None and output_path is not None and files is not None:
             for record in reversed(self._results.values()):
                 if record.output_path != output_path or record.potential_path != potential_path:
@@ -364,19 +367,13 @@ class ResultStore:
                     or state.source_dependencies != source_dependencies
                 ):
                     continue
-                if record.files == replace(files, outputs=replace(
+                if record.files is files or record.files == replace(files, outputs=replace(
                         files.outputs, captured_at=record.files.outputs.captured_at)):
                     return record
 
         input_state = self.state(input_state_id) if input_state_id is not None else None
 
         result_id = len(self._results) + 1
-        potential_source_result_id = (
-            result_id
-            if result.produces_potential and output_potential_path is not None
-            else None
-        )
-
         prepared_state = None
         output_state_id = None
         produces_state = (
@@ -394,16 +391,13 @@ class ResultStore:
                 source_dependencies=source_dependencies,
                 atoms=output_atoms,
                 empty_spheres=output_empty_spheres,
-                potential_source_result_id=potential_source_result_id,
+                potential_source_result_id=(result_id if result.produces_potential and output_potential_path is not None else None),
             )
             if produces_state:
                 output_state_id = prepared_state.state.id
             else:
                 input_state_id = prepared_state.state.id
 
-        if files is None and (output_path is not None or
-                              isinstance(result, TaskResult) and result.output_file is not None):
-            raise ValueError("An output result must be assembled before publication")
         record = ResultRecord(
             id=result_id,
             result=result,
