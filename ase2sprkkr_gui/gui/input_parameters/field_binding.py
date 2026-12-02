@@ -105,10 +105,7 @@ class SessionFieldBinding(_SessionBindingBase):
     @property
     def allows_unset(self) -> bool:
         option = self.option
-        optional = option._definition.is_optional
-        return bool(
-            optional(option) if callable(optional) else optional
-        ) or option.default_value is not None
+        return option._definition.is_optional_for(option) or option.default_value is not None
 
     @property
     def value_type(self) -> Any:
