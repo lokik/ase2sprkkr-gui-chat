@@ -52,14 +52,13 @@ def result_action_availability(
     use_state = None
     if state is not None:
         recorded = state.potential_version
-        current = (
-            FileVersion.capture(state.potential_path, previous=recorded)
-            if recorded is not None and recorded.available else None
-        )
         expected = None
-        if current is not None and current.available:
-            expected = (Path(state.potential_path).expanduser().resolve(), current)
-        changed = expected is not None and current != recorded
+        if recorded is not None and recorded.available:
+            path = Path(state.potential_path).expanduser().resolve()
+            current = FileVersion.capture(path, previous=recorded)
+            if current.available:
+                expected = (path, current)
+        changed = expected is not None and expected[1] != recorded
         already_active = changed and active_state is not None and active_state.matches_potential(
             *expected, structure_id=state.structure_id,
             source_dependencies=state.source_dependencies,

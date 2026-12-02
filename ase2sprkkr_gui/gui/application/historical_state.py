@@ -29,7 +29,7 @@ def _require_source_dependencies(state: CalculationStateRecord) -> None:
 
 
 def _load_state_version(
-    version: FileVersion, state: CalculationStateRecord, *,
+    path: Path, version: FileVersion, state: CalculationStateRecord, *,
     reusable_loaded: LoadedResult | None = None,
 ) -> Any:
     if (
@@ -38,11 +38,11 @@ def _load_state_version(
         and reusable_loaded.atoms is not None
         and reusable_loaded.potential_error is None
         and reusable_loaded.parsed_potential_version == version
-        and reusable_loaded.potential_path == Path(state.potential_path).expanduser().absolute()
+        and reusable_loaded.potential_path == path
         and reusable_loaded.source_dependencies == state.source_dependencies
     ):
         # Revalidate the exact source at the activation boundary.
-        require_potential_version_current(state.potential_path, version)
+        require_potential_version_current(path, version)
         _require_source_dependencies(state)
         return reusable_loaded.atoms
     if state.source_dependencies:
@@ -51,7 +51,7 @@ def _load_state_version(
     else:
         snapshot = state.structure_snapshot
         host = snapshot.info.get("sprkkr_embedding_host") if snapshot is not None else None
-    return load_potential_version(state.potential_path, version, embedding_host=host)
+    return load_potential_version(path, version, embedding_host=host)
 
 
 def resolve_historical_state(
@@ -73,44 +73,33 @@ def resolve_historical_state(
     state = store.state_for_result(store.result(result_id))
     if state is None:
         raise ValueError("The selected result has no reusable calculation input.")
-    if expected_potential is None:
-        version = state.potential_version
-        if version is not None and version.available:
-            atoms = _load_state_version(version, state, reusable_loaded=reusable_loaded)
-        elif state.structure_snapshot is not None:
-            _require_source_dependencies(state)
-            atoms = state.structure_snapshot.to_atoms()
-        else:
+    version = state.potential_version
+    if expected_potential is None and (version is None or not version.available):
+        if state.structure_snapshot is None:
             raise ValueError("The selected result no longer has a reusable calculation input.")
-        return HistoricalStateResolution(atoms, state)
+        _require_source_dependencies(state)
+        return HistoricalStateResolution(state.structure_snapshot.to_atoms(), state)
 
     if state.potential_path is None:
         raise ValueError("The selected result has no reusable potential.")
-    state_path = Path(state.potential_path).expanduser().resolve()
-    expected_path, expected_version = expected_potential
-    if expected_path != state_path:
-        raise ValueError("The approved potential does not belong to this result.")
+    path = Path(state.potential_path).expanduser().resolve()
+    target = state
+    if expected_potential is not None:
+        expected_path, version = expected_potential
+        if expected_path != path:
+            raise ValueError("The approved potential does not belong to this result.")
+        if active_state_id is not None:
+            active = store.state(active_state_id)
+            if active.matches_potential(path, version, structure_id=state.structure_id,
+                                        source_dependencies=state.source_dependencies):
+                require_potential_version_current(path, version)
+                _require_source_dependencies(active)
+                return None
+        if state.potential_version != version:
+            target = store.state_for_potential_version(
+                path, version, structure_id=state.structure_id,
+                source_dependencies=state.source_dependencies,
+            )
 
-    if active_state_id is not None:
-        active = store.state(active_state_id)
-        if active.matches_potential(state_path, expected_version, structure_id=state.structure_id,
-                                    source_dependencies=state.source_dependencies):
-            require_potential_version_current(state_path, expected_version)
-            _require_source_dependencies(active)
-            return None
-
-    if state.potential_version == expected_version:
-        target_state = state
-    else:
-        target_state = store.state_for_potential_version(
-            state_path, expected_version,
-            structure_id=state.structure_id,
-            source_dependencies=state.source_dependencies,
-        )
-
-    atoms = _load_state_version(expected_version, target_state or state, reusable_loaded=reusable_loaded)
-    return HistoricalStateResolution(
-        atoms=atoms,
-        state=target_state or state,
-        new_potential_version=expected_version if target_state is None else None,
-    )
+    atoms = _load_state_version(path, version, target or state, reusable_loaded=reusable_loaded)
+    return HistoricalStateResolution(atoms, target or state, version if target is None else None)

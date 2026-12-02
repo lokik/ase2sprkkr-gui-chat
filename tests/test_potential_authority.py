@@ -185,12 +185,14 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
 ):
     path = tmp_path / "Fe.pot"
     path.write_text("historical potential")
+    alias = tmp_path / "alias.pot"
+    alias.symlink_to(path)
     controller = WorkspaceController(
         WorkspaceState(
             atoms=Atoms("Fe"),
             input_parameters=_Parameters(),
             directory=str(tmp_path),
-            potential_path=str(path),
+            potential_path=str(alias),
         )
     )
     structure_id = controller.structure_id
@@ -217,8 +219,8 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
     loaded_atoms._potential = SimpleNamespace(atoms=loaded_atoms)
     calls = []
 
-    def load(path, version):
-        calls.append(version)
+    def load(path, version, *, embedding_host=None):
+        calls.append((path, version))
         return loaded_atoms
 
     monkeypatch.setattr(
@@ -239,7 +241,7 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
 
     calls.clear()
     controller.use_result_state(result.id, expected_potential=(path, current_version))
-    assert calls == [current_version]
+    assert calls == [(path, current_version)]
     assert controller.atoms is loaded_atoms
     assert controller.structure_id == structure_id
     assert len(controller.result_store.structures) == 1
@@ -247,6 +249,7 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
     current_state = controller.result_store.state(controller.state_id)
     assert current_state.structure_id == structure_id
     assert current_state.parent_id == historical_state_id
+    assert current_state.potential_path == str(path)
     assert current_state.potential_version == current_version
     assert current_state.potential_source_result_id is None
     assert current_state.empty_spheres is None

@@ -970,7 +970,7 @@ class WorkspaceController(QObject):
                 if resolution.new_potential_version is not None:
                     child_kwargs = dict(
                         atoms=atoms,
-                        potential_path=parent.potential_path,
+                        potential_path=str(expected_potential[0]),
                         potential_version=resolution.new_potential_version,
                         source_dependencies=parent.source_dependencies,
                         empty_spheres=None,
