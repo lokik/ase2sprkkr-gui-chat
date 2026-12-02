@@ -51,6 +51,7 @@ def test_record_metadata_maps_canonical_backend_contract():
     job = PersistentJob.from_run_record(record())
     assert job.target == "SSH · cluster · PSI/J slurm"
     assert job.directory == "/tmp/calc"
+    assert (job.task, job.dataset) == ("DOS", "Fe-DOS")
     assert job.attachable
     assert not job.is_final
     item = record()

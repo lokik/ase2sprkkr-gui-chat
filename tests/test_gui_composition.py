@@ -56,7 +56,8 @@ def test_composition_root_reuses_one_guided_window_and_shared_state(tmp_path):
 def test_workspace_result_window_routes_to_shared_controller(monkeypatch, tmp_path, session):
     from dataclasses import replace
     from types import SimpleNamespace
-    from kkrunner import RunFileState, RunRecord, RunState
+    from kkrunner import RunFileState, RunState
+    from kkrunner.runs import RunRecord
     from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json",

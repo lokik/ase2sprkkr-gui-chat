@@ -1,7 +1,7 @@
 """Saved stdout can be replayed without trusting overwritten historical data."""
 from __future__ import annotations
 
-from ase2sprkkr import TaskResult
+from ase2sprkkr import ResultLoader, TaskResult
 from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 
@@ -15,8 +15,9 @@ def test_saved_output_uses_record_version_when_supplied(tmp_path):
     path.write_text("historical", encoding="utf-8")
     version = FileVersion.capture(path)
     result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
+    ResultLoader().associate_result(result)
     record = ResultRecord(
-        1, result, "scf", None, None, None, None, str(tmp_path),
+        1, result, "scf", None, None, None, str(tmp_path),
         FileManifest(outputs=OutputFiles(declarations=None,
             members=(FileEntry(path, version=version),), stdout_index=0)),
     )
@@ -34,6 +35,7 @@ def test_saved_output_rejects_replacement_after_verification(tmp_path, monkeypat
     path = tmp_path / "Fe_SCF.out"
     path.write_text("historical", encoding="utf-8")
     result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
+    ResultLoader().associate_result(result)
     verify = result.require_current_file
 
     def replace_after_verification(source):
@@ -50,7 +52,9 @@ def test_saved_output_rejects_replacement_after_verification(tmp_path, monkeypat
 def test_saved_output_bounds_tail_and_skips_partial_line(tmp_path):
     path = tmp_path / "big.out"
     path.write_text("discard this line\nkeep this line\nlast line\n")
-    replay = read_saved_output(TaskResult(None, None, tmp_path, output_file=path, task_name="SCF"), max_bytes=27)
+    result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
+    ResultLoader().associate_result(result)
+    replay = read_saved_output(result, max_bytes=27)
 
     assert replay.warning is None
     assert replay.truncated

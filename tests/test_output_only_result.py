@@ -6,7 +6,9 @@ from dataclasses import replace
 import pytest
 from kkrunner import RunFileState, RunManager, RunState, RunStore
 from kkrunner.execution import FailurePhase
-from kkrunner.files import FileEntry, FileManifest, FileVersion
+from kkrunner.files import FileManifest
+from kkrunner.files.availability import capture_local_manifest
+from kkrunner.runs import RunRecord
 
 from ase2sprkkr.outputs import OutputOnlyResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result
@@ -17,14 +19,9 @@ def failed_run(tmp_path):
     output = tmp_path / "crashed.out"
     output.write_text("VERSION SPR-KKR\nSCF iteration 1\n", encoding="utf-8")
     manager = RunManager(RunStore(tmp_path / "runs"))
-    record = manager.new_record(
-        directory=tmp_path, run_id="run",
-        metadata={"ase2sprkkr": {"task": "SCF"}},
-        files=FileManifest(
-            stdout=FileEntry(output, version=FileVersion.capture(output, require_digest=True),
-                             availability_state="available"),
-            captured_at="2026-11-30T00:00:00+00:00",
-        ),
+    record = RunRecord.new(
+        directory=tmp_path, metadata={"ase2sprkkr": {"task": "SCF"}},
+        files=capture_local_manifest(FileManifest.from_declarations(output_file=output)),
     )
     record = manager.store.save(replace(
         record, state=RunState.FAILED, file_state=RunFileState.DONE,
@@ -33,16 +30,23 @@ def failed_run(tmp_path):
     return manager, record
 
 
-def test_output_only_result_exposes_just_captured_output(failed_run):
-    _, record = failed_run
+def test_output_only_result_exposes_just_captured_output(failed_run, make_job_source, monkeypatch):
+    manager, record = failed_run
     result = OutputOnlyResult(record, EOFError("Unexpected end of output"))
+
+    def load_backend(owner, run_id, *, allow_unparsed=False):
+        assert (owner, run_id, allow_unparsed) == (manager, record.id, True)
+        return result
+
+    monkeypatch.setattr("ase2sprkkr_gui.gui.application.persistent_jobs.load_project_result", load_backend)
+    assert make_job_source(manager).load_result(record.id) is result
     assert result.task_name == "scf"
     assert result.return_code == 139
     assert not result.produces_potential
     assert result.input_parameters is None
     assert tuple(result.output_values) == ("output",)
     output = result.output_values["output"]
-    assert output.path() == record.files.output_file
+    assert str(output.path()) == record.files.outputs.stdout.local_path
     assert "open" in output.actions()
     assert "plot" not in output.actions()
 
@@ -51,24 +55,6 @@ def test_output_only_result_exposes_just_captured_output(failed_run):
     assert presentation.values[0].name == "Output file"
     assert "captured output file only" in presentation.file_warning
     assert "Unexpected end of output" in presentation.file_warning
-
-
-def test_persistent_source_requests_backend_fallback(failed_run, make_job_source, monkeypatch):
-    manager, record = failed_run
-    source = make_job_source(manager)
-    expected = OutputOnlyResult(record, EOFError("Unexpected end of output"))
-    seen = []
-
-    def load_backend(manager, run_id, *, allow_unparsed=False):
-        seen.append((manager, run_id, allow_unparsed))
-        return expected
-
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.application.persistent_jobs.load_project_result",
-        load_backend,
-    )
-    assert source.load_result("run") is expected
-    assert seen == [(manager, "run", True)]
 
 
 @pytest.mark.parametrize("error", [ValueError("Bug"), EOFError("Truncated")])

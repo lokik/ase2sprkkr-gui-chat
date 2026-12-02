@@ -113,6 +113,7 @@ def test_launch_uses_explicit_project_or_session_and_preserves_captured_context(
     assert gui.active_project_id == active.id
     manager, _ = monitor.execution_context
     assert manager.project_repository is repository
+    assert manager.store is repository.run_store
     assert manager.store.directory == repository.directory.parent / "projects_runs"
 
     later = repository.create("Later")

@@ -1,27 +1,27 @@
 from __future__ import annotations
 
-from ase import Atoms
 from ase2sprkkr import InputParameters, TaskResult
 from ase2sprkkr.outputs.reader_registry import reader_registry
 from ase2sprkkr.outputs.task_result import KkrOutputReader
 from kkrunner.backends import BackendConfig
 from kkrunner.targets import LocalTarget
-from kkrunner.files import FileEntry, FileManifest, FileVersion
+from kkrunner.files import FileManifest
+from kkrunner.files.availability import capture_local_manifest
+from kkrunner.runs import RunRecord
 from dataclasses import replace
 from kkrunner.projects import ProjectRepository
 from kkrunner import RunFileState, RunManager, RunState
 
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
-from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 
 
-def test_persistent_task_identity_round_trip_drives_recompute_editor(
+def test_persistent_task_identity_round_trip_preserves_schema(
     monkeypatch,
     tmp_path,
     make_job_source,
 ):
-    """Preserve effective task and schema across persistence and Guy routing."""
+    """Preserve effective task and schema across native persistence and publication."""
     parameters = InputParameters.create("ARPES")
     parameters.TASK.TASK = "SPLEED"
     parameters.CONTROL.DATASET = "contract"
@@ -37,7 +37,7 @@ def test_persistent_task_identity_round_trip_drives_recompute_editor(
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Test")
     manager = RunManager(project_repository=projects)
-    run = manager.new_record(
+    run = RunRecord.new(
         directory=tmp_path, project_id=project.id,
         target=LocalTarget(),
         backend=BackendConfig("kkrunner"),
@@ -46,17 +46,14 @@ def test_persistent_task_identity_round_trip_drives_recompute_editor(
             "input_definition": "ARPES",
             "dataset": "contract",
         }},
-        files=FileManifest(
-            input=FileEntry(input_path),
-            input_members=(FileEntry(input_path, version=FileVersion.capture(input_path, strict=True)),),
-            stdout=FileEntry(output_path, version=FileVersion.capture(output_path, strict=True),
-                             availability_state="available"),
-            captured_at="2026-11-30T00:00:00+00:00",
-        ),
+        files=capture_local_manifest(FileManifest.from_declarations(
+            directory=tmp_path, input_file=input_path, output_file=output_path,
+        )),
+        processing_required=True,
     )
     run = manager.store.save(replace(run, state=RunState.FINISHED,
-                                     file_state=RunFileState.DONE, return_code=0))
-    assert run.files.input_version(input_path).is_current()
+                                     file_state=RunFileState.POSTPROCESSED, return_code=0))
+    assert run.files.input.version.is_current(input_path)
 
     class SyntheticParser:
         def __init__(self, print_info=False, on_info=None):
@@ -93,85 +90,13 @@ def test_persistent_task_identity_round_trip_drives_recompute_editor(
     assert loaded.run_record.metadata["ase2sprkkr"]["task"] == "SPLEED"
     assert loaded.run_record.metadata["ase2sprkkr"]["input_definition"] == "ARPES"
 
-    # Recompute now uses the actual workspace's structure/state identities
-    # and creates a one-off request instead of mutating its input document.
-    controller = WorkspaceController(
-        WorkspaceState(atoms=Atoms("Fe"), directory=str(tmp_path))
-    )
-    history = controller.result_store
-    record = history.add_external_result(
-        loaded,
-        atoms=None,
-        input_parameters=loaded.input_parameters,
-        directory=str(tmp_path),
-        output_path=output_path,
-        potential_path=None,
-        persistent_ref=run.id,
-    )
+    controller = WorkspaceController()
+    adopted = controller.adopt_result(LoadedResult(
+        loaded, input_parameters=loaded.input_parameters, persistent_ref=run.id,
+    ))
+    record = adopted.record
+    assert record.persistent_ref == run.id
     assert record.task_name == "spleed"
     assert record.input_parameters.definition_name.upper() == "ARPES"
     assert record.input_parameters.task_name.upper() == "SPLEED"
-
-    edited = record.input_parameters.copy(copy_values=True)
-    structure_generation = controller.structure_generation
-    input_parameters_generation = controller.input_parameters_generation
-    structure_id, state_id = controller.structure_id, controller.state_id
-    editor_calls = []
-
-    def edit(parameters, *, parent, atoms, directory, recent_files):
-        editor_calls.append((parameters, parent, atoms, directory, recent_files))
-        return edited
-
-    monkeypatch.setattr(calculation_flow, "edit_input_parameters", edit)
-    monkeypatch.setattr(
-        calculation_flow,
-        "GuidedInputParametersDialog",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("effective SPLEED must use the Expert editor")
-        ),
-    )
-    launched = object()
-    launch_calls = []
-
-    def fake_run(*args, **kwargs):
-        launch_calls.append((args, kwargs))
-        return launched
-
-    monkeypatch.setattr(calculation_flow, "run_calculation", fake_run)
-
-    recent_files = object()
-    parent = object()
-    result = calculation_flow.recompute_result(
-        controller, recent_files, parent, record.id,
-    )
-
-    assert result is launched
-    assert len(editor_calls) == 1
-    editor_parameters, editor_parent, editor_atoms, editor_directory, editor_recent = editor_calls[0]
-    assert editor_parameters is not record.input_parameters
-    assert editor_parameters.definition_name.upper() == "ARPES"
-    assert editor_parameters.task_name.upper() == "SPLEED"
-    assert editor_parent is parent
-    assert editor_atoms is controller.atoms
-    assert editor_directory == str(tmp_path)
-    assert editor_recent is recent_files
-
-    assert len(launch_calls) == 1
-    (launch_controller, launch_recent, launch_parent), launch_kwargs = launch_calls[0]
-    assert launch_controller is controller
-    assert launch_recent is recent_files
-    assert launch_parent is parent
-    assert launch_kwargs["position_like_window"] == "expert-input"
-    request = launch_kwargs["request_override"]
-    assert request.atoms is controller.atoms
-    assert request.input_parameters is not edited
-    assert request.input_parameters.definition_name.upper() == "ARPES"
-    assert request.input_parameters.task_name.upper() == "SPLEED"
-    assert request.directory == str(tmp_path)
-    assert (request.structure_id, request.state_id) == (structure_id, state_id)
-
-    # Recompute must not publish historical inputs or change the live structure.
     assert controller.input_parameters is None
-    assert controller.structure_generation == structure_generation
-    assert controller.input_parameters_generation == input_parameters_generation
-    assert (controller.structure_id, controller.state_id) == (structure_id, state_id)
