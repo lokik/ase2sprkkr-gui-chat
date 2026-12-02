@@ -52,6 +52,7 @@ def test_workspace_owns_independently_revisioned_values():
     )
 
     assert workspace.structure.value.atoms.get_chemical_symbols() == ["Fe"]
+    assert workspace.result_store.state(workspace.structure.value.state_id).structure_id == 1
     assert workspace.context.directory.value == "run"
     assert workspace.context.active_project_id.value == "project"
     assert workspace.structure.generation == Generation()
