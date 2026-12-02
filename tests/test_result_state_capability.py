@@ -34,7 +34,7 @@ def test_non_potential_result_does_not_advance_workspace():
     unexpected_atoms = Atoms("Cu")
     unexpected_potential = Path("unexpected.pot")
 
-    adoption = controller.adopt_calculation_result(
+    adoption = controller.adopt_result(
         LoadedResult(
             result=_result(produces_potential=False),
             potential_path=unexpected_potential,
@@ -70,7 +70,7 @@ def test_controller_fast_forwards_potential_producing_result_with_atoms(tmp_path
     potential = tmp_path / "cluster.pot"
     potential.write_text("unverified output bytes")
 
-    adoption = controller.adopt_calculation_result(
+    adoption = controller.adopt_result(
         LoadedResult(
             result=_result(produces_potential=True),
             potential_path=potential,
