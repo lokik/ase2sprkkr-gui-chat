@@ -1,19 +1,9 @@
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
-
 import pytest
-from PyQt6.QtWidgets import QApplication, QDialog
+from PyQt6.QtWidgets import QDialog
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.dialogs.input_file import InputFileEditor
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def test_parse_error_highlights_suspected_line_and_keeps_draft(application, monkeypatch):

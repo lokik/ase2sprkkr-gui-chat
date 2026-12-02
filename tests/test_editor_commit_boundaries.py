@@ -1,21 +1,14 @@
 import gc
-import os
 import weakref
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QWidget
 
 from ase2sprkkr_gui.gui.widgets.input_parameters.commit import (
     EditorCommit,
     EditorValidationError,
 )
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.mark.parametrize("user_error", [False, True])

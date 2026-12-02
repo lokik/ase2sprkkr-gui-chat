@@ -1,6 +1,3 @@
-import os
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
 import numpy as np
 import pytest
 from PyQt6.QtCore import Qt
@@ -10,11 +7,6 @@ from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from ase2sprkkr.common.warnings import DataValidityWarning
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.widgets.numeric_table import coordinate_text
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture
@@ -129,7 +121,6 @@ def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog, value):
     assert dialog._commit_pending()
 
 
-
 @pytest.mark.filterwarnings(
     r"ignore:ENERGY\.NE selects BSF-(EK|KK), although BSF-(EK|KK) was requested:"
     r"ase2sprkkr.common.warnings.DataValidityWarning"
@@ -152,7 +143,6 @@ def test_mode_switch_and_default_origin(dialog):
         dialog.session.undo_stack.undo()
     assert widget.table.columnCount() == 6
     assert widget._rows() == original
-
 
 
 def test_actual_cell_editor_commits_fraction_on_tab(dialog):

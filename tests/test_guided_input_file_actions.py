@@ -1,10 +1,6 @@
 """Guided input file actions use isolated sessions, not workspace documents."""
 from __future__ import annotations
 
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 from ase import Atoms
 from ase2sprkkr import InputParameters
@@ -117,6 +113,5 @@ def test_calculate_invalid_input_is_disabled_without_disabling_save(monkeypatch)
     assert "Energy window" in dialog.calculate_button.toolTip()
     assert dialog.save_input_button.isEnabled()
     dialog.close()
-
 
 

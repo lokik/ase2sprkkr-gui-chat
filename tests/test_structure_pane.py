@@ -1,7 +1,5 @@
 """Focused tests for the shared 2D-builder structure pane."""
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 
