@@ -1,7 +1,8 @@
 """JXC guided setup pages."""
-from .schema import Choice, GroupSpec, PageSpec, TaskDialogSpec, field, main_energy_mesh_field, mirror
+from .schema import GroupSpec, PageSpec, TaskDialogSpec, field, main_energy_mesh_field, mirror
 from .shared import (
     CONVERGENCE_COLOR,
+    MODE,
     QUICK_COLOR,
     SPECIAL_COLOR,
     _output_page,
@@ -22,9 +23,7 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
         PageSpec("accuracy", "Energy & accuracy", (GroupSpec("Integration and basis", (
             jxc_ne, nktab, nl,
             field("MODE", "LLOYD", "Use Lloyd formula:", "boolean"),
-            field("MODE", "MODE", "Relativity and spin mode:", "choice", choices=tuple(
-                Choice(value, value) for value in ("SP-SREL", "SP-REL", "SREL", "NREL")
-            )),
+            MODE,
         )),), CONVERGENCE_COLOR),
         _output_page(),
     ))

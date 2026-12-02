@@ -175,7 +175,7 @@ class ExpertInputTreeEditor(QWidget):
         self._runtime.clear()
         self._field_specs = applicable_expert_fields(self.parameters)
         self._suppressed_paths = frozenset(
-            path for spec in self._field_specs.values() for path in spec.related_paths
+            path for spec in self._field_specs.values() for path in spec.placement.related_paths
         )
         self._renderer.build(self._field_specs, self._suppressed_paths)
         for path, item in self._runtime.option_items():

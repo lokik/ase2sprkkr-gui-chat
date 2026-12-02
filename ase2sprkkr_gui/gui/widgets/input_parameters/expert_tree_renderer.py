@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath, resolve_option
+from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath
 from ase2sprkkr_gui.gui.input_parameters.expert_fields import ExpertFieldSpec
 from ase2sprkkr_gui.gui.input_parameters.field_binding import (
     DraftFieldBinding,
@@ -112,7 +112,7 @@ class ExpertTreeRenderer:
         spec: ExpertFieldSpec | None,
     ) -> ValueShape | None:
         if spec is not None and spec.small_editor is None:
-            return ValueShape("leaf", spec.editor)
+            return ValueShape("leaf", spec.placement.editor)
         inline_editor = spec.small_editor if spec is not None else "auto"
         if option._definition.is_repeated:
             return describe_repeated(
@@ -139,7 +139,7 @@ class ExpertTreeRenderer:
         spec: ExpertFieldSpec | None = None,
     ) -> QTreeWidgetItem:
         placement = (
-            spec.placement(path, option.name, editor=spec.small_editor)
+            spec.inline_placement
             if spec else FieldPlacement(path, option.name)
         )
         type_label = (spec.type_label if spec else None) or str(option._definition.type)
@@ -159,7 +159,7 @@ class ExpertTreeRenderer:
                 binding, placement, grammar, node_item, path, spec=spec, shape=shape,
             )
         if spec and spec.small_editor is not None:
-            self._install_full_editor(node_item, path, spec)
+            self._install_full_editor(node_item, spec)
         self.runtime.register_option(path, node_item, shape)
         return node_item
 
@@ -605,14 +605,12 @@ class ExpertTreeRenderer:
     def _install_full_editor(
         self,
         item: QTreeWidgetItem,
-        path: InputParameterPath,
         spec: ExpertFieldSpec,
     ) -> None:
+        label = f"Open full editor for {'.'.join(spec.placement.path)}"
         self._install_action(
-            item,
-            f"Open full editor for {'.'.join(path)}",
-            f"Open full editor for {'.'.join(path)}",
-            lambda p=path, s=spec: self._open_full_editor(p, s),
+            item, label, label,
+            lambda s=spec: self._open_full_editor(s),
             icon=QStyle.StandardPixmap.SP_FileDialogDetailedView,
         )
 
@@ -651,15 +649,12 @@ class ExpertTreeRenderer:
         while item.childCount():
             item.removeChild(item.child(0))
 
-    def _open_full_editor(self, path: InputParameterPath, spec: ExpertFieldSpec) -> None:
-        option = resolve_option(self.parameters, path)
+    def _open_full_editor(self, spec: ExpertFieldSpec) -> None:
         dialog = ExpertFieldEditorDialog(
             self.parameters,
-            path,
             spec,
             atoms=self.atoms,
             parent=self.parent,
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            placement = FieldPlacement(path, option.name)
-            SessionFieldBinding(self.session, placement, "expert").set_value(dialog.value)
+            SessionFieldBinding(self.session, spec.placement, "expert").set_value(dialog.value)

@@ -209,8 +209,8 @@ def cpa_group() -> GroupSpec:
     ), collapsed=True, note="Relevant for substitutionally disordered systems.", id="cpa")
 
 
-def kkr_groups(is_2d: bool) -> tuple[GroupSpec, ...]:
-    kpoints = (
+def kpoint_fields(is_2d: bool) -> tuple[FieldPlacement, ...]:
+    return (
         field("TAU", "NKTAB2D", "2D-region k-points:", "integer", minimum=1, maximum=100000, step=10,
               enabled_when=points_integration_enabled),
         field("TAU", "NKTAB3D", "3D-region k-points:", "integer", minimum=1, maximum=100000, step=10,
@@ -219,6 +219,9 @@ def kkr_groups(is_2d: bool) -> tuple[GroupSpec, ...]:
         field("TAU", "NKTAB", "Special k-points:", "integer", minimum=1, maximum=100000, step=10,
               enabled_when=points_integration_enabled),
     )
+
+
+def kkr_groups(kpoints: tuple[FieldPlacement, ...]) -> tuple[GroupSpec, ...]:
     return (
         GroupSpec("KKR representation and basis", (
             KKRMODE,
