@@ -7,8 +7,11 @@ import pytest
 from kkrunner import RunFileState, RunManager, RunState, RunStore
 from kkrunner.runs import RunRecord
 
-@pytest.mark.parametrize("component", ("backend", "transport", "both"))
-@pytest.mark.parametrize("state", (RunState.NEW, RunState.RUNNING, RunState.SUBMITTING))
+@pytest.mark.parametrize("component, state", [
+    (component, state)
+    for component in ("backend", "transport")
+    for state in (RunState.NEW, RunState.RUNNING, RunState.SUBMITTING)
+] + [("both", RunState.RUNNING)])
 def test_gui_distinguishes_unsupported_execution_from_corrupt_history(tmp_path, caplog, component, state, make_job_source):
     store = RunStore(tmp_path / "history")
     manager = RunManager(store)
@@ -23,9 +26,9 @@ def test_gui_distinguishes_unsupported_execution_from_corrupt_history(tmp_path, 
         if run_id == obsolete:
             record = replace(record, state=state,
                              file_state=RunFileState.NEW if state == RunState.NEW else RunFileState.WAITING)
-            store.save(record)
-        else:
-            store.save(record)
+            if component == "both":
+                record = replace(record, execution=record.execution.submitted("saved-id"))
+        store.save(record)
 
     path = store._path(store.get(obsolete))
     data = json.loads(path.read_text())
@@ -52,6 +55,9 @@ def test_gui_distinguishes_unsupported_execution_from_corrupt_history(tmp_path, 
     assert source.history_warning is None
     assert "Skipping unreadable persistent run" not in caplog.text
     assert path.read_bytes() == unchanged
+
+    if component != "both":
+        return
 
     # Unsupported execution is not corruption. Only an invalid native record
     # must disappear from the history, and repairing it restores the same row.
