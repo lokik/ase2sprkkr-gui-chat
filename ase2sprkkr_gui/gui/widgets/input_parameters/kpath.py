@@ -31,6 +31,7 @@ class VectorEditor(ParameterValueEditorWidget):
         self.table.itemChanged.connect(self.commit)
         layout.addWidget(self.table)
         self.setFocusProxy(self.table)
+        self.refresh()
 
     def refresh(self):
         self._refreshing = True
