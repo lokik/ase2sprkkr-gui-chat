@@ -13,7 +13,7 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob, Persis
 
 def _record(*, result_files=None):
     record = RunRecord.new(
-        run_id="1234567890abcdef", directory="/tmp/calc",
+        directory="/tmp/calc",
         target=LocalTarget(), files=result_files or FileManifest(),
         metadata={"ase2sprkkr": {"task": "DOS", "dataset": "Fe-DOS"}},
     )
@@ -27,8 +27,8 @@ def test_result_file_state_is_exposed(tmp_path):
     output = tmp_path / "result.out"
     output.write_text("before")
     record = _record(result_files=FileManifest(
-        outputs=OutputFiles(stdout=FileEntry(output, version=FileVersion.capture(output)),
-                            materialized=True, captured_at="2026-11-30T00:00:00+00:00"),
+        outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=FileVersion.capture(output)),),
+                            stdout_index=0, captured_at="2026-11-30T00:00:00+00:00"),
     ))
     output.write_text("replacement")
 
@@ -56,10 +56,11 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     result.files.add_file("potential", str(potential))
     result.run_record = _record(result_files=FileManifest(
         outputs=OutputFiles(
-            stdout=FileEntry(output, version=versions[0]),
-            entries=(FileEntry(auxiliary, version=versions[1]),
+            declarations=None,
+            members=(FileEntry(output, version=versions[0]),
+                     FileEntry(auxiliary, version=versions[1]),
                      FileEntry(potential, version=versions[2])),
-            materialized=True, captured_at="2026-11-16T00:00:00+00:00",
+            stdout_index=0, captured_at="2026-11-16T00:00:00+00:00",
         ),
     ))
     auxiliary.write_text("@type xy\n0 999\n&\n")
@@ -76,7 +77,7 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     assert record.files is result.run_record.files
     assert record.file_version(result.files["curve"]) == versions[1]
     assert record.file_version(result.files["potential"]) == versions[2]
-    assert record.file_version(result.files["curve"]).state().value == "overwritten"
+    assert record.file_version(result.files["curve"]).state(auxiliary).value == "overwritten"
     assert result.files["curve"].actions() == ("open_directory",)
 
 
@@ -105,8 +106,8 @@ def test_explicit_result_file_check_marks_state_as_verified(tmp_path, make_job_s
     output = tmp_path / "result.out"
     output.write_text("before")
     stored = _record(result_files=FileManifest(
-        outputs=OutputFiles(stdout=FileEntry(output, version=FileVersion.capture(output)),
-                            materialized=True, captured_at="2026-11-30T00:00:00+00:00"),
+        outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=FileVersion.capture(output)),),
+                            stdout_index=0, captured_at="2026-11-30T00:00:00+00:00"),
     ))
 
     class Store:
@@ -154,8 +155,8 @@ def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_
     output = tmp_path / "result.out"
     output.write_text("before")
     record = _record(result_files=FileManifest(
-        outputs=OutputFiles(stdout=FileEntry(output, version=FileVersion.capture(output, require_digest=True)),
-                            materialized=True, captured_at="2026-10-22T12:00:00+00:00"),
+        outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=FileVersion.capture(output, require_digest=True)),),
+                            stdout_index=0, captured_at="2026-10-22T12:00:00+00:00"),
     ))
 
     class Store:

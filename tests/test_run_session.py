@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 from kkrunner import MemoryRunStore, RunFileState, RunManager, RunState
-from kkrunner.files import FileEntry, FileManifest, FileVersion
+from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 from kkrunner.runs import RunRecord
 
 from ase2sprkkr_gui.gui.application.run_session import (
@@ -14,7 +14,7 @@ def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     path = tmp_path / "runstore.json"
     old = MemoryRunStore()
     manager = RunManager(old)
-    record = manager.new_record(directory=tmp_path, detached=True)
+    record = RunRecord.new(directory=tmp_path, detached=True)
     record = manager.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
                                         execution=record.execution.submitted("native-42")))
     refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"))
@@ -31,18 +31,18 @@ def test_session_output_reference_retains_original_version(tmp_path):
     path = tmp_path / "session.json"
     out = tmp_path / "out"
     out.write_text("original")
-    ref = WindowReference.output(FileVersion.capture(out, require_digest=True))
+    ref = WindowReference.output(out, FileVersion.capture(out, require_digest=True))
     save_session(path, (), (ref,))
     out.write_text("overwritten")
     restored, = take_session(path, MemoryRunStore())
     assert restored == ref
-    assert not restored.version.is_current()
+    assert not restored.version.is_current(restored.value)
 
 
 def test_invalid_session_entry_does_not_prevent_other_windows(tmp_path):
     import json
     path = tmp_path / "runstore.json"
-    path.write_text(json.dumps({"version": 1, "runs": [{"invalid": True}],
+    path.write_text(json.dumps({"version": 2, "runs": [{"invalid": True}],
                                 "windows": [{"kind": "persistent", "value": "ok"}]}))
     assert take_session(path, MemoryRunStore()) == (WindowReference("persistent", "ok"),)
 
@@ -53,12 +53,12 @@ def test_hidden_independent_runs_roundtrip_without_windows(tmp_path):
     manager = RunManager(old)
 
     def running(detached):
-        record = manager.new_record(directory=tmp_path, detached=detached)
+        record = RunRecord.new(directory=tmp_path, detached=detached)
         return manager.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
                                            execution=record.execution.submitted("native-" + record.id)))
 
     independent, attached = running(True), running(False)
-    unaccepted = manager.new_record(directory=tmp_path, detached=True)
+    unaccepted = RunRecord.new(directory=tmp_path, detached=True)
     old.save(unaccepted)
     save_session(path, old.runs(), ())
     restored = MemoryRunStore()
@@ -80,7 +80,7 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path):
     old = RunManager(MemoryRunStore())
 
     def running():
-        record = old.new_record(directory=tmp_path, detached=True)
+        record = RunRecord.new(directory=tmp_path, detached=True)
         return old.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
                                        execution=record.execution.submitted("native-" + record.id)))
 
@@ -115,9 +115,9 @@ def test_save_visible_monitor_while_terminal_execution_still_collects_files(tmp_
     manager = RunManager(store)
     output = tmp_path / "run.out"
     # The native computation ended, but OUT has not been collected.
-    record = manager.new_record(
+    record = RunRecord.new(
         directory=tmp_path, detached=True,
-        files=FileManifest(stdout=FileEntry(output)),
+        files=FileManifest.from_declarations(output_file=output),
     )
     record = store.save(replace(
         record, state=RunState.FINISHED, file_state=RunFileState.COLLECTING,
@@ -147,11 +147,11 @@ def test_output_reference_uses_only_current_captured_stdout(tmp_path):
     output.write_text("original")
     version = FileVersion.capture(output, require_digest=True)
     manager = RunManager(MemoryRunStore())
-    record = manager.new_record(
+    record = RunRecord.new(
         directory=tmp_path,
-        files=FileManifest(stdout=FileEntry(output, version=version)),
+        files=FileManifest(outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=version),), stdout_index=0)),
     )
-    assert output_reference(record) == WindowReference.output(version)
+    assert output_reference(record) == WindowReference.output(output, version)
     output.write_text("different output")
     assert output_reference(record) is None
-    assert output_reference(replace(record, files=FileManifest(stdout=FileEntry(output)))) is None
+    assert output_reference(replace(record, files=FileManifest.from_declarations(output_file=output))) is None

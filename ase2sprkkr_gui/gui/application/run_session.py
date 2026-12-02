@@ -73,7 +73,7 @@ def take_session(path: Path, store):
                 record = RunRecord.from_dict(raw)
                 if recoverable_session_run(record):
                     store.save(record)
-            except (TypeError, ValueError, RuntimeError):
+            except (TypeError, ValueError, KeyError, RuntimeError):
                 logger.warning("Skipping invalid session run", exc_info=True)
     windows = []
     entries = data.get("windows")
