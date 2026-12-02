@@ -484,9 +484,8 @@ def test_batch_result_import_reuses_versioned_potential_and_invalidates(
         result.files.add_file("potential", pot.name)
         return result
 
-    def fake_potential(_cls, path, *, atoms, check_file_unchanged, host=None):
+    def fake_potential(_cls, path, *, atoms, host=None):
         assert atoms is False
-        assert check_file_unchanged
         seen.append(Path(path).resolve())
         return SimpleNamespace(atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True))
 

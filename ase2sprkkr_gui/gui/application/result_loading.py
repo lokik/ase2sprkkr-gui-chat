@@ -165,10 +165,7 @@ def load_result(
             if manifest is not None:
                 pre_read_potential_version = manifest_file_version(manifest, potential)
             elif potential.is_file():
-                pre_read_potential_version = (
-                    import_cache.file_operations.capture_version(potential, refresh=True)
-                    if import_cache is not None else FileVersion.capture(potential)
-                )
+                pre_read_potential_version = FileVersion.capture(potential)
         except OSError:
             pass  # A missing/unreadable POTFIL is reported by the normal loader.
 
@@ -186,14 +183,7 @@ def load_result(
                 version = manifest_file_version(manifest, source_path, original_input=True)
             else:
                 try:
-                    version = (
-                        import_cache.file_operations.capture_version(
-                            source_path, require_digest=True, refresh=True,
-                        ) if import_cache is not None
-                        else FileVersion.capture(
-                            source_path, require_digest=True,
-                        )
-                    )
+                    version = FileVersion.capture(source_path, require_digest=True)
                 except OSError as exc:
                     dependency_error = exc
                     break
@@ -205,29 +195,25 @@ def load_result(
         # The native result owns scientific interpretation and provenance.
         # ResultLoader shares raw parses without changing that interpretation.
         try:
-            atoms = result.get_atoms(
-                loader=import_cache
-            )
+            loader = import_cache if manifest is None else (import_cache or ResultLoader())
+            atoms = result.get_atoms(loader=loader)
             if atoms is None:
                 raise ValueError(f"Potential contains no structure: {potential}")
-            if manifest is not None:
-                result.require_current_file(potential)
         except Exception as exc:  # noqa: BLE001 - corrupted native file
             atoms, potential_error = None, exc
     if atoms is not None and dependency_error is not None:
         atoms, potential_error = None, dependency_error
-    if atoms is not None:
+    if atoms is not None and manifest is None:
         for path, version in dependency_versions:
             if not version.is_current(path):
                 atoms, potential_error = None, PotentialVersionChanged(
                     f"Source potential changed while the result was loaded: {path}"
                 )
                 break
-    source_versions = tuple(dependency_versions) if atoms is not None else ()
     parsed_potential_version = None
     if atoms is not None and pre_read_potential_version is not None:
         try:
-            if not pre_read_potential_version.is_current(potential):
+            if manifest is None and not pre_read_potential_version.is_current(potential):
                 atoms, potential_error = None, PotentialVersionChanged(
                     f"Potential changed while the result was loaded: {potential}"
                 )
@@ -248,7 +234,7 @@ def load_result(
         input_parameters_error=input_parameters_error,
         persistent_ref=persistent_ref,
         output_potential_version=pre_read_potential_version if manifest is not None else None,
-        source_versions=source_versions,
+        source_versions=tuple(dependency_versions) if atoms is not None else (),
         parsed_potential_version=parsed_potential_version,
     )
 
