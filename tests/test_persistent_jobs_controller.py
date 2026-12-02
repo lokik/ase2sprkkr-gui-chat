@@ -1045,7 +1045,7 @@ def test_completed_job_reuses_original_monitor_instead_of_reloading(monkeypatch)
     assert controller._result_windows == {}
 
 
-def test_result_window_is_not_offered_for_active_or_pending_download_results():
+def test_result_window_is_not_offered_for_active_or_pending_download_results(monkeypatch):
     _app = QApplication.instance() or QApplication([])
     running = _job("running")
     finished = _job("finished", state="finished")
@@ -1059,6 +1059,13 @@ def test_result_window_is_not_offered_for_active_or_pending_download_results():
     assert view.open_result_window_button.isHidden()
     view._show_job(download_failed)
     assert view.open_result_window_button.isHidden()
+    assert not view.retry_download_button.isHidden()
+    assert view.load_result_button.isHidden()
+    assert view.monitor_button.isHidden()
+    called = []
+    monkeypatch.setattr(controller_module, "run_modal_task", lambda *a, **kw: called.append(True))
+    controller._load_result_requested(view, download_failed.id)
+    assert called == []
     view._show_job(finished)
     assert not view.open_result_window_button.isHidden()
 
