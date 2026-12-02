@@ -41,8 +41,15 @@ def _snapshot_input_parameters(parameters: Any | None) -> Any | None:
     return deepcopy(parameters)
 
 
-def _snapshot_needed(version: FileVersion | None) -> bool:
-    return version is None or not version.available
+def _snapshot_needed(version, dependencies, embedded):
+    return (version is None or not version.available
+            or embedded and not dependencies
+            or any(not item.available for _, item in dependencies))
+
+
+def _snapshot_for_atoms(atoms, version, dependencies):
+    embedded = atoms.info.get("sprkkr_embedding_host") is not None
+    return StructureSnapshot.capture(atoms) if _snapshot_needed(version, dependencies, embedded) else None
 
 
 def _is_embedded_snapshot(snapshot: StructureSnapshot | None) -> bool:
@@ -318,15 +325,7 @@ class ResultStore:
         potential_source_result_id: int | None = None,
     ) -> _PreparedState:
         formula = structure_formula(atoms) or type(atoms).__name__
-        # CLUPOT alone is not self-contained. Retain only its small site
-        # mapping and canonical host reference alongside the versioned file.
-        # Ordinary periodic POTFIL states still avoid duplicate snapshots.
-        is_embedded = atoms.info.get("sprkkr_embedding_host") is not None
-        snapshot = (
-            StructureSnapshot.capture(atoms)
-            if _snapshot_needed(potential_version) or is_embedded
-            else None
-        )
+        snapshot = _snapshot_for_atoms(atoms, potential_version, source_dependencies)
         source_result_id = (
             potential_source_result_id
             if potential_version is not None and potential_version.available
@@ -388,17 +387,14 @@ class ResultStore:
             if structure_snapshot is _KEEP_STRUCTURE
             else structure_snapshot
         )
-        if _snapshot_needed(resolved_version) or _is_embedded_snapshot(proposed_snapshot):
-            resolved_snapshot = proposed_snapshot
-            if resolved_snapshot is None:
-                raise ValueError(
-                    "A state without a usable potential requires a structure snapshot."
-                )
-        else:
-            resolved_snapshot = None
-
         if source_dependencies is None:
             source_dependencies = parent.source_dependencies if reuses_potential else ()
+        if _snapshot_needed(resolved_version, source_dependencies, _is_embedded_snapshot(proposed_snapshot)):
+            if proposed_snapshot is None:
+                raise ValueError("A state without usable potential sources requires a structure snapshot.")
+            resolved_snapshot = proposed_snapshot
+        else:
+            resolved_snapshot = None
 
         resolved_empty_spheres = (
             parent.empty_spheres
@@ -707,7 +703,8 @@ class ResultStore:
                     child_potential = _KEEP_POTENTIAL
                 child_snapshot: StructureSnapshot | None | object = _KEEP_STRUCTURE
                 if output_atoms is not None:
-                    child_snapshot = StructureSnapshot.capture(output_atoms)
+                    child_snapshot = _snapshot_for_atoms(
+                        output_atoms, output_potential_version, source_dependencies or ())
                 prepared_state = self._prepare_child_state(
                     input_state_id,
                     potential_path=child_potential,
