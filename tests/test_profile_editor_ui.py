@@ -30,12 +30,16 @@ def test_profile_form_serializes_and_explains_each_execution_type():
         assert form.psij_backend.isHidden() == (not psij)
         if ssh:
             form.host.setText("user@cluster")
+            form.ssh_options.setText("-p 2222")
+        form.mpi.set_value(8)
         if psij:
             form.psij_backend.setText("slurm")
         values = form.values()
         assert values["executor"] == ("ssh" if ssh else kind)
+        assert values["mpi"] == 8 and values["mpi_warning"] is True
         if ssh:
             assert values["host"] == "user@cluster"
+            assert values["ssh_options"] == ["-p", "2222"]
         if psij:
             assert values["psij_backend"] == "slurm"
         else:

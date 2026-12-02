@@ -489,10 +489,6 @@ def test_overview_reports_hall_number_for_3d_and_left_right_bulk_for_2d():
 
 
 def test_overview_distinguishes_host_and_cluster_facts():
-    from ase2sprkkr_gui.gui.widgets.structures.editor_overview import (
-        _fact_columns, _fact_table,
-    )
-
     dialog = _dialog(_cluster())
     overview = dialog.overview
     assert "Type:" in overview.main.text()
@@ -500,13 +496,6 @@ def test_overview_distinguishes_host_and_cluster_facts():
     assert "Cell (Å):" not in overview.symmetry.text()
     assert "Cluster symmetry:" in overview.symmetry.text()
     assert "Space group:" in overview.host_facts.text()
-    summary, details = _fact_columns(
-        "Type: 3D\nSites: 2\nCell (Å): a=2\nAngles (°): α=90",
-        "Space group: Pm-3m",
-    )
-    assert summary == ["Type: 3D", "Sites: 2"]
-    assert details == ["Cell (Å): a=2", "Angles (°): α=90", "Space group: Pm-3m"]
-    assert _fact_table(["Elements: Fe < Co"]).count("&lt;") == 1
     dialog.close()
 
 

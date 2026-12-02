@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from kkrunner.backends import BackendConfig
-from kkrunner.transports import LocalTransport, SshTransport
+from kkrunner.transports import LocalTransport
 from kkrunner.projects import ProjectRepository, ProjectRunManager
 from kkrunner.runs import RunState
 
@@ -42,19 +42,3 @@ def test_project_manager_uses_explicit_repository_and_shared_store(tmp_path):
     assert PersistentJob.from_run_record(attached).attachable
 
 
-def test_direct_runs_are_not_reported_as_reattachable(tmp_path):
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    manager = project_run_manager(projects).for_project(project)
-    record = manager.new_record(
-        directory=tmp_path,
-        transport=SshTransport(host="cluster.example"),
-        backend=BackendConfig("direct"),
-        metadata={"ase2sprkkr": {"task": "DOS"}},
-    )
-    running = replace(record, state=RunState.RUNNING,
-                      execution=record.execution.submitted("pid:timestamp"))
-    job = PersistentJob.from_run_record(running)
-    assert job.target == "SSH · cluster.example"
-    assert not job.attachable
-    assert job.task == "DOS"

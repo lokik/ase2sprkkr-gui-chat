@@ -19,15 +19,18 @@ def test_arpes_info_tab_receives_native_spec_setup_and_regular_stop():
     assert page is not None
     assert page.last_info.text() == "Preparing ARPES calculation..."
 
+    window._append_output("program stopped regularly via STOP_REGULAR\n", "stderr")
+    assert page.last_info.text() == "Preparing ARPES calculation..."
     stdout = (
         "lattice constant      :     4.6298300\n"
         "vacuum-wavevector of the photonfield:   0.00000000   0.00000000   0.00611428\n"
         "stookes-vector    of the photonfield  0.10000E+01  100.000%    0.000%    0.000%\n"
-        "program stopped regularly via STOP_REGULAR\n"
     )
     window._append_output(stdout[:43], "out")
     window._append_output(stdout[43:119], "out")
     window._append_output(stdout[119:], "out")
+    assert "finished" not in page.events.toPlainText()
+    window._append_output("program stopped regularly via STOP_REGULAR\n", "stdout")
     assert page.last_info.text() == "ARPES calculation finished"
     output = page.events.toPlainText()
     assert "Surface lattice constant: 4.62983" in output
@@ -39,16 +42,3 @@ def test_arpes_info_tab_receives_native_spec_setup_and_regular_stop():
     window.close()
 
 
-def test_arpes_info_ignores_stderr_and_does_not_finish_on_eof():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(
-        lambda cancellation: object(), task_name="arpes", autostart=False
-    )
-    window._append_output(
-        "program stopped regularly via STOP_REGULAR\n", "stderr"
-    )
-    assert window._info_page.last_info.text() == "Preparing ARPES calculation..."
-    window._append_output("lattice constant: 5.0\n", "stdout")
-    assert window._info_page.last_info.text() == "Surface lattice constant: 5"
-    assert "finished" not in window._info_page.events.toPlainText()
-    window.close()

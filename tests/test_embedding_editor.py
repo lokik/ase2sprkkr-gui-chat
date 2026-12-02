@@ -502,13 +502,14 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(
     generated.set_occupation([generated.center], {"Fe": 1.0})
     expected = generated.to_atoms()
 
+    warning = None
     class Parsed:
         @property
         def atoms(self):
             return expected
 
         def host_geometry_warning(self):
-            return None
+            return warning
 
     calls = []
     host_reads = []
@@ -523,54 +524,41 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(
     monkeypatch.setattr(file_flows, "run_modal_task",
                         lambda parent, action, **kwargs: action())
 
-    class Recent:
-        def __init__(self):
-            self.saved = []
-
-        def remember(self, kind, path):
-            self.saved.append((kind, path))
-
-    recent = Recent()
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
+    recent = RecentFiles(tmp_path / "recent.json")
     controller = WorkspaceController(WorkspaceState(atoms=host()))
     generation = controller.structure_generation
+    initial = controller.atoms
+    good_parser = ClusterPotential.from_file
+    def fail(*args, **kwargs):
+        raise ValueError("Bad cluster")
+    monkeypatch.setattr(ClusterPotential, "from_file", staticmethod(fail))
+    errors = []
+    monkeypatch.setattr(file_flows.QMessageBox, "critical", lambda *args: errors.append(args))
+    options = dict(host_path=host_path if explicit else None)
+    assert not file_flows.load_embedded_cluster(controller, recent, cluster_path, None, **options)
+    assert errors and "Bad cluster" in str(errors[0])
+    assert controller.atoms is initial and controller.structure_generation == generation
+    monkeypatch.setattr(ClusterPotential, "from_file", staticmethod(good_parser))
+    warning = "Host mismatch"
+    prompts = []
+    monkeypatch.setattr(file_flows.QMessageBox, "question", lambda *args: prompts.append(args) or file_flows.QMessageBox.StandardButton.Cancel)
+    assert not file_flows.load_embedded_cluster(controller, recent, cluster_path, None, **options)
+    assert len(prompts) == 1
+    assert controller.atoms is initial and controller.structure_generation == generation
+    assert not recent.paths("structure")
+    warning = None
+    calls.clear()
+    host_reads.clear()
     assert file_flows.load_embedded_cluster(
         controller, recent, cluster_path, None, host_path=host_path if explicit else None
     )
     assert controller.atoms is expected
     assert controller.atoms.embedding_host is original_host
     assert controller.structure_generation == generation.next()
-    assert recent.saved == [("structure", cluster_path)]
+    assert recent.paths("structure") == (str(cluster_path),)
     assert calls == [(cluster_path, original_host)]
     assert host_reads == [str(host_path.resolve())]
-
-
-def test_invalid_cluster_import_does_not_replace_workspace(monkeypatch, tmp_path):
-    from ase2sprkkr import Potential
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
-
-    from ase2sprkkr_gui.gui.flows import files as file_flows
-
-    initial = host()
-    controller = WorkspaceController(WorkspaceState(atoms=initial))
-    generation = controller.structure_generation
-    monkeypatch.setattr(Potential, "from_file",
-                        staticmethod(lambda path: object()))
-    monkeypatch.setattr(ClusterPotential, "from_file",
-                        staticmethod(lambda path, *, host: (_ for _ in ()).throw(
-                            ValueError("Bad cluster")
-                        )))
-    monkeypatch.setattr(file_flows, "run_modal_task",
-                        lambda parent, action, **kwargs: action())
-    errors = []
-    monkeypatch.setattr(file_flows.QMessageBox, "critical",
-                        lambda *args: errors.append(args))
-
-    assert not file_flows.load_embedded_cluster(
-        controller, None, tmp_path / "bad.clu", None, host_path=tmp_path / "host.pot"
-    )
-    assert errors and "Bad cluster" in str(errors[0])
-    assert controller.atoms is initial
-    assert controller.structure_generation == generation
 
 
 def test_embedded_global_preview_shows_distant_sites_without_allowing_picking():
@@ -730,52 +718,6 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
     assert restored.embedding_host is parent
     assert restored.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
     assert calls == [(path.resolve(), parent)]
-
-
-def test_mismatched_host_requires_confirmation_before_workspace_replacement(
-    monkeypatch, tmp_path
-):
-    from types import SimpleNamespace
-
-    from ase2sprkkr import Potential
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
-    from PyQt6.QtWidgets import QMessageBox
-
-    from ase2sprkkr_gui.gui.flows import files as file_flows
-
-    parent = host()
-    draft = EmbeddingDraft(parent)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-
-    path = tmp_path / "unmatched.clu"
-    path.write_text("NQCLU 1\\n", encoding="utf-8")
-    original = host()
-    controller = WorkspaceController(WorkspaceState(atoms=original))
-    before = controller.structure_generation
-    prompts = []
-
-    monkeypatch.setattr(Potential, "from_file",
-                        staticmethod(lambda *_args: SimpleNamespace(LATTICE=object())))
-    monkeypatch.setattr(
-        ClusterPotential, "from_file",
-        staticmethod(lambda *args, **kwargs: SimpleNamespace(
-            atoms=cluster,
-            host_geometry_warning=lambda: "Host mismatch",
-        )),
-    )
-    monkeypatch.setattr(file_flows, "run_modal_task",
-                        lambda _parent, fn, **_kw: fn())
-    monkeypatch.setattr(
-        QMessageBox, "question",
-        lambda *args: (prompts.append(args) or QMessageBox.StandardButton.Cancel),
-    )
-    assert not file_flows.load_embedded_cluster(
-        controller, None, path, None, host_path=tmp_path / "host.pot"
-    )
-    assert controller.atoms is original
-    assert controller.structure_generation == before
-    assert len(prompts) == 1
 
 
 def test_active_cluster_potential_is_not_mistaken_for_a_periodic_host():

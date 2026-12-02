@@ -24,6 +24,8 @@ def test_spleed_info_tab_tracks_native_diagram_without_percentages():
     assert [window._tabs.tabText(i) for i in range(2)] == ["INFO", "Output"]
     assert window._info_page is not None
 
+    window._append_output(diagram([(11., 2.)]), "stderr")
+    assert window._info_page.last_info.text() == "Preparing SPLEED calculation..."
     output = diagram([(11., 2.), (12., 3.)])
     window._append_output(output[:11], "stdout")
     window._append_output(output[11:], "stdout")
@@ -36,17 +38,6 @@ def test_spleed_info_tab_tracks_native_diagram_without_percentages():
     assert "%" not in page.events.toPlainText()
     assert "i(e)-diagram" in window._output.toPlainText()
     window.close()
-
-
-def test_spleed_info_ignores_stderr_lines():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(
-        lambda cancellation: object(), task_name="spleed", autostart=False
-    )
-    window._append_output(diagram([(11., 2.)]), "stderr")
-    assert window._info_page.last_info.text() == "Preparing SPLEED calculation..."
-    window.close()
-
 
 
 def test_spleed_info_without_nout1_header_accepts_native_six_column_stdout():

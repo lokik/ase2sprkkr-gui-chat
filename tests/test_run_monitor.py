@@ -299,6 +299,7 @@ def test_dos_info_native_energy_blocks_count_points_not_atomic_components(total)
     assert window._info_page.last_info.text() == ("13/300 done." if total else "13 energy points done.")
     assert window._info_page.progress.isHidden() is (total is None)
     if total:
+        assert window._info_page.progress.format() == "%p%"
         assert window._info_page.progress.maximum() == total
         assert window._info_page.progress.value() == 13
     window._append_output("14 E= 0.4081 0.0100 IT= 2 Co\n", "out")

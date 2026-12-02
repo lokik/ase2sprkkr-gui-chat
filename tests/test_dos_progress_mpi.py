@@ -35,18 +35,3 @@ def test_live_mpi_dos_estimate_is_visibly_approximate():
     dialog.close()
 
 
-def test_native_serial_dos_progress_remains_exact():
-    app = QApplication.instance() or QApplication([])
-    dialog = RunMonitorWindow(
-        lambda cancellation: object(),
-        task_name="dos",
-        dos_total_points=10,
-        autostart=False,
-    )
-    dialog._append_output(" 1 E= 0.40 0.01 IT= 1 Fe\n", "stdout")
-    dialog._append_output(" 2 E= 0.41 0.01 IT= 1 Fe\n", "stdout")
-    page = dialog._info_page
-    assert page.progress.value() == 1
-    assert page.progress.format() == "%p%"
-    assert "1/10 done." in page.last_info.text()
-    dialog.close()

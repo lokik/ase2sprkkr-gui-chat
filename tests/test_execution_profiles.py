@@ -36,27 +36,6 @@ class _ReadOnlyStore:
         }
 
 
-def test_profile_form_parses_mpi_and_backend_specific_values():
-    _application = _app()
-    form = ProfileForm()
-    form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
-    form.mpi.set_value(8)
-    form.host.setText("user@cluster")
-    form.ssh_options.setText("-p 2222")
-    form.psij_backend.setText("slurm")
-
-    values = form.values()
-
-    assert values["executor"] == "ssh"
-    assert values["mpi"] == 8
-    assert values["mpi_warning"] is True
-    assert values["host"] == "user@cluster"
-    assert values["ssh_options"] == ["-p", "2222"]
-    assert values["psij_backend"] == "slurm"
-    assert values["backend"] == "psij"
-    form.close()
-
-
 def test_read_only_profile_cannot_be_deleted_or_edited():
     _application = _app()
     dialog = profiles_dialogs.ProfilesDialog(store=_ReadOnlyStore())
