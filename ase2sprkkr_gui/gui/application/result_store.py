@@ -146,7 +146,7 @@ class ResultStore:
         self._structures: dict[int, StructureRecord] = {}
         self._states: dict[int, CalculationStateRecord] = {}
         self._results: dict[int, ResultRecord] = {}
-        self._state_children: dict[int, list[int]] = {}
+        self._continued_states: set[int] = set()
         self._result_ids_by_state: dict[int, list[int]] = {}
         self._unstructured_result_ids: list[int] = []
         self._structure_branches: dict[int, list[int]] = {}
@@ -373,11 +373,7 @@ class ResultStore:
             if empty_spheres is _KEEP_EMPTY_SPHERES
             else empty_spheres
         )
-        same_branch_child_exists = any(
-            self.state(child_id).branch_id == parent.branch_id
-            for child_id in self._state_children.get(parent_id, ())
-        )
-        creates_branch = new_branch or same_branch_child_exists
+        creates_branch = new_branch or parent_id in self._continued_states
         branch_id = self._next_branch_id if creates_branch else parent.branch_id
         state = CalculationStateRecord(
             id=self._next_state_id,
@@ -428,8 +424,8 @@ class ResultStore:
             self._next_branch_id += 1
         self._states[state.id] = state
         self._next_state_id += 1
-        if state.parent_id is not None:
-            self._state_children.setdefault(state.parent_id, []).append(state.id)
+        if state.parent_id is not None and not prepared.creates_branch:
+            self._continued_states.add(state.parent_id)
 
     def new_structure_state(
         self,
