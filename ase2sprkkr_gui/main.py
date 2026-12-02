@@ -6,7 +6,6 @@ from ase2sprkkr.sprkkr.projects import default_project_repository
 import sys
 import logging
 from os import _exit
-from threading import Event
 from time import monotonic
 from pathlib import Path
 from typing import Any
@@ -600,18 +599,13 @@ class GuiApplication(QObject):
                     return True
             return False
 
-        def active_monitors(monitors):
-            return [(monitor, thread) for monitor in monitors
-                    if (thread := monitor.active_thread) is not None]
-
         if monitor_dialog_open():
             return False
         monitors = self.persistent_jobs_controller.monitor_windows()
         if not monitors:
             return True
-        active = active_monitors(monitors)
         parent = self._workflow_window or monitors[0]
-        if any(monitor.shutdown_cancels_job for monitor, _ in active):
+        if any(monitor.shutdown_cancels_job for monitor in monitors):
             answer = QMessageBox.question(
                 parent, "Exit While Calculations Are Running",
                 "Calculations tied to this GUI will be stopped. Independent jobs will "
@@ -626,67 +620,37 @@ class GuiApplication(QObject):
             if monitor_dialog_open():
                 return False
             monitors = self.persistent_jobs_controller.monitor_windows()
-            active = active_monitors(monitors)
 
-        # Qt delivers finished signals on the GUI thread. The modal worker
-        # waits for a single event, not on widgets or individual QThreads.
-        done = Event()
-        pending = {thread for _, thread in active}
-        if not pending:
-            done.set()
-        connections = []
+        operations = [event for monitor in monitors for event in monitor.request_shutdown()]
+        if all(event.is_set() for event in operations):
+            return True
 
-        def finished(thread):
-            pending.discard(thread)
-            if not pending:
-                done.set()
+        def wait_for_shutdown():
+            deadline = monotonic() + _SHUTDOWN_TIMEOUT
+            return all(event.wait(max(0, deadline - monotonic()))
+                       for event in operations)
 
-        try:
-            for _, thread in active:
-                callback = lambda thread=thread: finished(thread)
-                thread.finished.connect(callback)
-                connections.append((thread, callback))
-                if not thread.isRunning():
-                    finished(thread)
-            # An idle conflict dialog closes immediately; an ongoing action
-            # is allowed to finish before its signal receiver is destroyed.
-            operations = [event for monitor in monitors
-                          for event in monitor.request_shutdown()]
-            if done.is_set() and all(event.is_set() for event in operations):
-                return True
-
-            def wait_for_shutdown():
-                deadline = monotonic() + _SHUTDOWN_TIMEOUT
-                return all(event.wait(max(0, deadline - monotonic()))
-                           for event in (*operations, done))
-
-            completed = run_modal_task(
-                parent, wait_for_shutdown,
-                title="Closing GUI", label="Finishing pending operations and stopping calculation monitors…",
-                modality=Qt.WindowModality.ApplicationModal,
+        completed = run_modal_task(
+            parent, wait_for_shutdown,
+            title="Closing GUI", label="Finishing pending operations and stopping calculation monitors…",
+            modality=Qt.WindowModality.ApplicationModal,
+        )
+        if not completed:
+            answer = QMessageBox.question(
+                parent, "Force quit?",
+                "Shutdown timed out. Force quit the GUI without waiting for its workers? "
+                "Running calculations may continue, and pending file operations or "
+                "session saving may be interrupted.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
             )
-            if not completed:
-                answer = QMessageBox.question(
-                    parent, "Force quit?",
-                    "Shutdown timed out. Force quit the GUI without waiting for its workers? "
-                    "Running calculations may continue, and pending file operations or "
-                    "session saving may be interrupted.",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                    QMessageBox.StandardButton.Cancel,
-                )
-                if answer == QMessageBox.StandardButton.Yes:
-                    _exit(1)
-            if completed and not monitor_dialog_open():
-                return True
-            for monitor in self.persistent_jobs_controller.monitor_windows():
-                monitor.resume_after_aborted_shutdown()
-            return False
-        finally:
-            for thread, callback in connections:
-                try:
-                    thread.finished.disconnect(callback)
-                except (TypeError, RuntimeError):
-                    pass  # The monitor may have closed after its worker finished.
+            if answer == QMessageBox.StandardButton.Yes:
+                _exit(1)
+        if completed and not monitor_dialog_open():
+            return True
+        for monitor in self.persistent_jobs_controller.monitor_windows():
+            monitor.resume_after_aborted_shutdown()
+        return False
 
     def request_exit(self) -> bool:
         """Quit only after the unsaved-work check, closing auxiliary windows."""

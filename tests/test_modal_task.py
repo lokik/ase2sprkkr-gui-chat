@@ -128,3 +128,16 @@ def test_modal_task_shutdown_does_not_require_another_gui_event(fail, monkeypatc
             modal_task.run_modal_task(parent, operation)
     else:
         assert modal_task.run_modal_task(parent, operation) == 42
+
+
+def test_modal_task_delivers_cancelled_error():
+    from asyncio import CancelledError
+
+    _app()
+    parent = QWidget()
+
+    def operation():
+        raise CancelledError()
+
+    with pytest.raises(CancelledError):
+        modal_task.run_modal_task(parent, operation)

@@ -36,32 +36,39 @@ def test_declining_exit_does_not_cancel_any_monitor(monkeypatch):
     assert app is QApplication.instance()
 
 
-def test_shutdown_waits_for_all_monitor_signals_without_blocking_qt(monkeypatch):
+def test_shutdown_waits_for_owned_monitor_completion_without_blocking_qt(monkeypatch):
+    from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow, RunMonitorWorker
+
     app = QApplication.instance() or QApplication([])
     parent = QWidget()
-    threads = [QThread(parent), QThread(parent)]
+    release = Event()
     delivered = []
-    monitors = []
-    for thread in threads:
-        def stop(thread=thread):
-            # A queued GUI callback must be able to run while exit is waiting.
-            QTimer.singleShot(0, lambda: (delivered.append(thread), thread.quit()))
-            return ()
-        monitors.append(SimpleNamespace(active_thread=thread, shutdown_cancels_job=False,
-                                        shutdown_blocked=False,
-                                        request_shutdown=stop))
-        thread.start()
+
+    class Worker(RunMonitorWorker):
+        def run(self):
+            if release.wait(5):
+                self.cancelled.emit()
+            else:
+                self.error.emit("GUI callback did not run")
+
+    monitors = [RunMonitorWindow(lambda _: Worker(), autostart=False,
+                                 observation_only=True) for _ in range(2)]
+    for monitor in monitors:
+        monitor.start()
+        monitor._worker.cancelled.connect(lambda: delivered.append(True))
 
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    QTimer.singleShot(0, release.set)
     try:
         assert GuiApplication._stop_run_monitors_for_exit(_application(monitors, parent))
-        assert set(delivered) == set(threads)
+        assert delivered == [True, True]
         assert not warnings
     finally:
-        for thread in threads:
-            thread.quit()
-            assert thread.wait(2000)
+        release.set()
+        for monitor in monitors:
+            assert monitor._thread.wait(2000)
+            monitor.close()
         parent.close()
     assert app is QApplication.instance()
 

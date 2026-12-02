@@ -49,7 +49,7 @@ class _ModalTaskWorker(QObject):
     def run(self) -> None:
         try:
             result = self._operation()
-        except Exception as exc:  # noqa: BLE001 - re-raised in the GUI thread
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the GUI thread
             self.failed.emit(exc)
         else:
             self.succeeded.emit(result)
@@ -66,7 +66,7 @@ class _ModalTaskReceiver(QObject):
         self._dialog = dialog
         self._on_success = on_success
         self.result: Any = _MISSING
-        self.error: Exception | None = None
+        self.error: BaseException | None = None
 
     @pyqtSlot(object)
     def succeeded(self, value: Any) -> None:
@@ -74,13 +74,13 @@ class _ModalTaskReceiver(QObject):
             # The worker has finished reading. Keep the wait dialog visible
             # while any final GUI-thread preparation completes.
             self.result = self._on_success(value) if self._on_success else value
-        except Exception as exc:  # noqa: BLE001 - pass GUI preparation errors to caller
+        except BaseException as exc:  # noqa: BLE001 - pass GUI preparation errors to caller
             self.failed(exc)
             return
         self._dialog.finish_successfully()
 
     @pyqtSlot(object)
-    def failed(self, exc: Exception) -> None:
+    def failed(self, exc: BaseException) -> None:
         self.error = exc
         self._dialog.finish_with_error()
 
