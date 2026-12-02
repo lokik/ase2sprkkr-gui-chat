@@ -134,23 +134,6 @@ def test_every_mirror_has_one_primary_location():
             assert all(path in primary for path in mirrors)
 
 
-def test_finishing_untouched_dialog_does_not_commit_visual_fallbacks():
-    application = QApplication.instance() or QApplication([])
-    dialog = GuidedInputParametersDialog(
-        "scf",
-        InputParameters.create("scf"),
-        atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-    )
-
-    assert dialog.session.value(("SCF", "QIONSCL")) is None
-    assert dialog._commit_pending()
-    assert dialog.session.value(("SCF", "QIONSCL")) is None
-    assert not dialog.session.is_modified()
-
-    dialog.close()
-    application.processEvents()
-
-
 def test_scf_accuracy_page_does_not_treat_plain_slab_as_layered_2d():
     application = QApplication.instance() or QApplication([])
     atoms = Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, False))

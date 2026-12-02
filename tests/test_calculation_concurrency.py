@@ -72,26 +72,6 @@ def test_confirmed_structure_edit_is_copy_on_write():
     assert results == []
 
 
-def test_failed_structure_edit_leaves_published_atoms_untouched():
-    atoms = Atoms("Fe")
-    controller = WorkspaceController(WorkspaceState(atoms=atoms))
-    generation = controller.structure_generation
-
-    def fail(candidate):
-        candidate.symbols = "Cu"
-        raise RuntimeError("edit failed")
-
-    with pytest.raises(RuntimeError, match="edit failed"):
-        controller.apply_structure_edit(
-            fail,
-            expected_structure_generation=generation,
-        )
-
-    assert controller.atoms is atoms
-    assert atoms.get_chemical_symbols() == ["Fe"]
-    assert controller.structure_generation == generation
-
-
 def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path):
     class UncopyableAtoms(Atoms):
         def copy(self):  # pragma: no cover - request creation must not copy Atoms

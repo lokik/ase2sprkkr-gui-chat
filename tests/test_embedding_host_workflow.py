@@ -94,30 +94,6 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     assert controller.atoms.embedding_host is hosts[0]
 
 
-def test_converged_cluster_offers_post_scf_tasks_instead_of_scf():
-    from ase2sprkkr_gui.gui.workflow.model import WorkflowSection, RunTask
-    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
-
-    host = SPRKKRAtoms.promote_ase_atoms(
-        bulk("Fe", "bcc", a=2.87, cubic=True)
-    ).potential
-    host.SCF_INFO.SCFSTATUS = "CONVERGED"
-    draft = EmbeddingDraft(host)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-    cluster.potential.SCF_INFO.SCFSTATUS = "CONVERGED"
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-
-    plan = WorkflowPlanner().for_workspace(controller)
-    calculate = plan.group(WorkflowSection.CALCULATE)
-    commands = [action.command for action in calculate.actions]
-    assert RunTask("scf") not in commands
-    assert RunTask("dos") in commands
-    assert "SCF status: CONVERGED" in plan.subtitle
-
-
-
-
 def test_completed_embedded_scf_output_unlocks_post_scf_tasks_when_clupot_still_iterating(
     tmp_path,
 ):
@@ -216,6 +192,8 @@ def test_embedded_iteration_allows_post_scf_without_changing_native_status(
             scf = next(action for action in actions if action.command == RunTask("scf"))
             assert scf.title == "Continue SCF"
             assert "SCF status: iterating SCF" in plan.subtitle
+        if cluster_status == "CONVERGED":
+            assert "SCF status: CONVERGED" in plan.subtitle
         assert workspace.scf_status() == cluster_status
         assert workspace.atoms.potential.SCF_INFO.SCFSTATUS() == cluster_status
         assert host.SCF_INFO.SCFSTATUS() == host_status

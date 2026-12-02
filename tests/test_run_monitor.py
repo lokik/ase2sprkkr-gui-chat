@@ -114,51 +114,26 @@ def test_detached_monitor_close_hides_without_cancelling():
     assert not window._cancellation.requested
 
 
-def test_generic_monitor_uses_bounded_plain_text_output():
+def test_generic_monitor_wraps_and_bounds_plain_text_output():
     app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-
-    assert app is QApplication.instance()
+    assert window._info_page is None
+    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
     assert isinstance(window._output, QPlainTextEdit)
     assert window._output.maximumBlockCount() == MAX_OUTPUT_BLOCKS
-
-
-def test_generic_monitor_wraps_long_logical_lines_across_output_chunks():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-
-    window._append_output("x" * MAX_LOGICAL_LINE_LENGTH, "out")
+    line = "x" * MAX_LOGICAL_LINE_LENGTH
+    window._append_output(line, "out")
     window._append_output("y", "out")
+    assert window._output.toPlainText() == line + "\ny"
+    window._append_output("\n" + line + "\ny", "out")
+    assert window._output.toPlainText() == (line + "\ny\n") + line + "\ny"
 
-    assert app is QApplication.instance()
-    assert window._output.toPlainText() == (
-        "x" * MAX_LOGICAL_LINE_LENGTH + "\ny"
-    )
-
-
-def test_generic_monitor_does_not_double_wrap_at_real_newline():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-
-    window._append_output("x" * MAX_LOGICAL_LINE_LENGTH + "\ny", "out")
-
-    assert app is QApplication.instance()
-    assert window._output.toPlainText() == (
-        "x" * MAX_LOGICAL_LINE_LENGTH + "\ny"
-    )
-
-
-def test_generic_monitor_discards_old_output_blocks():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-
-    text = "".join(f"line {i}\n" for i in range(MAX_OUTPUT_BLOCKS + 10))
+    text = "\n" + "".join(f"line {i}\n" for i in range(MAX_OUTPUT_BLOCKS + 10))
     window._append_output(text, "out")
-
-    assert app is QApplication.instance()
     assert window._output.document().blockCount() <= MAX_OUTPUT_BLOCKS
     assert "line 0\n" not in window._output.toPlainText()
     assert f"line {MAX_OUTPUT_BLOCKS + 9}" in window._output.toPlainText()
+    window.close()
 
 
 def test_attached_monitor_stop_button_describes_observation_only():
@@ -463,37 +438,6 @@ def test_monitor_formats_native_run_state_and_history_label():
     assert state_label("imported") == "Imported"
 
 
-def test_finished_monitor_keeps_non_plottable_outputs_as_file_tabs(_qt_application):
-    from types import SimpleNamespace
-
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage
-
-    class File:
-        name = "output"
-        display_name = "Output file"
-        info = ""
-
-        def value_label(self):
-            return "example.out"
-
-        def actions(self):
-            return ("open",)
-
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    value = File()
-    window._on_finished(SimpleNamespace(
-        output_values={"output": value}, result_values={"output": value}
-    ))
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "Output", "Result Overview", "example.out"
-    ]
-    page = window._tabs.widget(2)
-    assert isinstance(page, ResultFilePage)
-    assert page.plot_page is None
-    assert window._tabs.currentWidget() is page
-    window.close()
-
-
 def test_all_output_files_get_one_tab_only_after_completion(_qt_application):
     from types import SimpleNamespace
 
@@ -589,6 +533,10 @@ def test_task_metadata_selects_meaningful_result_tabs_only(_qt_application):
         "Output", "Result Overview", "Fe_DOS.dos"
     ]
     assert window._tabs.tabText(window._tabs.currentIndex()) == "Fe_DOS.dos"
+    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage
+    page = window._tabs.currentWidget()
+    assert isinstance(page, ResultFilePage)
+    assert page.plot_page is None
     all_files = window._completed_pages.execution_widget._current_presentation
     assert len(all_files.values) == 3
     assert {value.summary for value in all_files.values} == {

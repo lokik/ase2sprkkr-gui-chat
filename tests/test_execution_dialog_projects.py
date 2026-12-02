@@ -72,12 +72,15 @@ def test_unknown_active_project_falls_back_to_unassigned(application, tmp_path):
     dialog.close()
 
 
+@pytest.mark.parametrize("nested", [False, True])
 def test_create_project_in_execution_dialog_is_selected_and_persisted(
-    application, monkeypatch, tmp_path
+    application, monkeypatch, tmp_path, nested,
 ):
     repository = ProjectRepository(tmp_path / "projects")
+    parent = repository.create("Materials") if nested else None
+    parent_id = parent.id if parent else None
     dialog = ProfileSelectionDialog(
-        project_repository=repository, directory=str(tmp_path)
+        project_repository=repository, active_project_id=parent_id, directory=str(tmp_path)
     )
     monkeypatch.setattr(
         ProjectEditDialog, "exec",
@@ -86,11 +89,11 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     dialog.new_project_button.click()
 
     created_id = dialog.project_id()
-    assert created_id is not None
+    assert created_id is not None and created_id != parent_id
     assert repository.project(created_id).name == "New calculation"
-    assert repository.project(created_id).parent_id is None
-    assert dialog.project_selector.currentText() == "New calculation"
-    assert dialog.project_selector.count() == 2
+    assert repository.project(created_id).parent_id == parent_id
+    assert dialog.project_selector.currentText() == ("Materials / " if nested else "") + "New calculation"
+    assert dialog.project_selector.count() == 2 + nested
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
@@ -101,30 +104,6 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     )
     assert again.project_selector.findData(created_id) >= 0
     again.close()
-
-
-def test_create_subproject_under_current_selection(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    parent = repository.create("Materials")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=parent.id,
-        directory=str(tmp_path),
-    )
-    monkeypatch.setattr(
-        ProjectEditDialog, "exec",
-        lambda self: (self.name_edit.setText("Fe") or self.DialogCode.Accepted),
-    )
-    dialog.new_project_button.click()
-
-    child_id = dialog.project_id()
-    assert child_id is not None and child_id != parent.id
-    assert repository.project(child_id).parent_id == parent.id
-    assert dialog.project_selector.currentText() == "Materials / Fe"
-    assert dialog.project_selector.count() == 3
-    dialog.close()
 
 
 def test_cancel_create_project_preserves_selection(
@@ -250,8 +229,9 @@ def test_active_project_directory_is_default_on_dialog_open(application, tmp_pat
     dialog.close()
 
 
-def test_browsed_directory_is_explicit_even_after_project_change(
-    application, monkeypatch, tmp_path
+@pytest.mark.parametrize("browse", [True, False])
+def test_explicit_run_directory_survives_project_change(
+    application, monkeypatch, tmp_path, browse,
 ):
     repository = ProjectRepository(tmp_path / "projects")
     first = repository.create("First", directory=tmp_path / "first")
@@ -262,35 +242,16 @@ def test_browsed_directory_is_explicit_even_after_project_change(
     assert dialog.directory_name() == str(tmp_path / "first")
 
     chosen = str(tmp_path / "chosen")
-    monkeypatch.setattr(
-        profiles_module.QFileDialog, "getExistingDirectory",
-        lambda *_args: chosen,
-    )
-    dialog._browse_directory()
+    if browse:
+        monkeypatch.setattr(profiles_module.QFileDialog, "getExistingDirectory", lambda *_args: chosen)
+        dialog._browse_directory()
+    else:
+        from PyQt6.QtTest import QTest
+        dialog.directory_edit.clear()
+        QTest.keyClicks(dialog.directory_edit, chosen)
     assert dialog.directory_name() == chosen
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
     assert dialog.directory_name() == chosen
-    dialog.close()
-
-
-def test_typing_directory_after_project_selection_overrides_project(
-    application, tmp_path
-):
-    from PyQt6.QtTest import QTest
-
-    repository = ProjectRepository(tmp_path / "projects")
-    first = repository.create("First", directory=tmp_path / "first")
-    second = repository.create("Second", directory=tmp_path / "second")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=first.id
-    )
-    assert dialog.directory_name() == str(tmp_path / "first")
-
-    dialog.directory_edit.clear()
-    QTest.keyClicks(dialog.directory_edit, str(tmp_path / "manual"))
-    assert dialog.directory_name() == str(tmp_path / "manual")
-    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
-    assert dialog.directory_name() == str(tmp_path / "manual")
     dialog.close()
 
 
@@ -339,8 +300,9 @@ def test_project_editing_controls_and_directory_defaults(application, tmp_path):
     dialog.close()
 
 
-def test_edit_current_project_updates_label_and_directory(
-    application, monkeypatch, tmp_path
+@pytest.mark.parametrize("explicit", [False, True])
+def test_edit_current_project_updates_label_and_default_directory(
+    application, monkeypatch, tmp_path, explicit,
 ):
     repository = ProjectRepository(tmp_path / "projects")
     current = repository.create("Original", directory=tmp_path / "old")
@@ -348,6 +310,11 @@ def test_edit_current_project_updates_label_and_directory(
         project_repository=repository, active_project_id=current.id,
         directory=str(tmp_path / "workspace"),
     )
+
+    manual = str(tmp_path / "manual")
+    if explicit:
+        dialog.directory_edit.setText(manual)
+        dialog._directory_edited(manual)
 
     def edit(project_dialog):
         assert project_dialog.name_edit.text() == "Original"
@@ -364,31 +331,8 @@ def test_edit_current_project_updates_label_and_directory(
     assert saved.directory == str(tmp_path / "new")
     assert dialog.project_id() == current.id
     assert dialog.project_selector.currentText() == "Renamed"
-    assert dialog.directory_name() == str(tmp_path / "new")
+    assert dialog.directory_name() == (manual if explicit else str(tmp_path / "new"))
     assert not dialog.assign_directory_checkbox.isChecked()
-    dialog.close()
-
-
-def test_edit_project_does_not_override_explicit_run_directory(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    current = repository.create("Original", directory=tmp_path / "old")
-    manual = str(tmp_path / "manual")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=current.id,
-    )
-    dialog.directory_edit.setText(manual)
-    dialog._directory_edited(manual)
-
-    def edit(project_dialog):
-        project_dialog.directory_edit.setText(str(tmp_path / "new"))
-        return project_dialog.DialogCode.Accepted
-
-    monkeypatch.setattr(ProjectEditDialog, "exec", edit)
-    dialog.edit_project_button.click()
-    assert repository.project(current.id).directory == str(tmp_path / "new")
-    assert dialog.directory_name() == manual
     dialog.close()
 
 
@@ -442,8 +386,9 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
     dialog.close()
 
 
-def test_assign_directory_does_not_modify_project_when_unchecked(
-    application, tmp_path
+@pytest.mark.parametrize("assign", [False, True])
+def test_explicit_directory_assignment_controls_project_update(
+    application, tmp_path, assign,
 ):
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Existing", directory=tmp_path / "project")
@@ -454,28 +399,11 @@ def test_assign_directory_does_not_modify_project_when_unchecked(
     dialog.directory_edit.setText(manual)
     dialog._directory_edited(manual)
     assert not dialog.assign_directory_checkbox.isChecked()
+    dialog.assign_directory_checkbox.setChecked(assign)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     assert dialog.directory_name() == manual
-    assert repository.project(project.id).directory == str(tmp_path / "project")
-    dialog.close()
-
-
-def test_assign_directory_checkbox_can_update_existing_project(
-    application, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Existing", directory=tmp_path / "project")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id,
-    )
-    manual = str(tmp_path / "new-default")
-    dialog.directory_edit.setText(manual)
-    dialog._directory_edited(manual)
-    dialog.assign_directory_checkbox.setChecked(True)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    assert repository.project(project.id).directory == manual
+    assert repository.project(project.id).directory == (manual if assign else str(tmp_path / "project"))
     dialog.close()
 
 
@@ -657,8 +585,9 @@ def test_editing_project_to_current_directory_disables_assignment(
     dialog.close()
 
 
+@pytest.mark.parametrize("accepted", [True, False])
 def test_run_dialog_manages_profiles_without_opening_all_settings(
-    application, monkeypatch, tmp_path
+    application, monkeypatch, tmp_path, accepted,
 ):
     from PyQt6.QtWidgets import QDialog
 
@@ -677,8 +606,8 @@ def test_run_dialog_manages_profiles_without_opening_all_settings(
             events.append("open")
 
         def exec(self):
-            events.append("accept")
-            return QDialog.DialogCode.Accepted
+            events.append("accept" if accepted else "cancel")
+            return QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(profiles_module, "ProfilesDialog", ProfileEditor)
     monkeypatch.setattr(
@@ -687,34 +616,7 @@ def test_run_dialog_manages_profiles_without_opening_all_settings(
     )
     dialog.edit_profiles_button.click()
 
-    assert events == ["open", "accept", ("reload", selected)]
-    dialog.close()
-
-
-def test_cancelled_profile_management_does_not_reload_selection(
-    application, monkeypatch, tmp_path
-):
-    from PyQt6.QtWidgets import QDialog
-
-    repository = ProjectRepository(tmp_path / "projects")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, directory=str(tmp_path)
-    )
-    events = []
-
-    class ProfileEditor:
-        def __init__(self, parent, *, store):
-            assert parent is dialog
-            assert store is dialog._store
-
-        def exec(self):
-            return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(profiles_module, "ProfilesDialog", ProfileEditor)
-    monkeypatch.setattr(dialog, "_reload_profiles", lambda *_: events.append("reload"))
-    dialog.edit_profiles_button.click()
-
-    assert events == []
+    assert events == (["open", "accept", ("reload", selected)] if accepted else ["open", "cancel"])
     dialog.close()
 
 

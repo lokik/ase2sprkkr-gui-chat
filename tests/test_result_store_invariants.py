@@ -211,10 +211,11 @@ def test_new_structure_state_snapshot_failure_does_not_mutate_store(monkeypatch)
     assert store.state(state_id).branch_id == 1
 
 
-def test_replace_structure_store_failure_keeps_workspace_unchanged(monkeypatch):
+@pytest.mark.parametrize("edit", [False, True])
+def test_structure_store_failure_keeps_workspace_unchanged(monkeypatch, edit):
     controller = WorkspaceController()
     original = Atoms("Fe")
-    controller.replace_structure(original, directory="old", restarted=True)
+    controller.replace_structure(original, directory="old", restarted=not edit)
     original_structure_id = controller.structure_id
     original_state_id = controller.state_id
     original_structure_generation = controller.structure_generation
@@ -230,49 +231,18 @@ def test_replace_structure_store_failure_keeps_workspace_unchanged(monkeypatch):
     )
 
     with pytest.raises(ValueError, match="state preparation failed"):
-        controller.replace_structure(
-            Atoms("Cu"),
-            directory="new",
-            restarted=False,
-        )
+        if edit:
+            controller.apply_structure_edit(lambda atoms: atoms, expected_structure_generation=original_structure_generation)
+        else:
+            controller.replace_structure(Atoms("Cu"), directory="new", restarted=False)
 
     assert controller.atoms is original
     assert controller.directory == "old"
     assert controller.structure_id == original_structure_id
     assert controller.state_id == original_state_id
-    assert controller.restarted is True
+    assert controller.restarted is (not edit)
     assert controller.structure_generation == original_structure_generation
     assert controller.directory_generation == original_directory_generation
-
-
-def test_apply_structure_edit_store_failure_keeps_workspace_unchanged(monkeypatch):
-    controller = WorkspaceController()
-    original = Atoms("Fe")
-    controller.replace_structure(original)
-    original_structure_id = controller.structure_id
-    original_state_id = controller.state_id
-    original_generation = controller.structure_generation
-
-    def fail_new_structure_state(*_args, **_kwargs):
-        raise ValueError("state preparation failed")
-
-    monkeypatch.setattr(
-        controller.result_store,
-        "new_structure_state",
-        fail_new_structure_state,
-    )
-
-    with pytest.raises(ValueError, match="state preparation failed"):
-        controller.apply_structure_edit(
-            lambda atoms: atoms,
-            expected_structure_generation=original_generation,
-        )
-
-    assert controller.atoms is original
-    assert controller.structure_id == original_structure_id
-    assert controller.state_id == original_state_id
-    assert controller.restarted is False
-    assert controller.structure_generation == original_generation
 
 
 def test_result_record_snapshots_task_name_and_input_parameters():

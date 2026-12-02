@@ -62,6 +62,10 @@ def test_different_task_is_rejected(application):
 
 def test_text_edit_is_one_undoable_session_change(application, monkeypatch):
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
+    monkeypatch.setattr(InputFileEditor, "exec", lambda editor: QDialog.DialogCode.Rejected)
+    dialog.edit_input_button.click()
+    assert dialog.session.undo_stack.count() == 0
+    assert not dialog.session.is_modified()
 
     def edit(editor):
         source = editor.editor.toPlainText().replace("NITER=200", "NITER=135").replace("NKTAB=250", "NKTAB=500")
@@ -72,21 +76,16 @@ def test_text_edit_is_one_undoable_session_change(application, monkeypatch):
     monkeypatch.setattr(InputFileEditor, "exec", edit)
     dialog.edit_input_button.click()
     assert dialog.session.undo_stack.count() == 1
+    command = dialog.session.undo_stack.command(0)
+    assert command.text() == "Edit input file"
+    assert command.source_page == "input_file"
     assert dialog.session.value(("SCF", "NITER")) == 135
     assert dialog.session.value(("TAU", "NKTAB")) == 500
     dialog.undo_button.click()
     assert not dialog.session.is_modified()
+    assert dialog.session.value(("SCF", "NITER")) == 200
     dialog.redo_button.click()
     assert dialog.session.value(("SCF", "NITER")) == 135
-    dialog.close()
-
-
-def test_cancel_does_not_add_history(application, monkeypatch):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    monkeypatch.setattr(InputFileEditor, "exec", lambda editor: QDialog.DialogCode.Rejected)
-    dialog.edit_input_button.click()
-    assert dialog.session.undo_stack.count() == 0
-    assert not dialog.session.is_modified()
     dialog.close()
 
 

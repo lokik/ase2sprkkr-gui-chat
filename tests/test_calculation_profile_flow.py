@@ -324,8 +324,9 @@ def test_cancelling_execution_setup_with_no_directory_is_side_effect_free(
     assert controller.directory_generation == old_generation
 
 
+@pytest.mark.parametrize("selected_project", ["selected-project", None])
 def test_selected_project_becomes_active_and_is_bound_to_run(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, selected_project
 ):
     controller = _controller(tmp_path)
     controller.set_active_project("active-project")
@@ -343,7 +344,7 @@ def test_selected_project_becomes_active_and_is_bound_to_run(
 
     def select(_parent, **kwargs):
         assert kwargs["active_project_id"] == "active-project"
-        return True, None, None, str(tmp_path), "selected-project"
+        return True, None, None, str(tmp_path), selected_project
 
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
@@ -352,38 +353,8 @@ def test_selected_project_becomes_active_and_is_bound_to_run(
     assert calculation_flow.run_calculation(
         controller, RecentFiles(tmp_path / "recent.json"), object()
     ) is not None
-    assert captured["project_id"] == "selected-project"
-    assert controller.active_project_id == "selected-project"
-
-
-def test_unassigned_project_is_explicit_even_when_active_project_exists(
-    monkeypatch, tmp_path
-):
-    controller = _controller(tmp_path)
-    controller.set_active_project("active-project")
-    captured = {}
-
-    class Window:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(
-        calculation_flow, "_select_profile",
-        lambda _parent, **_kwargs: (True, None, None, str(tmp_path), None),
-    )
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is not None
-    assert captured["project_id"] is None
-    assert controller.active_project_id is None
+    assert captured["project_id"] == selected_project
+    assert controller.active_project_id == selected_project
 
 
 def test_stale_project_selection_does_not_change_directory_or_launch(

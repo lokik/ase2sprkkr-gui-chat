@@ -136,7 +136,7 @@ def test_launch_captures_active_project_before_later_selection_change(tmp_path):
     monitor_window.close()
 
 
-def test_monitor_uses_project_selected_for_launch_instead_of_active_one(tmp_path):
+def test_monitor_uses_explicit_launch_project_or_session_instead_of_active_one(tmp_path):
     _application = QApplication.instance() or QApplication([])
     repository = ProjectRepository(tmp_path / "projects")
     active = repository.create("Active")
@@ -156,18 +156,6 @@ def test_monitor_uses_project_selected_for_launch_instead_of_active_one(tmp_path
     assert gui.active_project_id == active.id
     monitor.close()
 
-
-def test_monitor_respects_explicit_unassigned_selection(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    active = repository.create("Active")
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
-        persistent_jobs=_JobSource(),
-        project_repository=repository,
-    )
-    gui.set_active_project(active.id)
     monitor = _LaunchWindow()
     monitor.launch_project_id = None
     gui._track_launch_monitor(monitor)
@@ -175,3 +163,5 @@ def test_monitor_respects_explicit_unassigned_selection(tmp_path):
     assert monitor in gui.persistent_jobs_controller.monitor_windows()
     assert gui.active_project_id == active.id
     monitor.close()
+
+

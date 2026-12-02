@@ -32,10 +32,11 @@ def test_structure_flow_loads_potential_and_document_metadata(tmp_path, monkeypa
 
 
 
-def test_periodic_potential_from_recent_file_is_probed_and_parsed_once(tmp_path, monkeypatch):
+@pytest.mark.parametrize("suffix", [".pot", ".pot_new"])
+def test_periodic_potential_from_recent_file_is_probed_and_parsed_once(tmp_path, monkeypatch, suffix):
     from types import SimpleNamespace
 
-    path = tmp_path / "Fe.pot"
+    path = tmp_path / ('Fe' + suffix)
     path.touch()
     atoms = Atoms("Fe", cell=(3, 3, 3), pbc=True)
     history = RecentFiles(tmp_path / "recent.json")

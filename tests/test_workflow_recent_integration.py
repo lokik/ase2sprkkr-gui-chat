@@ -10,7 +10,7 @@ from ase2sprkkr_gui.gui.workflow.model import ContinueRecent, RepeatRecentInput,
 from ase2sprkkr_gui.main import GuiApplication
 
 
-def test_recent_history_change_refreshes_guided_plan(tmp_path):
+def test_recent_history_change_refreshes_guided_plan(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     window = gui.create_workflow_window()
@@ -19,6 +19,14 @@ def test_recent_history_change_refreshes_guided_plan(tmp_path):
     assert load is not None
     assert not any(isinstance(action.command, ContinueRecent) for action in load.actions)
 
+    rendered = []
+    original = window._structure_actions.set_plan
+
+    def count(plan):
+        rendered.append(plan)
+        original(plan)
+
+    monkeypatch.setattr(window._structure_actions, "set_plan", count)
     structure = tmp_path / "Fe.cif"
     structure.touch()
     gui.recent_files.remember("structure", structure)
@@ -29,6 +37,7 @@ def test_recent_history_change_refreshes_guided_plan(tmp_path):
     recent = next(
         action for action in load.actions if isinstance(action.command, ContinueRecent)
     )
+    assert len(rendered) == 1
     expected_path = str(structure.resolve())
     assert recent.command == ContinueRecent("structure", expected_path)
     assert recent.tooltip == expected_path

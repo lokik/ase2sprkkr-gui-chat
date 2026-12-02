@@ -170,6 +170,7 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     )
     restart_state = controller.state_id
     restart_branch = controller.result_store.state(restart_state).branch_id
+    assert restart_state != old_state
     assert restart_branch != old_branch
     assert controller.potential_path == "p0.pot"
 
@@ -183,6 +184,7 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     assert controller.state_id == restart_state
     assert controller.restarted
     assert controller.potential_path == "p0.pot"
+    assert late.record.output_state_id != restart_state
     assert controller.result_store.branch_id_for_result(late.record) == old_branch
 
     new_request = controller.create_calculation_request()

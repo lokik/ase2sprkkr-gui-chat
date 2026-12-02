@@ -107,32 +107,3 @@ def test_load_input_parameters_accepts_parsed_compatible_task_family(tmp_path):
     assert session.working_parameters.definition_name.lower() == "bsf"
 
 
-def test_text_editor_applies_through_the_same_session_flow(monkeypatch):
-    application = QApplication.instance() or QApplication([])
-    assert application is not None
-    session = create_input_parameters_session(InputParameters.create("scf"))
-    parameters, initial = _changed_scf_parameters(session)
-
-    class FakeInputFileEditor:
-        def __init__(self, _parameters, _parent, *, apply_parameters):
-            self.apply_parameters = apply_parameters
-
-        def exec(self):
-            self.apply_parameters(parameters)
-
-    monkeypatch.setattr(
-        input_parameter_flows,
-        "InputFileEditor",
-        FakeInputFileEditor,
-    )
-
-    input_parameter_flows.edit_input_parameters_file(session, None)
-
-    command = session.undo_stack.command(0)
-    assert session.undo_stack.count() == 1
-    assert command.text() == "Edit input file"
-    assert command.source_page == "input_file"
-    assert session.value(("SCF", "NITER")) == initial + 1
-
-    session.undo_stack.undo()
-    assert session.value(("SCF", "NITER")) == initial

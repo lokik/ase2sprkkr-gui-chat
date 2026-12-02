@@ -137,6 +137,7 @@ def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch):
         atoms=None,
         potential_error=None,
         directory=str(tmp_path),
+        persistent_ref="ase-run-123",
     )
     controller = WorkspaceController(
         WorkspaceState(
@@ -163,6 +164,7 @@ def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch):
     assert len(controller.result_store.results) == 1
     record = controller.result_store.results[0]
     assert record.result is backend_result
+    assert record.persistent_ref == "ase-run-123"
     assert record.input_state_id == window.request.state_id
     assert history.paths("output") == (str(output_path.resolve()),)
 

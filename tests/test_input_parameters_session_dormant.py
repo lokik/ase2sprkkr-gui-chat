@@ -24,20 +24,6 @@ def _remember_secondary_ne(session: InputParametersSession, value: int = 87) -> 
     assert session.display_value(_NE, 1) == value
 
 
-def test_replace_parameters_discards_dormant_state() -> None:
-    session = _session()
-    _remember_secondary_ne(session)
-
-    replacement = InputParameters.create("scf")
-    assert session.replace_parameters(replacement)
-    assert session.display_value(_NE, 1) is None
-
-    session.set_value(_SPLITSS, True)
-    ne = session.value(_NE)
-    assert ne[1] == ne[0]
-    assert ne[1] != 87
-
-
 def test_replace_parameters_undo_restores_previous_dormant_state() -> None:
     session = _session()
     _remember_secondary_ne(session)
@@ -52,6 +38,10 @@ def test_replace_parameters_undo_restores_previous_dormant_state() -> None:
 
     session.undo_stack.redo()
     assert session.display_value(_NE, 1) is None
+    session.set_value(_SPLITSS, True)
+    ne = session.value(_NE)
+    assert ne[1] == ne[0]
+    assert ne[1] != 87
 
 
 def test_replace_from_session_preserves_dormant_state() -> None:

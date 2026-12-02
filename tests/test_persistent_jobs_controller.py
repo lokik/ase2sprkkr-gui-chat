@@ -931,7 +931,7 @@ def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path)
     dialog.close()
 
 
-def test_open_job_by_id_follows_unfinished_run(monkeypatch):
+def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
     _application = QApplication.instance() or QApplication([])
     job = _job("run-17")
     source = _Source((job,))
@@ -943,27 +943,18 @@ def test_open_job_by_id_follows_unfinished_run(monkeypatch):
     assert controller.open_job(job.id, parent)
     assert opened == [job.id]
     assert source.job_changed_calls == [job.id]
-    parent.close()
-
-
-def test_open_job_by_id_loads_completed_result(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
-    job = _job("run-17", state="finished")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
+    source.publish(_job(job.id, state="finished"))
     loaded = []
     monkeypatch.setattr(
         controller, "_load_result_requested",
         lambda parent, job_id: loaded.append((parent, job_id)),
     )
-    parent = QWidget()
-
     assert controller.open_job(job.id, parent)
     assert loaded == [(parent, job.id)]
     parent.close()
 
 
-def test_open_job_by_id_missing_or_unattachable_warns(monkeypatch):
+def test_open_job_by_id_explains_unavailable_actions(monkeypatch):
     _application = QApplication.instance() or QApplication([])
     job = _job("run-17", state="running")
     source = _Source((job,))
@@ -980,20 +971,8 @@ def test_open_job_by_id_missing_or_unattachable_warns(monkeypatch):
                            reattach_unavailable_reason="No saved backend identity"))
     assert not controller.open_job(job.id, parent)
     assert warnings[-1] == ("Cannot Follow Job", "No saved backend identity")
-    parent.close()
-
-
-def test_open_job_download_failure_explains_retry(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
-    job = _job("run-17", state="failed")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    parent = QWidget()
-    warnings = []
-    monkeypatch.setattr(
-        controller_module.QMessageBox, "warning",
-        lambda _parent, title, message: warnings.append((title, message)),
-    )
+    job = _job(job.id, state="failed")
+    source.publish(job)
     assert job.can_retry_download
     assert not controller.open_job(job.id, parent)
     assert "Retry download" in warnings[-1][1]
@@ -1066,7 +1045,7 @@ def test_completed_job_reuses_original_monitor_instead_of_reloading(monkeypatch)
     assert controller._result_windows == {}
 
 
-def test_result_window_is_not_offered_for_active_or_pending_download_results():
+def test_result_window_is_not_offered_for_active_or_pending_download_results(monkeypatch):
     _app = QApplication.instance() or QApplication([])
     running = _job("running")
     finished = _job("finished", state="finished")
@@ -1080,6 +1059,13 @@ def test_result_window_is_not_offered_for_active_or_pending_download_results():
     assert view.open_result_window_button.isHidden()
     view._show_job(download_failed)
     assert view.open_result_window_button.isHidden()
+    assert not view.retry_download_button.isHidden()
+    assert view.load_result_button.isHidden()
+    assert view.monitor_button.isHidden()
+    called = []
+    monkeypatch.setattr(controller_module, "run_modal_task", lambda *a, **kw: called.append(True))
+    controller._load_result_requested(view, download_failed.id)
+    assert called == []
     view._show_job(finished)
     assert not view.open_result_window_button.isHidden()
 
