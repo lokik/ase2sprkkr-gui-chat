@@ -149,6 +149,8 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     page = Ase2sprkkrSettingsPage(configuration=configuration)
 
     assert "ase2sprkkr library settings" in page.scope_notice.text()
+    page.save()
+    assert saved == []
     page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(True))
     assert page.print_info.isChecked()
     page.print_regex.setChecked(True)
@@ -184,29 +186,10 @@ def test_existing_nomad_token_is_masked_and_preserved(monkeypatch):
 
     assert configuration.nomad.token() == "already-configured"
     assert len(saved) == 1
-    page.close()
-
-
-def test_nomad_token_can_be_explicitly_removed(monkeypatch):
-    _application = _app()
-    configuration = _configuration()
-    configuration.nomad.token.set("already-configured")
-    saved = _capture_saves(monkeypatch, configuration)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
     page.remove_token.setChecked(True)
     page.save()
     assert configuration.nomad.token() is None
-    assert len(saved) == 1
-    page.close()
-
-
-def test_no_changes_do_not_rewrite_user_configuration(monkeypatch):
-    _application = _app()
-    configuration = _configuration()
-    saved = _capture_saves(monkeypatch, configuration)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    page.save()
-    assert saved == []
+    assert len(saved) == 2
     page.close()
 
 

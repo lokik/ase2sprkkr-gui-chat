@@ -1,3 +1,4 @@
+import pytest
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -151,51 +152,28 @@ def test_input_edit_depends_on_structure_but_not_context(tmp_path):
     )
 
 
-def test_conflict_resolver_can_reject_without_mutating_value(tmp_path):
+@pytest.mark.parametrize("accept", [False, True])
+def test_conflict_resolver_applies_or_rejects_one_atomic_commit(tmp_path, accept):
     conflicts = []
 
-    def reject(items):
+    def resolve(items):
         conflicts.append(items)
-        return False
+        return accept
 
-    controller = _controller(tmp_path, conflict_resolver=reject)
+    controller = _controller(tmp_path, conflict_resolver=resolve)
     generation = controller.input_parameters_generation
     newer = _Parameters("newer")
     controller.replace_input_parameters(newer)
-
-    change = controller.replace_input_parameters(
-        _Parameters("stale"),
-        expected_input_parameters_generation=generation,
-    )
-
-    assert change is DocumentChange.CANCELLED
-    assert controller.input_parameters is newer
-    assert len(conflicts) == 1
-    assert [item.component for item in conflicts[0]] == ["input parameters"]
-
-
-def test_conflict_resolver_can_force_one_atomic_commit(tmp_path):
-    conflicts = []
-
-    def accept(items):
-        conflicts.append(items)
-        return True
-
-    controller = _controller(tmp_path, conflict_resolver=accept)
-    generation = controller.input_parameters_generation
-    controller.replace_input_parameters(_Parameters("newer"))
     before = controller.input_parameters_generation
     replacement = _Parameters("chosen")
-
     change = controller.replace_input_parameters(
-        replacement,
-        expected_input_parameters_generation=generation,
+        replacement, expected_input_parameters_generation=generation,
     )
-
-    assert change is DocumentChange.APPLIED
-    assert controller.input_parameters is replacement
-    assert controller.input_parameters_generation == before.next()
+    assert change is (DocumentChange.APPLIED if accept else DocumentChange.CANCELLED)
+    assert controller.input_parameters is (replacement if accept else newer)
+    assert controller.input_parameters_generation == (before.next() if accept else before)
     assert len(conflicts) == 1
+    assert [item.component for item in conflicts[0]] == ["input parameters"]
 
 
 def test_multi_value_conflict_is_resolved_once(tmp_path):
@@ -326,31 +304,6 @@ def test_file_backed_result_records_its_source_without_adopting_it(tmp_path):
     output_state = controller.result_store.state(adoption.record.output_state_id)
     assert output_state.potential_version == output_version
     assert not output_state.potential_version.is_current()
-
-
-def test_historical_structure_rejects_changed_host_source(tmp_path):
-    """A CLUPOT's version alone cannot authenticate its embedded host."""
-    import pytest
-    from ase2sprkkr_gui.gui.application.result_store import ResultStore
-    from ase2sprkkr_gui.gui.application.historical_state import _restore_state_atoms
-    from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
-
-    host = tmp_path / "host.pot"
-    cluster = tmp_path / "cluster.pot"
-    host.write_text("original host")
-    cluster.write_text("original cluster")
-    sources = (PotentialFileVersion.capture(host), PotentialFileVersion.capture(cluster))
-    store = ResultStore()
-    _, state_id = store.new_structure_state(
-        Atoms("Fe"), potential_path=str(cluster),
-        potential_version=sources[-1], source_versions=sources,
-    )
-    assert store.state(state_id).source_versions == sources
-
-    host.write_text("changed host")
-    with pytest.raises(PotentialVersionChanged, match="changed"):
-        _restore_state_atoms(store.state(state_id))
-
 
 
 def test_matching_potential_also_requires_matching_embedded_host_version(tmp_path):

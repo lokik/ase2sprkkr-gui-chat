@@ -189,13 +189,19 @@ def test_settings_accept_commits_run_profiles_and_application_defaults(tmp_path)
     dialog.close()
 
 
-def test_settings_without_run_edits_does_not_rewrite_profiles(tmp_path):
+@pytest.mark.parametrize("cancel", [False, True])
+def test_settings_do_not_rewrite_profiles_without_accepted_changes(tmp_path, cancel):
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
     settings = ApplicationSettings(tmp_path / "settings.json")
     store = _FakeProfileStore()
     dialog = SettingsDialog(settings, profile_store=store)
-    dialog.accept()
+    if cancel:
+        dialog.run_configurations_page.form.executable_dir.setText("/opt/other")
+        dialog.reject()
+        assert not settings.path.exists()
+    else:
+        dialog.accept()
     assert store.saved == []
     dialog.close()
 
@@ -223,20 +229,6 @@ def test_run_profile_edits_survive_switching_profiles(tmp_path):
     dialog.accept()
     assert store.saved[0]["first"]["executable_dir"] == "/opt/first"
     assert store.saved[0]["second"]["executable_dir"] == "/opt/second"
-    dialog.close()
-
-
-def test_settings_cancel_does_not_commit_run_profiles(tmp_path):
-    from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
-
-    settings = ApplicationSettings(tmp_path / "settings.json")
-    store = _FakeProfileStore()
-    dialog = SettingsDialog(settings, profile_store=store)
-    dialog.run_configurations_page.form.executable_dir.setText("/opt/other")
-    dialog.reject()
-
-    assert store.saved == []
-    assert not settings.path.exists()
     dialog.close()
 
 

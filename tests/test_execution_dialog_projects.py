@@ -1,23 +1,15 @@
 """Project selection and directory handling in the execution setup dialog."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtWidgets import QApplication
 from kkrunner.projects import ProjectRepository
 
 from ase2sprkkr_gui.gui.dialogs import profiles as profiles_module
 from ase2sprkkr_gui.gui.dialogs import project_edit as project_edit_module
 from ase2sprkkr_gui.gui.dialogs.project_edit import ProjectEditDialog
 from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def test_execution_dialog_lists_projects_and_preselects_active(application, tmp_path):
@@ -92,7 +84,7 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     again.close()
 
 
-def test_cancel_create_project_preserves_selection(
+def test_project_creation_error_does_not_close_execution_dialog(
     application, monkeypatch, tmp_path
 ):
     repository = ProjectRepository(tmp_path / "projects")
@@ -104,23 +96,9 @@ def test_cancel_create_project_preserves_selection(
     )
     monkeypatch.setattr(ProjectEditDialog, "exec", lambda self: self.DialogCode.Rejected)
     dialog.new_project_button.click()
-
     assert dialog.project_id() == current.id
     assert dialog.project_selector.count() == 2
     assert [project.name for project in repository.projects()] == ["Current"]
-    dialog.close()
-
-
-def test_project_creation_error_does_not_close_execution_dialog(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    current = repository.create("Current")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=current.id,
-        directory=str(tmp_path),
-    )
     monkeypatch.setattr(
         ProjectEditDialog, "exec",
         lambda self: (self.name_edit.setText("Invalid") or self.DialogCode.Accepted),
@@ -145,7 +123,8 @@ def test_project_creation_error_does_not_close_execution_dialog(
     dialog.close()
 
 
-def test_project_directory_switch_and_manual_override(application, tmp_path):
+@pytest.mark.parametrize("browse", [True, False])
+def test_project_directory_switch_and_manual_override(application, tmp_path, monkeypatch, browse):
     repository = ProjectRepository(tmp_path / "projects")
     first_directory = tmp_path / "project_work"
     second_directory = tmp_path / "other_work"
@@ -172,8 +151,13 @@ def test_project_directory_switch_and_manual_override(application, tmp_path):
 
     # An explicit directory is a per-run override, even after switching projects.
     manual = str(tmp_path / "manual")
-    dialog.directory_edit.setText(manual)
-    dialog._directory_edited(manual)
+    if browse:
+        monkeypatch.setattr(profiles_module.QFileDialog, "getExistingDirectory", lambda *_args: manual)
+        dialog._browse_directory()
+    else:
+        from PyQt6.QtTest import QTest
+        dialog.directory_edit.clear()
+        QTest.keyClicks(dialog.directory_edit, manual)
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(first.id))
     assert dialog.directory_name() == manual
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
@@ -212,32 +196,6 @@ def test_active_project_directory_is_default_on_dialog_open(application, tmp_pat
     assert dialog.directory_name() == str(project_directory)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-
-
-@pytest.mark.parametrize("browse", [True, False])
-def test_explicit_run_directory_survives_project_change(
-    application, monkeypatch, tmp_path, browse,
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    first = repository.create("First", directory=tmp_path / "first")
-    second = repository.create("Second", directory=tmp_path / "second")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=first.id,
-    )
-    assert dialog.directory_name() == str(tmp_path / "first")
-
-    chosen = str(tmp_path / "chosen")
-    if browse:
-        monkeypatch.setattr(profiles_module.QFileDialog, "getExistingDirectory", lambda *_args: chosen)
-        dialog._browse_directory()
-    else:
-        from PyQt6.QtTest import QTest
-        dialog.directory_edit.clear()
-        QTest.keyClicks(dialog.directory_edit, chosen)
-    assert dialog.directory_name() == chosen
-    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
-    assert dialog.directory_name() == chosen
     dialog.close()
 
 
@@ -370,6 +328,18 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
     assert dialog.assign_directory_checkbox.isChecked()
     assert dialog.directory_name() == directory
     assert repository.project(project.id).directory is None
+    dialog.reject()
+    assert repository.project(project.id).directory is None
+    dialog.close()
+
+    dialog = ProfileSelectionDialog(project_repository=repository, directory=directory)
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    dialog.accept()
+    assert repository.project(project.id).directory is None
+    dialog.close()
+
+    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=project.id, directory=directory)
+    assert dialog.assign_directory_checkbox.isChecked()
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     assert repository.project(project.id).directory == directory
@@ -394,29 +364,6 @@ def test_explicit_directory_assignment_controls_project_update(
     assert dialog.result() == dialog.DialogCode.Accepted
     assert dialog.directory_name() == manual
     assert repository.project(project.id).directory == (manual if assign else str(tmp_path / "project"))
-    dialog.close()
-
-
-def test_assignment_only_happens_on_accept_and_never_for_unassigned(
-    application, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Empty")
-    directory = str(tmp_path / "workspace")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id, directory=directory,
-    )
-    dialog.reject()
-    assert repository.project(project.id).directory is None
-    dialog.close()
-
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, directory=directory,
-    )
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    assert repository.project(project.id).directory is None
     dialog.close()
 
 

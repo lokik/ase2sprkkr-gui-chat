@@ -61,19 +61,13 @@ def test_read_only_profile_cannot_be_deleted_or_edited():
     _application = _app()
     dialog = profiles_dialogs.ProfilesDialog(store=_ReadOnlyStore())
 
-    assert not dialog.delete_button.isEnabled()
-    assert not dialog.form.form_widget.isEnabled()
-    dialog.close()
-
-
-def test_standalone_profile_dialog_reuses_run_settings_page():
     from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
-
-    dialog = profiles_dialogs.ProfilesDialog(store=_ReadOnlyStore())
     assert isinstance(dialog.page, RunConfigurationsPage)
     assert dialog.form is dialog.page.form
     assert dialog.delete_button is dialog.page.delete_button
     assert dialog.findChildren(RunConfigurationsPage) == [dialog.page]
+    assert not dialog.delete_button.isEnabled()
+    assert not dialog.form.form_widget.isEnabled()
     dialog.close()
 
 
@@ -132,26 +126,13 @@ def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
     )
 
 
-def test_profile_summary_mpi_modes(monkeypatch):
-    profile = SPRKKRProfile(
-        executor="local",
-        backend="direct",
-        mpi=None,
-        executable_dir=None,
-        executable_suffix=None,
-    )
-    monkeypatch.setattr(
-        execution_profiles, "resolve_sprkkr_profile",
-        lambda _name, *, configuration=None: profile,
-    )
-    cases = (
+    for selected, value, description in (
         (False, "disabled", "MPI disabled"),
         (True, "enabled", "MPI enabled"),
         (None, "automatic", "MPI automatic"),
         (4, "4 processes", "MPI: 4 processes"),
         (("mpirun", "-np", "4"), "mpirun -np 4", "MPI: mpirun -np 4"),
-    )
-    for selected, value, description in cases:
+    ):
         profile = replace(profile, mpi=selected)
         assert execution_profiles.profile_summary_fields(None)[2] == ("MPI", value)
         assert f"· {description}\n" in execution_profiles.profile_description(None)

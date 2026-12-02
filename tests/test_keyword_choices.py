@@ -1,12 +1,9 @@
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import pytest
 from ase import Atoms
 from ase.build import bulk
-from PyQt6.QtWidgets import QApplication, QComboBox
+from PyQt6.QtWidgets import QComboBox
 from ase2sprkkr.common.grammar_types import String
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
@@ -18,11 +15,6 @@ from ase2sprkkr_gui.gui.input_parameters.specs.schema import Choice, field, main
 from ase2sprkkr_gui.gui.widgets.input_parameters.registry import create_editor
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.keyword_choices import keyword_items
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def choices(combo):

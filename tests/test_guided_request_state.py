@@ -38,6 +38,13 @@ def test_guided_task_keeps_expert_workspace_inputs_untouched(
         return "monitor"
 
     monkeypatch.setattr(calculation_flow, "run_calculation", fake_run)
+    recent = RecentFiles(tmp_path / "recent.json")
+    with monkeypatch.context() as patch:
+        patch.setattr(calculation_flow, "select_guided_input_parameters", lambda *a, **kw: None)
+        assert calculation_flow.configure_and_run_task(controller, recent, None, "dos", dataset_default_mode="auto") is None
+        assert not captured
+        assert controller.input_parameters is expert
+        assert controller.input_parameters_generation == baseline
     assert calculation_flow.configure_and_run_task(
         controller, RecentFiles(tmp_path / "recent.json"), None,
         "dos", dataset_default_mode="auto",
@@ -50,25 +57,6 @@ def test_guided_task_keeps_expert_workspace_inputs_untouched(
     assert controller.input_parameters is expert
     assert controller.input_parameters_generation == baseline
     assert controller.has_unsaved_input_parameters is dirty
-
-
-def test_cancelled_guided_dialog_never_creates_workspace_input(monkeypatch, tmp_path):
-    controller = WorkspaceController(WorkspaceState(
-        atoms=Atoms("Fe", cell=[2.8, 2.8, 2.8], pbc=True)
-    ))
-    baseline = controller.input_parameters_generation
-    monkeypatch.setattr(calculation_flow, "select_guided_input_parameters",
-                        lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(
-        calculation_flow, "run_calculation",
-        lambda *_args, **_kwargs: pytest.fail("Cancelled Guided task must not launch"),
-    )
-    assert calculation_flow.configure_and_run_task(
-        controller, RecentFiles(tmp_path / "recent.json"), None,
-        "dos", dataset_default_mode="auto",
-    ) is None
-    assert controller.input_parameters is None
-    assert controller.input_parameters_generation == baseline
 
 
 def test_recomputed_guided_result_stays_out_of_workspace(monkeypatch, tmp_path):

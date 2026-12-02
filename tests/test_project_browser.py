@@ -1,6 +1,8 @@
 """Qt tests for project-to-persistent-job browsing."""
 from __future__ import annotations
 
+import pytest
+
 from dataclasses import replace
 import time
 from threading import Event
@@ -252,36 +254,8 @@ def test_manual_refresh_reads_external_project_changes_once(tmp_path, monkeypatc
     dialog.close()
 
 
-def test_conflict_replays_only_requested_project_change(tmp_path, monkeypatch):
-    directory = tmp_path / "projects"
-    repository = ProjectRepository(directory)
-    project = repository.create("Original")
-    dialog = _dialog(repository, _JobSource((_job("external-run", dataset="Run"),)))
-
-    external = ProjectRepository(directory)
-    current = external.project(project.id)
-    external.save(current.modify(name="Externally renamed"))
-
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
-    )
-
-    saved = dialog._save_project_change(
-        project,
-        lambda current: current.modify(name="Local rename"),
-        "Rename Project",
-    )
-
-    assert saved is not None
-    persisted = repository.project(project.id)
-    assert persisted.name == "Local rename"
-    assert persisted.generation == 3
-    dialog.close()
-
-
-def test_failed_conflict_retry_reloads_external_project_state(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fail", [False, True])
+def test_project_conflict_retries_only_requested_change_and_refreshes_on_failure(tmp_path, monkeypatch, fail):
     directory = tmp_path / "projects"
     repository = ProjectRepository(directory)
     project = repository.create("Original")
@@ -297,7 +271,7 @@ def test_failed_conflict_retry_reloads_external_project_state(tmp_path, monkeypa
     def fail_retry(edited):
         nonlocal save_calls
         save_calls += 1
-        if save_calls == 2:
+        if fail and save_calls == 2:
             raise ProjectRepositoryError("simulated write failure")
         return original_save(edited)
 
@@ -315,12 +289,16 @@ def test_failed_conflict_retry_reloads_external_project_state(tmp_path, monkeypa
         "Rename Project",
     )
 
-    assert saved is None
     assert save_calls == 2
     persisted = repository.project(project.id)
-    assert persisted.name == "Changed elsewhere"
-
-    assert _find_project_item(dialog, "Changed elsewhere").text(0) == "Changed elsewhere"
+    if fail:
+        assert saved is None
+        assert persisted.name == "Changed elsewhere"
+        assert _find_project_item(dialog, "Changed elsewhere").text(0) == "Changed elsewhere"
+    else:
+        assert saved is not None
+        assert persisted.name == "Locally renamed"
+        assert persisted.generation == 3
     dialog.close()
 
 
@@ -410,6 +388,12 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     browser.jobs.tree.header().sectionClicked.emit(4)  # Rebuilding grouped rows keeps multiselection.
     assert set(browser.jobs.selected_persistent_refs) == {"run-1", "run-2"}
     assert browser.jobs.move_jobs_button.isEnabled()
+    source.replace_jobs(tuple(replace(job, state="running") for job in source.jobs()), "run-1")
+    application.processEvents()
+    assert browser.jobs.move_jobs_button.isEnabled()
+    source.replace_jobs(tuple(replace(job, state="finished") for job in source.jobs()), "run-1")
+    application.processEvents()
+    browser.jobs.select_all_jobs_button.click()
     browser.jobs.move_jobs_button.click()
 
     assert len(source.calls) == 1
@@ -443,23 +427,6 @@ def test_cancelled_move_keeps_new_project_visible(tmp_path, monkeypatch):
 
     assert _find_project_item(browser, "New project")
     assert source.job("run-1").project_id == origin.id
-    browser.close()
-
-
-def test_project_browser_allows_reassignment_for_running_runs(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-
-    source = _JobSource((_job("one", dataset="One", project_id=project.id),))
-    browser = _dialog(projects, source)
-    browser.show()
-    application.processEvents()
-    browser.jobs.select_all_jobs_button.click()
-    assert browser.jobs.move_jobs_button.isEnabled()
-    source.replace_jobs((replace(source.jobs()[0], state="running"),), "one")
-    application.processEvents()
-    assert browser.jobs.move_jobs_button.isEnabled()
     browser.close()
 
 
@@ -507,26 +474,6 @@ def test_project_browser_displays_historical_execution_profile(tmp_path):
     browser.close()
 
 
-def test_project_browser_can_request_file_import_for_selected_project(tmp_path):
-    app = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Project")
-    browser = _dialog(repository, _JobSource(()))
-    browser.show()
-    app.processEvents()
-
-    requested = []
-    browser.addResultRequested.connect(requested.append)
-    assert browser.jobs.add_result_button.isEnabled()
-    browser.jobs.add_result_button.click()
-    assert requested == [project.id]
-
-    browser.project_tree.clearSelection()
-    browser.project_tree.setCurrentItem(None)
-    assert not browser.jobs.add_result_button.isEnabled()
-    browser.close()
-
-
 def test_job_headers_group_without_losing_bulk_selection(tmp_path):
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Project")
@@ -571,11 +518,18 @@ def test_add_result_is_disabled_for_unassigned_and_enabled_for_project(tmp_path)
     browser.show()
     app.processEvents()
 
+    requested = []
+    browser.addResultRequested.connect(requested.append)
     assert browser.jobs.add_result_button.isEnabled()
+    browser.jobs.add_result_button.click()
+    assert requested == [project.id]
     browser.project_tree.setCurrentItem(_find_project_item(browser, "Unassigned"))
     assert not browser.jobs.add_result_button.isEnabled()
     browser.project_tree.setCurrentItem(_find_project_item(browser, "Project"))
     assert browser.jobs.add_result_button.isEnabled()
+    browser.project_tree.clearSelection()
+    browser.project_tree.setCurrentItem(None)
+    assert not browser.jobs.add_result_button.isEnabled()
     browser.close()
 
 

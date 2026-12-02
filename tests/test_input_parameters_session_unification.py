@@ -1,14 +1,11 @@
 """Behavioral coverage for the shared Guided/Expert transaction backend."""
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import pytest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QDialog
+from PyQt6.QtWidgets import QDialog
 
 from ase2sprkkr_gui.gui.dialogs import guided_input
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
@@ -19,11 +16,6 @@ from ase2sprkkr_gui.gui.input_parameters.session import create_input_parameters_
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import field
 from ase2sprkkr_gui.gui.widgets.input_parameters import common as common_editors
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def _secondary_ne_binding(session):

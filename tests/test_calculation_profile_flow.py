@@ -120,12 +120,12 @@ def test_automatic_profile_selection_with_no_directory_is_not_cancellation(monke
 
 
 @pytest.mark.parametrize("selected_project", ["selected-project", None])
-def test_selected_project_becomes_active_and_is_bound_to_run(
-    monkeypatch, tmp_path, selected_project
-):
+@pytest.mark.parametrize("stale", [False, True])
+def test_selected_project_is_bound_to_run_only_if_selection_is_current(monkeypatch, tmp_path, selected_project, stale):
     controller = _controller(tmp_path)
     controller.set_active_project("active-project")
     captured = {}
+    directory = str(tmp_path / "selected-directory")
 
     class Window:
         def __init__(self, **kwargs):
@@ -139,49 +139,25 @@ def test_selected_project_becomes_active_and_is_bound_to_run(
 
     def select(_parent, **kwargs):
         assert kwargs["active_project_id"] == "active-project"
-        return True, None, None, str(tmp_path), selected_project
+        if stale:
+            controller.set_active_project("concurrent")
+        return True, None, None, directory, selected_project
 
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is not None
-    assert captured["project_id"] == selected_project
-    assert controller.active_project_id == selected_project
-
-
-def test_stale_project_selection_does_not_change_directory_or_launch(
-    monkeypatch, tmp_path
-):
-    controller = _controller(tmp_path)
-    controller.set_active_project("initial")
-    directory = str(tmp_path / "selected-directory")
-    created = []
-
-    def select(_parent, **kwargs):
-        assert kwargs["active_project_id"] == "initial"
-        controller.set_active_project("concurrent")
-        return True, None, None, directory, "selected"
-
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
-    monkeypatch.setattr(
-        calculation_flow, "SprkkrRunWindow",
-        lambda **kwargs: created.append(kwargs),
-    )
-    # Avoid showing a Qt message box for the expected stale selection.
-    monkeypatch.setattr(
-        calculation_flow, "document_change_applied",
-        lambda _parent, change: change.name == "APPLIED",
-    )
-
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is None
-    assert created == []
-    assert controller.active_project_id == "concurrent"
-    assert controller.directory == str(tmp_path)
+    monkeypatch.setattr(calculation_flow, "document_change_applied",
+                        lambda _parent, change: change.name == "APPLIED")
+    result = calculation_flow.run_calculation(controller, RecentFiles(tmp_path / "recent.json"), object())
+    if stale:
+        assert result is None and not captured
+        assert controller.active_project_id == "concurrent"
+        assert controller.directory == str(tmp_path)
+    else:
+        assert result is not None
+        assert captured["project_id"] == selected_project
+        assert controller.active_project_id == selected_project
+        assert controller.directory == directory
 
 
 def test_back_from_conflict_reopens_run_picker_with_previous_settings(

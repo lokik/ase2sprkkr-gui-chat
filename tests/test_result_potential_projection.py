@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_tree
@@ -100,7 +97,6 @@ def test_empty_spheres_breaks_potential_source_provenance():
         directory="run",
     )
 
-    _application = QApplication.instance() or QApplication([])
     widget = _widget()
     _set_store(widget, store)
     structure = widget._selector.topLevelItem(0)
@@ -142,7 +138,6 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
 
 
 def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     store = ResultStore()
     directory = str(tmp_path / "imported")
     potential = Path(directory) / "Fe.pot"
@@ -263,7 +258,6 @@ def test_overwritten_imported_scf_potential_is_not_dos_parent(tmp_path):
 
 
 def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     store = ResultStore()
     directory = str(tmp_path / "imported")
     potential = Path(directory) / "Fe.pot"
