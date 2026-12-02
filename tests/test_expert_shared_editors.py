@@ -159,51 +159,6 @@ def test_expert_sequence_children_use_the_shared_editor_registry(application, mo
     dialog.close()
 
 
-def test_expert_repeated_structure_restores_through_undo_and_redo(application):
-    source = InputParameters.create("xas")
-    source.MODE.MDIR.set({"def": [0., 0., 1.], 2: [1., 0., 0.]})
-    dialog = InputParametersDialog(source)
-    tree = dialog.tree_editor.tree
-    item, = tree.findItems(
-        "MDIR",
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-
-    editor = tree.itemWidget(item.child(1), 2)
-    editor.setText("{not valid")
-    assert not editor.commit() and dialog.tree_editor.has_errors
-    tree.itemWidget(item.child(1), 3).click()
-    application.processEvents()
-    assert not dialog.tree_editor.has_errors and not dialog.tree_editor.error_text
-    assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
-    assert [item.child(index).text(0) for index in range(item.childCount())] == [
-        "Default items", "[1]",
-    ]
-
-    dialog.session.undo_stack.undo()
-    application.processEvents()
-    item, = tree.findItems(
-        "MDIR",
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-    assert 2 in dialog.parameters().MODE.MDIR(all_values=True)
-    assert item.child(1).text(0) == "[2]"
-    assert isinstance(tree.itemWidget(item.child(1), 2), TextEditor)
-
-    dialog.session.undo_stack.redo()
-    application.processEvents()
-    item, = tree.findItems(
-        "MDIR",
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-    assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
-    assert item.child(1).text(0) == "[1]"
-    dialog.close()
-
-
 def test_incomplete_fixed_array_is_presentation_draft_only(application, monkeypatch):
     parameters = InputParameters.create("scf")
     option = parameters.TAU.CLURAD

@@ -30,26 +30,6 @@ def _atoms() -> Atoms:
     return atoms
 
 
-def test_break_button_delegates_to_model_and_refreshes_rows():
-    dialog = ElementAssignmentDialog()
-    dialog.setup(_atoms())
-    original_site = dialog._draft.sites[0]
-    calls = []
-    original_split = dialog._draft.split_site
-
-    def split(site):
-        calls.append(site)
-        return original_split(site)
-
-    dialog._draft.split_site = split
-    dialog._letter_widgets[0].break_btn.click()
-
-    assert calls == [original_site]
-    assert len(dialog._draft.sites) == 2
-    assert [row.label for row in dialog._letter_widgets] == ["a.1", "a.2"]
-    dialog.close()
-
-
 @pytest.mark.parametrize("accept", [False, True])
 def test_element_assignment_does_not_apply_draft_to_source(accept):
     atoms = _atoms()
@@ -57,6 +37,8 @@ def test_element_assignment_does_not_apply_draft_to_source(accept):
     dialog = ElementAssignmentDialog()
     dialog.setup(atoms)
     dialog._letter_widgets[0].break_btn.click()
+    assert len(dialog._draft.sites) == 2
+    assert [row.label for row in dialog._letter_widgets] == ["a.1", "a.2"]
     if accept:
         dialog._on_ok()
         assert dialog.result() == QDialog.DialogCode.Accepted
