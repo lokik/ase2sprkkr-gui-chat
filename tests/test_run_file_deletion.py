@@ -105,7 +105,7 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     assert not plan.confirmed((str(link), str(missing))).observations
     assert _paths(plan, status="missing") == (str(missing),)
     assert plan.host == "cluster"
-    delete_local_files(_observations(plan, kind="file", shared=False))
+    delete_local_files({item["path"]: item for item in _observations(plan, kind="file", shared=False)})
     assert not own.exists()
     assert shared.exists() and link.is_symlink() and directory.exists()
 
@@ -491,6 +491,18 @@ def test_deletion_eligibility(state, phase, backend_id, active, allowed):
     record = SimpleNamespace(state=state, file_failure_phase=phase, is_active=active,
                              execution=SimpleNamespace(backend_id=backend_id))
     assert run_file_cleanup.can_delete_run_files(record) is allowed
+
+
+def test_empty_preview_does_not_scan_other_runs(tmp_path, make_job_source, monkeypatch):
+    remote = "/remote/missing"
+    record = _record("run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(remote_path=remote),))))
+    source, _ = _source(make_job_source, record)
+    monkeypatch.setattr(RunManager, "file_reference_records", lambda self: pytest.fail("No selectable files"))
+    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files",
+                        lambda _: ({"path": remote, "status": "missing"},))
+    local = source.referenced_file_deletion(record.id)
+    assert not local.observations and local.host == "cluster"
+    assert _paths(source.remote_file_review(record.id), status="missing") == (remote,)
 
 
 def test_shared_filesystem_has_no_independent_remote_cleanup(tmp_path, make_job_source):

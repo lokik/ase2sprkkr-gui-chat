@@ -51,7 +51,7 @@ class DeleteRunRecordDialog(QDialog):
         self.remote_preview_ready.connect(self._receive_remote_preview, Qt.ConnectionType.QueuedConnection)
         imported = job.imported_path is not None
         self._action_label = "Remove reference" if imported else "Delete run record"
-        self._plan = plan
+        self._plan = plan if plan is not None else FileDeletionPlan()
         self.confirmed: tuple[FileDeletionPlan | None, FileDeletionPlan | None] = (None, None)
         self.setWindowTitle(
             "Remove imported result?" if imported else "Delete calculation record?"
@@ -109,7 +109,7 @@ class DeleteRunRecordDialog(QDialog):
 
         self._selectable_rows: dict[str, QTreeWidgetItem] = {}
         self._remote_selectable: dict[str, QTreeWidgetItem] = {}
-        self._remote_review: FileDeletionPlan | None = None
+        self._remote_review = FileDeletionPlan()
         self._remote_pending = None
         if plan is not None:
             self._add_observations(plan, self._selectable_rows)
@@ -146,11 +146,6 @@ class DeleteRunRecordDialog(QDialog):
         selection_buttons.addWidget(self.select_all_button)
         selection_buttons.addStretch(1)
         root.addLayout(selection_buttons)
-        for button in (
-            self.select_none_button, self.select_unshared_button,
-            self.select_all_button,
-        ):
-            button.setEnabled(bool(self._selectable_rows))
 
         self.selection_summary = QLabel(self)
         self.selection_summary.setWordWrap(True)
@@ -218,7 +213,6 @@ class DeleteRunRecordDialog(QDialog):
         return tuple(
             plan.confirmed(name for name, row in rows.items()
                            if row.checkState(0) == Qt.CheckState.Checked)
-            if plan is not None else FileDeletionPlan()
             for plan, rows in ((self._plan, self._selectable_rows),
                                (self._remote_review, self._remote_selectable))
         )

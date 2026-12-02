@@ -57,7 +57,6 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     if job is None:
         raise KeyError(job_id)
     imported = assignments(projects)
-    selected = None if reviewed is None else {item["path"]: item["kind"] for item in reviewed}
     host = None
     if job.imported_path is not None:
         if job.imported_key not in imported:
@@ -68,14 +67,17 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     else:
         record = manager.store.get(job_id)
         _require_safe_cleanup(record)
-        candidate_kinds = deletion_candidates(record.files, selected=selected)
+        candidate_kinds = deletion_candidates(record.files, selected=reviewed)
         if reviewed is None and _has_remote_files(record):
             host = record.execution.target.host
         ignored_key = None
         ignored_run_key = record.key
 
-    if selected is not None and (selected != candidate_kinds or len(selected) != len(reviewed)):
+    if reviewed is not None and (candidate_kinds.keys() != reviewed.keys()
+                                 or any(candidate_kinds[path] != item["kind"] for path, item in reviewed.items())):
         raise RuntimeError("Referenced files changed since confirmation; review them again")
+    if not candidate_kinds:
+        return FileDeletionPlan(host=host)
     reference_details = _run_references(manager.file_reference_records(), ignored_run_key, describe=reviewed is None)
     for key, project_id in imported.items():
         if key == ignored_key:
@@ -84,7 +86,7 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
         for path in local_path_identities(reference_parts(key)[0]):
             reference_details.setdefault(FileReference(path), {})["import", key] = label
     if reviewed is not None:
-        return classify_deletion(reviewed, reference_details)
+        return classify_deletion(reviewed.values(), reference_details)
     return plan_file_deletion(candidate_kinds, references=reference_details, host=host)
 
 
@@ -108,19 +110,16 @@ def _run_references(runs, ignored_key, *, remote_of=None, describe=True):
     return references
 
 
-def remote_file_review(manager: RunManager, job_id: str, job: Any) -> FileDeletionPlan:
-    """Inspect remote files; the caller runs blocking SSH work off the GUI thread."""
-    if job is None or job.imported_path is not None:
-        raise ValueError("Remote cleanup requires a finished persisted run")
-    record = manager.store.get(str(job_id))
+def remote_file_review(manager: RunManager, job_id: str) -> FileDeletionPlan:
+    """Inspect the authoritative run on the caller's SSH worker."""
+    record = manager.store.get(job_id)
     _require_safe_cleanup(record)
     if not _has_remote_files(record):
         raise ValueError("This run has no separate remote filesystem")
-    return classify_deletion(
-        inspect_remote_files(record),
-        _run_references(manager.file_reference_records(), record.key, remote_of=record),
-        host=record.execution.target.host,
-    )
+    observations = inspect_remote_files(record)
+    references = (_run_references(manager.file_reference_records(), record.key, remote_of=record)
+                  if any(item["status"] == "ok" for item in observations) else {})
+    return classify_deletion(observations, references, host=record.execution.target.host)
 
 
 def cleanup_remote_files(manager, record, confirmed: FileDeletionPlan) -> tuple[dict, ...]:
@@ -154,12 +153,12 @@ def cleanup_remote_files(manager, record, confirmed: FileDeletionPlan) -> tuple[
 
 def delete_confirmed_local_files(manager, projects, job_id, job, *, confirmed: FileDeletionPlan):
     """Revalidate the selected declaration and its reference identities."""
-    if not confirmed.observations:
+    expected = {item["path"]: item for item in confirmed.observations}
+    if not expected or len(expected) != len(confirmed.observations):
         raise ValueError("File deletion requires a confirmed file preview")
-    entries = tuple(FileEntry(local_path=item["path"], kind=item["kind"])
-                    for item in confirmed.observations)
+    entries = tuple(FileEntry(local_path=path, kind=item["kind"]) for path, item in expected.items())
     with manager.file_mutation(entries):
-        current = referenced_file_deletion(manager, projects, job_id, job, reviewed=confirmed.observations)
-        if any(not confirmed.same_references(current, item["path"]) for item in current.observations):
+        current = referenced_file_deletion(manager, projects, job_id, job, reviewed=expected)
+        if any(not confirmed.same_references(current, path) for path in expected):
             raise RuntimeError("Shared file references changed since confirmation; review them again")
-        delete_local_files(confirmed.observations)
+        delete_local_files(expected)
