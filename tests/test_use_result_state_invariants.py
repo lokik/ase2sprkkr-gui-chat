@@ -112,7 +112,7 @@ def test_restore_uses_presented_version_even_if_file_is_overwritten(tmp_path):
     )
     assert current.workspace_updated
 
-    widget = ResultActionsWidget(lambda *_: None)
+    widget = ResultActionsWidget(lambda *_: None, show_values_without_actions=True)
     presenter = ResultActionsPresenter(controller, widget)
     presenter.select_result(historical.record.id)
     intents = []
