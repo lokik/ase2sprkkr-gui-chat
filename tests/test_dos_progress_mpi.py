@@ -1,15 +1,11 @@
 """The live DOS INFO tab labels rank-zero MPI progress as approximate."""
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 
 
 def test_live_mpi_dos_estimate_is_visibly_approximate():
-    app = QApplication.instance() or QApplication([])
     dialog = RunMonitorWindow(
         lambda cancellation: object(),
         task_name="DOS",

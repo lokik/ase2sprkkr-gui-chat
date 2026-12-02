@@ -1,10 +1,7 @@
 """GUI XAS INFO tracks completed energies from actual XRAYSPEC stdout."""
-import os
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 

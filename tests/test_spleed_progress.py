@@ -1,10 +1,7 @@
 """SPLEED run monitor gets an INFO page from structured native events."""
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 
@@ -17,7 +14,6 @@ def diagram(rows):
 
 
 def test_spleed_info_tab_tracks_native_diagram_without_percentages():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="SPLEED", autostart=False
     )
@@ -42,7 +38,6 @@ def test_spleed_info_tab_tracks_native_diagram_without_percentages():
 
 def test_spleed_info_without_nout1_header_accepts_native_six_column_stdout():
     """spec_rslabsub.f emits WRITE(*,99004) without NOUT1's diagram label."""
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="SPLEED", autostart=False
     )

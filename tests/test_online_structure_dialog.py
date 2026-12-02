@@ -1,8 +1,5 @@
-import os
 import time
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 from ase import Atoms
 from PyQt6.QtGui import QColor, QPalette
@@ -219,7 +216,6 @@ def test_provider_specific_editor_adds_typed_condition():
 
 
 def test_search_error_replaces_table_and_wraps():
-    application = QApplication.instance() or QApplication([])
     dialog = OnlineStructureDialog(providers=(_FakeProvider(),))
     dialog._show_results("Previous successful result.")
 

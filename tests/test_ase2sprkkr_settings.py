@@ -363,8 +363,12 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
     page.save()
     assert configuration.default_profile() is None
     assert len(saved) == 2
+    page.close()
+    page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
     page.make_default_button.click()
     page.save()
+    page.close()
+    page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
     page.delete_button.click()
     assert page._editor.default_profile is None
     assert configuration.default_profile() == "local"

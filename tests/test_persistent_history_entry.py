@@ -1,10 +1,8 @@
 """Regression tests for the application-owned project browser entry point."""
 from __future__ import annotations
 
-import os
 
 
-from PyQt6.QtWidgets import QApplication
 from kkrunner.projects import ProjectRepository
 
 import ase2sprkkr_gui.main as main_module

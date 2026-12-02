@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import os
 
 
-from PyQt6.QtWidgets import QApplication
 from dataclasses import replace
 
 from ase2sprkkr.sprkkr.profile import SPRKKRProfile

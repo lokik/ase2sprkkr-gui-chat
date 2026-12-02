@@ -1,16 +1,12 @@
 """ARPES calculation monitor displays only supported native SPEC.out milestones."""
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 
 
 def test_arpes_info_tab_receives_native_spec_setup_and_regular_stop():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="ARPES", autostart=False
     )

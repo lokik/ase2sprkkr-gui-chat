@@ -17,6 +17,23 @@ def test_recent_history_change_refreshes_guided_plan(tmp_path, monkeypatch):
     assert load is not None
     assert not any(isinstance(action.command, ContinueRecent) for action in load.actions)
 
+    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
+    assert custom.actions[1].command == RepeatRecentInput(None)
+    saved = tmp_path / "Fe_SCF.inp"
+    saved.touch()
+    gui.recent_files.remember("input", saved)
+    application.processEvents()
+    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
+    assert custom.actions[1].command == RepeatRecentInput(str(saved.resolve()))
+    assert custom.actions[1].menu[0].items[0].command.path == str(saved.resolve())
+    from ase2sprkkr_gui.gui.flows import custom_calculation
+    opened = []
+    monkeypatch.setattr(custom_calculation, "load_custom_input", lambda controller, history, parent, file_path, **kwargs: opened.append((controller, history, parent, file_path)) or True)
+    window.execute_workflow_command(custom.actions[1].command)
+    assert opened == [(gui.controller, gui.recent_files, window, str(saved.resolve()))]
+    assert gui.controller.input_parameters is None
+    assert not any(isinstance(action.command, ContinueRecent) for action in window.workflow_plan.group(WorkflowSection.LOAD).actions)
+
     rendered = []
     original = window._structure_actions.set_plan
 
@@ -46,21 +63,7 @@ def test_recent_history_change_refreshes_guided_plan(tmp_path, monkeypatch):
     from ase import Atoms
     gui.controller.replace_structure(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
     application.processEvents()
-    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
-    assert custom.actions[1].command == RepeatRecentInput(None)
-    saved = tmp_path / "Fe_SCF.inp"
-    saved.touch()
-    gui.recent_files.remember("input", saved)
-    application.processEvents()
-    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
-    assert custom.actions[1].command == RepeatRecentInput(str(saved.resolve()))
-    assert custom.actions[1].menu[0].items[0].command.path == str(saved.resolve())
-    from ase2sprkkr_gui.gui.flows import custom_calculation
-    opened = []
-    monkeypatch.setattr(custom_calculation, "load_custom_input", lambda controller, history, parent, file_path, **kwargs: opened.append((controller, history, parent, file_path)) or True)
-    window.execute_workflow_command(custom.actions[1].command)
-    assert opened == [(gui.controller, gui.recent_files, window, str(saved.resolve()))]
-    assert gui.controller.input_parameters is None
+    assert window.workflow_plan.group(WorkflowSection.CUSTOM).actions[1].command == RepeatRecentInput(str(saved.resolve()))
     window.close()
 
 def test_background_cleanup_replaces_initial_recent_menus_once(tmp_path):
