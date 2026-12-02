@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
+from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
 
 _JOB_ID_ROLE = int(Qt.ItemDataRole.UserRole)
@@ -486,7 +487,7 @@ class PersistentJobsWidget(QWidget):
         if previous is None or previous.project_id != job.project_id:
             self.membershipChanged.emit()
 
-    def set_result(self, job_id: str, result: Any) -> None:
+    def set_result(self, job_id: str, result: ResultPresentation | None) -> None:
         """Show a loaded result only while its job remains selected."""
         if self._selected_job_id == job_id:
             self.result_widget.set_result(result)

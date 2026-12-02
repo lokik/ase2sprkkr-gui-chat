@@ -105,7 +105,6 @@ class ResultFilePage(QWidget):
 
     def __init__(
         self, entry: Any, parent: QWidget, action_parent: QWidget,
-        *, file_warning: str | None = None,
     ) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
@@ -123,11 +122,10 @@ class ResultFilePage(QWidget):
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
             layout.addWidget(description)
-        for detail_warning in (file_warning, entry.warning):
-            if detail_warning:
-                warning = QLabel(detail_warning, self)
-                warning.setWordWrap(True)
-                layout.addWidget(warning)
+        if entry.warning:
+            warning = QLabel(entry.warning, self)
+            warning.setWordWrap(True)
+            layout.addWidget(warning)
 
         if entry.actions and entry.value is not None:
             buttons = QHBoxLayout()
@@ -198,8 +196,10 @@ class CompletedRunPages(QObject):
         # The execution summary must never be filtered to scientific results.
         # It shares both the presenter and the actions widget with the main
         # Results panel, so auxiliary files remain inspectable and exportable.
-        full_presentation = present_result(result)
-        if full_presentation is not None and full_presentation.values:
+        presentation = present_result(result, include_scientific=True)
+        if presentation is None:
+            return
+        if presentation.values:
             widget = ResultActionsWidget(
                 lambda value, action: execute_value_action(
                     value, action, self._parent
@@ -210,20 +210,14 @@ class CompletedRunPages(QObject):
                 single_result=True,
                 parent=self._tabs,
             )
-            widget.set_result(full_presentation)
+            widget.set_result(presentation)
             self.execution_widget = widget
             self._tabs.addTab(widget, "Result Overview")
 
-        presentation = present_result(result, result_only=True)
-        if presentation is None:
-            return
         first_page = None
-        for entry in presentation.values:
+        for entry in presentation.scientific_values:
             filename, path = _filename_for_entry(entry)
-            page = ResultFilePage(
-                entry, self._tabs, self._parent,
-                file_warning=presentation.file_warning,
-            )
+            page = ResultFilePage(entry, self._tabs, self._parent)
             index = self._tabs.addTab(page, filename)
             self._tabs.setTabToolTip(index, path)
             self.file_pages.append(page)

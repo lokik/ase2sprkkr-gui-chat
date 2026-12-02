@@ -29,7 +29,6 @@ from ase2sprkkr_gui.gui.application.result_presentation import (
     ResultTreeModel,
     ResultTreeNode,
     ResultValuePresentation,
-    present_result,
 )
 from ase2sprkkr_gui.gui.misc.icons import badge_icon
 from ase2sprkkr_gui.gui.misc.resources import icon_path
@@ -431,10 +430,8 @@ class ResultActionsWidget(QWidget):
         if self._current_presentation is not None:
             self.set_result(self._current_presentation)
 
-    def set_result(self, presentation: ResultPresentation | Any | None) -> None:
-        """Render one presentation; raw live results are delegated to the presenter."""
-        if presentation is not None and not isinstance(presentation, ResultPresentation):
-            presentation = present_result(presentation)
+    def set_result(self, presentation: ResultPresentation | None) -> None:
+        """Render an already prepared presentation."""
         self._current_presentation = presentation
         self.show_all_values_checkbox.setEnabled(
             presentation is not None

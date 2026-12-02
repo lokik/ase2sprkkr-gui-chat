@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 import pytest
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
+from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation, ResultValuePresentation
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.widgets.persistent_jobs import PersistentJobsWidget
 
@@ -25,6 +26,8 @@ def _fail_on_warning(monkeypatch):
         pytest.fail(f"{title}: {message}")
 
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(fail))
+    monkeypatch.setattr("ase2sprkkr_gui.gui.controllers.persistent_jobs.present_result",
+                        lambda result: ResultPresentation(None, (ResultValuePresentation(result, "Result", "", ""),)))
 
 
 def _job(job_id: str, updated: str = "2026-11-13T10:00:00+00:00") -> PersistentJob:
@@ -103,13 +106,13 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     )
     view.tree.setCurrentItem(first)
     source.release.set()
-    _spin_until(app, lambda: shown and shown[-1] == {"name": "first"})
+    _spin_until(app, lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "first"})
     assert [name for name, _thread in source.calls] == ["first"]
     assert adopted == []
     view.tree.setCurrentItem(second)
-    _spin_until(app, lambda: shown and shown[-1] == {"name": "second"})
+    _spin_until(app, lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "second"})
     view.tree.setCurrentItem(first)
-    assert shown[-1] == {"name": "first"}
+    assert shown[-1].values[0].value == {"name": "first"}
     assert [name for name, _thread in source.calls] == ["first", "second"]
 
     from dataclasses import replace
@@ -179,7 +182,7 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
 
     controller._refresh_result_requested(view, "first")
     assert parsed == ["first"]
-    assert {"name": "first"} in shown
+    assert any(p is not None and p.values[0].value == {"name": "first"} for p in shown)
     assert not adopted and not opened
     controller._load_result_requested(view, "first")
     assert parsed == ["first"]  # Load uses already-parsed result.
@@ -252,7 +255,7 @@ def test_unbinding_browser_stops_followup_reads_and_displays():
     assert not any(bound() is view for bound in controller._views)
     source.release.set()
     _spin_until(app, lambda: not controller._loads)
-    assert not any(isinstance(result, dict) for result in shown)
+    assert not any(isinstance(result, ResultPresentation) for result in shown)
     assert [job for job, _ in source.calls] == ["first"]
 
     view.close()
