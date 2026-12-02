@@ -18,8 +18,6 @@ from ase2sprkkr_gui.physics.composition import structure_formula
 
 _KEEP_POTENTIAL = object()
 _KEEP_EMPTY_SPHERES = object()
-_KEEP_POTENTIAL_SOURCE = object()
-_KEEP_STRUCTURE = object()
 
 
 def _task_name(result: ResultCapabilities) -> str:
@@ -40,22 +38,15 @@ def _snapshot_input_parameters(parameters: Any | None) -> Any | None:
     return deepcopy(parameters)
 
 
-def _snapshot_needed(version, dependencies, embedded):
-    return (version is None or not version.available
-            or embedded and not dependencies
-            or any(not item.available for _, item in dependencies))
-
-
-def _snapshot_for_atoms(atoms, version, dependencies):
-    embedded = atoms.info.get("sprkkr_embedding_host") is not None
-    return StructureSnapshot.capture(atoms) if _snapshot_needed(version, dependencies, embedded) else None
-
-
-def _is_embedded_snapshot(snapshot: StructureSnapshot | None) -> bool:
-    return bool(
-        snapshot is not None
-        and snapshot.info.get("sprkkr_embedding_host") is not None
-    )
+def _state_snapshot(source, version, dependencies):
+    embedded = source is not None and source.info.get("sprkkr_embedding_host") is not None
+    if (version is not None and version.available
+            and (not embedded or dependencies)
+            and all(item.available for _, item in dependencies)):
+        return None
+    if source is None:
+        raise ValueError("A state without usable potential sources requires a structure snapshot.")
+    return source if isinstance(source, StructureSnapshot) else StructureSnapshot.capture(source)
 
 
 @dataclass(frozen=True)
@@ -292,7 +283,7 @@ class ResultStore:
         potential_source_result_id: int | None = None,
     ) -> _PreparedState:
         formula = structure_formula(atoms) or type(atoms).__name__
-        snapshot = _snapshot_for_atoms(atoms, potential_version, source_dependencies)
+        snapshot = _state_snapshot(atoms, potential_version, source_dependencies)
         source_result_id = (
             potential_source_result_id
             if potential_version is not None and potential_version.available
@@ -317,71 +308,46 @@ class ResultStore:
 
     def _prepare_child_state(
         self,
-        parent_id: int,
+        parent: CalculationStateRecord,
         *,
         potential_path: str | None | object = _KEEP_POTENTIAL,
         potential_version: FileVersion | None = None,
         source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
-        structure_snapshot: StructureSnapshot | None | object = _KEEP_STRUCTURE,
+        atoms: Any | None = None,
         empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
         produced_by_result_id: int | None = None,
-        potential_source_result_id: int | None | object = _KEEP_POTENTIAL_SOURCE,
+        potential_source_result_id: int | None = None,
         new_branch: bool = False,
     ) -> _PreparedState:
-        parent = self.state(parent_id)
-        reuses_potential = potential_path is _KEEP_POTENTIAL
-        if reuses_potential:
-            if potential_version is not None:
-                raise AssertionError(
-                    "An explicit potential version requires an explicit potential path."
-                )
-            resolved_path = parent.potential_path
-            resolved_version = parent.potential_version
+        if potential_path is _KEEP_POTENTIAL:
+            if potential_version is not None or source_dependencies is not None:
+                raise AssertionError("Explicit potential identity requires an explicit path.")
+            potential_path = parent.potential_path
+            potential_version = parent.potential_version
+            source_dependencies = parent.source_dependencies
+            potential_source_result_id = parent.potential_source_result_id
         else:
-            resolved_path = potential_path
-            resolved_version = potential_version
-        resolved_source = (
-            parent.potential_source_result_id
-            if potential_source_result_id is _KEEP_POTENTIAL_SOURCE and reuses_potential
-            else None
-            if potential_source_result_id is _KEEP_POTENTIAL_SOURCE
-            else potential_source_result_id
-        )
-        if resolved_version is None or not resolved_version.available:
-            resolved_source = None
+            source_dependencies = source_dependencies or ()
+        if potential_version is None or not potential_version.available:
+            potential_source_result_id = None
 
-        proposed_snapshot = (
-            parent.structure_snapshot
-            if structure_snapshot is _KEEP_STRUCTURE
-            else structure_snapshot
-        )
-        if source_dependencies is None:
-            source_dependencies = parent.source_dependencies if reuses_potential else ()
-        if _snapshot_needed(resolved_version, source_dependencies, _is_embedded_snapshot(proposed_snapshot)):
-            if proposed_snapshot is None:
-                raise ValueError("A state without usable potential sources requires a structure snapshot.")
-            resolved_snapshot = proposed_snapshot
-        else:
-            resolved_snapshot = None
-
-        resolved_empty_spheres = (
-            parent.empty_spheres
-            if empty_spheres is _KEEP_EMPTY_SPHERES
-            else empty_spheres
+        snapshot = _state_snapshot(
+            parent.structure_snapshot if atoms is None else atoms,
+            potential_version, source_dependencies,
         )
         state_id = len(self._states) + 1
-        branch_id = state_id if new_branch or parent_id in self._continued_states else parent.branch_id
+        branch_id = state_id if new_branch or parent.id in self._continued_states else parent.branch_id
         state = CalculationStateRecord(
             id=state_id,
             structure_id=parent.structure_id,
             parent_id=parent.id,
             branch_id=branch_id,
-            potential_path=resolved_path,
-            potential_version=resolved_version,
-            structure_snapshot=resolved_snapshot,
-            empty_spheres=resolved_empty_spheres,
+            potential_path=potential_path,
+            potential_version=potential_version,
+            structure_snapshot=snapshot,
+            empty_spheres=parent.empty_spheres if empty_spheres is _KEEP_EMPTY_SPHERES else empty_spheres,
             produced_by_result_id=produced_by_result_id,
-            potential_source_result_id=resolved_source,
+            potential_source_result_id=potential_source_result_id,
             source_dependencies=source_dependencies,
         )
         return _PreparedState(state=state)
@@ -412,8 +378,6 @@ class ResultStore:
         potential_version: FileVersion | None = None,
         source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
         empty_spheres: EmptySpheresState | None = None,
-        produced_by_result_id: int | None = None,
-        potential_source_result_id: int | None = None,
     ) -> tuple[int, int]:
         prepared = self._prepare_structure_state(
             atoms,
@@ -421,8 +385,6 @@ class ResultStore:
             potential_version=potential_version,
             source_dependencies=source_dependencies,
             empty_spheres=empty_spheres,
-            produced_by_result_id=produced_by_result_id,
-            potential_source_result_id=potential_source_result_id,
         )
         self._commit_prepared_state(prepared)
         return prepared.state.structure_id, prepared.state.id
@@ -434,21 +396,17 @@ class ResultStore:
         potential_path: str | None | object = _KEEP_POTENTIAL,
         potential_version: FileVersion | None = None,
         source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
-        structure_snapshot: StructureSnapshot | None | object = _KEEP_STRUCTURE,
+        atoms: Any | None = None,
         empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
-        produced_by_result_id: int | None = None,
-        potential_source_result_id: int | None | object = _KEEP_POTENTIAL_SOURCE,
         new_branch: bool = False,
     ) -> int:
         prepared = self._prepare_child_state(
-            parent_id,
+            self.state(parent_id),
             potential_path=potential_path,
             potential_version=potential_version,
             source_dependencies=source_dependencies,
-            structure_snapshot=structure_snapshot,
+            atoms=atoms,
             empty_spheres=empty_spheres,
-            produced_by_result_id=produced_by_result_id,
-            potential_source_result_id=potential_source_result_id,
             new_branch=new_branch,
         )
         self._commit_prepared_state(prepared)
@@ -567,16 +525,12 @@ class ResultStore:
                     and output_potential_path == input_state.potential_path
                 ):
                     child_potential = _KEEP_POTENTIAL
-                child_snapshot: StructureSnapshot | None | object = _KEEP_STRUCTURE
-                if output_atoms is not None:
-                    child_snapshot = _snapshot_for_atoms(
-                        output_atoms, output_potential_version, source_dependencies or ())
                 prepared_state = self._prepare_child_state(
-                    input_state_id,
+                    input_state,
                     potential_path=child_potential,
                     potential_version=output_potential_version,
                     source_dependencies=source_dependencies,
-                    structure_snapshot=child_snapshot,
+                    atoms=output_atoms,
                     empty_spheres=output_empty_spheres,
                     produced_by_result_id=result_id,
                     potential_source_result_id=potential_source_result_id,

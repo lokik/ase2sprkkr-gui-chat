@@ -120,7 +120,6 @@ def test_potless_historical_state_restores_structure_not_runtime_potential(tmp_p
     child = controller.result_store.new_child_state(
         parent,
         potential_path=None,
-        produced_by_result_id=None,
     )
     result = controller.result_store.add_result(
         _result("scf"),

@@ -126,10 +126,16 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
     )
     scf_state = scf.output_state_id
     assert scf_state is not None
-    assert store.potential_source_result(scf_state) is scf
+    unchanged = store.add_result(
+        EmptySpheresResult(found=0),
+        input_state_id=scf_state, input_parameters={}, directory="run",
+        output_potential_path=str(first), output_empty_spheres=EmptySpheresState(count=0),
+    ).output_state_id
+    assert store.potential_source_result(unchanged) is scf
+    assert store.state(unchanged).potential_version == store.state(scf_state).potential_version
 
     replacement = store.new_child_state(
-        scf_state,
+        unchanged,
         potential_path=str(external),
         potential_version=FileVersion.capture(external),
     )
