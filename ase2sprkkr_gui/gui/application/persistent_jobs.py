@@ -9,7 +9,6 @@ from threading import Lock, RLock
 from typing import Any, Callable
 
 from kkrunner import MemoryRunStore
-from kkrunner.backends.contracts import BackendCapability
 from kkrunner.files.versions import file_digest
 from kkrunner.projects import ProjectRepository, ProjectRunManager
 from kkrunner.runs.manager import RunManager
@@ -65,7 +64,7 @@ def project_run_manager(projects: ProjectRepository) -> ProjectRunManager:
 
 def _execution_target(record: RunRecord) -> str:
     """Describe transport and native backend separately."""
-    transport = record.execution.transport
+    transport = record.execution.target
     backend = record.execution.backend
     label = "Local" if transport.is_local else f"{transport.kind.upper()} · {transport.host}"
     if not record.execution.available:
@@ -91,24 +90,11 @@ def _attachment_availability(record: RunRecord, state: str) -> tuple[bool, str |
             "No backend identity has been saved for this calculation yet. "
             "Refresh statuses to attempt submission recovery.",
         )
-    backend = record.execution.backend.create()
-    if BackendCapability.REATTACH not in backend.supports:
-        return False, f"The {backend.name} backend does not support reattachment."
-    if backend.name == "direct":
-        local = record.execution.transport.is_local
-        streams = (record.files.stdout, record.files.stderr)
-        if not any(
-            stream is not None and (
-                stream.local_path if local else stream.remote_path
-            )
-            for stream in streams
-        ):
-            return (
-                False,
-                "Direct execution has no saved output or error file to monitor. "
-                "Refresh statuses to check whether its process still exists.",
-            )
-    return True, None
+    stream_paths = record.files.stream_paths(remote=not record.execution.target.is_local)
+    reason = record.execution.backend.reattach_unavailable_reason(
+        record.execution.backend_id, stream_paths=stream_paths,
+    )
+    return reason is None, reason
 
 
 def _cancellation_availability(record: RunRecord, state: str) -> tuple[bool, str | None]:
@@ -122,16 +108,8 @@ def _cancellation_availability(record: RunRecord, state: str) -> tuple[bool, str
     token = record.execution.backend_id
     if token is None:
         return False, "This calculation has no saved process reference to cancel."
-    backend = record.execution.backend.create()
-    if BackendCapability.CANCEL not in backend.supports:
-        return False, f"The {backend.name} backend cannot cancel persisted processes."
-    if backend.name == "direct" and not token.startswith("direct:"):
-        return (
-            False,
-            "This older direct run has no verified PID/start-time identity. "
-            "It cannot be safely killed; you can remove its history record instead.",
-        )
-    return True, None
+    reason = record.execution.backend.cancel_unavailable_reason(token)
+    return reason is None, reason
 
 
 @dataclass(frozen=True)
