@@ -90,30 +90,6 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     assert wrong_file.is_dir() and wrong_dir.is_file()
 
 
-def test_failed_local_file_removal_preserves_history_for_retry(tmp_path, monkeypatch, make_job_source):
-    from ase2sprkkr_gui.gui.application import run_file_cleanup
-
-    output = tmp_path / "result.out"
-    output.write_text("data")
-    run = _record("run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output)),), stdout_index=0)))
-    source, store = _source(make_job_source, run)
-    plan = source.referenced_file_deletion(run.id)
-
-    def fail_delete(*_args, **_kwargs):
-        raise OSError("simulated file deletion failure")
-
-    monkeypatch.setattr(run_file_cleanup, "delete_local_files", fail_delete)
-    with pytest.raises(OSError, match="simulated file deletion failure"):
-        source.forget(
-            run.id,
-            confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
-        )
-
-    assert output.exists()
-    assert store.get(run.id).id == run.id
-    assert source.job(run.id) is not None
-
-
 def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
     output = tmp_path / "one.out"
     output.write_text("data")
@@ -213,6 +189,19 @@ def test_shared_file_requires_explicit_override_and_matching_references(tmp_path
     assert shared.exists() and store.get(first.id).id == first.id
 
     confirmed = plan.confirmed((str(shared),))
+    from kkrunner.runs import DuplicateSubmissionError
+
+    # Confirmation of sharing cannot override an active local consumer.
+    reader = store.save(replace(RunRecord.new(directory=tmp_path, files=second.files),
+                                state=RunState.RUNNING, file_state=RunFileState.WAITING))
+    active_plan = source.referenced_file_deletion(first.id)
+    assert _paths(active_plan, kind="file", shared=True) == (str(shared),)
+    with pytest.raises(DuplicateSubmissionError):
+        source.forget(first.id, confirmed=active_plan.confirmed((str(shared),)))
+    assert shared.read_text() == "shared" and store.get(first.id).id == first.id
+    _update(store, reader, state=RunState.FINISHED, file_state=RunFileState.DONE, return_code=0)
+    store.forget(reader.id)
+
     third = store.save(_record("third", tmp_path, second.files))
     with pytest.raises(RuntimeError, match="Shared file references changed"):
         source.forget(first.id, confirmed=confirmed)
@@ -429,26 +418,6 @@ def test_shared_filesystem_has_no_independent_remote_cleanup(tmp_path, make_job_
         source.remote_file_review(record.id)
 
 
-def test_confirmed_shared_file_cannot_be_deleted_during_active_run(tmp_path, make_job_source):
-    from kkrunner.runs import DuplicateSubmissionError
-
-    output = tmp_path / "shared.out"
-    output.write_text("still in use")
-    old = _record("old", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(output),), stdout_index=0)))
-    reader = replace(RunRecord.new(directory=tmp_path, files=FileManifest(input_declarations=(FileEntry(output),))),
-                     state=RunState.RUNNING, file_state=RunFileState.WAITING)
-    source, store = _source(make_job_source, old, reader)
-    plan = source.referenced_file_deletion(old.id)
-    assert _paths(plan, kind="file", shared=True) == (str(output),)
-    with pytest.raises(DuplicateSubmissionError):
-        source.forget(
-            old.id,
-            confirmed=plan.confirmed(_paths(plan, kind="file", shared=True)),
-        )
-    assert output.read_text() == "still in use"
-    assert store.get(old.id).id == old.id
-
-
 def test_local_cleanup_protects_other_runs_globs(tmp_path, make_job_source):
     member = tmp_path / "result[1].dat"
     unrelated = tmp_path / "stdout1.log"
@@ -489,6 +458,17 @@ def test_confirmed_cleanup_does_not_repeat_preview_or_observe_unselected_files(
 
     monkeypatch.setattr(run_file_deletion, "remote_file_cleanup", observe)
     selection = plan.confirmed((confirmed["path"],))
+
+    def fail_delete(*_args, **_kwargs):
+        raise OSError("simulated file deletion failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(run_file_cleanup, "delete_local_files", fail_delete)
+        with pytest.raises(OSError, match="simulated file deletion failure"):
+            source.forget(record.id, confirmed=selection)
+    assert one.exists() and store.get(record.id).id == record.id
+    assert source.job(record.id) is not None
+
     original_manifest = record.files
     _update(store, record, files=replace(original_manifest, outputs=OutputFiles((FileEntry(two),))))
     with pytest.raises(RuntimeError, match="Referenced files changed since confirmation"):
