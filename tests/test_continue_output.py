@@ -173,67 +173,34 @@ def test_overwritten_output_path_creates_new_result(tmp_path, native_output_resu
     assert len(controller.result_store.results) == 2
 
 
-def test_continue_output_reports_potential_error_once(tmp_path, monkeypatch, native_output_result):
+@pytest.mark.parametrize("potential_error", [None, ValueError("invalid POT section")])
+def test_continue_output_reports_missing_structure_once(tmp_path, monkeypatch, native_output_result, potential_error):
     output = tmp_path / "SCF.out"
     output.write_text("calculation", encoding="utf-8")
-    broken_potential = tmp_path / "SCF.pot"
     loaded = LoadedResult(
         result=native_output_result(output),
         output_path=output,
-        potential_path=broken_potential,
+        potential_path=tmp_path / "SCF.pot" if potential_error else None,
         atoms=None,
-        potential_error=ValueError("invalid POT section"),
+        potential_error=potential_error,
         directory=str(tmp_path),
-        input_parameters=None,
     )
     monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
     warnings = []
-    monkeypatch.setattr(
-        file_flows.QMessageBox,
-        "warning",
-        lambda _parent, title, message: warnings.append((title, message)),
-    )
-
+    monkeypatch.setattr(file_flows.QMessageBox, "warning",
+                        lambda _parent, title, message: warnings.append((title, message)))
     controller = WorkspaceController()
     recent = RecentFiles(tmp_path / "recent.json")
     assert not file_flows.continue_output(controller, recent, output, None)
-
-    assert len(warnings) == 1
-    title, message = warnings[0]
+    (title, message), = warnings
     assert title == "Cannot Continue Calculation"
-    assert "invalid POT section" in message
     assert "no reusable calculation state" in message
-    assert message.index("invalid POT section") < message.index("no reusable calculation state")
+    assert ("potential could not be loaded" in message) == (potential_error is not None)
+    if potential_error:
+        assert message.index(str(potential_error)) < message.index("no reusable calculation state")
     assert len(controller.result_store.results) == 1
     assert controller.state_id is None
-
-
-def test_continue_output_without_reconstructable_structure_reports_one_warning(tmp_path, monkeypatch, native_output_result):
-    output = tmp_path / "SCF.out"
-    output.touch()
-    loaded = LoadedResult(
-        result=native_output_result(output),
-        output_path=output,
-        potential_path=None,
-        atoms=None,
-        potential_error=None,
-        directory=str(tmp_path),
-        input_parameters=None,
-    )
-    monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
-    warnings = []
-    monkeypatch.setattr(
-        file_flows.QMessageBox,
-        "warning",
-        lambda _parent, title, message: warnings.append((title, message)),
-    )
-
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-    assert not file_flows.continue_output(controller, recent, output, None)
-    assert len(warnings) == 1
-    assert "no reusable calculation state" in warnings[0][1]
-    assert "potential could not be loaded" not in warnings[0][1]
+    assert recent.paths("output") == (str(output),)
 
 
 def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monkeypatch, native_output_result):
