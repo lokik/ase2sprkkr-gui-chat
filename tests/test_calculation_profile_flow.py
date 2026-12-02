@@ -74,65 +74,6 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
     assert events == expected
 
 
-def test_cancelled_profile_selection_does_not_construct_window(monkeypatch, tmp_path):
-    controller = _controller(tmp_path)
-    controller.set_active_project("existing-project")
-    constructed = []
-
-    monkeypatch.setattr(
-        calculation_flow,
-        "_select_profile",
-        lambda _parent, **_kwargs: (False, None, None, None, None, False, False),
-    )
-    monkeypatch.setattr(
-        calculation_flow,
-        "SprkkrRunWindow",
-        lambda **kwargs: constructed.append(kwargs),
-    )
-
-    assert calculation_flow.run_calculation(
-        controller,
-        RecentFiles(tmp_path / "recent.json"),
-        object(),
-    ) is None
-    assert constructed == []
-    assert controller.active_project_id == "existing-project"
-
-
-def test_automatic_profile_is_distinct_from_cancel(monkeypatch, tmp_path):
-    controller = _controller(tmp_path)
-    captured = {}
-
-    class Window:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(
-        calculation_flow,
-        "_select_profile",
-        lambda _parent, **_kwargs: (True, None, None, str(tmp_path), None, False, False),
-    )
-    monkeypatch.setattr(
-        calculation_flow,
-        "profile_summary_fields",
-        lambda name: (("Profile", "automatic"),),
-    )
-
-    assert calculation_flow.run_calculation(
-        controller,
-        RecentFiles(tmp_path / "recent.json"),
-        object(),
-    ) is not None
-    assert captured["profile_name"] is None
-
-
 def test_directory_is_chosen_with_execution_profile(monkeypatch, tmp_path):
     controller = _controller(tmp_path)
     controller.change_directory(None)
@@ -164,21 +105,38 @@ def test_directory_is_chosen_with_execution_profile(monkeypatch, tmp_path):
     assert controller.directory == str(tmp_path)
 
 
-def test_cancelling_execution_setup_with_no_directory_is_side_effect_free(
-    monkeypatch, tmp_path
-):
+@pytest.mark.parametrize("accepted", [False, True])
+def test_automatic_profile_or_cancel_with_unset_directory(monkeypatch, tmp_path, accepted):
     controller = _controller(tmp_path)
     controller.change_directory(None)
-    old_generation = controller.directory_generation
-    monkeypatch.setattr(
-        calculation_flow, "_select_profile",
-        lambda _parent, **_kwargs: (False, None, None, None, None, False, False),
-    )
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is None
-    assert controller.directory is None
-    assert controller.directory_generation == old_generation
+    controller.set_active_project("existing-project")
+    generation = controller.directory_generation
+    captured = []
+
+    class Window:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+
+        def show(self):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
+    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
+    monkeypatch.setattr(calculation_flow, "_select_profile",
+                        lambda *a, **k: (accepted, None, None, str(tmp_path) if accepted else None,
+                                         None, False, False))
+    result = calculation_flow.run_calculation(controller, RecentFiles(tmp_path / "recent.json"), object())
+    if accepted:
+        assert result is not None and captured[0]["profile_name"] is None
+        assert controller.directory == str(tmp_path)
+        assert controller.active_project_id is None
+    else:
+        assert result is None and not captured
+        assert controller.directory is None and controller.directory_generation == generation
+        assert controller.active_project_id == "existing-project"
 
 
 def test_selected_project_becomes_active_and_is_bound_to_run(

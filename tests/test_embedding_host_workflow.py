@@ -69,6 +69,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
         assert not isinstance(source, SPRKKRAtoms) or not source.has_potential()
 
     parameters = InputParameters.create("SCF")
+    controller.replace_input_parameters(parameters)
     monkeypatch.setattr(calculation, "select_guided_input_parameters",
                         lambda *_args, **_kwargs: parameters)
     launched = []

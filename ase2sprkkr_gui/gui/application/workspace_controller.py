@@ -451,11 +451,11 @@ class WorkspaceController(QObject):
         return path, version
 
     def create_calculation_request(self, parameters=None, *, restart_scf=False) -> CalculationRequest:
-        """Capture workspace inputs; transient tasks may choose their directory later."""
+        """Capture workspace inputs before choosing the execution directory."""
         atoms = self.atoms
         directory = self.directory
         if parameters is None:
-            parameters = self.input_parameters if directory else None
+            parameters = self.input_parameters
         state_id = self.state_id
         if (
             atoms is None
@@ -463,7 +463,7 @@ class WorkspaceController(QObject):
             or state_id is None
         ):
             raise CalculationNotReady(
-                "Structure, input parameters, working directory and calculation state are required."
+                "Structure, input parameters and calculation state are required."
             )
         if self.structure_kind() == "0d" and not self.can_run_embedding():
             raise CalculationNotReady(
