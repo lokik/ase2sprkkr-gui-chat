@@ -271,6 +271,7 @@ def test_source_cancel_and_forget_delegate_to_manager(make_job_source):
 
 
 def test_file_only_results_join_project_history_without_fake_run(tmp_path, monkeypatch, make_job_source):
+    from kkrunner import RunManager
     from kkrunner.projects import ProjectRepository
     from ase2sprkkr_gui.gui.application.imported_project_results import assign
 
@@ -285,7 +286,9 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
         projects, [SimpleNamespace(output_path=output, output_version=FileVersion.capture(output))], first.id
     ) == 1
 
-    manager = SimpleNamespace(store=Store(record(RunState.FINISHED)))
+    manager = RunManager(projects.run_store)
+    native = manager.store.save(RunRecord.new(directory=tmp_path, project_id=first.id,
+                                             metadata={"ase2sprkkr": {"task": "DOS"}}))
     source = make_job_source(manager, projects=projects)
     imported = next(job for job in source.jobs() if job.imported_path is not None)
     assert imported.id.startswith("external:")
@@ -316,10 +319,14 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     with pytest.raises(RuntimeError, match="changed since it was assigned"):
         source.load_result(imported.id)
 
-    source.reassign_runs(
-        projects, (imported.id,), second.id,
-        expected_project_ids={imported.id: first.id},
-    )
+    changes = []
+    source.subscribe(changes.append)
+    source.reassign_runs(second.id, expected_project_ids=dict.fromkeys((native.id, imported.id), first.id))
+    assert {job.project_id for job in source.jobs()} == {second.id}
+    assert len(changes) == 1 and set(changes[0]) == {native.id, imported.id}
+    with pytest.raises(ValueError, match="Project assignment changed"):
+        source.reassign_runs(first.id, expected_project_ids={native.id: second.id, imported.id: first.id})
+    assert source.job(native.id).project_id == first.id
     assert source.job(imported.id).project_id == second.id
 
     source.forget(imported.id)

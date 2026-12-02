@@ -783,10 +783,5 @@ class PersistentJobsController(QObject):
             view.set_result_error(job_id, str(exc))
             QMessageBox.warning(view, "Result Refresh Failed", str(exc))
 
-    def reassign_runs(
-        self, projects, job_ids: tuple[str, ...], project_id: str | None,
-        *, expected_project_ids: dict[str, str | None],
-    ) -> None:
-        self._source.reassign_runs(
-            projects, job_ids, project_id, expected_project_ids=expected_project_ids
-        )
+    def reassign_runs(self, project_id: str | None, *, expected_project_ids) -> None:
+        self._source.reassign_runs(project_id, expected_project_ids=expected_project_ids)
