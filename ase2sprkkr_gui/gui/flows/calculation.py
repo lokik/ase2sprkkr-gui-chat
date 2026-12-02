@@ -250,7 +250,7 @@ def run_calculation(
             return None
 
         def finished(loaded) -> None:
-            adoption = (controller.adopt_calculation_result(loaded, request=request)
+            adoption = (controller.adopt_result(loaded, request=request)
                         if on_result_loaded is None else
                         on_result_loaded(loaded, request))
             loaded = adoption.loaded
@@ -463,7 +463,7 @@ def configure_and_run_host_scf(
     def adopt_host_result(loaded, _request):
         # The host SCF is a separate periodic calculation, not a cluster
         # result. Keep its own result lineage in the project history.
-        adoption = controller.adopt_external_result(loaded)
+        adoption = controller.adopt_result(loaded)
         try:
             # Result atoms need not carry a Potential attached to themselves.
             # Read the native result instead; a missing/invalid host must never
