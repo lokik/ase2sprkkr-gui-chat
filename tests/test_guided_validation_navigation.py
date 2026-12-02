@@ -46,6 +46,9 @@ def test_guided_accept_validates_once_and_navigates_by_structured_path(
     monkeypatch.setattr(dialog, "_commit_pending", lambda: True)
     monkeypatch.setattr(dialog, "select_page", selected_pages.append)
     monkeypatch.setattr(guided_input, "validate_setup", validate)
+    dialog.session.set_value(("SCF", "MIX"), 0.123)
+    assert validated == [dialog.session.working_parameters]
+    validated.clear()
     monkeypatch.setattr(guided_input.QMessageBox, "critical",
                         lambda _parent, _title, text: messages.append(text))
     dialog._accept()
