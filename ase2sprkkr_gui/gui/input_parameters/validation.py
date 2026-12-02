@@ -1,9 +1,7 @@
 """Completion checks shared by both dialogs, without save-only I/O requirements."""
 from __future__ import annotations
 
-from ase2sprkkr.common.warnings import DataValidityError
-from ase2sprkkr.input_parameters.definitions.arpes import angular_scan_errors
-from ase2sprkkr.input_parameters.definitions._sections import energy_reference_error
+from ase2sprkkr.common.warnings import DataValidityError, DataValidityErrors
 
 from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath
 
@@ -21,23 +19,12 @@ class InputParametersValidationError(ValueError):
 
 
 def validate_setup(parameters):
-    """Validate an accepted edit without requiring calculator-supplied POTFIL."""
+    """Adapt native completion diagnostics for both dialogs."""
     try:
-        parameters.validate(why='set')
+        parameters.validate(why="setup")
     except DataValidityError as error:
-        raise InputParametersValidationError(str(error)) from error
-    errors: list[tuple[str, InputParameterPath]] = []
-    if 'ENERGY' in parameters:
-        error = energy_reference_error(parameters.ENERGY)
-        if error:
-            errors.append((error, ('ENERGY', 'EMIN')))
-    if parameters.task_definition.name.lower() == 'arpes':
-        errors.extend(
-            (error, ('SPEC_EL', 'THETA'))
-            for error in angular_scan_errors(parameters)
-        )
-    if errors:
+        errors = error.exceptions if isinstance(error, DataValidityErrors) else (error,)
         raise InputParametersValidationError(
-            '\n'.join(message for message, _path in errors),
-            errors[0][1],
-        )
+            "\n".join(map(str, errors)),
+            next((issue.path for issue in errors if issue.path is not None), None),
+        ) from error
