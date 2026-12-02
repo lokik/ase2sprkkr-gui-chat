@@ -237,6 +237,7 @@ def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(t
     generations = _generations(controller)
     request_a = controller.create_calculation_request()
     request_b = controller.create_calculation_request()
+    request_c = controller.create_calculation_request()
     first = _result("DOS")
     second = _result("BSF")
 
@@ -253,19 +254,12 @@ def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(t
         first,
     )
 
-
-def test_structure_change_does_not_reject_completed_job_from_history(tmp_path):
-    controller = _controller(tmp_path)
-    request = controller.create_calculation_request()
-    old_structure_id = request.structure_id
     controller.replace_structure(Atoms("Cu"))
-    result = _result("DOS")
-
-    adoption = controller.adopt_calculation_result(_loaded(result), request=request)
-
+    late = _result("DOS")
+    adoption = controller.adopt_calculation_result(_loaded(late), request=request_c)
     assert not adoption.workspace_updated
-    assert controller.result_store.results[0].result is result
-    assert controller.result_store.results[0].structure_id == old_structure_id
+    assert controller.result_store.results[0].result is late
+    assert controller.result_store.results[0].structure_id == request_c.structure_id
     assert controller.atoms.get_chemical_symbols() == ["Cu"]
 
 
