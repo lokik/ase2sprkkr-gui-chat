@@ -329,9 +329,9 @@ def test_import_rejects_structure_changed_after_worker_read(tmp_path, native_out
     version = FileVersion.capture(potential)
     loaded = LoadedResult(
         result=native_output_result(out),
-        output_path=out, potential_path=potential,
+        potential_path=potential,
         atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-        potential_error=None, directory=str(tmp_path),
+        potential_error=None
         parsed_potential_version=version,
     )
     controller = WorkspaceController()
@@ -353,9 +353,9 @@ def test_import_preserves_preparsed_potential_version(tmp_path, native_output_re
     output.touch()
     loaded = LoadedResult(
         result=native_output_result(output),
-        output_path=output, potential_path=potential,
+        potential_path=potential,
         atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-        potential_error=None, directory=str(tmp_path),
+        potential_error=None
         parsed_potential_version=version,
     )
     controller = WorkspaceController()
@@ -400,9 +400,9 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
     def adopt():
         version = FileVersion.capture(pot)
         return controller.adopt_external_result(LoadedResult(
-            result=result, output_path=output, potential_path=pot,
+            result=result, potential_path=pot,
             atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-            potential_error=None, directory=str(tmp_path),
+            potential_error=None
             parsed_potential_version=version,
             source_dependencies=((host, FileVersion.capture(host)),),
         )).record

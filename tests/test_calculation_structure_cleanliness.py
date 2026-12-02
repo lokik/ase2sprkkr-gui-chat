@@ -35,11 +35,9 @@ def _calculation_result(atoms, potential):
 
     return LoadedResult(
         result=Result(),
-        output_path=None,
         potential_path=potential,
         atoms=atoms,
         potential_error=None,
-        directory=str(potential.parent),
     )
 
 

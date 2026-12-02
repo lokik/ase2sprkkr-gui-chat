@@ -46,8 +46,8 @@ def test_empty_sphere_search_without_geometry_change_is_repeatable_and_restorabl
     controller.replace_input_parameters(object())
     result = SimpleNamespace(task_name="dos", produces_potential=False)
     controller.adopt_calculation_result(
-        LoadedResult(result=result, output_path=None, potential_path=None,
-                     atoms=None, potential_error=None, directory=None),
+        LoadedResult(result=result, potential_path=None,
+                     atoms=None, potential_error=None),
         request=request,
     )
     assert controller.empty_spheres is state.empty_spheres

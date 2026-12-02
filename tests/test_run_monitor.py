@@ -432,8 +432,8 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 
     loaded = LoadedResult(
-        result=result, output_path=None, potential_path=None, atoms=None,
-        potential_error=None, directory=None,
+        result=result, potential_path=None, atoms=None,
+        potential_error=None,
     )
     window._on_finished(loaded)
 

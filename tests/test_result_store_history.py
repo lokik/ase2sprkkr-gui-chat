@@ -35,11 +35,9 @@ def _loaded(
 ):
     return LoadedResult(
         result=result,
-        output_path=None,
         potential_path=Path(potential_path) if potential_path is not None else None,
         atoms=atoms,
         potential_error=None,
-        directory=None,
         input_parameters=input_parameters,
     )
 

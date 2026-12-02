@@ -13,9 +13,6 @@ from kkrunner.files import FileManifest
 from kkrunner.files.availability import capture_local_manifest
 
 from ase2sprkkr_gui.gui.application.imported_project_results import assign, assignments
-from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.flows import files as file_flows
 
 
@@ -73,55 +70,6 @@ def test_concurrent_import_assignments_keep_both_references(tmp_path, monkeypatc
     with pytest.raises(ValueError, match="assignment changed"):
         refs.reassign_references(projects, None, expected_project_ids=dict.fromkeys(keys, project.id))
     assert read(projects) == before
-
-
-def test_directory_import_skips_unparseable_files_and_keeps_workspace(
-    tmp_path, monkeypatch,
-):
-    _application = _app()
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-    folder = tmp_path / "results"
-    folder.mkdir()
-    for name in ("b.out", "a.out", "broken.out", "notes.log"):
-        (folder / name).write_text(name)
-    seen = []
-
-    def fake_load(path, *, cache=None):
-        seen.append(path.name)
-        if path.name == "broken.out":
-            raise ValueError("not an SPR-KKR output")
-        return LoadedResult(
-            result=SimpleNamespace(), output_path=path, potential_path=None,
-            atoms=None, potential_error=None, directory=str(folder),
-        )
-
-    adopted = []
-    monkeypatch.setattr(file_flows, "load_result_file", fake_load)
-    monkeypatch.setattr(
-        file_flows, "run_modal_task",
-        lambda parent, task, **kwargs: kwargs["on_success"](task()),
-    )
-
-    def adopt(loaded, *, select_result):
-        adopted.append((loaded.output_path.name, select_result))
-        return SimpleNamespace(potential_path=None, potential_error=None)
-
-    monkeypatch.setattr(controller, "adopt_external_result", adopt)
-    warnings = []
-    monkeypatch.setattr(file_flows.QMessageBox, "warning",
-                        lambda _parent, _title, detail: warnings.append(detail))
-    monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *a, **kw: None)
-    directory_before = controller.directory
-
-    imported = file_flows.load_output_directory(controller, history, folder, None)
-
-    assert [path.name for path in imported] == ["a.out", "b.out"]
-    assert seen == ["a.out", "b.out", "broken.out"]
-    assert len(warnings) == 1 and "broken.out" in warnings[0]
-    assert "notes.log" not in warnings[0]
-    assert adopted == [("a.out", False), ("b.out", True)]
-    assert controller.directory == directory_before
 
 
 def test_assigning_tracked_result_moves_existing_run_without_imported_duplicate(
