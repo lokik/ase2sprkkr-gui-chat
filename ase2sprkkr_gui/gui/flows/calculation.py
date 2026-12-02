@@ -204,7 +204,7 @@ def run_calculation(
         initial_directory = controller.directory
         if request_override is not None and not restore_run_directory:
             initial_directory = request_override.directory or initial_directory
-        selection = _select_profile(
+        accepted, profile_name, identification, directory, project_id, prepare_only, clear_cache = _select_profile(
             parent,
             input_parameters=(request_override.input_parameters if request_override is not None
                               else controller.input_parameters),
@@ -217,9 +217,6 @@ def run_calculation(
             initial_clear_cache=clear_cache,
             directory_is_explicit=restore_run_directory,
         )
-        accepted, profile_name, identification, directory, project_id = selection[:5]
-        prepare_only = bool(selection[5]) if len(selection) > 5 else False
-        clear_cache = bool(selection[6]) if len(selection) > 6 else clear_cache
         if not accepted or not directory:
             return None
         # Selecting a project for a run also makes it the active project.
