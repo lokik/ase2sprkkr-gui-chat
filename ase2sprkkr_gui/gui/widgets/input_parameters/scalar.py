@@ -112,8 +112,7 @@ class _ScalarValueEditor(ParameterValueEditor):
         return self._commit.error
 
     def refresh(self) -> None:
-        with QSignalBlocker(self):
-            self._show_state(self._read_state())
+        self._sync_display()
         self._commit.refresh()
 
     def commit(self, *_args: Any) -> bool:
@@ -356,9 +355,7 @@ class TextEditor(QLineEdit, _ScalarValueEditor):
             if self._allow_empty:
                 return
             if self._nullable:
-                self._apply_user_value(None)
-                self._sync_display()
-                return
+                return super()._apply_draft(None)
             raise EditorValidationError(f"{self._value_name} must have a value")
 
         try:
@@ -374,8 +371,7 @@ class TextEditor(QLineEdit, _ScalarValueEditor):
         except (SyntaxError, TypeError, ValueError) as error:
             raise EditorValidationError(str(error)) from error
 
-        self._apply_user_value(value)
-        self._sync_display()
+        super()._apply_draft(value)
 
     def _show_state(self, state: FieldValue) -> None:
         value = None if state.implicit_default else state.value
