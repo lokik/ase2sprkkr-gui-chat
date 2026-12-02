@@ -255,7 +255,7 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     projects = ProjectRepository(tmp_path / "projects")
     first = projects.create("First")
     second = projects.create("Second")
-    output = tmp_path / "old-calculation.out"
+    output = tmp_path / "old::calculation.out"
     output.write_text("external calculation")
     finished = datetime(2025, 7, 18, 13, 42, 25, tzinfo=timezone.utc)
     os.utime(output, (finished.timestamp(), finished.timestamp()))
@@ -267,7 +267,7 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     source = make_job_source(manager, projects=projects)
     imported = next(job for job in source.jobs() if job.imported_path is not None)
     assert imported.id.startswith("external:")
-    assert imported.dataset == "old-calculation.out"
+    assert imported.dataset == output.name
     assert imported.project_id == first.id
     assert imported.state == "imported"
     assert imported.finished_at == finished.isoformat()

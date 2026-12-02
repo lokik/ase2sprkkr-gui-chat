@@ -23,6 +23,12 @@ def result_key(record) -> str | None:
     return f"{Path(record.output_path).expanduser().resolve()}::{digest or ''}"
 
 
+def reference_parts(key: str) -> tuple[str, str]:
+    """Decode the recorded output pathname and digest."""
+    path, digest = key.rsplit("::", 1)
+    return path, digest
+
+
 def assignments(projects) -> dict[str, str | None]:
     file = assignment_path(projects)
     try:
@@ -59,33 +65,21 @@ def reference_id(key: str) -> str:
     return "external:" + sha256(key.encode("utf-8")).hexdigest()
 
 
-def reassign_references(
-    projects, reference_ids, destination: str | None, *, expected_project_ids
-) -> None:
+def reassign_references(projects, destination: str | None, *, expected_project_ids) -> None:
     """Move file references without changing an actual calculation run."""
     if destination is not None:
         projects.project(destination)
-    reference_ids = tuple(reference_ids)
     with _update_assignments(projects) as mapping:
-        identities = {reference_id(key): key for key in mapping}
-        for ref_id in reference_ids:
-            key = identities.get(ref_id)
-            if key is None:
-                raise KeyError(ref_id)
-            if mapping[key] != expected_project_ids[ref_id]:
-                raise ValueError(f"Project assignment changed for {ref_id}")
-        for ref_id in reference_ids:
-            mapping[identities[ref_id]] = destination
+        for key, expected in expected_project_ids.items():
+            if mapping[key] != expected:
+                raise ValueError(f"Project assignment changed for {key}")
+        mapping.update(dict.fromkeys(expected_project_ids, destination))
 
 
-def remove_reference(projects, ref_id: str) -> None:
+def remove_reference(projects, key: str) -> None:
     """Forget only the project reference, not the physical output file."""
     with _update_assignments(projects) as mapping:
-        for key in tuple(mapping):
-            if reference_id(key) == ref_id:
-                del mapping[key]
-                return
-        raise KeyError(ref_id)
+        del mapping[key]
 
 
 def _save_assignments(projects, mapping: dict[str, str | None]) -> None:
