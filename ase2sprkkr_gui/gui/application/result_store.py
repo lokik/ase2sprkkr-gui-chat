@@ -74,7 +74,6 @@ class CalculationStateRecord:
     potential_version: FileVersion | None
     structure_snapshot: StructureSnapshot | None = None
     empty_spheres: EmptySpheresState | None = None
-    produced_by_result_id: int | None = None
     potential_source_result_id: int | None = None
     # Additional potential sources; the primary version is stored separately.
     source_dependencies: tuple[tuple[Path, FileVersion], ...] = ()
@@ -95,7 +94,6 @@ class ResultRecord:
     id: int
     result: Any
     task_name: str
-    structure_id: int | None
     input_state_id: int | None
     output_state_id: int | None
     input_parameters: Any | None
@@ -155,14 +153,6 @@ class ResultStore:
     @property
     def structures(self) -> tuple[StructureRecord, ...]:
         return tuple(self._structures.values())
-
-    def structure_results(self, structure_id: int) -> tuple[ResultRecord, ...]:
-        """Return native results for one structure in recording order."""
-        return tuple(
-            record
-            for record in self._results.values()
-            if record.structure_id == structure_id and not record.imported
-        )
 
     def structure(self, structure_id: int) -> StructureRecord:
         return self._structures[structure_id]
@@ -229,7 +219,6 @@ class ResultStore:
         source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
         atoms: Any | None = None,
         empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
-        produced_by_result_id: int | None = None,
         potential_source_result_id: int | None = None,
         new_branch: bool = False,
     ) -> _PreparedState:
@@ -272,7 +261,6 @@ class ResultStore:
             potential_version=potential_version,
             structure_snapshot=snapshot,
             empty_spheres=empty_spheres,
-            produced_by_result_id=produced_by_result_id,
             potential_source_result_id=potential_source_result_id,
             source_dependencies=source_dependencies,
         )
@@ -379,7 +367,6 @@ class ResultStore:
                     return record
 
         input_state = self.state(input_state_id) if input_state_id is not None else None
-        structure_id = input_state.structure_id if input_state is not None else None
 
         result_id = len(self._results) + 1
         potential_source_result_id = (
@@ -405,10 +392,8 @@ class ResultStore:
                 source_dependencies=source_dependencies,
                 atoms=output_atoms,
                 empty_spheres=output_empty_spheres,
-                produced_by_result_id=result_id if produces_state else None,
                 potential_source_result_id=potential_source_result_id,
             )
-            structure_id = prepared_state.state.structure_id
             if produces_state:
                 output_state_id = prepared_state.state.id
             else:
@@ -421,7 +406,6 @@ class ResultStore:
             id=result_id,
             result=result,
             task_name=_task_name(result),
-            structure_id=structure_id,
             input_state_id=input_state_id,
             output_state_id=output_state_id,
             input_parameters=_snapshot_input_parameters(input_parameters),

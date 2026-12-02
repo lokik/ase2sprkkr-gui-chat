@@ -17,11 +17,10 @@ from ase2sprkkr_gui.gui.application.result_store import ResultStore
 
 def _add_result(store: ResultStore, path: Path):
     if not store.structures:
-        structure_id, state_id = store.new_structure_state(
+        _, state_id = store.new_structure_state(
             Atoms("Fe"), potential_path=None
         )
     else:
-        structure_id = store.structures[0].id
         state_id = store.results[-1].input_state_id
         assert state_id is not None
 
@@ -55,7 +54,7 @@ def test_missing_historical_result_file_disables_value_actions(tmp_path):
     presentation = present_result_record(
         store,
         record,
-        current_structure_id=record.structure_id,
+        current_structure_id=store.state_for_result(record).structure_id,
         current_state_id=record.input_state_id,
     )
 
@@ -78,7 +77,7 @@ def test_historical_result_never_substitutes_a_different_calculation(tmp_path):
 
     def present(record):
         return present_result_record(
-            store, record, current_structure_id=record.structure_id,
+            store, record, current_structure_id=store.state_for_result(record).structure_id,
             current_state_id=record.input_state_id,
         )
 
@@ -98,7 +97,7 @@ def test_uncaptured_file_cannot_be_adopted_by_old_gui_result(tmp_path):
     record, value = _add_result(store, path)
     path.write_text("later run")
     presentation = present_result_record(
-        store, record, current_structure_id=record.structure_id,
+        store, record, current_structure_id=store.state_for_result(record).structure_id,
         current_state_id=record.input_state_id,
     )
     native = next(item for item in presentation.values if item.value is value)

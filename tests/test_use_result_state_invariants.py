@@ -69,7 +69,7 @@ def test_use_result_state_never_substitutes_current_atoms_for_historical_state(t
         request=historical_request,
     )
     assert not historical.workspace_updated
-    assert current.record.structure_id == historical.record.structure_id
+    assert current.record.input_state_id == historical.record.input_state_id
     assert controller.atoms is current_atoms
 
     controller.use_result_state(historical.record.id)

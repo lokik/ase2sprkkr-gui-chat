@@ -88,13 +88,12 @@ class StructureState:
     """Atom-centred state from which the next calculation will start.
 
     ``atoms`` is the sole physical authority, including an attached SPR-KKR
-    potential. ``potential_path`` and the result-tree ids are read-only
+    potential. ``potential_path`` and the state id are read-only
     bookkeeping that changes only together with this structure state.
     """
 
     atoms: Any | None = None
     potential_path: str | None = None
-    structure_id: int | None = None
     state_id: int | None = None
     empty_spheres: EmptySpheresState | None = None
     restarted: bool = False

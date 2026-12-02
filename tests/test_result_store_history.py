@@ -72,7 +72,8 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
     controller.replace_input_parameters(_Parameters(2))
     controller.replace_structure(Atoms("Ni"))
     assert _results(controller) == tuple(reversed(results))
-    assert {record.structure_id for record in controller.result_store.results} == {structure_id}
+    assert {controller.result_store.state_for_result(record).structure_id
+            for record in controller.result_store.results} == {structure_id}
     assert controller.structure_id != structure_id
 
 

@@ -46,8 +46,7 @@ def result_action_availability(
     active_state = store.state(current_state_id) if current_state_id is not None else None
     different_state = state is not None and state.id != current_state_id
     different_structure = (
-        record.structure_id is not None
-        and record.structure_id != current_structure_id
+        state is not None and state.structure_id != current_structure_id
     )
 
     recorded_potential = state.potential_version if state is not None else None
@@ -137,9 +136,11 @@ def new_calculation_source(
         return NewCalculationSource()
 
     target = source = None
-    for record in store.structure_results(structure_id):
+    for record in reversed(store.results):
+        if record.imported:
+            continue
         state = store.state_for_result(record)
-        if state is None:
+        if state is None or state.structure_id != structure_id:
             continue
         if target is not None and state.branch_id != target.branch_id:
             return None

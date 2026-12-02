@@ -88,11 +88,11 @@ def test_empty_sphere_update_publishes_found_count_and_new_state():
     assert controller.empty_spheres == EmptySpheresState(1, {"radius": 1.25})
     record = controller.result_store.results[0]
     assert record.result == EmptySpheresResult(found=1)
-    assert record.structure_id == structure_id
     assert record.input_state_id == input_state_id
     assert record.output_state_id == controller.state_id
     state = controller.result_store.state(controller.state_id)
     assert state.parent_id == input_state_id
+    assert state.structure_id == structure_id
     assert state.empty_spheres == controller.empty_spheres
     assert published == [None]
     assert controller.potential_path is None
