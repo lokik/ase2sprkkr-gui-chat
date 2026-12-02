@@ -115,7 +115,8 @@ def test_launch_uses_explicit_project_or_session_and_preserves_captured_context(
     assert manager.projects is repository
     assert manager.store.directory == repository.directory.parent / "projects_runs"
 
-    gui.set_active_project(chosen.id)
+    later = repository.create("Later")
+    gui.set_active_project(later.id)
     assert monitor.execution_context == (manager, chosen.id)
     monitor.close()
 
@@ -124,5 +125,5 @@ def test_launch_uses_explicit_project_or_session_and_preserves_captured_context(
     gui._track_launch_monitor(session_monitor)
     assert session_monitor.execution_context == (gui.session_manager, None)
     assert session_monitor in gui.persistent_jobs_controller.monitor_windows()
-    assert gui.active_project_id == chosen.id
+    assert gui.active_project_id == later.id
     session_monitor.close()
