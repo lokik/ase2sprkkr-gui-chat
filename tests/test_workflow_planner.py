@@ -131,7 +131,8 @@ def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
     history = RecentSnapshot(
         structures=("/tmp/Fe.cif",),
         outputs=("/tmp/scf.out", "/tmp/older.out"),
-        last_kind="output",
+        inputs=("/tmp/first.inp", "/tmp/second.inp"),
+        last_kind="input",
     )
     plan = WorkflowPlanner().initial_plan(history)
 
@@ -187,37 +188,17 @@ def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
         for item in group.items
     )
 
+    repeat = plan.group(WorkflowSection.CUSTOM).actions[1]
+    assert repeat.title == "Repeat calculation"
+    assert repeat.command == RepeatRecentInput("/tmp/first.inp")
+    assert [item.command for item in repeat.menu[0].items] == [RepeatRecentInput("/tmp/first.inp"), RepeatRecentInput("/tmp/second.inp")]
+
     empty = WorkflowPlanner().initial_plan(RecentSnapshot(structures=("/tmp/Fe.cif",), last_kind="structure"))
     menu = empty.group(WorkflowSection.LOAD).actions[-1].menu
     assert menu[0].items
     assert menu[1].items == ()
     assert menu[1].empty_text == "(No recent files)"
     assert menu[1].footer is None
-
-
-def test_recent_input_is_repeated_from_custom_not_continue():
-    plan = WorkflowPlanner().initial_plan(RecentSnapshot(
-        inputs=("/tmp/first.inp", "/tmp/second.inp"),
-        outputs=("/tmp/result.out",),
-        last_kind="input",
-    ))
-    load = plan.group(WorkflowSection.LOAD)
-    assert load is not None
-    assert isinstance(load.actions[-1].command, ContinueRecent)
-    assert load.actions[-1].command.kind == "output"
-    assert [group.title for group in load.actions[-1].menu] == [
-        "Structures", "Results",
-    ]
-
-    custom = plan.group(WorkflowSection.CUSTOM)
-    assert custom is not None
-    repeat = custom.actions[1]
-    assert repeat.title == "Repeat calculation"
-    assert repeat.command == RepeatRecentInput("/tmp/first.inp")
-    assert [item.command for item in repeat.menu[0].items] == [
-        RepeatRecentInput("/tmp/first.inp"),
-        RepeatRecentInput("/tmp/second.inp"),
-    ]
 
 
 def test_current_structure_plan_has_canonical_group_order_without_output_loader():

@@ -1390,7 +1390,7 @@ def test_2d_transition_region_excludes_leads_but_whole_host_shows_them():
     assert all(site.original_site == 1 for site in dialog._rendered_sites)
 
 
-@pytest.mark.parametrize("dimension,projection", [(2, 0), (3, 1), (3, 2), (2, 3)])
+@pytest.mark.parametrize("dimension,projection", [(2, 0), (3, 0), (3, 1), (3, 2), (2, 3)])
 def test_real_preview_click_selects_matching_table_site_and_edits_only_it(
     dimension, projection,
 ):

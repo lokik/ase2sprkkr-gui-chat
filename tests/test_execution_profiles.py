@@ -116,13 +116,7 @@ def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
         assert execution_profiles.profile_summary_fields(None)[2] == ("MPI", value)
         assert f"· {description}\n" in execution_profiles.profile_description(None)
 
-
-def test_profile_summary_detached_direct_execution(monkeypatch):
-    profile = SPRKKRProfile(backend="direct", detached=True)
-    monkeypatch.setattr(
-        execution_profiles, "resolve_sprkkr_profile",
-        lambda _name, *, configuration=None: profile,
-    )
+    profile = replace(profile, detached=True)
     for executor, host, expected in (
         ("local", None, "Local execution · direct (detached)"),
         ("ssh", "cluster", "SSH to cluster · direct (detached)"),
@@ -130,3 +124,5 @@ def test_profile_summary_detached_direct_execution(monkeypatch):
         profile = replace(profile, executor=executor, host=host)
         assert execution_profiles.profile_summary_fields(None)[0] == ("Execution", expected)
         assert execution_profiles.profile_description(None).startswith(expected + " · MPI ")
+
+
