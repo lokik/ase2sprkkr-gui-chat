@@ -6,11 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kkrunner.files import FileState
-
 from ase2sprkkr import TaskResult
 from ase2sprkkr.outputs import OutputOnlyResult
-from ase2sprkkr.outputs.file_provenance import result_file_manifest
 from ase2sprkkr.outputs.result_options import OutputFileOption
 
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresCount
@@ -111,9 +108,6 @@ def _error_value(name: str, exc: Exception | None = None) -> ResultValuePresenta
 def _present_value(
     key: str,
     value: Any,
-    *,
-    warning: str | None = None,
-    disable_actions: bool = False,
 ) -> ResultValuePresentation:
     try:
         name = str(value.display_name)
@@ -125,21 +119,27 @@ def _present_value(
         return _error_value(f"{key}: unavailable", exc)
 
     try:
-        actions = tuple(str(action) for action in value.actions())
-        if disable_actions:
-            # Missing historical data cannot be read or copied, but navigating
-            # to the containing directory remains safe and useful.
-            actions = tuple(a for a in actions if a == "open_directory")
+        warning = None
+        if isinstance(value, OutputFileOption):
+            actions, reason = value.actions_with_reason()
+            if reason:
+                warning = {
+                    "recorded_version_changed": "The historical result file was overwritten; the original data are unavailable.",
+                    "recorded_file_missing": "The historical result file no longer exists.",
+                    "recorded_file_unavailable": "The historical result file cannot currently be inspected.",
+                    "not_in_manifest": "No file identity was captured for this result.",
+                }.get(reason, "The file cannot be used for this result.")
+        else:
+            actions = tuple(str(action) for action in value.actions())
     except Exception as exc:
         logger.exception("Failed to load actions for output value %r", key)
-        action_warning = f"Actions could not be loaded: {exc}"
         return ResultValuePresentation(
             value=value,
             name=name,
             info=info,
             summary=summary,
             actions=(),
-            warning="\n\n".join(part for part in (warning, action_warning) if part),
+            warning=f"Actions could not be loaded: {exc}",
             always_visible=True,
         )
 
@@ -182,27 +182,10 @@ def present_result(
             actions=actions or ResultActionAvailability(),
         )
 
-    historical = isinstance(result, TaskResult) and result_file_manifest(result) is not None
-    values: list[ResultValuePresentation] = []
-    has_unavailable_file = False
-    for key, value in items:
-        warning = None
-        if historical and isinstance(value, OutputFileOption):
-            version = value.recorded_version
-            if version is None:
-                warning = "No file identity was captured for this result."
-            else:
-                warning = {
-                    FileState.OVERWRITTEN: "The historical result file was overwritten; the original data are unavailable.",
-                    FileState.MISSING: "The historical result file no longer exists.",
-                    FileState.UNAVAILABLE: "The historical result file cannot currently be inspected.",
-                }.get(version.state(value.path()))
-        has_unavailable_file |= warning is not None
-        values.append(_present_value(str(key), value, warning=warning,
-                                     disable_actions=warning is not None))
-
-    file_warning = ("⚠ Some historical result files are no longer available."
-                    if has_unavailable_file else None)
+    values = [_present_value(str(key), value) for key, value in items]
+    file_warning = ("⚠ Some result files are no longer available."
+                    if any(isinstance(item.value, OutputFileOption) and item.warning for item in values)
+                    else None)
 
     if isinstance(result, OutputOnlyResult):
         warning = (
