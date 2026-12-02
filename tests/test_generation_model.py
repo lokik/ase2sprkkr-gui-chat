@@ -100,13 +100,25 @@ def test_workspace_generations_are_independent(tmp_path):
         project.next(),
     )
 
-    controller.replace_structure(Atoms("Cu"))
+    atoms = Atoms("Cu")
+    controller.replace_structure(atoms, potential_path="Cu.pot")
     assert _generations(controller) == (
         structure.next(),
         inputs.next(),
         directory.next(),
         project.next(),
     )
+    with pytest.raises(AttributeError):
+        controller.atoms = Atoms("Fe")
+    with pytest.raises(AttributeError):
+        controller.potential_path = "Fe.pot"
+    assert controller.atoms is atoms
+    assert controller.potential_path == "Cu.pot"
+    structure_id, state_id = controller.structure_id, controller.state_id
+    assert structure_id is not None and state_id is not None
+    assert controller.replace_structure(None) is DocumentChange.APPLIED
+    assert controller.atoms is controller.structure_id is controller.state_id is controller.potential_path is None
+    assert controller.result_store.state(state_id).structure_id == structure_id
 
 
 def test_unrelated_context_change_does_not_stale_structure_edit(tmp_path):
