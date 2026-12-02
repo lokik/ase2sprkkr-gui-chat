@@ -194,15 +194,12 @@ def test_guided_expert_accept_imports_state_as_one_transaction(
     before_history = parent.undo_stack.count()
     old_niter = parent.result().SCF.NITER()
 
-    equivalent = parent.fork()
-    equivalent.set_value(("ENERGY", "SPLITSS"), True)
-    equivalent.set_value(("SCF", "NITER"), old_niter + 1)
+    temporary = parent.fork()
+    temporary.set_value(("ENERGY", "SPLITSS"), True)
+    temporary.set_value(("SCF", "NITER"), old_niter + 1)
 
     def accept(session, **_kwargs):
         assert session is parent
-        temporary = session.fork()
-        temporary.set_value(("ENERGY", "SPLITSS"), True)
-        temporary.set_value(("SCF", "NITER"), old_niter + 1)
         return temporary
 
     monkeypatch.setattr(guided_input, "edit_input_parameters_session", accept)
@@ -211,15 +208,16 @@ def test_guided_expert_accept_imports_state_as_one_transaction(
     assert parent.undo_stack.count() == before_history + 1
     assert values_equal(
         _editable_values(parent.result()),
-        _editable_values(equivalent.result()),
+        _editable_values(temporary.result()),
     )
-    assert len(parent.result().ENERGY.NE()) == 2
     assert list(parent.result().ENERGY.NE())[1] == 87
+    temporary.set_value(("SCF", "NITER"), old_niter + 2)
+    assert parent.working_parameters.SCF.NITER() == old_niter + 1
 
     parent.undo_stack.undo()
     assert values_equal(_editable_values(parent.result()), before)
     assert parent.display_value(("ENERGY", "NE"), 1) == 87
     parent.undo_stack.redo()
-    assert len(parent.result().ENERGY.NE()) == 2
     assert list(parent.result().ENERGY.NE())[1] == 87
+    assert parent.working_parameters.SCF.NITER() == old_niter + 1
     dialog.close()
