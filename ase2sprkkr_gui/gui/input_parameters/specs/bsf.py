@@ -98,9 +98,9 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
     nk = field("TASK", "NK", "Total points along path:", "integer", minimum=2, maximum=100000,
                step=10, visible_when=ek_mode)
     nk1 = field("TASK", "NK1", "Points along K1:", "integer", minimum=1, maximum=100000,
-                nullable=True, visible_when=kk_mode, required_when=kk_mode)
+                visible_when=kk_mode, required_when=kk_mode)
     nk2 = field("TASK", "NK2", "Points along K2:", "integer", minimum=1, maximum=100000,
-                nullable=True, visible_when=kk_mode, required_when=kk_mode)
+                visible_when=kk_mode, required_when=kk_mode)
     physical, kkr = _bsf_pages(is_2d)
     return TaskDialogSpec("BSF Calculation Setup", (
         PageSpec("quick", "Quick setup", (GroupSpec("Common BSF settings", (
