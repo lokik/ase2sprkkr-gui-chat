@@ -861,12 +861,14 @@ def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
     parent.close()
 
 
-def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp_path):
+@pytest.mark.parametrize("saved_stdout", [True, False])
+def test_completed_job_reuses_open_result_window_and_recreates_closed_window(monkeypatch, tmp_path, saved_stdout):
     app = QApplication.instance() or QApplication([])
     job = _job("finished-run", state="finished")
     source = _Source((job,))
     output = tmp_path / "Fe_SCF.out"
-    output.write_text("native SCF stdout\n", encoding="utf-8")
+    if saved_stdout:
+        output.write_text("native SCF stdout\n", encoding="utf-8")
     result = SimpleNamespace(output_values={}, result_values={}, output_file=output,
                              files={}, require_current_file=lambda path: FileVersion.capture(path, digest=False).fingerprint)
     loads = []
@@ -885,9 +887,14 @@ def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp
             assert value is result
             assert title == ("Results — Fe-SCF" if record is None else "Results — SCF")
             assert task_name == "SCF"
-            assert saved_output.warning is None
-            assert saved_output.text == "native SCF stdout\n"
+            assert (saved_output.warning is None) is saved_stdout
+            if saved_stdout:
+                assert saved_output.text == "native SCF stdout\n"
             created.append(self)
+
+        def close(self):
+            self.deleteLater()
+            return True
 
     def modal_task(_parent, operation, *, on_success, **_kwargs):
         return on_success(operation.result())
@@ -904,11 +911,17 @@ def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp
     assert created[0].raise_calls == 2
     assert controller._result_windows[job.id] is created[0]
     assert controller._monitor_windows == {}
+    created[0].close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert job.id not in controller._result_windows
+    controller.open_result_window(job.id, view)
+    assert len(created) == 2
+    assert controller._result_windows[job.id] is created[1]
     record = SimpleNamespace(id=1, result=result, task_name="SCF", output_path=output, output_version=None)
     controller.open_result_window(record.id, view, record=record)
     controller.open_result_window(record.id, view, record=record)
-    assert loads == [job.id]
-    assert len(created) == 2
+    assert all(job_id == job.id for job_id in loads)
+    assert len(created) == 3
     assert created[-1].show_calls == 2
     app.processEvents()
 
@@ -932,47 +945,6 @@ def test_completed_job_reuses_original_monitor_instead_of_reloading(monkeypatch)
     assert monitor.show_calls == 1
     assert monitor.raise_calls == 1
     assert controller._result_windows == {}
-
-
-def test_closed_result_window_can_be_created_again(monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    job = _job("finished-run", state="finished")
-    source = _Source((job,))
-    result = SimpleNamespace(output_values={}, result_values={}, files={}, output_file=None)
-    source.load_result = lambda _job_id: result
-    controller = PersistentJobsController(source)
-    parent = _view()
-    controller.bind_view(parent)
-
-    created = []
-
-    class ResultWindow(QWidget):
-        def __init__(self, value, *, title, record=None, saved_output=None, task_name=None):
-            super().__init__()
-            assert value is result
-            assert task_name == "SCF"
-            assert saved_output.warning is not None
-            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            created.append(self)
-
-    monkeypatch.setattr(controller_module, "CompletedResultWindow", ResultWindow)
-    monkeypatch.setattr(
-        controller_module, "run_modal_task",
-        lambda _parent, operation, *, on_success, **kwargs: on_success(operation.result()),
-    )
-
-    controller.open_result_window(job.id, parent)
-    assert len(created) == 1
-    created[-1].close()
-    app.processEvents()
-    assert job.id not in controller._result_windows
-
-    controller.open_result_window(job.id, parent)
-    assert len(created) == 2
-    assert controller._result_windows[job.id] is created[-1]
-    created[-1].close()
-    app.processEvents()
-
 
 
 def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatch, tmp_path, make_job_source):
