@@ -34,7 +34,6 @@ def test_changed_state_does_not_hide_option_error():
             _EditorContext(),
             BrokenOption(),
             _Item(),
-            refresh_filter=False,
         )
 
 
@@ -44,5 +43,4 @@ def test_changed_state_does_not_hide_related_path_error():
             _EditorContext(),
             _UnchangedOption(),
             _Item((("missing",),)),
-            refresh_filter=False,
         )

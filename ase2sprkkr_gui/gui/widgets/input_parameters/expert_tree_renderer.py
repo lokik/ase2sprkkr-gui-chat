@@ -135,81 +135,33 @@ class ExpertTreeRenderer:
         option: Any,
         path: InputParameterPath,
         parent: QTreeWidgetItem | None,
+        *,
+        shape: ValueShape | None,
         item: QTreeWidgetItem | None = None,
         spec: ExpertFieldSpec | None = None,
     ) -> QTreeWidgetItem:
-        grammar = option._definition.grammar_type
-        shape = self.option_shape(option, spec)
-        placement = FieldPlacement(path, option.name)
-        row_label = option.name
-        type_label = str(option._definition.type)
-        related_paths: tuple[InputParameterPath, ...] = ()
-        if spec is not None:
-            if spec.small_editor is None:
-                placement = spec.placement(path, option.name)
-                type_label = spec.type_label or type_label
-                related_paths = spec.related_paths
-                node_item = item or self._new_item(parent, placement.label, type_label, option.info)
-                self._reset_row(
-                    node_item,
-                    placement.label,
-                    type_label,
-                    option.info,
-                    related_paths,
-                )
-                binding = SessionFieldBinding(self.session, placement, "expert")
-                self._render_value(
-                    binding,
-                    placement,
-                    option._definition.type,
-                    node_item,
-                    path,
-                    spec=spec,
-                    shape=shape,
-                )
-            else:
-                placement = spec.placement(path, option.name, editor=spec.small_editor)
-                row_label = placement.label
-                type_label = spec.type_label or type_label
-                related_paths = spec.related_paths
-                node_item = item or self._new_item(parent, row_label, type_label, option.info)
-                self._reset_row(
-                    node_item,
-                    row_label,
-                    type_label,
-                    option.info,
-                    related_paths,
-                )
-                if self._is_repeated(shape):
-                    self._render_repeated(option, path, placement, node_item)
-                else:
-                    binding = SessionFieldBinding(self.session, placement, "expert")
-                    self._render_value(
-                        binding,
-                        placement,
-                        grammar,
-                        node_item,
-                        path,
-                        spec=spec,
-                        shape=shape,
-                    )
-                self._install_full_editor(node_item, path, spec)
+        placement = (
+            spec.placement(path, option.name, editor=spec.small_editor)
+            if spec else FieldPlacement(path, option.name)
+        )
+        type_label = (spec.type_label if spec else None) or str(option._definition.type)
+        node_item = item or self._new_item(parent, placement.label, type_label, option.info)
+        self._reset_row(
+            node_item, placement.label, type_label, option.info, placement.related_paths,
+        )
+        if self._is_repeated(shape):
+            self._render_repeated(option, path, placement, node_item)
         else:
-            node_item = item or self._new_item(parent, row_label, type_label, option.info)
-            self._reset_row(node_item, row_label, type_label, option.info)
-            if self._is_repeated(shape):
-                self._render_repeated(option, path, placement, node_item)
-            else:
-                binding = SessionFieldBinding(self.session, placement, "expert")
-                self._render_value(
-                    binding,
-                    placement,
-                    grammar,
-                    node_item,
-                    path,
-                    shape=shape,
-                )
-
+            binding = SessionFieldBinding(self.session, placement, "expert")
+            grammar = (
+                option._definition.type if spec and spec.small_editor is None
+                else option._definition.grammar_type
+            )
+            self._render_value(
+                binding, placement, grammar, node_item, path, spec=spec, shape=shape,
+            )
+        if spec and spec.small_editor is not None:
+            self._install_full_editor(node_item, path, spec)
         self.runtime.register_option(path, node_item, shape)
         return node_item
 
@@ -253,7 +205,9 @@ class ExpertTreeRenderer:
                 row_parent = expert_parent
             else:
                 row_parent = treeitem
-            self.render_option(option, path, row_parent, spec=self._field_specs.get(path))
+            spec = self._field_specs.get(path)
+            self.render_option(option, path, row_parent, spec=spec,
+                               shape=self.option_shape(option, spec))
 
     def _add_child(self, parent: QTreeWidgetItem | None, item: QTreeWidgetItem) -> None:
         if parent is None:
@@ -769,15 +723,12 @@ class ExpertTreeRenderer:
         *,
         spec: ExpertFieldSpec | None = None,
     ) -> ParameterValueEditor:
-        existing = self.tree.itemWidget(item, 2)
-        if isinstance(existing, ParameterValueEditor):
-            editor = existing
-            editor.refresh()
-        else:
+        editor = self.tree.itemWidget(item, 2)
+        if not isinstance(editor, ParameterValueEditor):
             editor = create_editor(binding, placement, atoms=self.atoms, parent=self.tree)
             self.tree.setItemWidget(item, 2, editor)
             self._connect_editor(item, editor)
-            editor.refresh()
+        editor.refresh()
         self.apply_placement_presentation(editor, placement)
         if spec and spec.minimum_width:
             editor.setMinimumWidth(spec.minimum_width)
