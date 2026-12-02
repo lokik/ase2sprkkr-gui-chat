@@ -197,7 +197,7 @@ class PersistentJobsController(QObject):
         if job is None:
             return False, lambda: self._source.load_result(job_id)
         version = _result_version(job)
-        if not refresh and _can_load_result(job):
+        if not refresh and (job_id, version) not in self._loads and _can_load_result(job):
             found, result = self._result_cache.lookup(job_id, version)
             if found:
                 return True, lambda: result
@@ -233,7 +233,8 @@ class PersistentJobsController(QObject):
     def _store_result(self, job_id, version, result):
         key = (job_id, version)
         future = self._loads.get(key)
-        if future is not None and future.done():
+        if (future is not None and future.done() and future.exception() is None
+                and future.result() is result):
             self._loads.pop(key)
         self._load_errors.pop(job_id, None)
         found, cached = self._result_cache.lookup(job_id, version)
@@ -923,6 +924,7 @@ class PersistentJobsController(QObject):
             return
         revision = _result_version(job)
         self._load_errors.pop(job_id, None)  # Explicit Refresh retries failed parses.
+        self._result_cache.invalidate(job_id)
         _cached, reread = self._result_operation(job, job_id, refresh=True)
 
         def publish(result: Any) -> Any:

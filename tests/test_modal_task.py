@@ -20,7 +20,7 @@ def _app() -> QApplication:
 
 @pytest.mark.parametrize("force", [False, True])
 def test_modal_task_close_offers_force_quit_but_never_abandons_operation(monkeypatch, force):
-    _app()
+    app = _app()
     parent = QWidget()
     release = Event()
     exits = []
@@ -33,6 +33,10 @@ def test_modal_task_close_offers_force_quit_but_never_abandons_operation(monkeyp
 
     def close_dialog():
         dialog = parent.findChild(_ModalTaskDialog)
+        assert modal_task.active_modal_task() is dialog
+        from ase2sprkkr_gui.main import GuiApplication
+        from types import SimpleNamespace
+        assert not GuiApplication.request_exit(SimpleNamespace(_exit_in_progress=False))
         dialog.close()
         visible.append(dialog.isVisible())
         release.set()
@@ -45,6 +49,7 @@ def test_modal_task_close_offers_force_quit_but_never_abandons_operation(monkeyp
     assert modal_task.run_modal_task(parent, operation) == 42
     assert visible == [True]
     assert exits == ([1] if force else [])
+    assert modal_task.active_modal_task() is None
 
 
 @pytest.mark.parametrize("fail", [False, True])

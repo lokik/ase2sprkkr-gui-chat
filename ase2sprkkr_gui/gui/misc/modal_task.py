@@ -7,7 +7,7 @@ from os import _exit
 from typing import Any, TypeVar
 
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtWidgets import QDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from ase2sprkkr_gui.gui.misc.background_task import start_future
 
@@ -68,6 +68,12 @@ class _ModalTaskDialog(QDialog):
             self.error = exc
         self._settled = True
         self.done(QDialog.DialogCode.Accepted if self.error is None else QDialog.DialogCode.Rejected)
+
+
+def active_modal_task():
+    """Find the visible task that prevents a normal application shutdown."""
+    return next((widget for widget in QApplication.topLevelWidgets()
+                 if isinstance(widget, _ModalTaskDialog) and widget.isVisible()), None)
 
 
 def run_modal_task(

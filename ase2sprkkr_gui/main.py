@@ -44,7 +44,7 @@ from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
 from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
 from ase2sprkkr_gui.gui.dialogs.workflow_window import WorkflowWindow
 from ase2sprkkr_gui.gui.misc.icons import application_icon
-from ase2sprkkr_gui.gui.misc.modal_task import run_modal_task
+from ase2sprkkr_gui.gui.misc.modal_task import active_modal_task, run_modal_task
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 from ase2sprkkr_gui.gui.flows import custom_calculation as custom_flow
 from ase2sprkkr_gui.gui.flows import files as file_flows
@@ -655,6 +655,10 @@ class GuiApplication(QObject):
     def request_exit(self) -> bool:
         """Quit only after the unsaved-work check, closing auxiliary windows."""
         if self._exit_in_progress:
+            return False
+        if (dialog := active_modal_task()) is not None:
+            dialog.raise_()
+            dialog.activateWindow()
             return False
         self._exit_in_progress = True
         try:

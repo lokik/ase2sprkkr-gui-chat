@@ -298,3 +298,27 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
     assert all(on_gui and visible for on_gui, visible in observations)
     assert [job for job, _thread in source.calls].count("first") == 2
     view.close()
+
+
+def test_failed_refresh_does_not_restore_stale_cached_result(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    source = _Source()
+    source.release.set()
+    controller = PersistentJobsController(source)
+    view = PersistentJobsWidget(lambda *_: None, auto_load_results=False)
+    controller.bind_view(view)
+    controller.load_result("first")
+    attempts = []
+
+    def reread(job_id):
+        attempts.append(job_id)
+        if len(attempts) == 1:
+            raise ValueError("file changed")
+        return {"new": job_id}
+
+    source.load_result = reread
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    controller._refresh_result_requested(view, "first")
+    assert controller.load_result("first") == {"new": "first"}
+    assert attempts == ["first", "first"]
+    view.close()
