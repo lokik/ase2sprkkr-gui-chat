@@ -57,7 +57,7 @@ def test_companion_import_uses_captured_identity_and_one_publication(
 
     def check_publication(result_id):
         assert QThread.currentThread() is app.thread()
-        assert parent.findChild(_ModalTaskDialog).isVisible()
+        assert any(dialog.isVisible() for dialog in parent.findChildren(_ModalTaskDialog))
         assert controller.result_store.result(result_id).task_name == "dos"
         events.append("publish")
 
