@@ -41,23 +41,18 @@ def _fresh_import(tmp_path, monkeypatch):
     return controller, record, loaded, potential, reads
 
 
-def test_fresh_import_reuses_verified_atoms(tmp_path, monkeypatch):
+@pytest.mark.parametrize("verified", [True, False])
+def test_fresh_import_only_reuses_verified_atoms(tmp_path, monkeypatch, verified):
     controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
     state = controller.result_store.state_for_result(record)
     assert loaded.parsed_potential_version == state.potential_version
     assert reads == [potential.resolve()]
 
+    if not verified:
+        loaded = replace(loaded, parsed_potential_version=None)
     controller.use_result_state(record.id, reusable_loaded=loaded)
     assert controller.atoms is loaded.atoms
-    assert reads == [potential.resolve()]  # no second potential parse
-
-
-def test_unverified_loaded_version_falls_back_to_disk(tmp_path, monkeypatch):
-    controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
-    unverified = replace(loaded, parsed_potential_version=None)
-
-    controller.use_result_state(record.id, reusable_loaded=unverified)
-    assert reads == [potential.resolve(), potential.resolve()]
+    assert reads == [potential.resolve()] * (1 if verified else 2)
 
 
 def test_changed_potential_never_uses_previously_parsed_atoms(tmp_path, monkeypatch):

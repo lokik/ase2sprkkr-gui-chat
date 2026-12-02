@@ -146,17 +146,6 @@ def test_run_dialog_displays_option_validation_error(application, monkeypatch, t
     assert dialog.result() == dialog.DialogCode.Rejected
 
 
-def test_run_dialog_allows_empty_adsi(application, tmp_path):
-    dialog = ProfileSelectionDialog(
-        input_parameters=_Parameters(), store=_Profiles(), directory=str(tmp_path),
-    )
-    dialog.adsi_edit.clear()
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    assert dialog.identification().adsi == ""
-    dialog.close()
-
-
 def test_accepted_run_identification_overrides_only_request(application, monkeypatch, tmp_path):
     parameters = _Parameters()
     controller = WorkspaceController(

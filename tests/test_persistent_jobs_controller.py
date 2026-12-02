@@ -178,6 +178,9 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
     assert monitor_window.show_calls == 2
     assert monitor_window.raise_calls == 1
     assert monitor_window.activate_calls == 1
+    source.publish(_job("second", updated_at="2026-10-14T09:00:00+00:00"))
+    assert {item.id for item in first.all_jobs} == {job.id, "second"}
+    assert {item.id for item in second.all_jobs} == {job.id, "second"}
 
 
 def test_finalization_retry_uses_attached_monitor_without_marking_job_active(monkeypatch):
@@ -370,20 +373,6 @@ def test_failed_first_reload_publishes_later_successful_lifecycle_updates():
     assert updates == [(job.id, launch_window), (job.id, launch_window)]
 
 
-def test_source_change_upserts_job_in_all_bound_views():
-    source = _Source((_job("first"),))
-    controller = PersistentJobsController(source)
-    first = _view()
-    second = _view()
-    controller.bind_view(first)
-    controller.bind_view(second)
-
-    source.publish(_job("second", updated_at="2026-10-14T09:00:00+00:00"))
-
-    assert {job.id for job in first.all_jobs} == {"first", "second"}
-    assert {job.id for job in second.all_jobs} == {"first", "second"}
-
-
 def test_metadata_updates_do_not_clear_loaded_result(monkeypatch):
     first_job = _job("first")
     source = _Source((first_job, _job("second")))
@@ -517,14 +506,7 @@ def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
     assert not view.reattach_notice.isHidden()
     assert "Direct backend" in view.reattach_notice.text()
     assert "status unverified" in view.status_value.text()
-
-
-def test_reconnect_action_is_enabled_for_unknown_supervised_run():
-    _application = QApplication.instance() or QApplication([])
-    view = _view()
-    view.set_jobs(
-        (_job("supervised-run", state="unknown"),),
-    )
+    view.set_jobs((_job("supervised-run", state="unknown"),))
     assert not view.monitor_button.isHidden()
     assert view.monitor_button.isEnabled()
     assert view.reattach_notice.isHidden()

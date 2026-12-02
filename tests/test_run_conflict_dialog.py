@@ -1,10 +1,8 @@
 """Regression tests for the persistent file-conflict resolution workflow."""
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from ase2sprkkr import InputParameters

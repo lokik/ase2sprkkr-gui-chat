@@ -71,20 +71,11 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
 
     assert _results(controller) == tuple(reversed(results))
     assert len(controller.result_store.results) == 12
-
-
-def test_input_and_structure_changes_do_not_delete_results(tmp_path):
-    controller = _controller(tmp_path)
     first_structure_id = controller.structure_id
-    result = _result("dos")
-    request = controller.create_calculation_request()
-    controller.adopt_calculation_result(_loaded(result), request=request)
-
     controller.replace_input_parameters(_Parameters(2))
     controller.replace_structure(Atoms("Ni"))
-
-    assert _results(controller) == (result,)
-    assert controller.result_store.results[0].structure_id == first_structure_id
+    assert _results(controller) == tuple(reversed(results))
+    assert all(record.structure_id == first_structure_id for record in controller.result_store.results)
     assert controller.structure_id != first_structure_id
 
 

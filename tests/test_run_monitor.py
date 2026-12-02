@@ -1,10 +1,8 @@
 """Tests for the generic run monitor and persistent attach adapter."""
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QFileDialog, QLabel, QMessageBox, QPlainTextEdit
 
@@ -115,7 +113,6 @@ def test_detached_monitor_close_hides_without_cancelling():
 
 
 def test_generic_monitor_wraps_and_bounds_plain_text_output():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
     assert window._info_page is None
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
@@ -137,7 +134,6 @@ def test_generic_monitor_wraps_and_bounds_plain_text_output():
 
 
 def test_attached_monitor_stop_button_describes_observation_only():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), observation_only=True, autostart=False,
     )
@@ -146,7 +142,6 @@ def test_attached_monitor_stop_button_describes_observation_only():
 
 
 def test_monitor_header_aligns_two_label_value_groups_per_row():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda _cancellation: object(),
         header_fields=(
@@ -180,7 +175,6 @@ def test_monitor_header_aligns_two_label_value_groups_per_row():
 
 
 def test_attached_monitor_displays_selectable_persistent_job_id():
-    app = QApplication.instance() or QApplication([])
     job = _job()
     window = create_attached_run_monitor_window(job, _Source(None), autostart=False)
 
@@ -193,7 +187,6 @@ def test_attached_monitor_displays_selectable_persistent_job_id():
 
 
 def test_new_run_displays_job_id_when_persistent_id_arrives():
-    app = QApplication.instance() or QApplication([])
     window = SprkkrRunWindow(SimpleNamespace(directory="/tmp/calc"))
     ids = []
     window.persistentJobChanged.connect(ids.append)
@@ -207,7 +200,6 @@ def test_new_run_displays_job_id_when_persistent_id_arrives():
 
 
 def test_attached_scf_monitor_shows_info_and_accepts_replayed_iterations():
-    app = QApplication.instance() or QApplication([])
     window = create_attached_run_monitor_window(_job(), _Source(None), autostart=False)
     assert window._info_page is not None
 
@@ -221,7 +213,6 @@ def test_attached_scf_monitor_shows_info_and_accepts_replayed_iterations():
 
 
 def test_jxc_monitor_uses_task_specific_info_events():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="JXC", autostart=False
     )
@@ -245,7 +236,6 @@ def test_jxc_monitor_uses_task_specific_info_events():
 
 
 def test_dos_monitor_uses_structured_progress_and_preserves_raw_output():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="DOS", autostart=False
     )
@@ -331,7 +321,6 @@ def test_run_monitor_save_cancel_and_error_do_not_discard_output(tmp_path, monke
 
 
 def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(),
         task_name="DOS",
@@ -354,7 +343,6 @@ def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
 
 
 def test_dos_info_unknown_total_does_not_show_percentage():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="DOS", autostart=False
     )

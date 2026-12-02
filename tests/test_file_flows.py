@@ -113,51 +113,32 @@ def test_input_flow_keeps_independent_structure_change(tmp_path, monkeypatch):
 
 
 
-def test_input_refresh_finishes_before_working_dialog_closes(tmp_path, monkeypatch):
-    path = tmp_path / "Fe.inp"
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-    events = []
-
-    monkeypatch.setattr(
-        file_flows.InputParameters, "from_file", staticmethod(lambda _path: object()),
-    )
-    controller.inputParametersChanged.connect(lambda _params: events.append("parameters"))
-    recent.changed.connect(lambda: events.append("actions"))
-
-    def modal(_parent, operation, *, on_success, **_kwargs):
-        result = operation()
-        prepared = on_success(result)
-        events.append("working closed")
-        return prepared
-
-    monkeypatch.setattr(file_flows, "run_modal_task", modal)
-    assert file_flows.load_input_parameters(controller, recent, path, object())
-    assert events == ["parameters", "actions", "working closed"]
-
-
-def test_structure_actions_refresh_before_working_dialog_closes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("structure", [True, False])
+def test_document_refresh_finishes_before_working_dialog_closes(tmp_path, monkeypatch, structure):
     from ase2sprkkr_gui.gui.flows import structure_candidates
 
-    path = tmp_path / "Fe.xyz"
-    atoms = Atoms("Fe", cell=(3, 3, 3), pbc=True)
     controller = WorkspaceController()
     recent = RecentFiles(tmp_path / "recent.json")
     events = []
-
-    monkeypatch.setattr(file_flows, "_read_structure_file", lambda _path: atoms)
-    controller.structureChanged.connect(lambda _atoms: events.append("structure"))
+    if structure:
+        path = tmp_path / "Fe.xyz"
+        monkeypatch.setattr(file_flows, "_read_structure_file", lambda _: Atoms("Fe", cell=(3, 3, 3), pbc=True))
+        signal, load, module = controller.structureChanged, file_flows.load_structure, structure_candidates
+    else:
+        path = tmp_path / "Fe.inp"
+        monkeypatch.setattr(file_flows.InputParameters, "from_file", staticmethod(lambda _: object()))
+        signal, load, module = controller.inputParametersChanged, file_flows.load_input_parameters, file_flows
+    signal.connect(lambda _: events.append("document"))
     recent.changed.connect(lambda: events.append("actions"))
 
     def modal(_parent, operation, *, on_success, **_kwargs):
-        result = operation()
-        prepared = on_success(result)
+        prepared = on_success(operation())
         events.append("working closed")
         return prepared
 
-    monkeypatch.setattr(structure_candidates, "run_modal_task", modal)
-    assert file_flows.load_structure(controller, recent, path, object())
-    assert events == ["structure", "actions", "working closed"]
+    monkeypatch.setattr(module, "run_modal_task", modal)
+    assert load(controller, recent, path, object())
+    assert events == ["document", "actions", "working closed"]
 
 
 def test_structure_save_uses_published_atoms_and_updates_history(tmp_path, monkeypatch):
@@ -371,8 +352,9 @@ def test_load_all_recent_results_reads_once_and_selects_latest(tmp_path, monkeyp
 
 
 
-def test_load_output_registers_reusable_potential_without_activating_it(
-    tmp_path, monkeypatch,
+@pytest.mark.parametrize("readable", [True, False])
+def test_load_output_registers_only_reusable_potential_without_activating_it(
+    tmp_path, monkeypatch, readable,
 ):
     from types import SimpleNamespace
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
@@ -380,8 +362,9 @@ def test_load_output_registers_reusable_potential_without_activating_it(
     output = tmp_path / "SCF.out"
     potential = tmp_path / "SCF.pot_new"
     output.write_text("output")
-    potential.write_text("potential")
-    loaded_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
+    if readable:
+        potential.write_text("potential")
+    loaded_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True) if readable else None
     loaded = LoadedResult(
         result=SimpleNamespace(
             task_name="scf", produces_potential=True, output_values={},
@@ -389,7 +372,7 @@ def test_load_output_registers_reusable_potential_without_activating_it(
         output_path=output,
         potential_path=potential,
         atoms=loaded_atoms,
-        potential_error=None,
+        potential_error=None if readable else ValueError("invalid potential"),
         directory=str(tmp_path),
         input_parameters=None,
     )
@@ -401,46 +384,16 @@ def test_load_output_registers_reusable_potential_without_activating_it(
     changed = []
     history.changed.connect(lambda: changed.append(True))
 
+    warnings = []
+    monkeypatch.setattr(file_flows.QMessageBox, "warning", lambda *args: warnings.append(args))
     assert file_flows.load_output(controller, history, output, None)
     assert history.paths("output") == (str(output.resolve()),)
-    assert history.paths("structure") == (str(potential.resolve()),)
+    assert history.paths("structure") == ((str(potential.resolve()),) if readable else ())
+    assert len(warnings) == (0 if readable else 1)
     assert history.last_kind == "output"
     assert len(changed) == 1
     assert controller.atoms is original_atoms
     assert controller.potential_path is None
-
-
-def test_load_output_does_not_remember_unreadable_potential(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-
-    output = tmp_path / "SCF.out"
-    potential = tmp_path / "broken.pot_new"
-    output.write_text("output")
-    loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
-        output_path=output,
-        potential_path=potential,
-        atoms=None,
-        potential_error=ValueError("invalid potential"),
-        directory=str(tmp_path),
-        input_parameters=None,
-    )
-    monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: loaded)
-    warnings = []
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "warning",
-        lambda _parent, _title, message: warnings.append(message),
-    )
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-
-    assert file_flows.load_output(controller, history, output, None)
-    assert history.paths("output") == (str(output.resolve()),)
-    assert history.paths("structure") == ()
-    assert len(warnings) == 1
 
 
 def test_directory_import_adds_only_successfully_loaded_potentials(

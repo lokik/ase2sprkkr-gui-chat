@@ -97,55 +97,25 @@ def test_use_for_new_calculation_marks_restart_without_touching_atoms():
     assert controller.state_id != previous_state_id
 
 
-def test_active_scf_result_with_new_potential_clears_restart_override():
+def test_only_active_scf_result_with_new_potential_clears_restart_override():
     controller = _controller()
     request = controller.create_calculation_request()
     new_atoms = _scf_atoms()
 
-    adoption = controller.adopt_calculation_result(
-        _loaded_result("SCF", new_atoms),
-        request=request,
-    )
+    for task, atoms in (("SCF", None), ("DOS", new_atoms)):
+        adoption = controller.adopt_calculation_result(_loaded_result(task, atoms), request=request)
+        assert not adoption.workspace_updated
+        assert controller.restarted
+        assert not controller.is_scf_converged()
 
+    adoption = controller.adopt_external_result(_loaded_result("DOS", new_atoms))
+    assert not adoption.workspace_updated
+    assert controller.restarted
+
+    adoption = controller.adopt_calculation_result(_loaded_result("SCF", new_atoms), request=request)
     assert adoption.workspace_updated
     assert controller.atoms is new_atoms
     assert not controller.restarted
     assert controller.is_scf_converged()
 
 
-def test_scf_result_without_new_potential_keeps_restart_override():
-    controller = _controller()
-    request = controller.create_calculation_request()
-
-    adoption = controller.adopt_calculation_result(
-        _loaded_result("SCF", None),
-        request=request,
-    )
-
-    assert not adoption.workspace_updated
-    assert controller.restarted
-    assert not controller.is_scf_converged()
-
-
-def test_non_scf_result_does_not_clear_restart_override():
-    controller = _controller()
-    request = controller.create_calculation_request()
-
-    adoption = controller.adopt_calculation_result(
-        _loaded_result("DOS", _scf_atoms()),
-        request=request,
-    )
-
-    assert not adoption.workspace_updated
-    assert controller.restarted
-
-
-def test_external_result_does_not_clear_restart_override():
-    controller = _controller()
-
-    adoption = controller.adopt_external_result(
-        _loaded_result("DOS", _scf_atoms()),
-    )
-
-    assert not adoption.workspace_updated
-    assert controller.restarted

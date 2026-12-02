@@ -1,7 +1,4 @@
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import numpy as np
 import pytest
@@ -22,11 +19,6 @@ pytestmark = pytest.mark.filterwarnings(
     r"ignore:ENERGY\.NE selects BSF-(EK|KK), (but|although) BSF-(EK|KK) was requested:"
     r"ase2sprkkr.common.warnings.DataValidityWarning"
 )
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def ek_parameters():

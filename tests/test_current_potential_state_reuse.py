@@ -140,28 +140,9 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     assert dos.input_state_id == scf2.output_state_id
     assert store.potential_source_result(dos.input_state_id) is scf2
 
-
-def test_current_version_action_disables_when_scf2_state_is_active(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    potential = tmp_path / "Fe.pot"
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    scf1, scf2 = _make_two_scf_versions(controller, potential, tmp_path)
-    store = controller.result_store
-    scf2_state = store.state(scf2.output_state_id)
-
-    widget = ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=True,
-    )
-    widget.set_model(
-        present_result_tree(
-            store,
-            current_structure_id=scf2_state.structure_id,
-            current_state_id=scf2_state.id,
-            selected_result_id=scf1.id,
-        )
-    )
-
+    widget = ResultActionsWidget(lambda *_: None, show_values_without_actions=True)
+    widget.set_model(present_result_tree(store, current_structure_id=controller.structure_id,
+        current_state_id=controller.state_id, selected_result_id=scf1.id))
     assert widget.selected_result_id == scf1.id
     assert not widget._use_state_button.isEnabled()
     widget.close()

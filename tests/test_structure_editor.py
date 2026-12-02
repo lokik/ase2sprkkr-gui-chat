@@ -52,6 +52,11 @@ def test_overview_first_and_advanced_removed_with_shared_preview():
     assert dialog.tabs.currentIndex() == 0
     assert dialog.overview.site_table.rowCount() == 2
     assert not dialog.tabs.tabIcon(0).isNull()
+    dialog.tabs.setCurrentIndex(3)
+    assert not dialog.derived_group.isHidden()
+    assert not dialog.build_surface_button.isEnabled()
+    assert not dialog.build_2d_button.isEnabled()
+    assert not dialog.embedding_button.isEnabled()
     dialog.close()
 
 
@@ -65,16 +70,6 @@ def test_editor_page_hints_follow_selected_page():
     assert "Select a repeated host cell" in dialog.footer_hint.text()
     dialog.tabs.setCurrentWidget(dialog.overview)
     assert dialog.footer_hint.text() == ""
-    dialog.close()
-
-
-def test_build_derived_in_transform_not_advanced():
-    dialog = _dialog()
-    dialog.tabs.setCurrentIndex(3)
-    assert not dialog.derived_group.isHidden()
-    assert dialog.build_surface_button.isEnabled() is False  # no recent files
-    assert dialog.build_2d_button.isEnabled() is False
-    assert dialog.embedding_button.isEnabled() is False  # capability not passed
     dialog.close()
 
 
@@ -119,6 +114,10 @@ def test_transform_uses_staged_edit_and_no_early_publication(monkeypatch):
     monkeypatch.setattr(editor_module, "scale_atoms", scale)
     dialog = _dialog(source)
     dialog.lattice_spinboxes[0][0].setValue(2.0)
+    monkeypatch.setattr(editor_module, "scale_atoms", lambda atoms, parent=None: None)
+    dialog.scale_button.click()
+    np.testing.assert_allclose(dialog._draft.cell[0, 0], 2.0)
+    monkeypatch.setattr(editor_module, "scale_atoms", scale)
     dialog.scale_button.click()
     assert len(seen) == 1
     np.testing.assert_allclose(dialog._draft.cell[0, 0], 3.0)
@@ -126,15 +125,6 @@ def test_transform_uses_staged_edit_and_no_early_publication(monkeypatch):
     dialog._on_ok()
     np.testing.assert_allclose(dialog._result.cell[0, 0], 3.0)
     dialog.close()
-
-
-def test_cancel_transform_keeps_staged_lattice_edit(monkeypatch):
-    monkeypatch.setattr(editor_module, "scale_atoms", lambda atoms, parent=None: None)
-    dialog = _dialog()
-    dialog.lattice_spinboxes[0][0].setValue(2.0)
-    dialog.scale_button.click()
-    np.testing.assert_allclose(dialog._draft.cell[0, 0], 2.0)
-    editor_module.QDialog.reject(dialog)
 
 
 def test_embedded_page_edits_host_and_hides_shared_preview():
@@ -293,6 +283,12 @@ def test_embedded_host_preview_tracks_lattice_and_preserves_undo():
     assert widget.draft.is_unchanged()
     saved_undo.redo()
     assert widget.draft.entries[site].occupation == {"Fe": 1.0}
+    saved_undo.undo()
+    dialog.tabs.setCurrentWidget(dialog._lattice_page)
+    dialog.lattice_spinboxes[0][0].setValue(2.0)
+    dialog.tabs.setCurrentWidget(dialog._embedded_page)
+    assert widget.draft.geometry_host is initial_host
+    assert not dialog._has_unapplied_changes()
     editor_module.QDialog.reject(dialog)
 
 
@@ -325,22 +321,6 @@ def test_embedded_live_displacements_match_final_host_rebase():
     )
     np.testing.assert_allclose(cluster.sites[0].embedding.displacement, original)
     dialog.close()
-
-
-def test_embedded_geometry_returns_to_original_when_host_edit_is_reverted():
-    dialog = _dialog(_cluster())
-    widget = dialog._embedded_editor
-    old_host = widget.draft.host
-    dialog.tabs.setCurrentWidget(dialog._lattice_page)
-    dialog.lattice_spinboxes[0][0].setValue(4.0)
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    assert widget.draft.geometry_host is not old_host
-    dialog.tabs.setCurrentWidget(dialog._lattice_page)
-    dialog.lattice_spinboxes[0][0].setValue(2.0)
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    assert widget.draft.geometry_host is old_host
-    assert not dialog._has_unapplied_changes()
-    editor_module.QDialog.reject(dialog)
 
 
 def test_embedded_preview_uses_uncommitted_host_occupations():
@@ -523,6 +503,11 @@ def test_guided_edit_commits_accepted_result_once(monkeypatch):
     source = _atoms()
     controller.replace_structure(source)
     accepted = source.copy()
+    generation = controller.structure_generation
+    monkeypatch.setattr(editor_module, "select_structure_editor", lambda *_a, **_k: None)
+    assert not structure_flows.edit_structure(controller, None)
+    assert controller.atoms is source
+    assert controller.structure_generation == generation
 
     def select(atoms, parent=None, **kwargs):
         assert atoms is source
@@ -533,19 +518,6 @@ def test_guided_edit_commits_accepted_result_once(monkeypatch):
     assert structure_flows.edit_structure(controller, None)
     assert controller.atoms is accepted
     assert controller.atoms is not source
-
-
-def test_guided_cancel_keeps_workspace_revision(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
-    controller = WorkspaceController()
-    source = _atoms()
-    controller.replace_structure(source)
-    generation = controller.structure_generation
-    monkeypatch.setattr(editor_module, "select_structure_editor", lambda *_a, **_k: None)
-    assert not structure_flows.edit_structure(controller, None)
-    assert controller.atoms is source
-    assert controller.structure_generation == generation
-
 
 
 def test_overview_reports_hall_number_for_3d_and_left_right_bulk_for_2d():

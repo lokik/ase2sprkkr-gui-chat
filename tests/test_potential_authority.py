@@ -184,68 +184,6 @@ def test_deleted_pot_backed_state_does_not_fall_back_to_retained_atoms(
     assert controller.atoms.get_chemical_symbols() == ["Cu"]
 
 
-def test_historical_resolution_of_unknown_current_potfil_is_read_only(
-    tmp_path, monkeypatch
-):
-    path = tmp_path / "Fe.pot"
-    path.write_text("historical potential")
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-            potential_path=str(path),
-        )
-    )
-    structure_id = controller.structure_id
-    historical_state_id = controller.state_id
-    assert structure_id is not None
-    assert historical_state_id is not None
-    result = controller.result_store.add_result(
-        _result("dos"),
-        structure_id=structure_id,
-        input_state_id=historical_state_id,
-        input_parameters=_Parameters(),
-        directory=str(tmp_path),
-        potential_path=path,
-    )
-
-    path.write_text("externally modified current potential is a different version")
-    current_version = PotentialFileVersion.capture(path)
-    loaded_atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.application.historical_state.load_potential_version",
-        lambda version: loaded_atoms,
-    )
-
-    assert (
-        controller.result_store.state_for_potential_version(
-            current_version,
-            structure_id=structure_id,
-        )
-        is None
-    )
-    resolution = resolve_historical_state(
-        controller.result_store,
-        result.id,
-        active_state_id=controller.state_id,
-        expected_potential=current_version,
-    )
-
-    assert isinstance(resolution, NewHistoricalPotential)
-    assert resolution.atoms is loaded_atoms
-    assert resolution.parent_state.id == historical_state_id
-    assert resolution.potential_version == current_version
-    assert controller.state_id == historical_state_id
-    assert (
-        controller.result_store.state_for_potential_version(
-            current_version,
-            structure_id=structure_id,
-        )
-        is None
-    )
-
-
 def test_unknown_current_potfil_version_stays_in_structure_lineage(
     tmp_path, monkeypatch
 ):
@@ -294,6 +232,19 @@ def test_unknown_current_potfil_version_stays_in_structure_lineage(
         load,
     )
 
+    assert controller.result_store.state_for_potential_version(current_version, structure_id=structure_id) is None
+    resolution = resolve_historical_state(
+        controller.result_store, result.id, active_state_id=controller.state_id,
+        expected_potential=current_version,
+    )
+    assert isinstance(resolution, NewHistoricalPotential)
+    assert resolution.atoms is loaded_atoms
+    assert resolution.parent_state.id == historical_state_id
+    assert resolution.potential_version == current_version
+    assert controller.state_id == historical_state_id
+    assert controller.result_store.state_for_potential_version(current_version, structure_id=structure_id) is None
+    assert calls == [current_version]
+    calls.clear()
     controller.use_result_state(result.id, expected_potential=current_version)
 
     assert calls == [current_version]

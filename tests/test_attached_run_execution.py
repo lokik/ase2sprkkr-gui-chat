@@ -85,32 +85,25 @@ def test_attached_execution_honors_cancellation_before_registration():
     assert events == ["stop_observation", "wait"]
 
 
-def test_attached_execution_converts_wait_failure_after_cancel_to_cancellation():
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_attached_execution_distinguishes_backend_failure_from_cancellation(cancelled):
     cancellation = _Cancellation()
 
     class Runner:
         def wait(self):
-            cancellation.requested = True
-            raise RuntimeError("backend stopped")
-
-        def cancel(self):
-            pass
-
-    with pytest.raises(ExecutionCancelled):
-        AttachedRunExecution(_Source(Runner()), "run-1", cancellation).run()
-
-
-def test_attached_execution_propagates_backend_failure_when_not_cancelled():
-    class Runner:
-        def wait(self):
+            cancellation.requested = cancelled
             raise RuntimeError("backend failed")
 
         def cancel(self):
             pass
 
     source = _Source(Runner())
-    with pytest.raises(RuntimeError, match="backend failed"):
-        AttachedRunExecution(source, "run-1", _Cancellation()).run()
+    if cancelled:
+        with pytest.raises(ExecutionCancelled):
+            AttachedRunExecution(source, "run-1", cancellation).run()
+    else:
+        with pytest.raises(RuntimeError, match="backend failed"):
+            AttachedRunExecution(source, "run-1", cancellation).run()
     assert source.changed == ["run-1"]
 
 

@@ -1,9 +1,7 @@
 """Shared ASE2SPRKKR settings are not GUI-only preferences."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtWidgets import QApplication, QLineEdit

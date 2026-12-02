@@ -1,13 +1,10 @@
 """Standalone input and native-task chooser regressions."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from shutil import copyfile
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 from ase import Atoms
 import ase2sprkkr

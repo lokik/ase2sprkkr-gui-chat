@@ -1,7 +1,4 @@
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 from ase import Atoms
 from types import SimpleNamespace
@@ -56,7 +53,6 @@ def _commands(window):
 
 
 def test_results_load_button_imports_output_in_guided(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     gui, guided = _workflow(tmp_path)
     imports = []
     monkeypatch.setattr(
@@ -69,7 +65,6 @@ def test_results_load_button_imports_output_in_guided(tmp_path, monkeypatch):
     guided.close()
 
 def test_result_import_directory_is_wired_in_guided(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     gui, guided = _workflow(tmp_path)
     imports = []
     monkeypatch.setattr(
@@ -85,7 +80,6 @@ def test_result_import_directory_is_wired_in_guided(tmp_path, monkeypatch):
 
 
 def test_navigation_shortcuts_are_exposed_in_tooltips(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     _gui, guided = _workflow(tmp_path)
     assert guided._settings_button.shortcut().toString() == "Ctrl+,"
     assert guided._close_button.shortcut().toString() == "Ctrl+Q"
@@ -200,7 +194,6 @@ def test_columns_remain_equal_on_resize(tmp_path):
 
 def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
     """Changing a recent position must not rebuild the loaded structure twice."""
-    application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
     old_path = tmp_path / "old.pot"
     other_path = tmp_path / "other.pot"
@@ -244,7 +237,6 @@ def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
 
 
 def test_hostless_recent_cluster_refreshes_only_once(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
     rendered = []
     original = window._structure_actions.set_plan
@@ -267,7 +259,6 @@ def test_hostless_recent_cluster_refreshes_only_once(tmp_path, monkeypatch):
 
 
 def test_result_only_notification_does_not_rebuild_workflow(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
     calls = []
     original = window._structure_actions.set_plan
@@ -345,7 +336,6 @@ def test_python_bulk_keeps_embedding_action_reachable_in_small_window(tmp_path, 
 def test_typed_commands_are_dispatched_without_title_interpretation(
     tmp_path, monkeypatch
 ):
-    _application = QApplication.instance() or QApplication([])
     _gui, window = _workflow(tmp_path)
     events = []
 
@@ -794,7 +784,6 @@ def test_guided_save_structure_writes_normal_atoms_without_running(tmp_path, mon
     from ase2sprkkr_gui.gui.flows import files as file_flows
     from ase2sprkkr_gui.gui.workflow.model import WorkflowSection
 
-    _application = QApplication.instance() or QApplication([])
     _gui, window = _workflow(tmp_path)
     structure = Atoms("Fe", cell=[2.87] * 3, pbc=True)
     window.controller.replace_structure(structure)
@@ -821,7 +810,6 @@ def test_save_embedded_cluster_from_shutdown_keeps_host_and_writes_both_files(
     from ase2sprkkr_gui.ase.embedding import EmbeddingDraft
     from ase2sprkkr_gui.gui.flows import files as file_flows
 
-    application = QApplication.instance() or QApplication([])
     gui, workflow = _workflow(tmp_path)
     periodic_host = Atoms("Fe", cell=[2.87] * 3, pbc=True)
     draft = EmbeddingDraft(periodic_host)
