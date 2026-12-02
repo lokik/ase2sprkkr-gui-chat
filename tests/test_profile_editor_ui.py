@@ -95,31 +95,6 @@ def test_mpi_editor_supports_all_modes():
     editor.close()
 
 
-def test_mpi_warning_is_visible_only_for_autodetection_and_is_preserved():
-    form = ProfileForm()
-
-    assert form.mpi_warning.isHidden()
-    form.mode.setCurrentIndex(form.mode.findData("expert"))
-    form.mpi.set_value("auto")
-    assert not form.mpi_warning.isHidden()
-    assert form.mpi_warning.isChecked()
-
-    form.mpi_warning.setChecked(False)
-    form.mpi.set_value(8)
-    assert form.mpi_warning.isHidden()
-    assert form.values()["mpi_warning"] is False
-
-    form.mpi.set_value("auto")
-    assert not form.mpi_warning.isHidden()
-    assert not form.mpi_warning.isChecked()
-    form.load(ProfileDraft("default", {"mpi": "auto"}))
-    assert form.mpi_warning.isChecked()
-    form.load(ProfileDraft("quiet", {"mpi": "auto", "mpi_warning": False}))
-    assert not form.mpi_warning.isChecked()
-    assert form.values()["mpi_warning"] is False
-    form.close()
-
-
 def test_profile_form_defaults_to_simple_with_only_common_settings():
     form = ProfileForm()
     assert form.mode.currentData() == "simple"
@@ -156,6 +131,22 @@ def test_profile_form_defaults_to_simple_with_only_common_settings():
     assert not form.remote_root.isHidden()
     form.mode.setCurrentIndex(form.mode.findData("expert"))
     assert not form.remote_command.isHidden()
+    form.mpi.set_value("auto")
+    assert not form.mpi_warning.isHidden()
+    assert form.mpi_warning.isChecked()
+    form.mpi_warning.setChecked(False)
+    form.mpi.set_value(8)
+    assert form.mpi_warning.isHidden()
+    assert form.values()["mpi_warning"] is False
+
+    form.mpi.set_value("auto")
+    assert not form.mpi_warning.isHidden()
+    assert not form.mpi_warning.isChecked()
+    form.load(ProfileDraft("default", {"mpi": "auto"}))
+    assert form.mpi_warning.isChecked()
+    form.load(ProfileDraft("quiet", {"mpi": "auto", "mpi_warning": False}))
+    assert not form.mpi_warning.isChecked()
+    assert form.values()["mpi_warning"] is False
     form.close()
 
 

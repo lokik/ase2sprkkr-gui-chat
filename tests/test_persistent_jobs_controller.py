@@ -358,29 +358,9 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
     assert not view.retry_postprocessing_button.isVisible()
     view.close()
 
-def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
-    job = replace(
-        _job("direct-run", state="unknown"),
-        attachable=False,
-        reattach_unavailable_reason="Direct backend cannot reattach.",
-    )
-    view = _view()
-    view.set_jobs(
-        (job,),
-    )
-    assert not view.monitor_button.isHidden()
-    assert not view.monitor_button.isEnabled()
-    assert not view.reattach_notice.isHidden()
-    assert "Direct backend" in view.reattach_notice.text()
-    assert "status unverified" in view.status_value.text()
-    view.set_jobs((_job("supervised-run", state="unknown"),))
-    assert not view.monitor_button.isHidden()
-    assert view.monitor_button.isEnabled()
-    assert view.reattach_notice.isHidden()
-
-
 def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypatch):
-    job = _job("unresolved", state="unknown")
+    job = replace(_job("unresolved", state="unknown"),
+                  attachable=False, reattach_unavailable_reason="Direct backend cannot reattach.")
     source = _Source((job,))
     calls = []
 
@@ -394,6 +374,16 @@ def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypa
     controller = PersistentJobsController(source)
     view = _view()
     controller.bind_view(view)
+    assert not view.monitor_button.isHidden()
+    assert not view.monitor_button.isEnabled()
+    assert not view.reattach_notice.isHidden()
+    assert "Direct backend" in view.reattach_notice.text()
+    assert "status unverified" in view.status_value.text()
+    view.set_jobs((_job("supervised-run", state="unknown"),))
+    assert not view.monitor_button.isHidden()
+    assert view.monitor_button.isEnabled()
+    assert view.reattach_notice.isHidden()
+    view.set_jobs((job,))
     monkeypatch.setattr(controller_module, "run_modal_task", lambda _view, fn, **_kwargs: fn())
     confirmations = []
 
