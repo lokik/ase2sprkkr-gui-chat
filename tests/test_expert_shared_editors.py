@@ -263,7 +263,6 @@ def test_modal_scaling_add_and_remove_refreshes_its_rows(application):
     parameters = InputParameters.create('scf')
     modal = ExpertFieldEditorDialog(
         parameters,
-        ('MODE', 'SOC'),
         EXPERT_FIELDS[('MODE', 'SOC')],
     )
     control = modal.editor
