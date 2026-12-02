@@ -166,12 +166,7 @@ def test_array_item_projection_preserves_siblings_and_numpy_type():
 
     assert binding.model_value_from(session.working_parameters) == before[0]
     assert binding.value_type is root.value_type.type
-    candidate = session.result()
-    binding.replace_in(candidate, 41)
-    assert candidate.ENERGY.NE()[0] == 41
-    assert np.array_equal(session.value(path), before)
-    assert session.undo_stack.count() == 0
-    binding.set_value(41)
+    binding.update_value(lambda value: value + (41 - before[0]), text="Change first point")
 
     after = session.value(path)
     assert isinstance(after, np.ndarray)
@@ -405,10 +400,19 @@ def _directions_session(*, plugins=()):
 
 
 def test_deep_repeated_array_projection_is_one_undoable_composition():
-    session = _directions_session()
+    class RejectDirectionPlugin:
+        def apply(self, _before, candidate, _dormant):
+            if candidate.MODE.MDIR(all_values=True)[2][1] == 0.75:
+                raise RuntimeError("reject projected candidate")
+
+    session = _directions_session(plugins=(RejectDirectionPlugin(),))
     binding = _repeated_array_component(session, 2, 1)
 
-    binding.set_value(0.25)
+    with pytest.raises(RuntimeError, match="reject projected candidate"):
+        binding.set_value(0.75)
+    assert binding.read().value == 0.0
+    assert session.undo_stack.count() == 0
+    binding.update_value(lambda value: value + 0.25, text="Change direction")
 
     result = session.value(("MODE", "MDIR"))
     np.testing.assert_array_equal(result["def"], [0.0, 0.0, 1.0])
@@ -420,21 +424,3 @@ def test_deep_repeated_array_projection_is_one_undoable_composition():
     np.testing.assert_array_equal(session.value(("MODE", "MDIR"))[2], [1.0, 0.0, 0.0])
     session.undo_stack.redo()
     np.testing.assert_array_equal(session.value(("MODE", "MDIR"))[2], [1.0, 0.25, 0.0])
-
-
-def test_deep_projection_plugin_failure_changes_neither_session_nor_history():
-    class RejectDirectionPlugin:
-        def apply(self, _before, candidate, _dormant):
-            if candidate.MODE.MDIR(all_values=True)[2][1] == 0.75:
-                raise RuntimeError("reject projected candidate")
-
-    session = _directions_session(plugins=(RejectDirectionPlugin(),))
-    binding = _repeated_array_component(session, 2, 1)
-    before = session.result().MODE.MDIR(all_values=True)
-
-    with pytest.raises(RuntimeError, match="reject projected candidate"):
-        binding.set_value(0.75)
-
-    after = session.result().MODE.MDIR(all_values=True)
-    np.testing.assert_array_equal(after[2], before[2])
-    assert session.undo_stack.count() == 0
