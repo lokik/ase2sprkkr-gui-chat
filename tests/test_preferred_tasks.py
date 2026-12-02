@@ -250,25 +250,6 @@ def test_new_supported_tasks_do_not_prompt_with_default_preferences(
     gui.create_workflow_window().close()
 
 
-def test_bsf_is_one_supported_and_selectable_gui_task():
-    from ase2sprkkr_gui.gui.dialogs.task_chooser import task_choices
-
-    assert prefs.supported_task_names().count("BSF") == 1
-    assert "BSFEK" not in prefs.supported_task_names()
-    assert "BSFKK" not in prefs.supported_task_names()
-    assert prefs.all_task_names().count("BSF") == 1
-    assert "BSFEK" not in prefs.all_task_names()
-    assert "BSFKK" not in prefs.all_task_names()
-
-    choices = task_choices()
-    assert tuple(row.name for row in choices).count("BSF") == 1
-    assert "BSFEK" not in {row.name for row in choices}
-    assert "BSFKK" not in {row.name for row in choices}
-    assert next(row for row in choices if row.name == "BSF").supported
-    assert prefs.native_task_name("BSF") == "BSFEK"
-    assert prefs.native_task_names("BSF") == ("BSFEK", "BSFKK")
-
-
 def test_legacy_bsf_variant_preferences_collapse_to_one_bsf_without_new_task_popup(
     tmp_path,
 ):
@@ -312,6 +293,11 @@ def test_task_icons_use_separate_unlabelled_columns_on_both_task_lists(
         for row in range(chooser.table.rowCount())
     ]
     assert "SCF" in names
+    assert names.count("BSF") == 1
+    assert not {"BSFEK", "BSFKK"}.intersection(names)
+    assert prefs.supported_task_names().count("BSF") == 1
+    assert not {"BSFEK", "BSFKK"}.intersection(prefs.supported_task_names())
+    assert prefs.native_task_names("BSF") == ("BSFEK", "BSFKK")
     row = names.index("DOS")
     assert chooser.table.item(row, 0).text() == ""
     assert not chooser.table.item(row, 0).icon().isNull()

@@ -227,16 +227,20 @@ def test_current_structure_plan_has_canonical_group_order_without_output_loader(
 def test_calculation_order_follows_default_preferred_tasks():
     from ase2sprkkr_gui.gui.input_parameters.task_preferences import supported_task_names
 
-    before = WorkflowPlanner().for_workspace(
-        Workspace(
-            atoms=FormulaAtoms(),
-            spheres_action=EmptySpheresAction.RECALCULATE,
+    for action in (EmptySpheresAction.ADD, EmptySpheresAction.RECALCULATE):
+        before = WorkflowPlanner().for_workspace(
+            Workspace(atoms=FormulaAtoms(), spheres_action=action)
         )
+        assert _commands(before, WorkflowSection.CALCULATE) == (
+            UpdateEmptySpheres(), RunTask("scf"),
+        )
+        assert ReconvergeScf() not in _commands(before, WorkflowSection.OTHER)
+
+    restart = WorkflowPlanner().for_workspace(
+        Workspace(atoms=FormulaAtoms(), status="ITR",
+                  spheres_action=EmptySpheresAction.RECALCULATE, restart_required=True)
     )
-    assert _commands(before, WorkflowSection.CALCULATE) == (
-        UpdateEmptySpheres(), RunTask("scf"),
-    )
-    assert ReconvergeScf() not in _commands(before, WorkflowSection.OTHER)
+    assert UpdateEmptySpheres() not in _commands(restart, WorkflowSection.CALCULATE)
 
     after = WorkflowPlanner().for_workspace(
         Workspace(atoms=FormulaAtoms(), converged=True)
@@ -363,29 +367,6 @@ def test_initial_2d_scf_uses_contextual_description():
         WorkflowPlanner().for_workspace(Workspace(atoms=FormulaAtoms(), kind="2d"))
     )
     assert action.description == "Converge bulk region(s), then the interaction zone"
-
-
-def test_empty_sphere_recommendation_is_consumed_from_workspace_policy():
-    plan = WorkflowPlanner().for_workspace(
-        Workspace(
-            atoms=FormulaAtoms(),
-            spheres_action=EmptySpheresAction.ADD,
-        )
-    )
-    assert _commands(plan, WorkflowSection.CALCULATE)[0] == UpdateEmptySpheres()
-
-    restart = WorkflowPlanner().for_workspace(
-        Workspace(
-            atoms=FormulaAtoms(),
-            status="ITR",
-            spheres_action=EmptySpheresAction.RECALCULATE,
-            restart_required=True,
-        )
-    )
-    assert all(
-        not isinstance(command, UpdateEmptySpheres)
-        for command in _commands(restart, WorkflowSection.CALCULATE)
-    )
 
 
 def test_real_controller_pending_restart_maps_to_fresh_scf_plan():
