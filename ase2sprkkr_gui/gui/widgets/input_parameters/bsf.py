@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 
 from ase2sprkkr_gui.gui.input_parameters.bsf import (
     EK,
+    KK,
     bsf_mode,
     select_path,
     set_energy_points,
@@ -55,7 +56,7 @@ class BsfMeshEditor(ParameterValueEditorWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.mode_combo = QComboBox(self)
         self.mode_combo.addItem("E–k: energy range along a path", EK)
-        self.mode_combo.addItem("k–k: plane at fixed energy", "KK")
+        self.mode_combo.addItem("k–k: plane at fixed energy", KK)
         self.energy_count = QSpinBox(self)
         self.energy_count.setRange(1, 100000)
         self.energy_count.setPrefix("Energy points: ")
@@ -93,15 +94,19 @@ class BsfMeshEditor(ParameterValueEditorWidget):
     def commit(self) -> bool:
         if self._refreshing or not self.isEnabled():
             return True
-        return self._set_points(self.energy_count.value())
+        points = self.energy_count.value()
+        if points == self.binding.value_at(self.placement.path)[0]:
+            self._set_error("")
+            return True
+        return self._set_points(points)
 
     def refresh(self) -> None:
         self._refreshing = True
         try:
             values = self.binding.value_at(self.placement.path)
             points = int(values[self.placement.index or 0])
-            mode = EK if bsf_mode(self.binding.parameters) == EK else "KK"
-            self.mode_combo.setCurrentIndex(self.mode_combo.findData(mode))
+            self.mode_combo.setCurrentIndex(self.mode_combo.findData(bsf_mode(self.binding.parameters)))
+            self.energy_count.setMaximum(max(100000, points))
             self.energy_count.setValue(points)
             self.energy_count.setEnabled(points > 1)
         finally:

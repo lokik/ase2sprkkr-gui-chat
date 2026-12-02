@@ -100,12 +100,20 @@ def test_import_preserves_bsf_geometry_and_mode(application, factory, expected_m
     dialog.close()
 
 
-def test_alias_energy_default_is_preserved_when_canonicalising(application):
+@pytest.mark.parametrize("points", [None, 100001])
+def test_mesh_commit_preserves_imported_count_and_explicitness(application, points):
     parameters = InputParameters.create("bsfek")
     parameters.TASK.KPATH.set(6)
+    if points is not None:
+        parameters.ENERGY.NE.set([points])
     dialog = GuidedInputParametersDialog("bsf", parameters)
-    assert dialog.session.value(("ENERGY", "NE"))[0] == 200
-    assert bsf_mode(dialog.session.working_parameters) == "EK"
+    for editor in dialog.editors_for(("ENERGY", "NE")):
+        if editor.placement.editor == "bsf_mesh":
+            assert editor.control.energy_count.value() == (points or 200)
+            assert editor.control.commit()
+    assert dialog.session.value(("ENERGY", "NE"))[0] == (points or 200)
+    assert dialog.session.option(("ENERGY", "NE")).is_set() == (points is not None)
+    assert dialog.session.undo_stack.count() == 0
     assert dialog.session.value(("TASK", "KPATH")) == "6"
     dialog.close()
 
