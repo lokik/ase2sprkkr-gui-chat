@@ -132,7 +132,7 @@ class WorkspaceController(QObject):
         super().__init__(parent)
         self._workspace = workspace or WorkspaceState()
         self._conflict_resolver = conflict_resolver
-        self._results = ResultStore()
+        self._results = self._workspace.result_store
         self._external_result_batch_depth = 0
         self._pending_external_result = False
         self._pending_external_selection: int | None = None
@@ -143,23 +143,6 @@ class WorkspaceController(QObject):
         # The loaded or written revision, not merely the presence of a file.
         self._saved_structure_generation: Generation | None = None
         self._saved_input_parameters_generation: Generation | None = None
-
-        structure_lock = self._workspace.structure
-        structure = structure_lock.value
-        if structure.atoms is not None:
-            _, state_id = self._results.new_structure_state(
-                structure.atoms,
-                potential_path=structure.potential_path,
-                potential_version=FileVersion.capture(structure.potential_path) if structure.potential_path is not None else None,
-                empty_spheres=structure.empty_spheres,
-            )
-            self._workspace.structure = OptimisticLocked(
-                replace(
-                    structure,
-                    state_id=state_id,
-                ),
-                generation=structure_lock.generation,
-            )
 
     @property
     def unresolved_cluster(self):
@@ -220,8 +203,8 @@ class WorkspaceController(QObject):
 
     @property
     def potential_path(self) -> str | None:
-        """Return read-only potential provenance/artifact metadata."""
-        return self.structure_state.potential_path
+        state_id = self.state_id
+        return self._results.state(state_id).potential_path if state_id is not None else None
 
     @property
     def structure_id(self) -> int | None:
@@ -294,11 +277,13 @@ class WorkspaceController(QObject):
 
     @property
     def empty_spheres(self) -> EmptySpheresState | None:
-        return self.structure_state.empty_spheres
+        state_id = self.state_id
+        return self._results.state(state_id).empty_spheres if state_id is not None else None
 
     @property
     def empty_spheres_added(self) -> int | None:
-        return self.structure_state.empty_spheres_added
+        state = self.empty_spheres
+        return state.count if state is not None else None
 
     @property
     def restarted(self) -> bool:
@@ -362,16 +347,14 @@ class WorkspaceController(QObject):
         parent_id = self.state_id
         state_id = self._results.new_child_state(
             parent_id,
+            atoms=updated,
             potential_path=None,
             empty_spheres=None,
             new_branch=True,
         )
-        state = self._results.state(state_id)
         self._workspace.structure.force_change(StructureState(
             atoms=updated,
-            potential_path=None,
-            state_id=state.id,
-            empty_spheres=None,
+            state_id=state_id,
             restarted=False,
         ))
         self._publish_structure(updated)
@@ -430,7 +413,6 @@ class WorkspaceController(QObject):
         if (
             structure.restarted
             or structure.state_id is None
-            or structure.potential_path is None
             # Embedded runs have a distinct POTFIL (host) and POTFIL_CLU.
             # Reusing one path as a periodic POTFIL would be incorrect.
             or structure.atoms.info.get(EMBEDDING_HOST) is not None
@@ -439,15 +421,9 @@ class WorkspaceController(QObject):
             return None
         state = self._results.state(structure.state_id)
         version = state.potential_version
-        path = Path(structure.potential_path).expanduser().absolute()
-        if (
-            version is None
-            or not version.available
-            or state.potential_path is None
-            or Path(state.potential_path).expanduser().absolute() != path
-        ):
+        if state.potential_path is None or version is None or not version.available:
             return None
-        return path, version
+        return Path(state.potential_path).expanduser().absolute(), version
 
     def create_calculation_request(self, parameters=None, *, restart_scf=False) -> CalculationRequest:
         """Capture workspace inputs before choosing the execution directory."""
@@ -582,9 +558,7 @@ class WorkspaceController(QObject):
             )
         structure = StructureState(
             atoms=atoms,
-            potential_path=potential_path,
             state_id=state_id,
-            empty_spheres=None,
             restarted=restarted,
         )
         self._commit_locked(
@@ -655,9 +629,7 @@ class WorkspaceController(QObject):
         )
         structure = StructureState(
             atoms=atoms,
-            potential_path=None,
             state_id=state_id,
-            empty_spheres=None,
             # New embedded clusters already start with SCFSTATUS=START.
             # Do not request another restart (which would discard radial data).
             restarted="sprkkr_embedding" not in atoms.arrays,
@@ -946,18 +918,15 @@ class WorkspaceController(QObject):
             and record.output_state_id is not None
             and state_id == current.state_id
         ):
-            state = self._results.state(record.output_state_id)
             self._workspace.structure.force_change(
                 StructureState(
                     atoms=loaded.atoms,
-                    potential_path=state.potential_path,
-                    state_id=state.id,
-                    empty_spheres=state.empty_spheres,
+                    state_id=record.output_state_id,
                     restarted=False,
                 )
             )
             workspace_updated = True
-            self._mark_file_backed_structure_saved(state.id)
+            self._mark_file_backed_structure_saved(record.output_state_id)
             self._publish_structure(loaded.atoms)
         else:
             self.resultViewChanged.emit(None)
@@ -1017,9 +986,7 @@ class WorkspaceController(QObject):
 
         structure = StructureState(
             atoms=atoms,
-            potential_path=target_state.potential_path,
             state_id=target_state.id,
-            empty_spheres=target_state.empty_spheres,
             restarted=(
                 target_state.parent_id is not None and not _atoms_has_potential(atoms)
             ),
@@ -1041,9 +1008,7 @@ class WorkspaceController(QObject):
         structure = self.structure_state
         if (
             structure.atoms is not None
-            or structure.potential_path is not None
             or structure.state_id is not None
-            or structure.empty_spheres is not None
             or structure.restarted
         ):
             self._workspace.structure.force_change(StructureState())
@@ -1117,12 +1082,9 @@ class WorkspaceController(QObject):
             new_branch=True,
             **child_kwargs,
         )
-        state = self._results.state(state_id)
         structure = StructureState(
             atoms=atoms,
-            potential_path=state.potential_path,
-            state_id=state.id,
-            empty_spheres=state.empty_spheres,
+            state_id=state_id,
             restarted=True,
         )
         self._commit_locked(
@@ -1134,7 +1096,7 @@ class WorkspaceController(QObject):
         if source_was_saved and parent_state_id == source_state_id:
             self.mark_structure_saved(self.structure_generation)
         else:
-            self._mark_file_backed_structure_saved(state.id)
+            self._mark_file_backed_structure_saved(state_id)
         self._publish_structure(atoms)
         return DocumentChange.APPLIED
 
@@ -1184,13 +1146,10 @@ class WorkspaceController(QObject):
         )
 
         assert record.output_state_id is not None
-        state = self._results.state(record.output_state_id)
         active_atoms = updated if structure_changed else source
         structure = StructureState(
             atoms=active_atoms,
-            potential_path=state.potential_path,
-            state_id=state.id,
-            empty_spheres=state.empty_spheres,
+            state_id=record.output_state_id,
             restarted=self.restarted or structure_changed,
         )
         self._commit_locked(

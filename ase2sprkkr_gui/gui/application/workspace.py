@@ -8,6 +8,8 @@ from types import MappingProxyType
 from typing import Any, Generic, TypeVar
 
 from ase2sprkkr import SPRKKRAtoms
+from kkrunner.files import FileVersion
+from ase2sprkkr_gui.gui.application.result_store import ResultStore
 
 from ase2sprkkr_gui.physics.lattice import StructureKind, detect_structure_kind
 
@@ -88,14 +90,11 @@ class StructureState:
     """Atom-centred state from which the next calculation will start.
 
     ``atoms`` is the sole physical authority, including an attached SPR-KKR
-    potential. ``potential_path`` and the state id are read-only
-    bookkeeping that changes only together with this structure state.
+    potential. The state id refers to immutable provenance in ResultStore.
     """
 
     atoms: Any | None = None
-    potential_path: str | None = None
     state_id: int | None = None
-    empty_spheres: EmptySpheresState | None = None
     restarted: bool = False
 
     @property
@@ -104,12 +103,6 @@ class StructureState:
         if not isinstance(atoms, SPRKKRAtoms) or not atoms.has_potential():
             return None
         return atoms.potential
-
-    @property
-    def empty_spheres_added(self) -> int | None:
-        if self.empty_spheres is None:
-            return None
-        return self.empty_spheres.count
 
     def structure_kind(self) -> StructureKind | None:
         return detect_structure_kind(self.atoms)
@@ -178,12 +171,13 @@ class WorkspaceContext:
 class WorkspaceState:
     """Revisioned values that define the user's current calculation workspace.
 
-    Results deliberately live outside this object in ``ResultStore``. Each
-    independently changeable workspace value owns its own optimistic generation.
+    The append-only result store is independent of the revisioned draft values.
+    Each changeable workspace value owns its own optimistic generation.
     Plain constructor arguments are initial values only; stored/public state is
     always represented by the explicit locks below.
     """
 
+    result_store: ResultStore
     structure: OptimisticLocked[StructureState]
     input_parameters: OptimisticLocked[Any | None]
     context: WorkspaceContext
@@ -199,14 +193,17 @@ class WorkspaceState:
         restarted: bool = False,
         active_project_id: str | None = None,
     ) -> None:
-        self.structure = OptimisticLocked(
-            StructureState(
-                atoms=atoms,
-                potential_path=potential_path,
+        self.result_store = ResultStore()
+        state_id = None
+        if atoms is not None:
+            _, state_id = self.result_store.new_structure_state(
+                atoms, potential_path=potential_path,
+                potential_version=FileVersion.capture(potential_path) if potential_path is not None else None,
                 empty_spheres=empty_spheres,
-                restarted=restarted,
             )
-        )
+        self.structure = OptimisticLocked(StructureState(
+            atoms=atoms, state_id=state_id, restarted=restarted,
+        ))
         self.input_parameters = OptimisticLocked(input_parameters)
         self.context = WorkspaceContext.from_values(
             directory=directory,

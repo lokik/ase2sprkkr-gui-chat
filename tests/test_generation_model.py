@@ -314,7 +314,7 @@ def test_structure_change_does_not_reject_completed_job_from_history(tmp_path):
 
     assert not adoption.workspace_updated
     assert controller.result_store.results[0].result is result
-    assert controller.result_store.results[0].structure_id == old_structure_id
+    assert controller.result_store.state_for_result(controller.result_store.results[0]).structure_id == old_structure_id
     assert controller.atoms.get_chemical_symbols() == ["Cu"]
 
 

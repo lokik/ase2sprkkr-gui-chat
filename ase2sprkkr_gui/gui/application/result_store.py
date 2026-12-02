@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
 from ase2sprkkr import InputParameters
 from kkrunner.files import FileManifest, FileVersion
@@ -13,8 +13,10 @@ from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
 from ase2sprkkr.outputs import TaskResult
 from ase2sprkkr.outputs.file_provenance import result_file_manifest
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
-from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 from ase2sprkkr_gui.physics.composition import structure_formula
+
+if TYPE_CHECKING:
+    from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 
 _KEEP_POTENTIAL = object()
 _KEEP_EMPTY_SPHERES = object()
