@@ -343,6 +343,7 @@ def test_bsf_single_site_mesh_edits_preserve_mode_and_other_mesh(application, fl
 
 
 def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
+    from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLineEdit
 
     dialog = GuidedInputParametersDialog("bsf", kk_parameters())
@@ -355,6 +356,15 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     dialog.session.undo_stack.undo()
     np.testing.assert_array_equal(dialog.session.value(("TASK", "K1")), [1., 0., 0.])
     dialog.session.undo_stack.redo()
+    vector.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "bad")
+    assert not dialog._commit_pending()
+    for column in range(3):
+        vector.table.item(0, column).setData(Qt.ItemDataRole.EditRole, "")
+    assert dialog.session.value(("TASK", "K1")) is None
+    assert not dialog._commit_pending()
+    assert ("TASK", "K1") in dialog.form.errors
+    dialog.session.undo_stack.undo()
+    assert dialog._commit_pending()
     cpa = dialog.editors_for(("CPA", "NITER"))[0]
     cpa.control.setValue(40)
     assert cpa.commit()
@@ -368,24 +378,5 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     loaded = InputParameters.from_file(str(filename))
     assert loaded.CPA.NITER() == 40 and loaded.CPA.TOL() == 1e-6
     np.testing.assert_array_equal(loaded.TASK.K1(), [1., .5, 0.])
-    assert dialog._commit_pending()
-    dialog.close()
-
-
-def test_bsf_plane_vectors_keep_invalid_drafts_and_report_required_unset(application):
-    from PyQt6.QtCore import Qt
-    dialog = GuidedInputParametersDialog("bsf", kk_parameters())
-    vector = dialog.editors_for(("TASK", "K1"))[0].control
-    vector.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "bad")
-    assert not dialog.session.is_modified()
-    assert not dialog._commit_pending()
-    vector.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "1/2")
-    assert dialog._commit_pending()
-    for column in range(3):
-        vector.table.item(0, column).setData(Qt.ItemDataRole.EditRole, "")
-    assert dialog.session.value(("TASK", "K1")) is None
-    assert not dialog._commit_pending()
-    assert ("TASK", "K1") in dialog.form.errors
-    dialog.session.undo_stack.undo()
     assert dialog._commit_pending()
     dialog.close()

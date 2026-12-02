@@ -277,7 +277,6 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.delegate = CoordinateDelegate(self.table)
-        self.delegate.invalid.connect(self._set_error)
         self.table.setItemDelegate(self.delegate)
         self.table.itemChanged.connect(self._cell_changed)
         self.table.copyRequested.connect(self.copy)
@@ -479,9 +478,8 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
             self._set_error(str(exc))
 
     def commit(self) -> bool:
-        # Cells commit atomically as they are edited; an invalid draft is
-        # already retained and reported through validationChanged.
-        return True
+        # Cells commit atomically as they are edited.
+        return not self.error
 
     def focus_for_history(self, path, index) -> None:
         if self.table.rowCount():

@@ -91,15 +91,17 @@ def test_add_remove_move_and_atomic_paste(dialog):
     assert widget._rows() == original
 
 
-@pytest.mark.parametrize("value", ["nan", "inf", "1/0", "bad", ""])
-def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog, value):
+def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog):
     widget = geometry(dialog)
-    edit(widget, 0, 0, value)
-    assert not dialog.session.is_modified()
-    assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == value
-    assert not dialog._commit_pending()
-    edit(widget, 0, 0, "-1/2")
-    assert dialog._commit_pending()
+    original = widget._rows()[0][0]
+    for value in ("nan", "inf", "1/0", "bad", ""):
+        edit(widget, 0, 0, value)
+        assert not dialog.session.is_modified()
+        assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == value
+        assert not dialog._commit_pending()
+        edit(widget, 0, 0, repr(original))
+        assert dialog._commit_pending()
+        assert not dialog.session.is_modified()
 
 
 def test_paste_limits_and_invalid_input_are_non_mutating(dialog):
