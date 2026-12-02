@@ -12,47 +12,32 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-def test_native_dos_result_selects_control_potfil_clu(tmp_path, monkeypatch):
-    """The real DOS result resolves its CLUPOT despite a host FILES entry."""
-    from ase2sprkkr import InputParameters
+@pytest.mark.parametrize("has_cluster", [False, True])
+def test_embedded_dos_selects_cluster_not_host_potential(tmp_path, monkeypatch, has_cluster):
     from ase2sprkkr.outputs.readers.dos import DosResult
 
     parameters = InputParameters.create("DOS")
     parameters.CONTROL.CLUTYPE = "embedded"
     parameters.CONTROL.POTFIL = "host.pot"
-    parameters.CONTROL.POTFIL_CLU = "cluster.clu"
-    # The native result requires a concrete host file for provenance,
-    # even when this test stubs out potential parsing itself.
     (tmp_path / "host.pot").write_text("host placeholder")
-    (tmp_path / "cluster.clu").write_text("cluster placeholder")
-    result = DosResult(parameters, None, tmp_path, task_name="dos")
+    if has_cluster:
+        parameters.CONTROL.POTFIL_CLU = "cluster.clu"
+        (tmp_path / "cluster.clu").write_text("cluster placeholder")
+    result_type = DosResult if has_cluster else TaskResult
+    result = result_type(parameters, None, tmp_path, task_name="DOS")
     result.files.add_file("potential", "host.pot")
     parsed_atoms = Atoms("Fe")
-    monkeypatch.setattr(
-        result, "_read_potential",
-        lambda path: SimpleNamespace(atoms=parsed_atoms),
-    )
-
+    reads = []
+    monkeypatch.setattr(result, "_read_potential", lambda path: reads.append(path) or SimpleNamespace(atoms=parsed_atoms))
     loaded = load_result(result, fallback_directory=tmp_path)
-
     assert result.is_embedded
-    assert loaded.potential_path == (tmp_path / "cluster.clu").resolve()
-    assert loaded.atoms is parsed_atoms
-
-
-def test_embedded_dos_does_not_use_host_when_cluster_reference_is_missing(tmp_path):
-    host = tmp_path / "host.pot"
-    host.touch()
-    parameters = InputParameters.create("DOS")
-    parameters.CONTROL.POTFIL = host.name
-    parameters.CONTROL.CLUTYPE = "embedded"
-    result = TaskResult(parameters, None, tmp_path, task_name="DOS")
-    result.files.add_file("potential", host.name)
-
-    loaded = load_result(result, fallback_directory=tmp_path)
-
-    assert loaded.potential_path is None
-    assert loaded.atoms is None
+    if has_cluster:
+        assert loaded.potential_path == (tmp_path / "cluster.clu").resolve()
+        assert loaded.atoms is parsed_atoms
+    else:
+        assert loaded.potential_path is None
+        assert loaded.atoms is None
+        assert not reads
 
 
 def test_imported_embedded_dos_restores_cluster_and_offers_edit_not_build(
@@ -227,6 +212,8 @@ def test_result_loading_uses_output_file_before_explicit_output_fallback(tmp_pat
 
     assert loaded.output_path == (tmp_path / "metadata.out").resolve()
     assert loaded.directory == str(tmp_path.resolve())
+    assert not loaded.output_path.exists()
+    assert loaded.potential_error is None
 
 
 def test_result_loading_reports_a_potential_path_that_is_not_a_file(tmp_path):
@@ -240,17 +227,6 @@ def test_result_loading_reports_a_potential_path_that_is_not_a_file(tmp_path):
     assert loaded.potential_path == potential_directory.resolve()
     assert loaded.atoms is None
     assert isinstance(loaded.potential_error, OSError)
-
-
-def test_missing_output_path_is_advisory_provenance(tmp_path):
-    missing_output = tmp_path / "missing.out"
-    result = TaskResult(None, None, tmp_path, output_file=missing_output.name, task_name="DOS")
-
-    loaded = load_result(result, fallback_directory=tmp_path)
-
-    assert loaded.output_path == missing_output.resolve()
-    assert not missing_output.exists()
-    assert loaded.potential_error is None
 
 
 def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace(

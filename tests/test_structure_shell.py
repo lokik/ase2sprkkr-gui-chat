@@ -118,37 +118,6 @@ def test_shell_shift_enter_edits_multiline_before_execution():
     assert dialog.candidate.get_chemical_symbols() == ["Cu"]
 
 
-def test_shell_invalid_candidate_does_not_close_and_reports_error():
-    _app()
-    dialog = shell.StructureShellDialog()
-    _enter(dialog, "use('Fe')")
-    assert dialog.candidate is None
-    assert dialog.result() != QDialog.DialogCode.Accepted
-    assert "expects an ase.Atoms" in dialog.console.edit.toPlainText()
-    _enter(dialog, "use(Atoms('Fe'))")
-    assert dialog.result() == QDialog.DialogCode.Accepted
-
-
-def test_enter_in_visible_shell_never_triggers_cancel_button():
-    _app()
-    dialog = shell.StructureShellDialog()
-    dialog.show()
-    _flush()
-
-    # Even with the dialog showing, the first plain Enter is a console input,
-    # not a click on the dialog's sole Cancel button.
-    _enter(dialog, "")
-    assert dialog.isVisible()
-
-    _enter(dialog, "x = 42")
-    assert dialog.isVisible()
-    assert dialog.console.interpreter.locals["x"] == 42
-
-    _enter(dialog, "use(Atoms('Fe'))")
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert dialog.candidate.get_chemical_symbols() == ["Fe"]
-
-
 def test_enter_does_not_close_modal_shell():
     _app()
     dialog = shell.StructureShellDialog()
@@ -174,7 +143,13 @@ def test_shell_python_exceptions_keep_dialog_open_and_console_usable():
     dialog.show()
     _flush()
 
+    _enter(dialog, "")
+    assert dialog.isVisible()
+    _enter(dialog, "x = 42")
+    assert dialog.isVisible()
+    assert dialog.console.interpreter.locals["x"] == 42
     for statement, expected in (
+        ("use('Fe')", "expects an ase.Atoms"),
         ("raise ValueError('bad structure')", "ValueError: bad structure"),
         ("undefined_structure_name", "NameError"),
         ("raise KeyboardInterrupt", "KeyboardInterrupt"),

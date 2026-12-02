@@ -45,6 +45,18 @@ def test_recent_history_change_refreshes_guided_plan(tmp_path, monkeypatch):
     assert recent.menu[0].items[0].command == recent.command
     assert recent.menu[1].items == ()
 
+    from ase import Atoms
+    gui.controller.replace_structure(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
+    application.processEvents()
+    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
+    assert custom.actions[1].command == RepeatRecentInput(None)
+    saved = tmp_path / "Fe_SCF.inp"
+    saved.touch()
+    gui.recent_files.remember("input", saved)
+    application.processEvents()
+    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
+    assert custom.actions[1].command == RepeatRecentInput(str(saved.resolve()))
+    assert custom.actions[1].menu[0].items[0].command.path == str(saved.resolve())
     window.close()
 
 def test_recent_input_is_opened_with_standalone_editor(tmp_path, monkeypatch):
@@ -112,23 +124,3 @@ def test_background_cleanup_replaces_initial_recent_menus_once(tmp_path):
 
 
 
-def test_recent_inputs_refresh_repeat_calculation_with_structure_loaded(tmp_path):
-    from ase import Atoms
-
-    app = QApplication.instance() or QApplication([])
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    window = gui.create_workflow_window()
-    gui.controller.replace_structure(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
-    app.processEvents()
-
-    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
-    assert custom.actions[1].command == RepeatRecentInput(None)
-    saved = tmp_path / "Fe_SCF.inp"
-    saved.touch()
-    gui.recent_files.remember("input", saved)
-    app.processEvents()
-
-    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
-    assert custom.actions[1].command == RepeatRecentInput(str(saved.resolve()))
-    assert custom.actions[1].menu[0].items[0].command.path == str(saved.resolve())
-    window.close()

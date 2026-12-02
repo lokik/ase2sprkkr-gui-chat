@@ -97,7 +97,8 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
     before = p.to_string(validate=False)
     d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
     if expert:
-        _, control = tree_editor(d, 'MIX')
+        item, control = tree_editor(d, 'MIX')
+        d.tree_editor.tree.scrollToItem(item)
         current = d.parameters
     else:
         editor = d.editors_for(('SCF', 'MIX'))[0]
@@ -113,9 +114,12 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
     app.processEvents()
     assert not current().SCF.MIX.is_set()
     assert current().to_string(validate=False) == before
-    control.setValue(.3)
-    control.editingFinished.emit()
-    assert current().SCF.MIX() == .3
+    control.setFocus()
+    app.processEvents()
+    QTest.keyClicks(control, control.locale().toString(.35, 'f', 2))
+    QTest.keyClick(control, Qt.Key.Key_Tab)
+    app.processEvents()
+    assert current().SCF.MIX() == .35
     control.clear()
     control.editingFinished.emit()
     assert current().SCF.MIX() == .2
@@ -136,29 +140,6 @@ def test_arpes_default_energy_placeholder_follows_display_units(app):
     assert editor.commit()
     assert not d.session.option(('ENERGY', 'EMINEV')).is_set()
     assert not d.session.is_modified()
-    d.close()
-
-
-@pytest.mark.parametrize('expert', [False, True])
-def test_typing_over_numeric_default_placeholder(app, expert):
-    p = InputParameters.create('scf')
-    d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
-    if expert:
-        item, control = tree_editor(d, 'MIX')
-        d.tree_editor.tree.scrollToItem(item)
-        current = d.parameters
-    else:
-        editor = d.editors_for(('SCF', 'MIX'))[0]
-        d.select_page(editor.page_id)
-        control = editor.control
-        current = d.session.result
-    d.show()
-    control.setFocus()
-    app.processEvents()
-    QTest.keyClicks(control, control.locale().toString(.35, 'f', 2))
-    QTest.keyClick(control, Qt.Key.Key_Tab)
-    app.processEvents()
-    assert current().SCF.MIX() == .35
     d.close()
 
 

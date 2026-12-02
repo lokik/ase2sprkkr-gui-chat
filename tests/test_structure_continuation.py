@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 import os
 from types import SimpleNamespace
 
@@ -160,102 +162,35 @@ def test_historical_structure_with_multiple_branches_requests_explicit_state():
     widget.close()
 
 
-def test_historical_continuation_is_one_observable_controller_transition():
-    _application = _app()
+@pytest.mark.parametrize("historical", [False, True])
+def test_confirmed_continuation_is_one_new_branch_transition(monkeypatch, historical):
     controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    historical_structure_id = controller.structure_id
-    historical_state_id = controller.state_id
-    record = _record_current_result(controller)
-    controller.replace_structure(Atoms("Cu"))
+    structure_id, state_id = controller.structure_id, controller.state_id
+    branch_id = controller.result_store.state(state_id).branch_id
+    record = _record_current_result(controller) if historical else None
+    if historical:
+        controller.replace_structure(Atoms("Cu"))
+    current_state_id = controller.state_id
     generation = controller.structure_generation
     changes = []
     controller.structureChanged.connect(changes.append)
 
-    change = controller.use_for_new_calculation(
-        result_id=record.id,
-        expected_structure_generation=generation,
-    )
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.No)
+    assert not calculation_flow.use_for_new_calculation(controller, None, result_id=record.id if historical else None)
+    assert controller.structure_generation == generation
+    assert controller.state_id == current_state_id
+    assert not changes
 
-    assert change is DocumentChange.APPLIED
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+    assert calculation_flow.use_for_new_calculation(controller, None, result_id=record.id if historical else None)
     assert controller.structure_generation == generation.next()
-    assert len(changes) == 1
-    assert changes[0] is controller.atoms
-    assert controller.structure_id == historical_structure_id
+    assert changes == [controller.atoms]
+    assert controller.structure_id == structure_id
     state = controller.result_store.state(controller.state_id)
-    assert state.parent_id == historical_state_id
+    assert state.parent_id == state_id
+    assert state.branch_id != branch_id
     assert controller.restarted
     assert controller.atoms.get_chemical_formula() == "Fe"
-
-
-def test_current_continuation_creates_one_new_branch_transition():
-    _application = _app()
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    parent_state_id = controller.state_id
-    parent_branch_id = controller.result_store.state(parent_state_id).branch_id
-    generation = controller.structure_generation
-    changes = []
-    controller.structureChanged.connect(changes.append)
-
-    change = controller.use_for_new_calculation(
-        expected_structure_generation=generation
-    )
-
-    assert change is DocumentChange.APPLIED
-    state = controller.result_store.state(controller.state_id)
-    assert state.parent_id == parent_state_id
-    assert state.branch_id != parent_branch_id
-    assert controller.structure_generation == generation.next()
-    assert len(changes) == 1
-    assert controller.restarted
-
-
-def test_confirmed_flow_uses_atomic_historical_transition(monkeypatch):
-    _application = _app()
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    historical_state_id = controller.state_id
-    record = _record_current_result(controller)
-    controller.replace_structure(Atoms("Cu"))
-    generation = controller.structure_generation
-    changes = []
-    controller.structureChanged.connect(changes.append)
-
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
-    )
-
-    assert calculation_flow.use_for_new_calculation(
-        controller,
-        None,
-        result_id=record.id,
-    )
-    assert controller.structure_generation == generation.next()
-    state = controller.result_store.state(controller.state_id)
-    assert state.parent_id == historical_state_id
-    assert len(changes) == 1
-
-
-def test_cancelled_flow_keeps_workspace_unchanged(monkeypatch):
-    _application = _app()
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    record = _record_current_result(controller)
-    state_id = controller.state_id
-    generation = controller.structure_generation
-
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *args, **kwargs: QMessageBox.StandardButton.No,
-    )
-
-    assert not calculation_flow.use_for_new_calculation(
-        controller,
-        None,
-        result_id=record.id,
-    )
-    assert controller.state_id == state_id
-    assert controller.structure_generation == generation
 
 
 def test_flow_rejects_workspace_change_while_confirmation_is_open(monkeypatch):

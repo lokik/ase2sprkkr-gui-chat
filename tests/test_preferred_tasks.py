@@ -129,6 +129,11 @@ def test_preferred_editor_omits_scf_and_restore_removes_saved_override(tmp_path)
 
     page.restore_button.click()
     assert page.selection() == defaults
+    assert page.selection().count("BSF") == 1
+    assert not {"BSFEK", "BSFKK"}.intersection(page.selection())
+    names = [page.available.item(row, 1).text() for row in range(page.available.rowCount())]
+    assert names.count("BSF") == 1
+    assert not {"BSFEK", "BSFKK"}.intersection(names)
     assert page.preference_override() is None
     settings.preferred_tasks = page.preference_override()
     settings.preferred_supported_snapshot = (
@@ -310,22 +315,6 @@ def test_bsf_uses_one_lowercase_icon_for_both_native_modes(tmp_path, monkeypatch
         for name in ("BSF", "BSFEK", "BSFKK")
     )
     assert resources.task_icon_path("BSFEK") is None
-
-
-def test_preferred_task_editor_shows_only_one_bsf(tmp_path):
-    page = PreferredTasksPage(ApplicationSettings(tmp_path / "settings.json"))
-    assert page.selection().count("BSF") == 1
-    assert "BSFEK" not in page.selection()
-    assert "BSFKK" not in page.selection()
-    row_names = [
-        page.available.item(i, 1).text()
-        for i in range(page.available.rowCount())
-    ]
-    assert row_names.count("BSF") == 1
-    assert "BSFEK" not in row_names
-    assert "BSFKK" not in row_names
-    page.close()
-
 
 
 def test_task_icons_use_separate_unlabelled_columns_on_both_task_lists(

@@ -56,20 +56,23 @@ def test_generic_atom_choices_apply_to_guided_and_expert_keywords(application, m
     generic.close()
 
 
-def test_optional_keyword_can_be_unset_and_undone(application):
+@pytest.mark.parametrize("expert", [False, True])
+def test_optional_keyword_can_be_unset_and_undone(application, expert):
     session = InputParametersSession(InputParameters.create("scf"))
-    editor = ParameterEditor(session, field("TAU", "KKRMODE", "Representation", "keyword"), "kkr")
-    assert editor.control.currentData() is None
-    assert editor.control.currentText() == "Not set"
-    editor.control.setCurrentIndex(editor.control.findData("TB"))
-    assert session.value(editor.path) == "TB"
-    editor.control.setCurrentIndex(editor.control.findData(None))
-    assert not session.option(editor.path).is_set()
-    assert editor.control.currentData() is None
+    spec = field("TAU", "KKRMODE", "Representation", "keyword")
+    editor = value_editor(session, spec) if expert else ParameterEditor(session, spec, "kkr")
+    combo = editor if expert else editor.control
+    assert combo.currentData() is None
+    assert combo.currentText() == "Not set"
+    combo.setCurrentIndex(combo.findData("TB"))
+    assert session.value(("TAU", "KKRMODE")) == "TB"
+    combo.setCurrentIndex(combo.findData(None))
+    assert not session.option(("TAU", "KKRMODE")).is_set()
+    assert combo.currentData() is None
     session.undo_stack.undo()
-    assert editor.control.currentData() == "TB"
+    assert combo.currentData() == "TB"
     session.undo_stack.redo()
-    assert editor.control.currentData() is None
+    assert combo.currentData() is None
     editor.close()
 
 
@@ -131,18 +134,6 @@ def test_undo_to_keyword_default_does_not_display_unset(application):
     assert editor.control.currentData() == "VWN"
     assert not session.option(editor.path).is_set()
     assert not session.is_modified()
-    editor.close()
-
-
-def test_expert_optional_keyword_without_default_retains_unset(application):
-    session = InputParametersSession(InputParameters.create("scf"))
-    option = session.option(("TAU", "KKRMODE"))
-    editor = value_editor(session, field("TAU", "KKRMODE", "Representation"))
-    assert editor.currentData() is None
-    assert editor.currentText() == "Not set"
-    editor.setCurrentIndex(editor.findData("TB"))
-    editor.setCurrentIndex(editor.findData(None))
-    assert not option.is_set()
     editor.close()
 
 
