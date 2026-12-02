@@ -260,81 +260,6 @@ def test_host_load_cancel_or_cluster_file_preserves_current_cluster(
     assert controller.structure_generation == generation
 
 
-def test_load_all_recent_results_reads_once_and_selects_latest(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from contextlib import nullcontext
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-
-    latest = tmp_path / "new.out"
-    earlier = tmp_path / "old.out"
-    broken = tmp_path / "broken.out"
-    earlier_potential = tmp_path / "old.pot"
-    latest_potential = tmp_path / "new.pot_new"
-    history = RecentFiles(tmp_path / "recent.json")
-    history.remember("output", earlier)
-    history.remember("output", broken)
-    history.remember("output", latest)
-    selected = []
-    parsed = []
-    notices = []
-
-    class Controller:
-        resultSelectionRequested = SimpleNamespace(emit=selected.append)
-
-        def batch_external_results(self):
-            return nullcontext()
-
-        def adopt_external_result(self, result):
-            return SimpleNamespace(
-                record=SimpleNamespace(id=result.result.id),
-                potential_path=result.potential_path,
-                potential_error=None,
-            )
-
-    def load(path, *, cache=None):
-        parsed.append(path)
-        if path == broken:
-            raise ValueError("invalid output")
-        result = TaskResult(None, None, tmp_path, output_file=path, task_name="DOS")
-        result.id = 1 if path == earlier else 2
-        return LoadedResult(
-            result=result,
-            output_path=path,
-            potential_path=earlier_potential if path == earlier else latest_potential,
-            atoms=None,
-            potential_error=None,
-            directory=str(tmp_path),
-        )
-
-    calls = []
-    def modal(parent, operation, **kwargs):
-        calls.append(kwargs["title"])
-        result = operation()
-        return kwargs["on_success"](result) if "on_success" in kwargs else result
-
-    monkeypatch.setattr(file_flows, "load_result_file", load)
-    monkeypatch.setattr(file_flows, "run_modal_task", modal)
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "warning",
-        lambda parent, title, detail: notices.append((title, detail)),
-    )
-    original = history.paths("output")
-    imported = file_flows.load_all_recent_outputs(Controller(), history, None)
-
-    assert imported == (earlier, latest)
-    assert parsed == [earlier, broken, latest]
-    assert calls == ["Loading Recent Results"]
-    assert selected == [2]
-    assert history.paths("output") == original
-    assert history.paths("structure") == (
-        str(latest_potential.resolve()), str(earlier_potential.resolve()),
-    )
-    assert history.last_kind == "output"
-    assert len(notices) == 1
-    assert "Skipped 1 file(s)" in notices[0][1]
-
-
-
 def test_load_output_registers_reusable_potential_without_activating_it(
     tmp_path, monkeypatch, native_output_result,
 ):
@@ -401,59 +326,68 @@ def test_load_output_does_not_remember_unreadable_potential(tmp_path, monkeypatc
     assert len(warnings) == 1
 
 
-def test_directory_import_adds_only_successfully_loaded_potentials(
-    tmp_path, monkeypatch, native_output_result,
+@pytest.mark.parametrize("from_recent", [False, True])
+def test_batch_import_keeps_successes_and_selects_last_adopted_result(
+    tmp_path, monkeypatch, native_output_result, from_recent,
 ):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 
-    output_a, output_b = tmp_path / "a.out", tmp_path / "b.out"
-    potential_a, potential_b = tmp_path / "a.pot_new", tmp_path / "b.clu"
-    for path in (output_a, output_b, potential_a, tmp_path / "ignored.log",
-                 tmp_path / "ignored.txt"):
+    paths = [tmp_path / f"{name}.out" for name in ("a", "b", "c", "d")]
+    potential = tmp_path / "a.pot_new"
+    missing = tmp_path / "b.clu"
+    for path in (*paths, potential, tmp_path / "ignored.log"):
         path.touch()
+    history = RecentFiles(tmp_path / "recent.json")
+    if from_recent:
+        history.remember_many(("output", path) for path in paths)
+        history.remember("structure", tmp_path / "previous.cif")
+    original = history.read_snapshot()
+    parsed, caches, warnings, changed, selections = [], [], [], [], []
+    controller = WorkspaceController()
 
-    def load(path, *, cache=None):
-        good = path == output_a
-        result = native_output_result(path)
+    def load(path, *, cache):
+        parsed.append(path)
+        caches.append(cache)
+        if path == paths[2]:
+            raise ValueError("invalid output")
+        good = path == paths[0]
         return LoadedResult(
-            result=result,
+            result=native_output_result(path),
             output_path=path,
-            potential_path=potential_a if good else potential_b,
-            atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True) if good else None,
-            potential_error=None if good else FileNotFoundError(potential_b),
+            potential_path=potential if good else missing,
+            atoms=Atoms("Fe") if good else None,
+            potential_error=None if good else FileNotFoundError(missing),
             directory=str(tmp_path),
-            input_parameters=None,
         )
 
+    def modal(_parent, operation, *, on_success, **kwargs):
+        loaded = operation()
+        paths[3].write_text("changed after reading")
+        return on_success(loaded)
+
     monkeypatch.setattr(file_flows, "load_result_file", load)
-    monkeypatch.setattr(
-        file_flows, "run_modal_task",
-        lambda _parent, operation, **kw: (
-            kw["on_success"](operation()) if "on_success" in kw else operation()
-        ),
-    )
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "information", lambda *_args: None,
-    )
-    warnings = []
+    monkeypatch.setattr(file_flows, "run_modal_task", modal)
     monkeypatch.setattr(file_flows.QMessageBox, "warning",
                         lambda _parent, _title, detail: warnings.append(detail))
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-    changed = []
     history.changed.connect(lambda: changed.append(True))
-
-    assert file_flows.load_output_directory(controller, history, tmp_path, None) == (
-        output_a, output_b,
-    )
-    assert history.paths("structure") == (str(potential_a.resolve()),)
-    assert history.paths("output") == (
-        str(output_b.resolve()), str(output_a.resolve()),
-    )
-    assert history.last_kind == "output"
+    controller.resultViewChanged.connect(selections.append)
+    if from_recent:
+        imported = file_flows.load_all_recent_outputs(controller, history, None)
+        assert history.paths("output") == original.output
+        assert history.last_kind == original.last_kind
+    else:
+        imported = file_flows.load_output_directory(controller, history, tmp_path, None)
+        assert history.paths("output") == tuple(map(str, reversed(paths[:2])))
+        assert history.last_kind == "output"
+    assert imported == tuple(paths[:2])
+    assert parsed == paths and all(cache is caches[0] for cache in caches)
+    assert history.paths("structure")[0] == str(potential)
+    assert str(missing) not in history.paths("structure")
     assert len(changed) == 1
     newer, older = controller.result_store.results
     assert controller.result_store.state_for_result(newer) is None
     assert controller.result_store.state_for_result(older) is not None
-    assert len(warnings) == 1
-    assert "b.out" in warnings[0]
+    assert selections == [newer.id]
+    warning, = warnings
+    assert "Skipped 2 file(s)" in warning and "c.out" in warning and "d.out" in warning
+    assert "Results without a reusable structure" in warning and "b.out" in warning
