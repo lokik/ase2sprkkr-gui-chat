@@ -245,9 +245,11 @@ def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(m
     parameters.CONTROL.FSOHFF.set(True)
     parameters.ENERGY.GRID.set([5])
     parameters.ENERGY.NE.set([32])
-    dialog = GuidedInputParametersDialog("scf", parameters)
+    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     dialog.show()
     application.processEvents()
+    assert dialog.session.replace_parameters(parameters, source_page="load")
+    assert not dialog.calculate_button.isEnabled()
 
     from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 
@@ -269,7 +271,7 @@ def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(m
 
     dialog._accept()
     assert len(messages) == 1 and "separate single-site contour" in messages[0]
-    assert dialog.result() == 0 and not dialog.session.is_modified()
+    assert dialog.result() == 0 and dialog.session.is_modified()
     assert dialog.navigation.currentRow() == dialog._page_indexes["energy"]
     assert dialog.editors_for(("ENERGY", "GRID"))[-1].control.hasFocus()
     for name in ("GRID", "NE"):
@@ -521,9 +523,7 @@ def test_forced_single_site_contour_stays_active_until_last_flag_is_off(task):
     session.set_value(force, True)
     session.set_value(flag, False)
     assert len(session.value(("ENERGY", "GRID"))) == 2
-    candidate = session.result()
-    candidate.CONTROL.FSOHFF.set(False)
-    session.replace_parameters(candidate, text="Apply expert settings")
+    session.set_value(force, False)
     assert len(session.value(("ENERGY", "GRID"))) == 1
     assert not session.is_modified()
     session.undo_stack.undo()
