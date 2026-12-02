@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import QApplication
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
-from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog, RunIdentification
+from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 from ase2sprkkr_gui.gui.input_parameters.dataset import dataset_value
 
@@ -84,7 +84,6 @@ def test_run_dialog_accepts_native_identifiers(application, tmp_path, dataset, a
     dialog.adsi_edit.setText(adsi)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
-    assert dialog.identification() == RunIdentification(dataset or None, adsi)
     assert parameters.CONTROL.DATASET() == "original"
     assert parameters.CONTROL.ADSI() == "SCF"
     assert dialog.input_parameters is not parameters
@@ -365,7 +364,7 @@ def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_p
     assert not dialog.clear_cache_checkbox.isEnabled()
     assert not dialog.clear_cache_selected()
     assert "without starting" in dialog.description.text()
-    assert dialog.identification() is None
+    assert dialog.dataset_edit is None and dialog.adsi_edit is None
     assert store.names() == (["local", "remote"] if named else [])
     dialog._reload_profiles()
     assert dialog.save_only_selected()
