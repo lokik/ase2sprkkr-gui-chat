@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from threading import Event
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -92,16 +93,28 @@ def test_aborted_exit_restores_monitor_refresh(monkeypatch):
     thread = QThread(active)
     active._thread = thread
     thread.start()
-    monkeypatch.setattr("ase2sprkkr_gui.main.run_modal_task", lambda *args, **kwargs: False)
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    pending = Event()
+    request_shutdown = idle.request_shutdown
+    monkeypatch.setattr(idle, "request_shutdown", lambda: (*request_shutdown(), pending))
+    monkeypatch.setattr("ase2sprkkr_gui.main._SHUTDOWN_TIMEOUT", 0.1)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    # Let even a regressed unbounded wait finish, then fail the assertion.
+    watchdog = QTimer()
+    watchdog.setSingleShot(True)
+    watchdog.timeout.connect(pending.set)
+    watchdog.start(2000)
     try:
         assert not GuiApplication._stop_run_monitors_for_exit(
             _application([idle, active], parent)
         )
+        assert not pending.is_set()
+        assert warnings
         assert idle._refresh_btn.isEnabled()
         assert active._refresh_btn.isEnabled()
         assert active._cancellation.requested
     finally:
+        watchdog.stop()
         thread.quit()
         assert thread.wait(2000)
         active.close()

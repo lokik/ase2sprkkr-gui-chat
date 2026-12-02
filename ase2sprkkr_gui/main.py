@@ -6,6 +6,7 @@ from ase2sprkkr.sprkkr.projects import default_project_repository
 import sys
 import logging
 from threading import Event
+from time import monotonic
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ from ase2sprkkr_gui.gui.presenters.result_actions import ResultActionsPresenter
 
 
 logger = logging.getLogger(__name__)
+_SHUTDOWN_TIMEOUT = 5
 
 
 class GuiApplication(QObject):
@@ -656,9 +658,9 @@ class GuiApplication(QObject):
                 return True
 
             def wait_for_shutdown():
-                for event in operations:
-                    event.wait()
-                return done.wait(5)
+                deadline = monotonic() + _SHUTDOWN_TIMEOUT
+                return all(event.wait(max(0, deadline - monotonic()))
+                           for event in (*operations, done))
 
             completed = run_modal_task(
                 parent, wait_for_shutdown,
@@ -668,9 +670,9 @@ class GuiApplication(QObject):
             if not completed:
                 QMessageBox.warning(
                     parent, "Calculations Still Active",
-                    "Shutdown was requested, but some monitors have not stopped yet. "
-                    "Some jobs may already have stopped or detached. Close the GUI again "
-                    "after the remaining monitors settle.",
+                    "Shutdown timed out while waiting for calculation monitors or pending operations. "
+                    "Some jobs may already have stopped or detached. The GUI remains open; "
+                    "you can retry closing it after the remaining operations settle.",
                 )
             if completed and not monitor_dialog_open():
                 return True
