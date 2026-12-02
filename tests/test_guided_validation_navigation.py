@@ -30,47 +30,28 @@ def test_validate_setup_exposes_structured_energy_path():
     assert exc_info.value.path == ("ENERGY", "EMIN")
 
 
-def test_guided_model_error_navigates_by_structured_path(
-    monkeypatch, application
+@pytest.mark.parametrize("path, invalid", [(("SCF", "MIX"), True), (None, True), (None, False)])
+def test_guided_accept_validates_once_and_navigates_by_structured_path(
+    monkeypatch, application, path, invalid,
 ):
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    selected_pages = []
-    messages = []
+    selected_pages, messages, validated = [], [], []
+    message = "SCF.MIX appears in human-readable text"
+
+    def validate(parameters):
+        validated.append(parameters)
+        if invalid:
+            raise InputParametersValidationError(message, path)
+
+    monkeypatch.setattr(dialog, "_commit_pending", lambda: True)
     monkeypatch.setattr(dialog, "select_page", selected_pages.append)
-    monkeypatch.setattr(
-        guided_input.QMessageBox,
-        "critical",
-        lambda _parent, _title, text: messages.append(text),
-    )
+    monkeypatch.setattr(guided_input, "validate_setup", validate)
+    monkeypatch.setattr(guided_input.QMessageBox, "critical",
+                        lambda _parent, _title, text: messages.append(text))
+    dialog._accept()
 
-    path = ("SCF", "MIX")
-    dialog._show_model_error(
-        InputParametersValidationError(
-            "The wording deliberately does not name the option.",
-            path,
-        )
-    )
-
-    assert selected_pages == [dialog.form.primary_pages[path]]
-    assert messages == ["The wording deliberately does not name the option."]
-    dialog.close()
-
-
-def test_guided_model_error_does_not_infer_path_from_message(
-    monkeypatch, application
-):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    selected_pages = []
-    monkeypatch.setattr(dialog, "select_page", selected_pages.append)
-    monkeypatch.setattr(
-        guided_input.QMessageBox,
-        "critical",
-        lambda *_args: None,
-    )
-
-    dialog._show_model_error(
-        InputParametersValidationError("SCF.MIX appears only in human-readable text")
-    )
-
-    assert selected_pages == []
+    assert validated == [dialog.session.working_parameters]
+    assert selected_pages == ([dialog.form.primary_pages[path]] if path else [])
+    assert messages == ([message] if invalid else [])
+    assert dialog.result() == (0 if invalid else 1)
     dialog.close()
