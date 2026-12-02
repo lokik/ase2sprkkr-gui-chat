@@ -146,6 +146,11 @@ def test_a_new_visit_to_the_same_number_is_a_new_undo_step(dialog, boundary):
 
 
 def test_pending_displacement_is_undoable_and_redoable_before_timer_fires(dialog):
+    dialog.deltas[0].setValue(.1)
+    dialog.deltas[0].setValue(0.)
+    dialog._apply_pending_displacement()
+    assert not dialog.draft.entries
+    assert dialog.undo_stack.count() == 0
     dialog.deltas[0].setValue(.12)
     assert dialog.undo_action.isEnabled()
     assert dialog.undo_stack.count() == 0
@@ -157,14 +162,6 @@ def test_pending_displacement_is_undoable_and_redoable_before_timer_fires(dialog
     assert dialog.deltas[0].value() == pytest.approx(.12)
     QTest.qWait(420)
     assert dialog.undo_stack.count() == 1
-
-
-def test_zero_displacement_does_not_include_an_unselected_host_site(dialog):
-    dialog.deltas[0].setValue(.1)
-    dialog.deltas[0].setValue(0.)
-    dialog._apply_pending_displacement()
-    assert not dialog.draft.entries
-    assert dialog.undo_stack.count() == 0
 
 
 def test_expansion_is_one_step_and_no_op_edits_preserve_redo(dialog):
@@ -181,6 +178,17 @@ def test_expansion_is_one_step_and_no_op_edits_preserve_redo(dialog):
     assert dialog.redo_action.isEnabled()
     dialog._redo()
     assert dialog.draft.snapshot() == expanded
+    draft = dialog.draft
+    draft.set_occupation([draft.center], {"Fe": 1.0})
+    result = draft.to_atoms()
+    again = EmbeddingDraft(draft.host, result)
+    assert again.is_unchanged()
+    assert len(again.entries) == 7
+    again.exclude([HostSite(0, (1, 0, 0))])
+    edited = again.to_atoms()
+    assert len(edited) == 6 and len(result) == 7
+    assert edited.embedding_host is draft.host
+    assert result.embedding_host is draft.host
 
 
 def test_exclude_undo_restores_every_physical_value_and_redo_is_not_aliased(dialog):
@@ -309,18 +317,6 @@ def test_selection_change_and_new_branch_do_not_merge_visits_to_one_site():
     assert dialog.draft.entries[first].occupation == {"Fe": 1.}
 
 
-def test_centre_change_undo_restores_summary_and_has_no_host_side_effects(dialog, atoms):
-    original = dialog.draft.center
-    dialog._cell_changed((1, 0, 0))
-    dialog._set_centre()
-    assert dialog.draft.center == HostSite(0, (1, 0, 0))
-    dialog._undo()
-    assert dialog.draft.center == original
-    assert "in cell (0, 0, 0)" in dialog.centre_label.text()
-    assert not dialog.draft.entries
-    np.testing.assert_array_equal(atoms.positions, [[0, 0, 0]])
-
-
 def test_centre_only_change_is_undoable_and_committed_on_accept(atoms):
     draft = EmbeddingDraft(atoms)
     draft.include([draft.center])
@@ -328,8 +324,17 @@ def test_centre_only_change_is_undoable_and_committed_on_accept(atoms):
     dialog = BuildEmbeddingDialog(cluster)
     original = dialog.draft.center
     alternative = HostSite(0, (1, 0, 0))
-    dialog.draft.set_center(alternative)
+    before = dialog.draft.snapshot()
+    dialog._cell_changed((1, 0, 0))
+    dialog._set_centre()
+    assert dialog.draft.center == alternative
     assert dialog.has_unapplied_changes()
+    dialog._undo()
+    assert dialog.draft.snapshot() == before
+    assert "in cell (0, 0, 0)" in dialog.centre_label.text()
+    dialog._redo()
+    assert dialog.draft.center == alternative
+    np.testing.assert_array_equal(atoms.positions, [[0, 0, 0]])
     dialog._accept()
     assert dialog.result_atoms is not cluster
     assert EmbeddingDraft(atoms, dialog.result_atoms).center == alternative
