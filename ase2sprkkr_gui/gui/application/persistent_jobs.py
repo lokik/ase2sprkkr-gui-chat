@@ -10,7 +10,6 @@ from typing import Any, Callable
 
 from kkrunner import MemoryRunStore, RunFileState
 from ase2sprkkr import ResultLoader
-from ase2sprkkr.outputs.file_provenance import result_file_version
 from ase2sprkkr.outputs.task_result import run_result_version
 from kkrunner.projects import ProjectRepository
 from kkrunner.runs.manager import RunManager
@@ -25,7 +24,7 @@ from ase2sprkkr.sprkkr.projects import (
     project_execution_manager,
 )
 from ase2sprkkr_gui.gui.application.imported_project_results import (
-    assignments, reference_id, reference_parts, reassign_references, remove_reference,
+    assignments, reference_id, reassign_references, remove_reference,
 )
 
 from ase2sprkkr_gui.gui.application.run_file_deletion import FileDeletionPlan
@@ -153,7 +152,9 @@ class PersistentJob:
         """Read eligibility is separate from the immutable native parse identity."""
         if self.native_version is not None:
             return self.native_version + (self.is_final, self.can_retry_download)
-        return (self.result_files_state, self.imported_key, self.finished_at,
+        if self.imported_key is not None:
+            return (self.imported_key, self.result_files_state)
+        return (self.result_files_state, self.finished_at,
                 self.state, self.file_state, self.return_code)
 
     @property
@@ -217,17 +218,15 @@ class PersistentJob:
 
     @classmethod
     def from_external_reference(
-        cls, key: str, project_id: str | None,
+        cls, key: str, project_id: str | None, files,
     ) -> "PersistentJob":
         """Project-visible result backed by a file, not a fabricated run."""
-        path = Path(reference_parts(key)[0])
-        try:
-            modified = path.stat().st_mtime
-            timestamp = datetime.fromtimestamp(modified, timezone.utc).isoformat()
-            files_state = "current"
-        except OSError:
-            timestamp = "1970-01-01T00:00:00+00:00"
-            files_state = "missing"
+        stdout = files.outputs.stdout
+        path = Path(stdout.local_path)
+        fingerprint = stdout.version.fingerprint
+        timestamp = (datetime.fromtimestamp(fingerprint.mtime_ns / 1e9, timezone.utc).isoformat()
+                     if fingerprint is not None else files.outputs.captured_at)
+        files_state = None if path.is_file() else "missing"
         return cls(
             id=reference_id(key), state="imported", file_state="done", created_at=timestamp,
             updated_at=timestamp, task="—", directory=str(path.parent),
@@ -236,7 +235,7 @@ class PersistentJob:
                 "Imported output: original execution status and settings are unknown. "
                 "Finish time is estimated from the file's last modification time."
             ),
-            finished_at=timestamp if files_state == "current" else None,
+            finished_at=timestamp if fingerprint is not None else None,
             result_files_state=files_state,
             project_id=project_id,
             imported_path=str(path),
@@ -386,8 +385,8 @@ class PersistentJobSource:
                             on_error(exc)
                         loaded[job_id] = None
             if complete or imports:
-                for key, project_id in assignments(self._projects).items():
-                    job = PersistentJob.from_external_reference(key, project_id)
+                for key, (project_id, files) in assignments(self._projects).items():
+                    job = PersistentJob.from_external_reference(key, project_id, files)
                     loaded[job.id] = job
             changed = self._publish(loaded, unreadable, complete=complete, imports=imports)
         self._notify(changed)
@@ -512,16 +511,8 @@ class PersistentJobSource:
     def load_result(self, job_id: str) -> Any:
         job = self.job(str(job_id))
         if job is not None and job.imported_path is not None:
-            expected_digest = reference_parts(job.imported_key)[1]
-            result = ResultLoader().load_file(job.imported_path)
-            if expected_digest:
-                version = result_file_version(result, job.imported_path)
-                if version is None or version.digest != expected_digest:
-                    raise RuntimeError(
-                        "The imported output file has changed since it was assigned. "
-                        "Add the updated file again to capture its new version."
-                    )
-            return result
+            _, files = assignments(self._projects)[job.imported_key]
+            return ResultLoader().load_captured_import(files)
         manager, run_id = self._target(str(job_id))
         result = load_project_result(manager, run_id, allow_unparsed=True)
         # Re-read authoritative metadata; never publish the snapshot captured
