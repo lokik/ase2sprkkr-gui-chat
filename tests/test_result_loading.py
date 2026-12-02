@@ -364,15 +364,15 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.potential_error is None
     assert loaded.atoms is not None
-    assert len(loaded.source_versions) == 1
-    assert loaded.source_versions[0][0] == host
-    assert loaded.source_versions[0][1].is_current(host)
+    assert len(loaded.source_dependencies) == 1
+    assert loaded.source_dependencies[0][0] == host
+    assert loaded.source_dependencies[0][1].is_current(host)
 
     controller = WorkspaceController(WorkspaceState())
     record = controller.adopt_external_result(loaded).record
     state = controller.result_store.state_for_result(record)
     assert state.potential_path == str(cluster)
-    assert state.source_dependencies == loaded.source_versions
+    assert state.source_dependencies == loaded.source_dependencies
     assert state.potential_path == str(cluster)
 
     host.write_text("changed host potential")
@@ -402,7 +402,7 @@ def test_imported_embedded_result_rejects_host_changed_during_loading(tmp_path, 
     monkeypatch.setattr(result, "_read_potential", lambda _: ChangingPotential())
     loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.atoms is None
-    assert loaded.source_versions == ()
+    assert loaded.source_dependencies == ()
     assert "changed while" in str(loaded.potential_error)
 
 
@@ -431,8 +431,8 @@ def test_imported_embedded_result_uses_recorded_host_version(tmp_path, native_em
 
     loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.potential_error is None
-    assert loaded.source_versions == ((host, host_version),)
-    assert loaded.source_versions[0][1] is host_version
+    assert loaded.source_dependencies == ((host, host_version),)
+    assert loaded.source_dependencies[0][1] is host_version
 
 
 
@@ -725,6 +725,9 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
         task_name="scf", produces_potential=True, output_values={},
     )
 
+    host = tmp_path / "host.pot"
+    host.write_text("first host")
+
     def adopt():
         version = FileVersion.capture(pot)
         return controller.adopt_external_result(LoadedResult(
@@ -732,6 +735,7 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
             atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
             potential_error=None, directory=str(tmp_path),
             parsed_potential_version=version,
+            source_dependencies=((host, FileVersion.capture(host)),),
         )).record
 
     earlier = adopt()
@@ -745,5 +749,9 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
     assert not old_state.potential_version.is_current(old_state.potential_path)
     assert latest_state.potential_version.is_current(latest_state.potential_path)
     assert adopt().id == latest.id
+    host.write_text("second host")
+    changed_host = adopt()
+    assert changed_host.id != latest.id
+    assert adopt().id == changed_host.id
 
 

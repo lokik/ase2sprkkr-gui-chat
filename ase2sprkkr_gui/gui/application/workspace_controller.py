@@ -152,6 +152,7 @@ class WorkspaceController(QObject):
             structure_id, state_id = self._results.new_structure_state(
                 structure.atoms,
                 potential_path=structure.potential_path,
+                potential_version=FileVersion.capture(structure.potential_path) if structure.potential_path is not None else None,
                 empty_spheres=structure.empty_spheres,
             )
             self._workspace.structure = OptimisticLocked(
@@ -581,6 +582,7 @@ class WorkspaceController(QObject):
             structure_id, state_id = self._results.new_structure_state(
                 atoms,
                 potential_path=potential_path,
+                potential_version=FileVersion.capture(potential_path) if potential_path is not None else None,
                 empty_spheres=None,
             )
         structure = StructureState(
@@ -879,7 +881,7 @@ class WorkspaceController(QObject):
         if (version := loaded.output_version) is not None:
             require_output_version_current(loaded.output_path, version)
         for path, version in (
-            ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_versions
+            ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_dependencies
         ):
             if version is None or loaded.atoms is None:
                 continue
@@ -899,7 +901,7 @@ class WorkspaceController(QObject):
             output_path=loaded.output_path,
             potential_path=loaded.potential_path,
             persistent_ref=loaded.persistent_ref,
-            source_versions=loaded.source_versions,
+            source_dependencies=loaded.source_dependencies,
             parsed_potential_version=loaded.parsed_potential_version,
         )
         self._notify_external_result(
@@ -917,15 +919,15 @@ class WorkspaceController(QObject):
         """Record a launched result against its exact captured provenance."""
         structure_id, state_id = request.structure_id, request.state_id
         if request.potential is False:
-            source = loaded.file_backed_input
+            source = request.file_source
             if source is None:
-                raise ValueError("File-backed results require a captured launch input.")
-            version = source.potential_version
+                raise ValueError("File-backed results require a source input from the launch request.")
+            path, version = source.versions[0]
             structure_id, state_id = self._results.new_structure_state(
-                source.atoms,
-                potential_path=str(source.potential_path),
+                source.potential.atoms,
+                potential_path=str(path),
                 potential_version=version,
-                source_versions=source.input_versions,
+                source_dependencies=source.versions[1:],
             )
         record = self._results.add_result(
             loaded.result,
@@ -943,7 +945,8 @@ class WorkspaceController(QObject):
                 if loaded.potential_path is not None
                 else None
             ),
-            output_potential_version=loaded.output_potential_version,
+            output_potential_version=loaded.parsed_potential_version,
+            source_dependencies=loaded.source_dependencies,
         )
 
         workspace_updated = False
@@ -1017,6 +1020,7 @@ class WorkspaceController(QObject):
                 resolution.parent_state.id,
                 potential_path=resolution.parent_state.potential_path,
                 potential_version=resolution.potential_version,
+                source_dependencies=resolution.parent_state.source_dependencies,
                 empty_spheres=None,
             )
             target_state = self._results.state(target_state_id)
@@ -1107,6 +1111,7 @@ class WorkspaceController(QObject):
                 child_kwargs = {
                     "potential_path": resolution.parent_state.potential_path,
                     "potential_version": resolution.potential_version,
+                    "source_dependencies": resolution.parent_state.source_dependencies,
                     "empty_spheres": None,
                 }
             else:

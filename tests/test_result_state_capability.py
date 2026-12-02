@@ -88,7 +88,12 @@ def test_controller_delegates_non_potential_state_semantics_to_store(monkeypatch
     assert controller.state_id == original_state_id
 
 
-def test_controller_fast_forwards_potential_producing_result_with_atoms():
+def test_controller_fast_forwards_potential_producing_result_with_atoms(tmp_path):
+    from kkrunner.files import FileVersion
+
+    host = tmp_path / "host.pot"
+    host.write_text("actual output dependency")
+    dependencies = ((host, FileVersion.capture(host)),)
     original_atoms = Atoms("Fe")
     controller = WorkspaceController(WorkspaceState(atoms=original_atoms))
     request = CalculationRequest(
@@ -99,19 +104,26 @@ def test_controller_fast_forwards_potential_producing_result_with_atoms():
         state_id=controller.state_id,
     )
     output_atoms = Atoms("Cu")
+    potential = tmp_path / "cluster.pot"
+    potential.write_text("unverified output bytes")
 
     adoption = controller.adopt_calculation_result(
         LoadedResult(
             result=_result(produces_potential=True),
             output_path=None,
-            potential_path=None,
+            potential_path=potential,
             atoms=output_atoms,
             potential_error=None,
             directory="run",
+            source_dependencies=dependencies,
         ),
         request=request,
     )
 
+    state = controller.result_store.state_for_result(adoption.record)
+    assert state.source_dependencies == dependencies
+    assert state.potential_version is None  # never adopt a later disk version
+    assert state.structure_snapshot is not None
     assert adoption.record.output_state_id is not None
     assert adoption.workspace_updated
     assert controller.atoms is output_atoms
