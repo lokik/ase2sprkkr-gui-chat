@@ -1,6 +1,7 @@
-import pytest
 """Tests for the generic run monitor and persistent attach adapter."""
 from __future__ import annotations
+
+import pytest
 
 from types import SimpleNamespace
 
