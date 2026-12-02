@@ -156,7 +156,6 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
         output_atoms=Atoms("Fe"),
         input_parameters=object(),
         directory=directory,
-        output_path=None,
         potential_path=potential,
         output_potential_version=FileVersion.capture(potential),
     )
@@ -208,7 +207,6 @@ def _import_scf_and_dos(
             output_atoms=Atoms("Fe"),
             input_parameters=None,
             directory=str(directory),
-            output_path=None,
             potential_path=potential,
             output_potential_version=FileVersion.capture(potential),
         )
@@ -258,7 +256,6 @@ def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
         output_atoms=Atoms("Fe"),
         input_parameters=object(),
         directory=directory,
-        output_path=None,
         potential_path=potential,
         output_potential_version=FileVersion.capture(potential),
     )

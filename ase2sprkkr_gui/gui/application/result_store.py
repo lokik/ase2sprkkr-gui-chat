@@ -332,7 +332,6 @@ class ResultStore:
         directory: str | None,
         persistent_ref: str | None = None,
         restart_scf: bool = False,
-        output_path: Path | None = None,
         potential_path: Path | None = None,
         output_atoms: Any | None = None,
         output_potential_version: FileVersion | None = None,
@@ -350,12 +349,13 @@ class ResultStore:
             source_dependencies = source_dependencies or ()
 
         files = result_file_manifest(result) if isinstance(result, TaskResult) else None
-        if files is None and (output_path is not None or
-                              isinstance(result, TaskResult) and result.output_file is not None):
+        if files is None and isinstance(result, TaskResult) and result.output_file is not None:
             raise ValueError("An output result must be assembled before publication")
-        if imported and persistent_ref is None and output_path is not None and files is not None:
+        stdout = files.outputs.stdout if files is not None else None
+        if imported and persistent_ref is None and stdout is not None and stdout.local_path is not None:
             for record in reversed(self._results.values()):
-                if record.output_path != output_path or record.potential_path != potential_path:
+                if (record.files is None or record.files.outputs.stdout != stdout
+                        or record.potential_path != potential_path):
                     continue
                 state = self.state_for_result(record)
                 if (state is None) != (output_atoms is None):

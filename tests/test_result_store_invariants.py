@@ -228,7 +228,6 @@ def test_import_matches_captured_membership_not_current_directory(tmp_path):
         ResultLoader().associate_result(result)
         return store.add_result(
             result, imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
-            output_path=output, potential_path=None,
         )
 
     first = adopt()
@@ -237,7 +236,6 @@ def test_import_matches_captured_membership_not_current_directory(tmp_path):
     # History must compare supplied evidence, not re-observe its source files.
     assert store.add_result(
         first.result, imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
-        output_path=output, potential_path=None,
     ) is first
     assert not first.result.files["data"].is_current()
     second = adopt()

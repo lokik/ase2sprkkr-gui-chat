@@ -54,7 +54,7 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     assert isinstance(loaded.potential_error, OSError)
     record = ResultStore().add_result(
         result, input_state_id=None, input_parameters=None,
-        directory=str(tmp_path), output_path=output,
+        directory=str(tmp_path),
     )
     assert record.output_version == versions[0]
     assert record.files is result.run_record.files
