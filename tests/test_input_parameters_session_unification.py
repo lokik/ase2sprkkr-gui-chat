@@ -159,6 +159,9 @@ def test_guided_and_standalone_expert_share_single_site_policy(application):
         _editable_values(guided.session.result()),
         _editable_values(expert.session.result()),
     )
+    guided.session.set_value(("ENERGY", "SPLITSS"), False)
+    expert.session.replace_from_session(guided.session)
+    assert expert.session.display_value(("ENERGY", "NE"), 1) == 87
     guided.close()
     expert.close()
 

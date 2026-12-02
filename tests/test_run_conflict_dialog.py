@@ -192,7 +192,7 @@ def test_backend_stop_only_enables_calculation_when_confirmed(monkeypatch, tmp_p
             raise NotImplementedError("No verified PID")
         if outcome == "confirmed":
             now = datetime.now(timezone.utc).isoformat()
-            return manager.store.update(record, lambda current: replace(
+            return manager.store._update(record, lambda current: replace(
                 current, state=RunState.CANCELLED, file_state=RunFileState.DONE,
                 updated_at=now, finished_at=now,
             ))
@@ -291,39 +291,19 @@ def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(mon
     window.close()
 
 
-def test_conflict_actions_use_foreign_store(tmp_path, monkeypatch):
-    from kkrunner import MemoryRunStore
-    app = QApplication.instance() or QApplication([])
-    disk, original = _conflict(tmp_path)
-    memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
-    disk.conflict_stores = (memory.store,)
-    memory_record = RunRecord.new(directory=tmp_path, files=original.record.files)
-    memory_record = memory.store.save(replace(memory_record, state=RunState.RUNNING,
-                                               file_state=RunFileState.WAITING))
-    conflict = DuplicateSubmissionError(original.record, ((memory_record, conflicting_files(original.record, memory_record)),))
-    window, dialog = _window(tmp_path, disk, conflict)
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
-    _select(dialog)
-    dialog.delete_button.click()
-    with pytest.raises(FileNotFoundError):
-        memory.store.get(memory_record.id)
-    assert disk.store.get(original.conflicts[0].id).state == RunState.RUNNING
-    assert dialog.details.topLevelItemCount() == 1
-    assert app is QApplication.instance()
-
-
-def test_same_id_conflicts_select_independently(tmp_path, monkeypatch):
+@pytest.mark.parametrize("same_id", [False, True])
+def test_foreign_store_conflicts_select_independently(tmp_path, monkeypatch, same_id):
     from kkrunner import MemoryRunStore
     app = QApplication.instance() or QApplication([])
     disk, original = _conflict(tmp_path)
     old = original.conflicts[0]
     memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
     disk.conflict_stores = (memory.store,)
-    other = memory.store.save(replace(RunRecord.new(directory=tmp_path, files=old.files, run_id=old.id),
+    other = memory.store.save(replace(RunRecord.new(directory=tmp_path, files=old.files, run_id=old.id if same_id else None),
                                      state=RunState.RUNNING, file_state=RunFileState.WAITING))
     window, dialog = _window(tmp_path, disk, DuplicateSubmissionError(original.record, disk.conflicts(original.record, all_details=True)))
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
-    _select(dialog, 1)
+    _select(dialog, next(i for i, record in enumerate(dialog._conflict.conflicts) if record.store is memory.store))
     dialog.delete_button.click()
     assert disk.store.get(old.id).state == RunState.RUNNING
     with pytest.raises(FileNotFoundError):

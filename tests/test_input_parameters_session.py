@@ -489,6 +489,35 @@ def test_single_site_history_branch_does_not_reuse_future_cache(task):
     application.processEvents()
 
 
+@pytest.mark.parametrize("via_preset", [False, True])
+def test_replace_parameters_discards_dormant_state_and_restores_it_on_undo(via_preset, tmp_path, monkeypatch):
+    session = _contour_session("scf")
+    flag, ne = ("ENERGY", "SPLITSS"), ("ENERGY", "NE")
+    session.set_value(flag, True)
+    session.set_value(ne, [session.value(ne)[0], 87])
+    session.set_value(flag, False)
+    replacement = InputParameters.create("scf")
+    if via_preset:
+        from ase2sprkkr.input_parameters.presets import PresetStore
+        from ase2sprkkr_gui.gui.flows import presets
+
+        store = PresetStore(tmp_path)
+        replacement.save_preset("clean", store=store)
+        monkeypatch.setattr(presets, "PresetStore", lambda: store)
+        monkeypatch.setattr(presets.QMessageBox, "critical", lambda *args: pytest.fail(str(args[-1])))
+        assert presets.load_preset(session, None, name="clean")
+    else:
+        replacement.SCF.NITER.set(replacement.SCF.NITER() + 1)
+        assert session.replace_parameters(replacement)
+    assert session.display_value(ne, 1) is None
+    session.undo_stack.undo()
+    assert session.display_value(ne, 1) == 87
+    session.undo_stack.redo()
+    assert session.display_value(ne, 1) is None
+    session.set_value(flag, True)
+    assert session.value(ne)[1] == session.value(ne)[0] != 87
+
+
 @pytest.mark.parametrize("task", ["scf", "bsf"])
 def test_forced_single_site_contour_stays_active_until_last_flag_is_off(task):
     application = QApplication.instance() or QApplication([])

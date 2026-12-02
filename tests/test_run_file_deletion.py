@@ -265,77 +265,54 @@ def test_ssh_preview_uses_manifest_and_detects_shared_remote_references(tmp_path
     assert "second" in review.referrers(path)[0]
 
 
-def test_ssh_cleanup_failure_does_not_prevent_local_or_history_deletion(tmp_path, make_job_source, monkeypatch):
+@pytest.mark.parametrize("outcome", ["new_reference", "active_reference", "unreachable"])
+def test_remote_cleanup_is_independent_of_local_deletion(tmp_path, make_job_source, monkeypatch, outcome):
     local = tmp_path / "local.out"
     local.write_text("data")
-    remote = "/remote/directory/output.out"
-    run = _record(
-        "run", tmp_path,
-        FileManifest(outputs=OutputFiles((
-            FileEntry(local_path=str(local), remote_path=remote),
-        ))),
-    )
-    source, store = _source(make_job_source, run)
+    first, second = "/remote/first.out", "/remote/second.out"
+    run = _record("run", tmp_path, FileManifest(outputs=OutputFiles((
+        FileEntry(local, first), FileEntry(remote_path=second),
+    ))))
+    reader = _record("reader", tmp_path, FileManifest(input_declarations=(FileEntry(remote_path=first),)))
+    active = outcome == "active_reference"
+    if active:
+        reader = replace(reader, state=RunState.RUNNING, file_state=RunFileState.WAITING)
+    source, store = _source(make_job_source, run, *((reader,) if active else ()))
+    calls = []
 
-    def inspect_remote_files(record):
-        return ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 8, 0o100644, 12, 5, 5], "contents": []},)
+    def inspect(_record):
+        return tuple({"path": path, "status": "ok", "kind": "file",
+                      "fingerprint": [1, 8, 0o100644, 12, 5, 5], "contents": []}
+                     for path in (first, second))
 
-    def delete_remote_files(record, expected):
-        raise ConnectionError("SSH unreachable")
+    def delete(_record, expected):
+        calls.append(tuple(expected))
+        if outcome == "unreachable":
+            raise ConnectionError("SSH unreachable")
+        return tuple({"path": path, "status": "deleted"} for path in expected)
 
-    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
-    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
+    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect)
+    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete)
     review = source.remote_file_review(run.id)
+    assert (first in review.shared_referrers) is active
     plan = source.referenced_file_deletion(run.id)
-    record = source.forget(
-        run.id,
-        confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
-    )
+    if outcome == "new_reference":
+        store.save(reader)
+    captured = source.forget(run.id, confirmed=plan.confirmed((str(local),)))
     assert not local.exists()
     with pytest.raises(FileNotFoundError):
         store.get(run.id)
-
-    replies = source.cleanup_remote_files(record, review.confirmed((remote,)))
-    assert replies[0]["status"] == "skipped"
-    assert "SSH unreachable" in replies[0]["message"]
-
-
-def test_ssh_cleanup_skips_newly_shared_file_without_affecting_other_files(tmp_path, make_job_source, monkeypatch):
-    first_path = "/remote/directory/first.out"
-    second_path = "/remote/directory/second.out"
-    run = _record(
-        "run", tmp_path,
-        FileManifest(outputs=OutputFiles((
-            FileEntry(remote_path=first_path),
-            FileEntry(remote_path=second_path),
-        ))),
-    )
-    source, store = _source(make_job_source, run)
-    calls = []
-
-    def inspect_remote_files(record):
-        return tuple(
-            {"path": path, "status": "ok", "kind": "file", "fingerprint": [1, 8, 0o100644, 12, 5, 5], "contents": []}
-            for path in (first_path, second_path)
-        )
-
-    def delete_remote_files(record, expected):
-        calls.append(expected)
-        return tuple(
-            {"path": path, "status": "deleted"} for path in expected
-        )
-
-    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
-    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
-    review = source.remote_file_review(run.id)
-    store.save(_record("later", tmp_path,
-                       FileManifest(input_declarations=(FileEntry(remote_path=first_path),))))
-    record = source.forget(run.id)
-    results = source.cleanup_remote_files(
-        record, review.confirmed((first_path, second_path)),
-    )
-    assert len(calls) == 1 and tuple(calls[0]) == (second_path,)
-    assert {item["status"] for item in results} == {"skipped", "deleted"}
+    replies = {item["path"]: item for item in source.cleanup_remote_files(
+        captured, review.confirmed((first, second)))}
+    assert replies[first]["status"] == "skipped"
+    if outcome == "new_reference":
+        assert calls == [(second,)]
+        assert replies[second]["status"] == "deleted"
+    else:
+        assert replies[second]["status"] == "skipped"
+        assert calls == ([] if active else [(first, second)])
+        if not active:
+            assert "SSH unreachable" in replies[first]["message"]
 
 
 def test_declared_local_directory_is_deleted_recursively(tmp_path, make_job_source):
@@ -471,29 +448,6 @@ def test_confirmed_shared_file_cannot_be_deleted_during_active_run(tmp_path, mak
     assert output.read_text() == "still in use"
     assert store.get(old.id).id == old.id
 
-
-def test_remote_cleanup_rejects_active_reference_even_if_confirmed(tmp_path, make_job_source, monkeypatch):
-    remote = "/remote/directory/shared.out"
-    old = _record("old", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(remote_path=remote),))))
-    reader = replace(RunRecord.new(
-        directory=tmp_path, target=SshTarget("cluster"), remote_directory="/remote/directory",
-        files=FileManifest(input_declarations=(FileEntry(remote_path=remote),), mapping=FileMapping(tmp_path, "/remote")),
-    ), state=RunState.RUNNING, file_state=RunFileState.WAITING)
-    source, _ = _source(make_job_source, old, reader)
-
-    def inspect_remote_files(record):
-        return ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 8, 0o100644, 12, 5, 5], "contents": []},)
-
-    def delete_remote_files(record, expected):
-        pytest.fail("An active reader must prevent remote deletion")
-
-    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
-    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
-    review = source.remote_file_review(old.id)
-    assert tuple(sorted(review.shared_referrers)) == (remote,)
-    captured = source.forget(old.id)
-    result = source.cleanup_remote_files(captured, review.confirmed((remote,)))
-    assert result[0]["status"] == "skipped"
 
 def test_local_cleanup_protects_other_runs_globs(tmp_path, make_job_source):
     member = tmp_path / "result[1].dat"

@@ -98,7 +98,8 @@ def test_generic_monitor_has_cancellation_state_before_worker_start(observation_
     assert not window._stop_btn.isEnabled()
 
 
-def test_detached_monitor_close_hides_without_cancelling():
+@pytest.mark.parametrize("observation_only", [False, True])
+def test_independent_monitor_hides_and_reopens_without_cancelling(observation_only):
     app = QApplication.instance() or QApplication([])
 
     class RunningThread:
@@ -106,8 +107,9 @@ def test_detached_monitor_close_hides_without_cancelling():
         def isRunning():
             return True
 
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    window._cancellation.register(SimpleNamespace(detached=True))
+    window = RunMonitorWindow(lambda cancellation: object(), autostart=False, observation_only=observation_only)
+    if not observation_only:
+        window._cancellation.register(SimpleNamespace(detached=True))
     window._thread = RunningThread()
     window.show()
     app.processEvents()
@@ -118,6 +120,11 @@ def test_detached_monitor_close_hides_without_cancelling():
     assert window._close_requested
     assert not window.isVisible()
     assert not window._cancellation.requested
+    window.show()
+    app.processEvents()
+    assert window.isVisible() and not window._close_requested
+    window._thread = None
+    window.close()
 
 
 def test_monitor_header_aligns_two_label_value_groups_per_row():
@@ -533,29 +540,6 @@ def test_reopened_spleed_result(tmp_path, _qt_application, available):
     else:
         assert "unavailable" in window._info_page.text()
         assert "unavailable" in window._output.toPlainText()
-    window.close()
-
-
-def test_reopening_hidden_active_monitor_restores_completion_presentation():
-    app = QApplication.instance() or QApplication([])
-
-    class RunningThread:
-        @staticmethod
-        def isRunning():
-            return True
-
-    window = RunMonitorWindow(lambda _: object(), autostart=False, observation_only=True)
-    window._thread = RunningThread()
-    window.show()
-    app.processEvents()
-    window.close()
-    assert window._close_requested
-
-    window.show()
-    app.processEvents()
-    assert not window._close_requested
-    assert window.isVisible()
-    window._thread = None
     window.close()
 
 
