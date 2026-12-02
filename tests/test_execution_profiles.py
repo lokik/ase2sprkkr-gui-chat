@@ -116,6 +116,23 @@ def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
         assert execution_profiles.profile_summary_fields(None)[0] == ("Execution", expected)
         assert execution_profiles.profile_description(None).startswith(expected + " · MPI ")
 
+    profile = SPRKKRProfile(executor="ssh", backend="kkrunner", host="example.org")
+    assert "supervised" in execution_profiles.profile_description("run")
+    profile = SPRKKRProfile(
+        executor="ssh", backend="psij", host="cluster.example",
+        psij_backend="slurm", mpi=8, executable_dir="/opt/sprkkr",
+        executable_suffix="_v8",
+    )
+    assert execution_profiles.profile_summary_fields("cluster") == (
+        ("Execution", "SSH to cluster.example + PSI/J (slurm)"),
+        ("Executables", "/opt/sprkkr (suffix _v8)"),
+        ("MPI", "8 processes"),
+    )
+    assert execution_profiles.profile_description("cluster") == (
+        "SSH to cluster.example + PSI/J (slurm) · MPI: 8 processes\n"
+        "Executables: /opt/sprkkr (suffix _v8)"
+    )
+
 
 def test_ssh_profile_roundtrip_and_shared_filesystem_controls():
     form = ProfileForm()
