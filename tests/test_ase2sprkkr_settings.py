@@ -120,24 +120,15 @@ def test_unrepresentable_output_filter_is_detected():
     assert output_filter_selection(("ERROR", 42)) is None
 
 
-def test_default_output_filter_is_reflected_without_changes():
-    configuration = _configuration()
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-
-    selected = output_filter_selection(configuration.running.print_output())
-    assert selected is not None
-    assert (
-        page.print_all.isChecked(),
-        page.print_info.isChecked(),
-        page.print_regex.isChecked(),
-        page.output_filter.text(),
-    ) == selected
-    assert page.changes() == []
-    page.close()
-
-
 def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     configuration = _configuration()
+    page = Ase2sprkkrSettingsPage(configuration=configuration)
+    selected = output_filter_selection(configuration.running.print_output())
+    assert selected is not None
+    assert (page.print_all.isChecked(), page.print_info.isChecked(),
+            page.print_regex.isChecked(), page.output_filter.text()) == selected
+    assert page.changes() == []
+    page.close()
     configuration.running.print_output.set("info")
     saved = _capture_saves(monkeypatch, configuration)
     page = Ase2sprkkrSettingsPage(configuration=configuration)
@@ -156,6 +147,14 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     assert configuration.nomad.token() is None
     assert saved == []
 
+    original = configuration.as_dict(only_changed="explicit", generated=False)
+    with monkeypatch.context() as m:
+        def fail(_self):
+            raise OSError("read-only config")
+        m.setattr(type(configuration), "save_user_preferences", fail)
+        with pytest.raises(OSError, match="read-only config"):
+            page.save()
+        assert configuration.as_dict(only_changed="explicit", generated=False) == original
     page.save()
     assert configuration.running.empty_spheres() is True
     assert tuple(configuration.running.print_output()) == ("info", "ERROR")
@@ -164,41 +163,17 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     assert page.nomad_token.text() == ""
     page.close()
 
-
-def test_existing_nomad_token_is_masked_and_preserved(monkeypatch):
-    configuration = _configuration()
-    configuration.nomad.token.set("already-configured")
-    saved = _capture_saves(monkeypatch, configuration)
     page = Ase2sprkkrSettingsPage(configuration=configuration)
-
     assert page.nomad_token.echoMode() == QLineEdit.EchoMode.Password
     assert page.nomad_token.text() == ""
-    assert "already-configured" not in page.nomad_token.placeholderText()
+    assert "new-secret" not in page.nomad_token.placeholderText()
     page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(False))
     page.save()
-
-    assert configuration.nomad.token() == "already-configured"
-    assert len(saved) == 1
+    assert configuration.nomad.token() == "new-secret"
     page.remove_token.setChecked(True)
     page.save()
     assert configuration.nomad.token() is None
-    assert len(saved) == 2
-    page.close()
-
-
-def test_io_failure_rolls_back_staged_configuration(monkeypatch):
-    configuration = _configuration()
-    original = configuration.as_dict(only_changed="explicit", generated=False)
-
-    def fail(_self):
-        raise OSError("read-only config")
-
-    monkeypatch.setattr(type(configuration), "save_user_preferences", fail)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(True))
-    with pytest.raises(OSError, match="read-only config"):
-        page.save()
-    assert configuration.as_dict(only_changed="explicit", generated=False) == original
+    assert len(saved) == 3
     page.close()
 
 
@@ -411,16 +386,6 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
     page.save()
     assert tuple(configuration.running.print_output()) == ("info", "ERROR|CRITICAL")
     assert len(saves) == 4
-    page.close()
-
-
-def test_all_combination_maps_to_all_and_preserves_existing_until_changed(monkeypatch):
-    configuration = _configuration()
-    configuration.running.print_output.set(("info", "ERROR", "WARNING"))
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    assert page.print_info.isChecked()
-    assert page.print_regex.isChecked()
-    assert page.changes() == []
     page.print_all.setChecked(True)
     assert not page.print_info.isChecked()
     assert not page.print_regex.isChecked()

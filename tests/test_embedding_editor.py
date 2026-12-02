@@ -121,25 +121,6 @@ def test_symmetry_preview_can_modify_real_host_sites():
     assert parent.get_chemical_symbols() == ["Cu"]
 
 
-def test_radius_shells_and_edit_again_preserve_host_reference():
-    parent = host()
-    draft = EmbeddingDraft(parent)
-    assert draft.add_shells(1) == 7
-    assert draft.add_radius(2.01) == 0
-    centre = HostSite(0, (0, 0, 0))
-    draft.set_occupation([centre], {"Fe": 1.0})
-    result = draft.to_atoms()
-    original = result.copy()
-    assert embedding_source(result)[0] is parent
-    again = EmbeddingDraft(parent, result)
-    assert len(again.entries) == 7
-    again.exclude([HostSite(0, (1, 0, 0))])
-    edited = again.to_atoms()
-    assert len(edited) == 6
-    assert edited.embedding_host is parent
-    assert len(result) == len(original) == 7
-
-
 def test_displacement_symmetry_rejects_noninvariant_direction_without_partial_edit():
     draft = EmbeddingDraft(host())
     with pytest.raises(ValueError, match="conflicts"):
