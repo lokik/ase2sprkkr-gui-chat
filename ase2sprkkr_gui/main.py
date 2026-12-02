@@ -556,8 +556,8 @@ class GuiApplication(QObject):
                 continue
             if record.persistent_ref is not None:
                 windows.append(WindowReference("persistent", record.persistent_ref))
-            elif record.output_version is not None and record.output_version.is_current():
-                windows.append(WindowReference.output(record.output_version))
+            elif record.output_version is not None and record.output_version.is_current(record.output_path):
+                windows.append(WindowReference.output(record.output_path, record.output_version))
         try:
             save_session(self._run_session_path, records, windows)
         except (OSError, TypeError, ValueError):
@@ -574,16 +574,16 @@ class GuiApplication(QObject):
                 elif reference.kind == "memory":
                     record = self.session_store.get(reference.value)
                     self.persistent_jobs_controller.restore_window(job_id_for_record(record), parent)
-                elif reference.version.is_current():
-                    version = reference.version
+                elif reference.version.is_current(reference.value):
+                    version, path = reference.version, Path(reference.value)
                     def load():
-                        loaded = load_result_file(version.path)
-                        if not version.is_current():
+                        loaded = load_result_file(path)
+                        if not version.is_current(path):
                             raise ValueError("Saved output changed during session restore")
                         return loaded
                     loaded = run_modal_task(parent, load, title="Restoring Results")
                     self.controller.adopt_external_result(loaded, select_result=False)
-                    record = self.controller.result_store.result_for_external_source(version.path)
+                    record = self.controller.result_store.result_for_external_source(path)
                     if record is not None:
                         self._show_result_window(record.id)
             except Exception:

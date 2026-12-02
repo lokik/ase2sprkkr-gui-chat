@@ -9,7 +9,6 @@ from threading import Lock, RLock
 from typing import Any, Callable
 
 from kkrunner import MemoryRunStore, RunFileState
-from kkrunner.backends.contracts import BackendCapability
 from kkrunner.files.versions import file_digest
 from kkrunner.projects import ProjectRepository
 from kkrunner.runs.manager import RunManager
@@ -98,9 +97,9 @@ def _attachment_availability(record: RunRecord) -> tuple[bool, str | None]:
             "No backend identity has been saved for this calculation yet. "
             "Refresh statuses to attempt submission recovery.",
         )
-    stream_paths = record.files.stream_paths(remote=not record.execution.target.is_local)
-    reason = record.execution.backend.reference_unavailable_reason(
-        BackendCapability.REATTACH, record.execution.backend_id, stream_paths=stream_paths,
+    stream_paths = record.files.outputs.stream_paths(remote=not record.execution.target.is_local)
+    reason = record.execution.backend.reattach_unavailable_reason(
+        record.execution.backend_id, stream_paths=stream_paths,
     )
     return reason is None, reason
 
@@ -114,9 +113,7 @@ def _cancellation_availability(record: RunRecord) -> tuple[bool, str | None]:
     token = record.execution.backend_id
     if token is None:
         return False, "This calculation has no saved process reference to cancel."
-    reason = record.execution.backend.reference_unavailable_reason(
-        BackendCapability.CANCEL, token,
-    )
+    reason = record.execution.backend.cancel_unavailable_reason(token)
     return reason is None, reason
 
 
@@ -192,7 +189,7 @@ class PersistentJob:
         result_files_verified: bool = False,
     ) -> "PersistentJob":
         state = record.state.value
-        result_files_state = record.files.state.value
+        result_files_state = record.files.outputs.state.value
         finished_at = record.finished_at
         metadata = record.metadata.get("ase2sprkkr", {})
         attachable, reattach_unavailable_reason = _attachment_availability(record)
