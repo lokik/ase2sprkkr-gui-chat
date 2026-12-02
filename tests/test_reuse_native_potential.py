@@ -50,9 +50,10 @@ def test_native_input_references_original_bytes_without_generating_fe2_pot(tmp_p
     request = _one_off_task_request(controller, parameters,
                                     expected_structure_generation=controller.structure_generation, parent=None)
     assert request.source_versions == expert.source_versions
-    assert request.input_parameters is not parameters
+    assert request.input_parameters.CONTROL.POTFIL() == str(source)
+    assert parameters.CONTROL.POTFIL() != str(source)
     execution = _execution(request)
-    assert execution.file_names() == ("Fe2_%T.inp", "Fe2.pot", "Fe2_%T.out")
+    assert execution._input_source("Fe2.pot") == {"potential": False, "atoms": request.atoms}
     content, mtime = source.read_bytes(), source.stat().st_mtime_ns
 
     _written, input_name, potential_name, _output_name = execution.prepare_files()
