@@ -374,6 +374,12 @@ class ResultActionsWidget(QWidget):
     def presented_result_id(self) -> int | None:
         return self._current_presentation.result_id if self._current_presentation is not None else None
 
+    def presented_actions(self, result_id: int) -> ResultActionAvailability:
+        """Return the actions actually displayed for this selection."""
+        if self.presented_result_id == result_id:
+            return self._current_presentation.actions
+        return ResultActionAvailability()
+
     @property
     def selected_result_id(self) -> int | None:
         """Return the selected provenance result, if any."""
