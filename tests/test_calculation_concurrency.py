@@ -48,7 +48,7 @@ def test_confirmed_structure_edit_is_copy_on_write():
     structures = []
     results = []
     controller.structureChanged.connect(structures.append)
-    controller.resultChanged.connect(results.append)
+    controller.resultViewChanged.connect(results.append)
     generation = controller.structure_generation
 
     def edit(candidate):
@@ -69,7 +69,7 @@ def test_confirmed_structure_edit_is_copy_on_write():
     assert controller.potential_path is None
     assert controller.structure_generation == generation.next()
     assert structures == [controller.atoms]
-    assert results == []
+    assert results == [None]
 
 
 def test_failed_structure_edit_leaves_published_atoms_untouched():

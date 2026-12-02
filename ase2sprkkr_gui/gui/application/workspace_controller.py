@@ -121,7 +121,7 @@ class WorkspaceController(QObject):
     inputParametersChanged = pyqtSignal(object)
     directoryChanged = pyqtSignal(object)
     activeProjectChanged = pyqtSignal(object)
-    resultChanged = pyqtSignal(object)
+    resultViewChanged = pyqtSignal(object)  # Optional requested result ID.
     resultSelectionRequested = pyqtSignal(int)
 
     def __init__(
@@ -136,7 +136,7 @@ class WorkspaceController(QObject):
         self._conflict_resolver = conflict_resolver
         self._results = ResultStore()
         self._external_result_batch_depth = 0
-        self._pending_external_result = None
+        self._pending_external_result = False
         self._pending_external_selection: int | None = None
         # A native CLUPOT may be opened read-only without its host POTFIL.
         # It is a loaded file, not an editable Atoms document or unsaved work.
@@ -193,7 +193,7 @@ class WorkspaceController(QObject):
         if change is DocumentChange.APPLIED:
             self._unresolved_cluster = potential
             self._unresolved_cluster_path = path
-            self.structureChanged.emit(None)
+            self._publish_structure(None)
         return change
 
     @property
@@ -379,7 +379,7 @@ class WorkspaceController(QObject):
             empty_spheres=None,
             restarted=False,
         ))
-        self.structureChanged.emit(updated)
+        self._publish_structure(updated)
         return True
 
     def can_calculate(self) -> bool:
@@ -616,7 +616,7 @@ class WorkspaceController(QObject):
         self._unresolved_cluster = None
         self._unresolved_cluster_path = None
         if emit_structure_changed:
-            self.structureChanged.emit(atoms)
+            self._publish_structure(atoms)
         return DocumentChange.APPLIED
 
     def apply_structure_edit(
@@ -676,7 +676,7 @@ class WorkspaceController(QObject):
             expected_generation=edit_generation,
             force=force,
         )
-        self.structureChanged.emit(atoms)
+        self._publish_structure(atoms)
         return DocumentChange.APPLIED
 
     def replace_input_parameters(
@@ -840,6 +840,10 @@ class WorkspaceController(QObject):
             record=record,
         )
 
+    def _publish_structure(self, atoms) -> None:
+        self.structureChanged.emit(atoms)
+        self.resultViewChanged.emit(None)
+
     @contextmanager
     def batch_external_results(self):
         """Publish one result change and selection after a batch of imports."""
@@ -851,24 +855,19 @@ class WorkspaceController(QObject):
             if self._external_result_batch_depth == 0:
                 changed = self._pending_external_result
                 selected = self._pending_external_selection
-                self._pending_external_result = None
+                self._pending_external_result = False
                 self._pending_external_selection = None
-                if changed is not None:
-                    self.resultChanged.emit(changed)
-                if selected is not None:
-                    self.resultSelectionRequested.emit(selected)
+                self._notify_external_result(changed, selected)
 
-    def _notify_external_result(self, result: Any | None, selected_id: int | None) -> None:
+    def _notify_external_result(self, changed: bool, selected_id: int | None) -> None:
         if self._external_result_batch_depth:
-            if result is not None:
-                self._pending_external_result = result
+            self._pending_external_result |= changed
             if selected_id is not None:
                 self._pending_external_selection = selected_id
-        else:
-            if result is not None:
-                self.resultChanged.emit(result)
-            if selected_id is not None:
-                self.resultSelectionRequested.emit(selected_id)
+        elif changed:
+            self.resultViewChanged.emit(selected_id)
+        elif selected_id is not None:
+            self.resultSelectionRequested.emit(selected_id)
 
     def adopt_external_result(
         self,
@@ -906,7 +905,7 @@ class WorkspaceController(QObject):
             parsed_potential_version=loaded.parsed_potential_version,
         )
         self._notify_external_result(
-            loaded.result if len(self._results) != previous_count else None,
+            len(self._results) != previous_count,
             record.id if select_result else None,
         )
         return self._result_adoption(loaded, record=record)
@@ -969,9 +968,9 @@ class WorkspaceController(QObject):
             )
             workspace_updated = True
             self._mark_file_backed_structure_saved(state.id)
-            self.structureChanged.emit(loaded.atoms)
-
-        self.resultChanged.emit(loaded.result)
+            self._publish_structure(loaded.atoms)
+        else:
+            self.resultViewChanged.emit(None)
         return self._result_adoption(
             loaded,
             record=record,
@@ -1043,7 +1042,7 @@ class WorkspaceController(QObject):
             force=force,
         )
         self._mark_file_backed_structure_saved(target_state.id)
-        self.structureChanged.emit(atoms)
+        self._publish_structure(atoms)
         return DocumentChange.APPLIED
 
     def reset(self) -> None:
@@ -1064,7 +1063,7 @@ class WorkspaceController(QObject):
             self._workspace.input_parameters.force_change(None)
         if self.directory is not None:
             self._workspace.context.directory.force_change(None)
-        self.structureChanged.emit(None)
+        self._publish_structure(None)
         self.inputParametersChanged.emit(None)
         self.directoryChanged.emit(None)
 
@@ -1149,7 +1148,7 @@ class WorkspaceController(QObject):
             self.mark_structure_saved(self.structure_generation)
         else:
             self._mark_file_backed_structure_saved(state.id)
-        self.structureChanged.emit(atoms)
+        self._publish_structure(atoms)
         return DocumentChange.APPLIED
 
     def update_empty_spheres(
@@ -1189,6 +1188,7 @@ class WorkspaceController(QObject):
         result = EmptySpheresResult(found=empty_spheres.count)
         record = self._results.add_result(
             result,
+            structure_id=structure_id,
             input_state_id=state_id,
             input_parameters=empty_spheres.parameters,
             directory=self.directory,
@@ -1215,6 +1215,7 @@ class WorkspaceController(QObject):
             force=force,
         )
         if structure_changed:
-            self.structureChanged.emit(active_atoms)
-        self.resultChanged.emit(result)
+            self._publish_structure(active_atoms)
+        else:
+            self.resultViewChanged.emit(None)
         return DocumentChange.APPLIED
