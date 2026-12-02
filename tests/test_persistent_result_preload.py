@@ -107,6 +107,15 @@ def test_preloading_stays_off_gui_thread_and_never_adopts(monkeypatch):
     view.tree.setCurrentItem(first)
     _spin_until(app, lambda: shown and shown[-1] == {"name": "first"})
     assert [name for name, _thread in source.calls].count("first") == 1
+    from dataclasses import replace
+    source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00")
+    source.metadata["second"] = replace(source.metadata["second"], updated_at="2026-11-13T10:30:00+00:00")
+    for job_id in ("first", "second"):
+        controller._source_changed(job_id)
+    app.processEvents()
+    assert view.selected_persistent_ref == "first"
+    assert shown[-1] == {"name": "first"}
+    assert [name for name, _thread in source.calls].count("first") == 1
     view.close()
     controller._executor.shutdown(wait=True, cancel_futures=True)
 

@@ -187,6 +187,12 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
     source.publish(_job("second", updated_at="2026-10-14T09:00:00+00:00"))
     assert {item.id for item in first.all_jobs} == {job.id, "second"}
     assert {item.id for item in second.all_jobs} == {job.id, "second"}
+    second.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    second.close()
+    second.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert len(controller._views) == 1
+    assert controller._views[0]() is first
 
 
 def test_finalization_retry_uses_attached_monitor_without_marking_job_active(monkeypatch):
@@ -323,21 +329,6 @@ def test_metadata_updates_do_not_clear_loaded_result(monkeypatch):
 
     assert rendered == [result]
     assert view.selected_persistent_ref == first_job.id
-
-
-def test_destroyed_view_is_removed_from_controller_registry():
-    source = _Source((_job("run-17"),))
-    controller = PersistentJobsController(source)
-    view = _view()
-    view.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    controller.bind_view(view)
-
-    assert len(controller._views) == 1
-    view.close()
-    view.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-
-    assert len(controller._views) == 0
 
 
 def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
