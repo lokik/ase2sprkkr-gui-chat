@@ -78,13 +78,11 @@ def test_stale_import_move_leaves_all_associations_unchanged(tmp_path):
     records = [SimpleNamespace(output_path=tmp_path / name, output_version=None)
                for name in ("one.out", "two.out")]
     refs.assign(projects, records, first.id)
-    identities = [refs.reference_id(refs.result_key(record)) for record in records]
-    refs.reassign_references(projects, identities[:1], second.id,
-                             expected_project_ids={identities[0]: first.id})
+    keys = [refs.result_key(record) for record in records]
+    refs.reassign_references(projects, second.id, expected_project_ids={keys[0]: first.id})
     before = refs.assignments(projects)
     with pytest.raises(ValueError, match="assignment changed"):
-        refs.reassign_references(projects, identities, None,
-                                 expected_project_ids=dict.fromkeys(identities, first.id))
+        refs.reassign_references(projects, None, expected_project_ids=dict.fromkeys(keys, first.id))
     assert refs.assignments(projects) == before
 
 

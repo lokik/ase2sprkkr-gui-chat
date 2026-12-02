@@ -24,7 +24,7 @@ from ase2sprkkr.sprkkr.projects import (
     project_execution_manager,
 )
 from ase2sprkkr_gui.gui.application.imported_project_results import (
-    assignments, reference_id, reassign_references, remove_reference,
+    assignments, reference_id, reference_parts, reassign_references, remove_reference,
 )
 
 from ase2sprkkr_gui.gui.application.run_file_deletion import FileDeletionPlan
@@ -222,7 +222,7 @@ class PersistentJob:
         cls, key: str, project_id: str | None,
     ) -> "PersistentJob":
         """Project-visible result backed by a file, not a fabricated run."""
-        path = Path(key.split("::", 1)[0])
+        path = Path(reference_parts(key)[0])
         try:
             modified = path.stat().st_mtime
             timestamp = datetime.fromtimestamp(modified, timezone.utc).isoformat()
@@ -454,7 +454,7 @@ class PersistentJobSource:
             delete_confirmed_local_files(manager, self._projects, run_id, job, confirmed=confirmed)
 
         if job is not None and job.imported_path is not None:
-            remove_reference(self._projects, job.id)
+            remove_reference(self._projects, job.imported_key)
             self.reload()
             return job
         removed = manager.forget(run_id, force=force)
@@ -485,11 +485,11 @@ class PersistentJobSource:
         job_ids = tuple(job_ids)
         if any(is_session_job_id(job_id) for job_id in job_ids):
             raise ValueError("Session runs are not project history")
-        imported_ids = tuple(
-            job_id for job_id in job_ids
+        imported = {
+            job_id: job.imported_key for job_id in job_ids
             if (job := self.job(job_id)) is not None and job.imported_path is not None
-        )
-        run_ids = tuple(job_id for job_id in job_ids if job_id not in imported_ids)
+        }
+        run_ids = tuple(job_id for job_id in job_ids if job_id not in imported)
         if run_ids:
             records = projects.reassign_runs(
                 run_ids, project_id,
@@ -497,17 +497,17 @@ class PersistentJobSource:
             )
             for record in records:
                 self.job_changed(record.id)
-        if imported_ids:
+        if imported:
             reassign_references(
-                projects, imported_ids, project_id,
-                expected_project_ids={key: expected_project_ids[key] for key in imported_ids},
+                projects, project_id,
+                expected_project_ids={key: expected_project_ids[job_id] for job_id, key in imported.items()},
             )
             self.reload()
 
     def load_result(self, job_id: str) -> Any:
         job = self.job(str(job_id))
         if job is not None and job.imported_path is not None:
-            expected_digest = job.imported_key.partition("::")[2]
+            expected_digest = reference_parts(job.imported_key)[1]
             result = ResultLoader().load_file(job.imported_path)
             if expected_digest:
                 version = result_file_version(result, job.imported_path)

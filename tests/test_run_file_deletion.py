@@ -211,7 +211,7 @@ def test_run_record_only_keeps_referenced_files(tmp_path, make_job_source):
 def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, make_job_source):
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Project")
-    output = tmp_path / "saved.out"
+    output = tmp_path / "saved::result.out"
     output.write_text("run")
     assign(projects, [SimpleNamespace(output_path=output, output_version=None)], project.id)
     run = _record("run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output)),), stdout_index=0)))

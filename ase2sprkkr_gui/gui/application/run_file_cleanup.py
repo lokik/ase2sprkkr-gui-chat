@@ -18,7 +18,7 @@ from kkrunner.runs.conflicts import (
     filesystem_namespace, referenced_paths,
     same_filesystem_namespace,
 )
-from ase2sprkkr_gui.gui.application.imported_project_results import assignments
+from ase2sprkkr_gui.gui.application.imported_project_results import assignments, reference_parts
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
     FileDeletionPlan, classify_deletion, delete_local_files,
     plan_file_deletion,
@@ -81,7 +81,7 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
         if key == ignored_key:
             continue
         label = f"Imported result (project {project_id or 'unassigned'})" if reviewed is None else None
-        for path in local_path_identities(key.split("::", 1)[0]):
+        for path in local_path_identities(reference_parts(key)[0]):
             reference_details.setdefault(FileReference(path), {})["import", key] = label
     if reviewed is not None:
         return classify_deletion(reviewed, reference_details)
