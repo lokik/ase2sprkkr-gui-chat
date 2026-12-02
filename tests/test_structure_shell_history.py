@@ -1,6 +1,8 @@
 """History for the Create by Python Shell, including optional CPython sharing."""
 from __future__ import annotations
 
+import pytest
+
 import json
 import sys
 
@@ -77,25 +79,16 @@ def test_own_history_round_trip_multiline_and_invalid_content(tmp_path):
     assert store.load() == []
 
 
-def test_python_history_import_and_append_without_overwriting(tmp_path):
+@pytest.mark.parametrize("header", [b"", b"_HiStOrY_V2_\n"])
+def test_python_history_import_and_append_without_overwriting(tmp_path, header):
     store = PythonReplHistory(tmp_path / "python_history")
-    store.path.write_text("python_only = 10\n", encoding="utf-8")
-    store.append(["guy_only = 20", "if True:\n    answer = 42"])
-    assert store.path.read_bytes().startswith(b"python_only = 10\n")
-    assert store.load() == [
-        "python_only = 10",
-        "guy_only = 20",
-        "if True:\n    answer = 42",
-    ]
-
-
-def test_python_history_legacy_editline_import_and_append(tmp_path):
-    store = PythonReplHistory(tmp_path / "python_history")
-    store.path.write_bytes(b"_HiStOrY_V2_\nold = 1\n")
-    assert store.load() == ["old = 1"]
-    store.append(["if True:\n    answer = 42"])
-    assert store.path.read_bytes().startswith(b"_HiStOrY_V2_\n")
-    assert store.load() == ["old = 1", "if True:\n    answer = 42"]
+    original = header + b"python_only = 10\n"
+    store.path.write_bytes(original)
+    assert store.load() == ["python_only = 10"]
+    added = ["guy_only = 20", "if True:\n    answer = 42"]
+    store.append(added)
+    assert store.path.read_bytes().startswith(original)
+    assert store.load() == ["python_only = 10", *added]
 
 
 def test_persistent_commands_are_restored_without_execution(tmp_path):

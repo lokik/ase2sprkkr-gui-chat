@@ -155,35 +155,21 @@ def test_cancel_state_does_not_modify_source_atoms():
     assert atoms.info["occupancy"] == original_occupancy
 
 
-def test_apply_split_preserves_sprkkr_site_type_data():
+@pytest.mark.parametrize("split", [False, True])
+def test_apply_preserves_sprkkr_site_type_data_and_equivalence(split):
     atoms = SPRKKRAtoms.promote_ase_atoms(_atoms(), symmetry=False)
     sites = atoms.sites
     sites[1].site_type = sites[0].site_type
     sites[0].site_type.reference_system.vref = 9.0
     sites[0].site_type.reference_system.rmtref = 2.0
     draft = ElementAssignmentDraft(atoms)
-    draft.split_site(draft.sites[0])
-
+    if split:
+        draft.split_site(draft.sites[0])
     result = draft.apply()
-
-    assert isinstance(result, SPRKKRAtoms)
-    assert result.sites[0].site_type is not result.sites[1].site_type
-    assert result.sites[0].site_type.reference_system.to_tuple() == (9.0, 2.0)
-    assert result.sites[1].site_type.reference_system.to_tuple() == (9.0, 2.0)
-
-
-def test_apply_without_split_preserves_sprkkr_site_type_data():
-    atoms = SPRKKRAtoms.promote_ase_atoms(_atoms(), symmetry=False)
-    sites = atoms.sites
-    sites[1].site_type = sites[0].site_type
-    sites[0].site_type.reference_system.vref = 8.0
-    draft = ElementAssignmentDraft(atoms)
-
-    result = draft.apply()
-
     assert result is not atoms
-    assert result.sites[0].site_type is result.sites[1].site_type
-    assert result.sites[0].site_type.reference_system.vref == 8.0
+    assert isinstance(result, SPRKKRAtoms)
+    assert (result.sites[0].site_type is not result.sites[1].site_type) is split
+    assert all(site.site_type.reference_system.to_tuple() == (9.0, 2.0) for site in result.sites)
 
 
 def test_unchanged_snapshot_accounts_for_cell_sites_occupations_and_positions():

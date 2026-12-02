@@ -59,30 +59,21 @@ def test_session_undo_redo_and_content_based_modified_state():
     session.set_value(path, initial, source_page="energy")
     assert not session.is_modified()
     assert session.undo_stack.canUndo()
-    application.processEvents()
-
-
-def test_replacement_is_one_atomic_command_and_failed_edit_is_not_recorded():
-    application = QApplication.instance() or QApplication([])
-    session = InputParametersSession(InputParameters.create("dos"))
-    original_ne = int(_first(session.value(("ENERGY", "NE"))))
+    session.undo_stack.clear()
     original_nktab = session.value(("TAU", "NKTAB"))
-
     candidate = session.result()
-    candidate.ENERGY.NE.set(original_ne + 5)
+    candidate.ENERGY.NE.set(initial + 5)
     candidate.TAU.NKTAB.set(original_nktab + 50)
     assert session.replace_parameters(candidate, text="Apply expert settings", source_page="expert")
     assert session.undo_stack.count() == 1
-
     session.undo_stack.undo()
-    assert int(_first(session.value(("ENERGY", "NE")))) == original_ne
+    assert int(_first(session.value(path))) == initial
     assert session.value(("TAU", "NKTAB")) == original_nktab
-
     count = session.undo_stack.count()
     with pytest.raises(Exception):
-        session.set_value(("ENERGY", "NE"), "not-an-integer", source_page="energy")
+        session.set_value(path, "not-an-integer", source_page="energy")
     assert session.undo_stack.count() == count
-    assert int(_first(session.value(("ENERGY", "NE")))) == original_ne
+    assert int(_first(session.value(path))) == initial
     application.processEvents()
 
 

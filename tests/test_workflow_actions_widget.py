@@ -81,6 +81,15 @@ def test_renderer_preserves_plan_group_order_and_presentation():
         "First description",
         "Second description",
     ]
+    emitted = []
+    widget.commandRequested.connect(emitted.append)
+    buttons[0].click()
+    buttons[1].click()
+    assert emitted == [first.command, second.command]
+    widget.set_plan(_single_action_plan(group="New", title="New action"))
+    QApplication.instance().processEvents()
+    assert [label.text() for label in widget.findChildren(QLabel, "workflowActionGroupLabel")
+            if not label.isHidden()] == ["New"]
     widget.close()
 
 
@@ -113,40 +122,6 @@ def test_action_shortcuts_follow_typed_commands():
         assert button.accessibleName() == title
         assert button.shortcut().toString() == shortcut
         assert "Shortcut: " + shortcut in button.toolTip()
-    widget.close()
-
-
-def test_renderer_emits_typed_command_instead_of_interpreting_title():
-    widget = WorkflowActionsWidget()
-    command = StartOver()
-    widget.set_plan(
-        WorkflowPlan(
-            "subtitle",
-            (
-                AvailableActionGroup(
-                    WorkflowSection.OTHER,
-                    "Whatever",
-                    (
-                        AvailableAction(
-                            command,
-                            "Arbitrary copy",
-                            "Copy may change without changing semantics",
-                            "destructive",
-                            ActionIcon.RESET,
-                        ),
-                    ),
-                ),
-            )
-        )
-    )
-    emitted = []
-    widget.commandRequested.connect(emitted.append)
-
-    button = widget.findChild(QPushButton)
-    assert button is not None
-    button.click()
-
-    assert emitted == [command]
     widget.close()
 
 
@@ -303,22 +278,5 @@ def test_group_labels_follow_application_palette():
             widget.close()
     finally:
         application.setPalette(original_palette)
-
-
-def test_replacing_plan_retires_old_groups():
-    application = QApplication.instance()
-    widget = WorkflowActionsWidget()
-    widget.set_plan(_single_action_plan(group="Old", title="Old action"))
-
-    widget.set_plan(_single_action_plan(group="New", title="New action"))
-
-    application.processEvents()
-    visible_labels = [
-        current.text()
-        for current in widget.findChildren(QLabel, "workflowActionGroupLabel")
-        if not current.isHidden()
-    ]
-    assert visible_labels == ["New"]
-    widget.close()
 
 

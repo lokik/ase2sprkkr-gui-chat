@@ -69,23 +69,12 @@ def test_mpi_editor_supports_all_modes():
     editor.command.setText("mpirun --bind-to core")
     assert editor.value() == ["mpirun", "--bind-to", "core"]
     assert editor.detail.currentWidget() is editor.command
-    editor.close()
-
-
-def test_mpi_editor_loads_existing_typed_values():
-    editor = MpiEditor()
-
     for value, mode in (
-        (None, "auto"),
-        ("auto", "auto"),
-        (True, "enabled"),
-        (False, "disabled"),
-        (8, "processes"),
-        (["srun", "-n", "4"], "command"),
+        (None, "auto"), ("auto", "auto"), (True, "enabled"), (False, "disabled"),
+        (8, "processes"), (["srun", "-n", "4"], "command"),
     ):
         editor.set_value(value)
         assert editor.mode.currentData() == mode
-
     assert editor.command.text() == "srun -n 4"
     editor.close()
 

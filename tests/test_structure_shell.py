@@ -46,17 +46,11 @@ def _enter(dialog, source):
     _flush()
 
 
-def test_shell_displays_usage_instructions():
+def test_shell_accepts_explicit_use_and_shows_output():
     dialog = shell.StructureShellDialog()
     assert "use_structure(atoms)" in dialog.console.edit.toPlainText()
     assert "Shift+Enter" in dialog.console.edit.toPlainText()
-    # Qonsole renders the prompt in its separate gutter, not in the editor text.
     assert dialog.console.in_prompt().strip() == ">>>"
-    dialog.reject()
-
-
-def test_shell_accepts_explicit_use_and_shows_output():
-    dialog = shell.StructureShellDialog()
     _enter(dialog, "atoms = bulk('Fe', 'bcc', a=2.87, cubic=True)")
     assert dialog.candidate is None
     _enter(dialog, "print(atoms.get_chemical_formula())")
