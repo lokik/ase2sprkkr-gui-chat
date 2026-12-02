@@ -208,7 +208,7 @@ def test_current_version_policy_approves_version_and_widget_emits_only_intent(tm
 
 def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.application.historical_state import (
-        NewHistoricalPotential, resolve_historical_state,
+        resolve_historical_state,
     )
     from ase2sprkkr.sprkkr.input_sources import ExistingPotentialInput
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
@@ -253,8 +253,8 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     assert actions.use_state.expected_potential == approved
     resolution = resolve_historical_state(store, record.id, active_state_id=active_id,
                                          expected_potential=approved)
-    assert isinstance(resolution, NewHistoricalPotential)
-    assert resolution.potential_version == approved[1]
+    assert resolution is not None
+    assert resolution.new_potential_version == approved[1]
 
     host.write_text("unapproved replacement host")
     with pytest.raises(PotentialVersionChanged, match="host.pot"):

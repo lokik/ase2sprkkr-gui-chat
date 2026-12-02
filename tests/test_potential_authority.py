@@ -9,7 +9,6 @@ from ase2sprkkr.sprkkr.sprkkr_atoms import SPRKKRAtoms
 
 from ase2sprkkr_gui.gui.application import result_loading
 from ase2sprkkr_gui.gui.application.historical_state import (
-    NewHistoricalPotential,
     resolve_historical_state,
 )
 from kkrunner.files import FileVersion
@@ -229,10 +228,10 @@ def test_historical_resolution_of_unknown_current_potfil_is_read_only(
         expected_potential=(path, current_version),
     )
 
-    assert isinstance(resolution, NewHistoricalPotential)
+    assert resolution is not None
     assert resolution.atoms is loaded_atoms
-    assert resolution.parent_state.id == historical_state_id
-    assert resolution.potential_version == current_version
+    assert resolution.state.id == historical_state_id
+    assert resolution.new_potential_version == current_version
     assert controller.state_id == historical_state_id
     assert (
         controller.result_store.state_for_potential_version(

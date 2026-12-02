@@ -49,54 +49,31 @@ def result_action_availability(
         state is not None and state.structure_id != current_structure_id
     )
 
-    recorded_potential = state.potential_version if state is not None else None
-    current_potential = (
-        FileVersion.capture(state.potential_path, previous=recorded_potential)
-        if recorded_potential is not None and recorded_potential.available
-        else None
-    )
-    exact_potential_available = bool(
-        current_potential is not None
-        and current_potential.available
-        and current_potential == recorded_potential
-    )
-    potential_changed = bool(
-        current_potential is not None
-        and current_potential.available
-        and current_potential != recorded_potential
-    )
-    snapshot_available = bool(
-        state is not None and state.structure_snapshot is not None
-    )
-    active_has_current_potential = bool(
-        potential_changed
-        and active_state is not None
-        and state is not None
-        and active_state.matches_potential(Path(state.potential_path).expanduser().resolve(),
-                                           current_potential, structure_id=state.structure_id,
-                                           source_dependencies=state.source_dependencies)
-    )
-    can_restore = snapshot_available or exact_potential_available or potential_changed
-    can_use = bool(
-        state is not None
-        and can_restore
-        and not active_has_current_potential
-        and (different_state or potential_changed)
-    )
-
     use_state = None
-    if can_use:
-        if potential_changed:
-            label = "Continue with current version of this potential"
-            expected = current_potential
-        elif exact_potential_available and not different_structure:
-            label = "Use this potential"
-            expected = recorded_potential
-        else:
-            label = "Use this structure"
-            expected = recorded_potential if exact_potential_available else None
-        use_state = ResultAction(label, (Path(state.potential_path).expanduser().resolve(), expected)
-                                 if expected is not None else None)
+    if state is not None:
+        recorded = state.potential_version
+        current = (
+            FileVersion.capture(state.potential_path, previous=recorded)
+            if recorded is not None and recorded.available else None
+        )
+        expected = None
+        if current is not None and current.available:
+            expected = (Path(state.potential_path).expanduser().resolve(), current)
+        changed = expected is not None and current != recorded
+        already_active = changed and active_state is not None and active_state.matches_potential(
+            *expected, structure_id=state.structure_id,
+            source_dependencies=state.source_dependencies,
+        )
+        if (different_state or changed) and not already_active and (
+            expected is not None or state.structure_snapshot is not None
+        ):
+            if changed:
+                label = "Continue with current version of this potential"
+            elif expected is not None and not different_structure:
+                label = "Use this potential"
+            else:
+                label = "Use this structure"
+            use_state = ResultAction(label, expected)
 
     can_recompute = bool(
         record.task_name
