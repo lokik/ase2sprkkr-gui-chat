@@ -117,6 +117,14 @@ def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog, value):
     assert not dialog.session.is_modified()
     assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == value
     assert not dialog._commit_pending()
+    if value == "bad":
+        dialog.session.set_value(("CONTROL", "PRINT"), 1)
+        assert widget.table.item(0, 0).text() == "bad"
+        assert ("TASK", "KA") in dialog.form.errors
+        dialog.session.undo_stack.undo()
+        assert ("TASK", "KA") not in dialog.form.errors
+        assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == -.4999999999999999
+        edit(widget, 0, 0, value)
     edit(widget, 0, 0, "-1/2")
     assert dialog._commit_pending()
 
