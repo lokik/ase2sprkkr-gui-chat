@@ -7,6 +7,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
+from kkrunner.files import FileVersion
 from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
@@ -125,6 +126,7 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
         directory="run",
         output_atoms=Atoms("Fe"),
         output_potential_path=str(first),
+        output_potential_version=FileVersion.capture(first),
     )
     scf_state = scf.output_state_id
     assert scf_state is not None
@@ -133,6 +135,7 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
     replacement = store.new_child_state(
         scf_state,
         potential_path=str(external),
+        potential_version=FileVersion.capture(external),
     )
 
     assert store.state(replacement).potential_path == str(external)
@@ -153,6 +156,7 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
         directory=directory,
         output_path=Path(directory) / "scf.out",
         potential_path=potential,
+        parsed_potential_version=FileVersion.capture(potential),
     )
     state_id = imported_scf.output_state_id
     assert state_id is not None
@@ -204,6 +208,7 @@ def _import_scf_and_dos(
             directory=str(directory),
             output_path=directory / f"{name}.out",
             potential_path=potential,
+            parsed_potential_version=FileVersion.capture(potential),
         )
 
     entries = [
@@ -252,6 +257,7 @@ def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
         directory=directory,
         output_path=Path(directory) / "scf.out",
         potential_path=potential,
+        parsed_potential_version=FileVersion.capture(potential),
     )
     imported_state = imported_scf.output_state_id
     assert imported_state is not None

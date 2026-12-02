@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 from ase import Atoms
 from ase2sprkkr import SPRKKRAtoms
+from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_record
@@ -40,6 +41,7 @@ def _loaded_scf(atoms, potential_path: str | Path | None = None):
         atoms=atoms,
         potential_error=None,
         directory=None,
+        parsed_potential_version=FileVersion.capture(potential_path) if potential_path else None,
     )
 
 

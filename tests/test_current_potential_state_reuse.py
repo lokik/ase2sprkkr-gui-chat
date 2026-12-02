@@ -57,6 +57,7 @@ def _make_two_scf_versions(controller, potential, tmp_path):
         directory=str(tmp_path),
         output_atoms=Atoms("Fe"),
         output_potential_path=str(potential),
+        output_potential_version=FileVersion.capture(potential),
     )
     assert scf1.output_state_id is not None
 
@@ -69,6 +70,7 @@ def _make_two_scf_versions(controller, potential, tmp_path):
         directory=str(tmp_path),
         output_atoms=Atoms("Fe"),
         output_potential_path=str(potential),
+        output_potential_version=FileVersion.capture(potential),
     )
     assert scf2.output_state_id is not None
     return scf1, scf2
@@ -88,6 +90,7 @@ def test_potential_source_uses_result_capability_not_task_name(tmp_path):
         directory=str(tmp_path),
         output_atoms=Atoms("Fe"),
         output_potential_path=str(potential),
+        output_potential_version=FileVersion.capture(potential),
     )
 
     assert record.output_state_id is not None
@@ -211,7 +214,8 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     from ase2sprkkr_gui.gui.application.historical_state import (
         NewHistoricalPotential, resolve_historical_state,
     )
-    from ase2sprkkr_gui.gui.application.result_store import ResultStore
+    from ase2sprkkr.sprkkr.input_sources import ExistingPotentialInput
+    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
     import pytest
 
@@ -219,16 +223,22 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     primary.write_text("original")
     host.write_text("host")
     old, host_version = FileVersion.capture(primary), FileVersion.capture(host)
-    store = ResultStore()
     atoms = Atoms("Fe")
-    structure_id, state_id = store.new_structure_state(
-        atoms, potential_path=str(primary), potential_version=old,
-        source_versions=((host, host_version), (primary, old)),
+    controller = WorkspaceController()
+    loaded = LoadedResult(
+        _result("dos"), None, primary, None, None, str(tmp_path),
     )
-    record = store.add_result(
-        _result("dos"), structure_id=structure_id, input_state_id=state_id,
-        input_parameters=None, directory=str(tmp_path),
+    request = SimpleNamespace(
+        potential=False, structure_id=None, state_id=None,
+        file_source=ExistingPotentialInput(SimpleNamespace(atoms=atoms), None,
+                                           ((primary, old), (host, host_version))),
+        input_parameters=None, directory=str(tmp_path), restart_scf=False,
     )
+    record = controller.adopt_calculation_result(loaded, request=request).record
+    store = controller.result_store
+    state = store.state_for_result(record)
+    assert state.potential_version == old
+    assert state.source_dependencies == ((host, host_version),)
     primary.write_text("approved replacement")
     approved = (primary, FileVersion.capture(primary))
     monkeypatch.setattr(result_loading, "load_potential_atoms", lambda path, **kwargs: atoms)

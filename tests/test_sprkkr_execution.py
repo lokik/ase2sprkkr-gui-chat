@@ -126,8 +126,7 @@ def test_file_based_submission_uses_geometry_from_validated_launch_files(tmp_pat
         execution, "_create_runner", lambda _calculator: SimpleNamespace(record=None, run=run),
     )
     execution._execute(object())
-    assert set(execution._file_backed_input.atoms.get_chemical_symbols()) == {"Fe"}
-    assert execution._file_backed_input.input_versions == source.versions
+    assert launched == [True]
 
     path.write_text("changed after staging")
     with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
@@ -152,20 +151,18 @@ def test_embedded_submission_keeps_both_input_versions(tmp_path, native_embedded
     )
     execution = SprkkrExecution(request, _Cancellation())
     execution._validate_file_input(_manifest_with_input_versions(source.versions))
-    assert execution._file_backed_input.input_versions == source.versions
-    assert execution._file_backed_input.input_versions[-1][0] == tmp_path / "cluster.pot"
     with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
         execution._validate_file_input(_manifest_with_input_versions((source.versions[0],)))
 
     # The source may remain unchanged locally while the remote staging target
     # contains different bytes (for example under a CHANGED synchronization policy).
     from kkrunner.files import FileVersion
-    path, version = source.versions[1]
+    path, version = source.versions[0]
     different_staged_cluster = (path, FileVersion(fingerprint=None, digest="0" * 64))
     assert version.is_current(path)
     with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
         execution._validate_file_input(
-            _manifest_with_input_versions((source.versions[0], different_staged_cluster)),
+            _manifest_with_input_versions((different_staged_cluster, source.versions[1])),
         )
 
 
@@ -216,7 +213,6 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
         )
         execution = SprkkrExecution(request, _Cancellation())
         execution._validate_file_input(staged)
-        assert execution._file_backed_input.input_versions == source.versions
 
         (tmp_path / "host.pot").write_text("overwritten after staging")
         with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):

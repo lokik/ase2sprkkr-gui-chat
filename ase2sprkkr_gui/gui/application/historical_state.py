@@ -51,7 +51,7 @@ def _state_for_result(store: ResultStore, result_id: int) -> CalculationStateRec
     return store.state(state_id)
 
 
-def _require_source_versions(state: CalculationStateRecord) -> None:
+def _require_source_dependencies(state: CalculationStateRecord) -> None:
     for path, version in state.source_dependencies:
         require_potential_version_current(path, version)
 
@@ -73,7 +73,7 @@ def _restore_state_atoms(
     state: CalculationStateRecord, *,
     reusable_loaded: LoadedResult | None = None,
 ) -> Any:
-    _require_source_versions(state)
+    _require_source_dependencies(state)
     version = state.potential_version
     if (
         version is not None
@@ -83,7 +83,7 @@ def _restore_state_atoms(
         and reusable_loaded.potential_error is None
         and reusable_loaded.parsed_potential_version == version
         and reusable_loaded.potential_path == Path(state.potential_path).expanduser().absolute()
-        and reusable_loaded.source_versions == state.source_dependencies
+        and reusable_loaded.source_dependencies == state.source_dependencies
     ):
         # The loader verified these atoms against the very same file version.
         # Still reject a modification made after parsing / during publication.
@@ -136,7 +136,7 @@ def resolve_historical_state(
             and active.source_dependencies == state.source_dependencies
         ):
             require_potential_version_current(state_path, expected_version)
-            _require_source_versions(active)
+            _require_source_dependencies(active)
             return HistoricalStateAlreadyActive()
 
     if state.potential_version == expected_version:
@@ -148,7 +148,7 @@ def resolve_historical_state(
             source_dependencies=state.source_dependencies,
         )
 
-    _require_source_versions(target_state or state)
+    _require_source_dependencies(target_state or state)
     atoms = _load_state_version(expected_version, target_state or state)
     if target_state is not None:
         return ExistingHistoricalState(atoms=atoms, state=target_state)

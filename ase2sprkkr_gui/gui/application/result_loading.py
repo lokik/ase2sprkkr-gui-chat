@@ -21,23 +21,6 @@ class OutputVersionChanged(RuntimeError):
 
 
 @dataclass(frozen=True)
-class FileBackedInput:
-    """Parsed structure and all potential input versions verified at launch."""
-
-    atoms: Any
-    input_versions: tuple[tuple[Path, FileVersion], ...]
-
-    @property
-    def potential_version(self) -> FileVersion:
-        # The cluster potential is the primary structural state for embedding.
-        return self.input_versions[-1][1]
-
-    @property
-    def potential_path(self) -> Path:
-        return self.input_versions[-1][0]
-
-
-@dataclass(frozen=True)
 class LoadedResult:
     """A result whose filesystem references have already been interpreted.
 
@@ -60,11 +43,10 @@ class LoadedResult:
     input_parameters: Any | None = None
     input_parameters_error: Exception | None = None
     persistent_ref: str | None = None
-    file_backed_input: FileBackedInput | None = None
-    output_potential_version: FileVersion | None = None
     # Captured before parsing and verified afterwards, for one-shot reuse.
     parsed_potential_version: FileVersion | None = None
-    source_versions: tuple[tuple[Path, FileVersion], ...] = ()
+    # Additional structure sources, excluding the primary potential.
+    source_dependencies: tuple[tuple[Path, FileVersion], ...] = ()
 
     @property
     def output_version(self) -> FileVersion | None:
@@ -233,8 +215,7 @@ def load_result(
         input_parameters=input_parameters,
         input_parameters_error=input_parameters_error,
         persistent_ref=persistent_ref,
-        output_potential_version=pre_read_potential_version if manifest is not None else None,
-        source_versions=tuple(dependency_versions) if atoms is not None else (),
+        source_dependencies=tuple(dependency_versions) if atoms is not None else (),
         parsed_potential_version=parsed_potential_version,
     )
 

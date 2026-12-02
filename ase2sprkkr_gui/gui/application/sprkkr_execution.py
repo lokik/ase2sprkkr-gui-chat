@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import warnings
-from dataclasses import replace
 from typing import Any, Callable
 
 from ase2sprkkr import SPRKKR
@@ -16,7 +15,7 @@ from ase2sprkkr_gui.gui.application.execution_cancellation import (
     wait_for_runner,
 )
 from ase2sprkkr_gui.gui.application.result_loading import (
-    FileBackedInput, LoadedResult, PotentialVersionChanged, load_result,
+    LoadedResult, PotentialVersionChanged, load_result,
 )
 from ase2sprkkr_gui.gui.application.workspace_controller import CalculationRequest
 from ase2sprkkr_gui.gui.input_parameters.dataset import dataset_value
@@ -51,7 +50,6 @@ class SprkkrExecution:
         self._warning = warning or (lambda _text: None)
         self._persistent_job_changed = persistent_job_changed
         self._submitted = submitted
-        self._file_backed_input = None
 
     def file_names(self) -> tuple[str, str, str]:
         """Return input, potential and output filename templates for the request."""
@@ -198,7 +196,6 @@ class SprkkrExecution:
                 raise SubmissionNotStarted("File-backed calculation has no validated input source.")
             expected_versions = source.versions
         else:
-            source = None
             version = self.request.reusable_potential_version
             if version is None or self.request.restart_scf or self.request.potential is not None:
                 raise SubmissionNotStarted("Calculation has no reusable source potential.")
@@ -211,8 +208,6 @@ class SprkkrExecution:
                 raise SubmissionNotStarted(
                     f"Source potential does not match the launch input: {path}"
                 )
-        if source is not None:
-            self._file_backed_input = FileBackedInput(source.potential.atoms, source.versions)
 
     def run(self) -> LoadedResult:
         """Execute the request and return its loaded result."""
@@ -225,7 +220,5 @@ class SprkkrExecution:
             fallback_directory=self.request.directory,
             persistent_ref=runner.id if self.project_id is not None else None,
         )
-        if self._file_backed_input is not None:
-            loaded = replace(loaded, file_backed_input=self._file_backed_input)
         self._status("Finished")
         return loaded

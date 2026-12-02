@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from ase import Atoms
+from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
@@ -52,6 +53,7 @@ def test_state_with_usable_potential_does_not_retain_structure_snapshot(tmp_path
     _, state_id = store.new_structure_state(
         _atoms(),
         potential_path=str(potential),
+        potential_version=FileVersion.capture(potential),
     )
     state = store.state(state_id)
 

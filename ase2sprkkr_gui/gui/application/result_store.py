@@ -41,21 +41,6 @@ def _snapshot_input_parameters(parameters: Any | None) -> Any | None:
     return deepcopy(parameters)
 
 
-def _capture_potential(path: str | Path | None) -> FileVersion | None:
-    return FileVersion.capture(path) if path is not None else None
-
-
-def _resolve_potential_version(
-    path: str | Path | None,
-    version: FileVersion | None,
-) -> FileVersion | None:
-    if version is None:
-        return _capture_potential(path)
-    if path is None:
-        raise AssertionError("A captured potential version requires its potential path.")
-    return version
-
-
 def _snapshot_needed(version: FileVersion | None) -> bool:
     return version is None or not version.available
 
@@ -94,20 +79,8 @@ class CalculationStateRecord:
     empty_spheres: EmptySpheresState | None = None
     produced_by_result_id: int | None = None
     potential_source_result_id: int | None = None
-    # A native structure can depend on both the host POTFIL and the CLUPOT.
-    source_versions: tuple[tuple[Path, FileVersion], ...] = ()
-
-    @property
-    def source_dependencies(self) -> tuple[tuple[Path, FileVersion], ...]:
-        """Versions required in addition to this state's primary potential."""
-        primary = (
-            Path(self.potential_path).expanduser().absolute()
-            if self.potential_path is not None else None
-        )
-        return tuple(
-            source for source in self.source_versions
-            if source[0] != primary
-        )
+    # Additional potential sources; the primary version is stored separately.
+    source_dependencies: tuple[tuple[Path, FileVersion], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -339,12 +312,11 @@ class ResultStore:
         *,
         potential_path: str | None,
         potential_version: FileVersion | None = None,
-        source_versions: tuple[tuple[Path, FileVersion], ...] = (),
+        source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
         empty_spheres: EmptySpheresState | None = None,
         produced_by_result_id: int | None = None,
         potential_source_result_id: int | None = None,
     ) -> _PreparedState:
-        resolved_version = _resolve_potential_version(potential_path, potential_version)
         formula = structure_formula(atoms) or type(atoms).__name__
         # CLUPOT alone is not self-contained. Retain only its small site
         # mapping and canonical host reference alongside the versioned file.
@@ -352,12 +324,12 @@ class ResultStore:
         is_embedded = atoms.info.get("sprkkr_embedding_host") is not None
         snapshot = (
             StructureSnapshot.capture(atoms)
-            if _snapshot_needed(resolved_version) or is_embedded
+            if _snapshot_needed(potential_version) or is_embedded
             else None
         )
         source_result_id = (
             potential_source_result_id
-            if resolved_version is not None and resolved_version.available
+            if potential_version is not None and potential_version.available
             else None
         )
         structure = StructureRecord(self._next_structure_id, formula)
@@ -367,12 +339,12 @@ class ResultStore:
             parent_id=None,
             branch_id=self._next_branch_id,
             potential_path=potential_path,
-            potential_version=resolved_version,
+            potential_version=potential_version,
             structure_snapshot=snapshot,
             empty_spheres=empty_spheres,
             produced_by_result_id=produced_by_result_id,
             potential_source_result_id=source_result_id,
-            source_versions=tuple(source_versions),
+            source_dependencies=source_dependencies,
         )
         return _PreparedState(state=state, structure=structure, creates_branch=True)
 
@@ -382,6 +354,7 @@ class ResultStore:
         *,
         potential_path: str | None | object = _KEEP_POTENTIAL,
         potential_version: FileVersion | None = None,
+        source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
         structure_snapshot: StructureSnapshot | None | object = _KEEP_STRUCTURE,
         empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
         produced_by_result_id: int | None = None,
@@ -399,10 +372,7 @@ class ResultStore:
             resolved_version = parent.potential_version
         else:
             resolved_path = potential_path
-            resolved_version = _resolve_potential_version(
-                resolved_path,
-                potential_version,
-            )
+            resolved_version = potential_version
         resolved_source = (
             parent.potential_source_result_id
             if potential_source_result_id is _KEEP_POTENTIAL_SOURCE and reuses_potential
@@ -427,14 +397,8 @@ class ResultStore:
         else:
             resolved_snapshot = None
 
-        # An output CLUPOT still needs its original host, but no longer
-        # depends on the previous cluster potential's contents.
-        if reuses_potential:
-            source_versions = parent.source_versions
-        elif _is_embedded_snapshot(proposed_snapshot):
-            source_versions = parent.source_dependencies
-        else:
-            source_versions = ()
+        if source_dependencies is None:
+            source_dependencies = parent.source_dependencies if reuses_potential else ()
 
         resolved_empty_spheres = (
             parent.empty_spheres
@@ -458,7 +422,7 @@ class ResultStore:
             empty_spheres=resolved_empty_spheres,
             produced_by_result_id=produced_by_result_id,
             potential_source_result_id=resolved_source,
-            source_versions=source_versions,
+            source_dependencies=source_dependencies,
         )
         return _PreparedState(state=state, creates_branch=creates_branch)
 
@@ -505,7 +469,7 @@ class ResultStore:
         *,
         potential_path: str | None,
         potential_version: FileVersion | None = None,
-        source_versions: tuple[tuple[Path, FileVersion], ...] = (),
+        source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
         empty_spheres: EmptySpheresState | None = None,
         produced_by_result_id: int | None = None,
         potential_source_result_id: int | None = None,
@@ -514,7 +478,7 @@ class ResultStore:
             atoms,
             potential_path=potential_path,
             potential_version=potential_version,
-            source_versions=source_versions,
+            source_dependencies=source_dependencies,
             empty_spheres=empty_spheres,
             produced_by_result_id=produced_by_result_id,
             potential_source_result_id=potential_source_result_id,
@@ -529,6 +493,7 @@ class ResultStore:
         *,
         potential_path: str | None | object = _KEEP_POTENTIAL,
         potential_version: FileVersion | None = None,
+        source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
         structure_snapshot: StructureSnapshot | None | object = _KEEP_STRUCTURE,
         empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
         produced_by_result_id: int | None = None,
@@ -539,6 +504,7 @@ class ResultStore:
             parent_id,
             potential_path=potential_path,
             potential_version=potential_version,
+            source_dependencies=source_dependencies,
             structure_snapshot=structure_snapshot,
             empty_spheres=empty_spheres,
             produced_by_result_id=produced_by_result_id,
@@ -643,6 +609,7 @@ class ResultStore:
         output_potential_path: str | None = None,
         output_potential_version: FileVersion | None = None,
         output_empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
+        source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
     ) -> ResultRecord:
         """Record one native operation result and its optional state transition."""
         return self._add_result(
@@ -659,6 +626,7 @@ class ResultStore:
             output_potential_path=output_potential_path,
             output_potential_version=output_potential_version,
             output_empty_spheres=output_empty_spheres,
+            source_dependencies=source_dependencies,
             imported=False,
         )
 
@@ -678,7 +646,7 @@ class ResultStore:
         output_potential_path: str | None = None,
         output_potential_version: FileVersion | None = None,
         output_empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
-        source_versions: tuple[tuple[Path, FileVersion], ...] = (),
+        source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
         imported: bool,
     ) -> ResultRecord:
         if (structure_id is None) != (input_state_id is None):
@@ -721,7 +689,7 @@ class ResultStore:
                     output_atoms,
                     potential_path=output_potential_path,
                     potential_version=output_potential_version,
-                    source_versions=source_versions,
+                    source_dependencies=source_dependencies or (),
                     empty_spheres=root_empty_spheres,
                     produced_by_result_id=result_id,
                     potential_source_result_id=potential_source_result_id,
@@ -744,6 +712,7 @@ class ResultStore:
                     input_state_id,
                     potential_path=child_potential,
                     potential_version=output_potential_version,
+                    source_dependencies=source_dependencies,
                     structure_snapshot=child_snapshot,
                     empty_spheres=output_empty_spheres,
                     produced_by_result_id=result_id,
@@ -777,7 +746,7 @@ class ResultStore:
         output_path: Path | None,
         potential_path: Path | None,
         persistent_ref: str | None = None,
-        source_versions: tuple[tuple[Path, FileVersion], ...] = (),
+        source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
         parsed_potential_version: FileVersion | None = None,
     ) -> ResultRecord:
         existing = self._existing_import(result, output_path, persistent_ref)
@@ -788,17 +757,11 @@ class ResultStore:
             state = self.state_for_result(existing)
             same_potential = existing.potential_path == potential_path
             same_structure_availability = (state is None) == (atoms is None)
-            still_current = (
-                state is None or (
-                    (state.potential_version is None
-                     or not state.potential_version.available
-                     or state.potential_version.is_current(state.potential_path))
-                    and all(version.is_current(path) for path, version in state.source_dependencies)
-                    and (parsed_potential_version is None
-                         or state.potential_version == parsed_potential_version)
-                )
+            same_sources = state is None or (
+                state.potential_version == parsed_potential_version
+                and state.source_dependencies == source_dependencies
             )
-            if same_potential and same_structure_availability and still_current:
+            if same_potential and same_structure_availability and same_sources:
                 return existing
             # The stdout might be unchanged even though its POTFIL was
             # overwritten or a previous ambiguous import lacked structure.
@@ -830,7 +793,7 @@ class ResultStore:
                 output_atoms=atoms,
                 output_potential_path=(str(potential_path) if potential_path else None),
                 output_potential_version=parsed_potential_version,
-                source_versions=source_versions,
+                source_dependencies=source_dependencies,
                 imported=True,
             )
 
@@ -838,7 +801,7 @@ class ResultStore:
             atoms,
             potential_path=(str(potential_path) if potential_path else None),
             potential_version=parsed_potential_version,
-            source_versions=source_versions,
+            source_dependencies=source_dependencies,
         )
         assert prepared_state.structure is not None
         record = self._prepare_result_record(

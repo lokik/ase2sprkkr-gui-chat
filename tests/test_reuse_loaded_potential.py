@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from ase import Atoms
+from ase2sprkkr.outputs import TaskResult
 
 from ase2sprkkr_gui.gui.application import result_loading
 from kkrunner.files import FileVersion
@@ -24,16 +26,10 @@ def _fresh_import(tmp_path, monkeypatch):
         return parsed_atoms
 
     monkeypatch.setattr(result_loading, "load_potential_atoms", read)
-    result = SimpleNamespace(
-        task_name="dos",
-        produces_potential=False,
-        potential_filename=potential.name,
-        files={"potential": potential.name},
-        directory=str(tmp_path),
-        output_values={},
-        input_parameters=None,
-    )
-    result.path_to = lambda key: result.files[key]
+    result = TaskResult(None, None, tmp_path, task_name="DOS")
+    result.files.add_file("potential", potential)
+    monkeypatch.setattr(result, "_read_potential",
+                        lambda path: SimpleNamespace(atoms=read(Path(path))))
     loaded = result_loading.load_result(result, fallback_directory=tmp_path)
     controller = WorkspaceController()
     record = controller.adopt_external_result(loaded).record
@@ -75,7 +71,7 @@ def test_host_dependency_checked_on_reuse(tmp_path, monkeypatch):
     host = tmp_path / "host.pot"
     host.write_text("original host", encoding="utf-8")
     host_version = FileVersion.capture(host)
-    loaded = replace(loaded, source_versions=((host, host_version),))
+    loaded = replace(loaded, source_dependencies=((host, host_version),))
     # A new import records both the parsed potential and the host dependency.
     new_controller = WorkspaceController()
     new_record = new_controller.adopt_external_result(loaded).record
