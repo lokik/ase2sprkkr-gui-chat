@@ -220,12 +220,9 @@ class InputParametersDialog(QDialog):
         self._validation_error.hide()
         if not self._commit_pending():
             return
-        reason = None
         try:
-            if self._calculation_mode:
-                reason = self._update_calculation_availability()
-            else:
-                validate_setup(self.session.working_parameters)
+            reason = (self._update_calculation_availability() if self._calculation_mode
+                      else validate_setup(self.session.working_parameters))
         except InputParametersValidationError as error:
             reason = str(error)
         if reason:
