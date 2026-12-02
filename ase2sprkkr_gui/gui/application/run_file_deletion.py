@@ -7,7 +7,7 @@ files that must never be offered for deletion.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+from typing import Mapping
 
 from kkrunner.files.queries import remote_file_cleanup
 from kkrunner.files.paths import FileReference
@@ -55,13 +55,12 @@ def plan_file_deletion(candidates, *, references, host=None):
                              references, host=host)
 
 
-def delete_local_files(snapshots: Iterable[dict]) -> None:
+def delete_local_files(expected: Mapping[str, dict]) -> None:
     """Preflight every selected path, then remove files or complete directories.
 
     Recursive targets are only explicitly reviewed directory entries; never
     infer a recursive deletion from a path merely containing selected files.
     """
-    expected = {snap["path"]: snap for snap in snapshots}
     outcomes = remote_file_cleanup(
         {path: item["kind"] for path, item in expected.items()}, expected=expected,
         require_all=True,

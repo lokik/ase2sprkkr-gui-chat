@@ -755,6 +755,7 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     local.write_text("local")
     remote = "/remote/run/output.out"
     missing = "/remote/run/missing.out"
+    shared = "/remote/run/shared.out"
     plan = plan_file_deletion({str(local): "file"}, references={}, host="cluster")
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
     assert _selected_paths(dialog, remote=True) == ()
@@ -763,8 +764,9 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     assert _selected_paths(dialog) == (str(local),)
     assert _selected_paths(dialog, remote=True) == ()
     review = FileDeletionPlan(
-        ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 3, 0o100644, 8, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []}, {"path": missing, "status": "missing"}),
-        host="cluster",
+        tuple({"path": path, "status": "ok", "kind": "file", "fingerprint": [1, inode, 0o100644, 8, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []}
+              for inode, path in enumerate((remote, shared), 3)) + ({"path": missing, "status": "missing"},),
+        shared_referrers={shared: {"second": "Run second (DOS, project B)"}}, host="cluster",
     )
     dialog.set_remote_preview(review)
     assert dialog.file_table.topLevelItem(1).text(1).startswith("2023")
@@ -774,32 +776,13 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     checkable = Qt.ItemFlag.ItemIsUserCheckable
     assert dialog.file_table.topLevelItem(0).flags() & checkable
     assert dialog.file_table.topLevelItem(1).flags() & checkable
-    assert not (dialog.file_table.topLevelItem(2).flags() & checkable)
+    assert dialog.file_table.topLevelItem(2).flags() & checkable
+    assert not (dialog.file_table.topLevelItem(3).flags() & checkable)
+    assert "Run second" in dialog.file_table.topLevelItem(2).toolTip(2)
+    dialog.select_all_files()
+    assert _selected_paths(dialog, remote=True, shared=True) == (shared,)
     dialog.select_none()
     assert _selected_paths(dialog) == _selected_paths(dialog, remote=True) == ()
-    dialog.close()
-
-
-def test_shared_ssh_files_are_not_bulk_selected_as_unshared(tmp_path):
-    _app = QApplication.instance() or QApplication([])
-    from PyQt6.QtWidgets import QMessageBox
-    local = tmp_path / "own.out"
-    local.write_text("local")
-    remote = "/remote/Fe.pot"
-    dialog = DeleteRunRecordDialog(
-        _job("done", state="finished"),
-        plan_file_deletion({str(local): "file"}, references={}, host="cluster"),
-    )
-    dialog.set_remote_preview(FileDeletionPlan(
-        ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 2, 0o100644, 5, 1700000000000000000, 1700000000000000000], "contents": []},),
-        shared_referrers={remote: {"second": "Run second (DOS, project B)"}}, host="cluster",
-    ))
-    dialog.select_unshared_files()
-    assert _selected_paths(dialog) == (str(local),)
-    assert _selected_paths(dialog, remote=True) == ()
-    dialog.select_all_files()
-    assert _selected_paths(dialog, remote=True, shared=True) == (remote,)
-    assert "Run second" in dialog.file_table.topLevelItem(1).toolTip(2)
     dialog.close()
 
 

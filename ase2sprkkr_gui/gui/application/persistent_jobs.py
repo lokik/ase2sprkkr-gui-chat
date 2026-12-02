@@ -429,9 +429,7 @@ class PersistentJobSource:
 
     def remote_file_review(self, job_id: str) -> FileDeletionPlan:
         manager, run_id = self._target(str(job_id))
-        return inspect_remote_file_review(
-            manager, run_id, self.job(str(job_id)),
-        )
+        return inspect_remote_file_review(manager, run_id)
 
     def cleanup_remote_files(
         self, record: RunRecord, confirmed: FileDeletionPlan,
