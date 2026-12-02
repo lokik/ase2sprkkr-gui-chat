@@ -7,10 +7,8 @@ from types import SimpleNamespace
 
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QPlainTextEdit
 
-from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from ase2sprkkr_gui.gui.dialogs.attached_run import (
-    AttachedRunWorker,
     create_attached_run_monitor_window,
 )
 from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
@@ -20,16 +18,20 @@ from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 
 class _Source:
 
-    def __init__(self, result):
+    def __init__(self, result, chunks, before_wait):
         self.result = result
+        self.chunks = chunks
+        self.before_wait = before_wait
         self.attach_calls = []
+        self.changed = []
 
     def job_changed(self, job_id):
-        pass
+        self.changed.append(job_id)
 
     def attach(self, job_id, *, callback=None, output_listener=None):
         self.attach_calls.append(job_id)
-        output_listener("replayed\n", "out")
+        for chunk in self.chunks:
+            output_listener(chunk, "out")
         result = self.result
 
         class Runner:
@@ -38,13 +40,15 @@ class _Source:
 
             @staticmethod
             def wait():
+                self.before_wait()
                 return result
 
             @staticmethod
             def cancel():
-                return None
+                pytest.fail("Unexpected cancellation during replay")
 
-        return Runner()
+        self.runner = Runner()
+        return self.runner
 
 
 def _job():
@@ -63,22 +67,6 @@ def _job():
         result_files_state=None,
         attachable=True,
     )
-
-
-def test_attached_worker_receives_replayed_output_before_wait():
-    result = object()
-    source = _Source(result)
-    worker = AttachedRunWorker(source, _job().id, RunCancellation())
-    output = []
-    finished = []
-    worker.output.connect(lambda text, kind: output.append((text, kind)))
-    worker.finished.connect(finished.append)
-
-    worker.run()
-
-    assert source.attach_calls == [_job().id]
-    assert output == [("replayed\n", "out")]
-    assert finished == [result]
 
 
 @pytest.mark.parametrize("observation_only", [False, True])
@@ -171,29 +159,43 @@ def test_new_run_displays_job_id_when_persistent_id_arrives():
     window.close()
 
 
-def test_attached_scf_monitor_shows_info_and_accepts_replayed_iterations():
+def test_attached_scf_worker_replays_output_into_monitor_before_wait():
     job = _job()
-    window = create_attached_run_monitor_window(job, _Source(None), autostart=False)
+    result = object()
+    line = " 5 ERR 0.211E-02 0.208E-01 EF 0.76199 0.00307 D 14.537 M 2.1740 0.0536\n"
+    completed = line + " ETOT -42.5 SCF - cycle not converged - continue\n"
+    chunks = ("          SCF-tol   : ", "0.0000100000\n", completed)
+    output, finished, statuses = [], [], []
+
+    def before_wait():
+        assert output == [(chunk, "out") for chunk in chunks]
+        assert window._cancellation.runner is source.runner
+        assert statuses[-1] == "Running / Waiting"
+        assert page.tracker.iterations[0].iteration == 5
+
+    source = _Source(result, chunks, before_wait)
+    window = create_attached_run_monitor_window(job, source, autostart=False)
     assert window._job_id_label.text() == job.id
     assert not window._job_id_label.isHidden()
     grid = window._header_grid
     assert grid.itemAtPosition(0, 0).widget().text() == "Directory:"
     assert grid.itemAtPosition(0, 2).widget().text() == "Execution:"
-    assert window._info_page is not None
     page = window._info_page
-    assert page.target_line is None
-    window._append_output("          SCF-tol   : ", "out")
-    window._append_output("0.0000100000\n", "out")
+    assert page is not None and page.target_line is None
+    worker = window._worker_factory(window._cancellation)
+    worker.output.connect(lambda text, kind: output.append((text, kind)))
+    worker.output.connect(window._append_output)
+    worker.status.connect(statuses.append)
+    worker.finished.connect(finished.append)
+    worker.run()
+    assert source.attach_calls == source.changed == [job.id]
+    assert finished == [result]
+    assert statuses[-1] == "Finished"
     page._redraw()
     assert page.tracker.target_error == 1e-5
     assert list(page.target_line.get_ydata()) == [1e-5, 1e-5]
     low, high = page.error_axis.get_ylim()
     assert low < 1e-5 < high
-
-    line = " 5 ERR 0.211E-02 0.208E-01 EF 0.76199 0.00307 D 14.537 M 2.1740 0.0536\n"
-    completed = line + " ETOT -42.5 SCF - cycle not converged - continue\n"
-    window._append_output(completed, "out")
-    assert window._info_page.tracker.iterations[0].iteration == 5
     assert window._output.toPlainText().strip().endswith(completed.strip())
     window.close()
 
