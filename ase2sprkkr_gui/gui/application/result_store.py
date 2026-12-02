@@ -134,9 +134,6 @@ class ResultStore:
         self._results: dict[int, ResultRecord] = {}
         self._continued_states: set[int] = set()
         self._result_ids_by_state: dict[int, list[int]] = {}
-        self._unstructured_result_ids: list[int] = []
-        self._structure_branches: dict[int, list[int]] = {}
-        self._imported_result_ids_by_directory: dict[str | None, list[int]] = {}
 
     def __len__(self) -> int:
         return len(self._results)
@@ -158,25 +155,6 @@ class ResultStore:
     @property
     def structures(self) -> tuple[StructureRecord, ...]:
         return tuple(self._structures.values())
-
-    @property
-    def import_directories(self) -> tuple[str | None, ...]:
-        """Return imported-result directories in first-import order."""
-        return tuple(self._imported_result_ids_by_directory)
-
-    @property
-    def unstructured_results(self) -> tuple[ResultRecord, ...]:
-        return tuple(
-            self._results[result_id]
-            for result_id in self._unstructured_result_ids
-        )
-
-    def imported_results(self, directory: str | None) -> tuple[ResultRecord, ...]:
-        """Return results explicitly imported from one source directory."""
-        return tuple(
-            self._results[result_id]
-            for result_id in self._imported_result_ids_by_directory.get(directory, ())
-        )
 
     def structure_results(self, structure_id: int) -> tuple[ResultRecord, ...]:
         """Return native results for one structure in recording order."""
@@ -227,35 +205,6 @@ class ResultStore:
     def branch_id_for_result(self, record: ResultRecord) -> int | None:
         state = self.state_for_result(record)
         return state.branch_id if state is not None else None
-
-    def branch_ids(self, structure_id: int) -> tuple[int, ...]:
-        """Return branches which currently contain at least one native result."""
-        used = {
-            branch_id
-            for record in self._results.values()
-            if record.structure_id == structure_id and not record.imported
-            for branch_id in (self.branch_id_for_result(record),)
-            if branch_id is not None
-        }
-        return tuple(
-            branch_id
-            for branch_id in self._structure_branches.get(structure_id, ())
-            if branch_id in used
-        )
-
-    def branch_number(self, structure_id: int, branch_id: int) -> int:
-        return self._structure_branches[structure_id].index(branch_id) + 1
-
-    def results_in_branch(
-        self, structure_id: int, branch_id: int
-    ) -> tuple[ResultRecord, ...]:
-        """Return one branch in calculation order."""
-        return tuple(
-            record for record in self._results.values()
-            if record.structure_id == structure_id
-            and not record.imported
-            and self.branch_id_for_result(record) == branch_id
-        )
 
     def results_for_state(self, state_id: int) -> tuple[ResultRecord, ...]:
         return tuple(
@@ -337,9 +286,7 @@ class ResultStore:
             if structure.id != len(self._structures) + 1:
                 raise AssertionError("Prepared structure no longer matches the store.")
             self._structures[structure.id] = structure
-        if state.branch_id == state.id:
-            self._structure_branches.setdefault(state.structure_id, []).append(state.branch_id)
-        elif state.parent_id is not None:
+        if state.branch_id != state.id and state.parent_id is not None:
             self._continued_states.add(state.parent_id)
         self._states[state.id] = state
 
@@ -494,19 +441,6 @@ class ResultStore:
         self._results[record.id] = record
 
         state_id = record.output_state_id or record.input_state_id
-        if record.imported:
-            self._imported_result_ids_by_directory.setdefault(record.directory, []).append(record.id)
-        elif state_id is None:
-            self._unstructured_result_ids.append(record.id)
         if state_id is not None:
             self._result_ids_by_state.setdefault(state_id, []).append(record.id)
         return record
-
-    def branch_path(self, record: ResultRecord) -> tuple[int, ...]:
-        if record.structure_id is None:
-            return ()
-        branch_id = self.branch_id_for_result(record)
-        branches = self.branch_ids(record.structure_id)
-        if branch_id is None or len(branches) <= 1:
-            return ()
-        return (self.branch_number(record.structure_id, branch_id),)

@@ -111,7 +111,6 @@ def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_
         (None, 1) if produces_potential else (1, None)
     )
     assert record.imported
-    assert store.imported_results(None) == (record,)
 
 
 def test_new_structure_state_snapshot_failure_does_not_mutate_store(monkeypatch):

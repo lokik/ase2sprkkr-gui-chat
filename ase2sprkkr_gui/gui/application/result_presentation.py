@@ -212,27 +212,29 @@ def present_result_tree(
 ) -> ResultTreeModel:
     """Project exact provenance into a Qt-independent selector tree."""
     result_nodes: dict[int, ResultTreeNode] = {}
-    directory_nodes: list[ResultTreeNode] = []
+    directory_nodes: dict[str | None, ResultTreeNode] = {}
+    unknown = ResultTreeNode("Unknown structure")
+    by_structure = defaultdict(list)
 
-    for directory in store.import_directories:
-        imported = store.imported_results(directory)
-        if not imported:
+    for record in reversed(store.results):
+        if record.imported:
+            # Imports establish no execution lineage of their own.
+            parent = directory_nodes.get(record.directory)
+            if parent is None:
+                parent = directory_nodes[record.directory] = ResultTreeNode(
+                    record.directory or "(unknown directory)"
+                )
+        elif record.structure_id is None:
+            parent = unknown
+        else:
+            by_structure[record.structure_id].append(record)
             continue
-        directory_node = ResultTreeNode(directory or "(unknown directory)")
-        directory_nodes.append(directory_node)
-        # Imported files do not establish an execution lineage. Only recorded
-        # native relationships may attach a later calculation to these nodes.
-        for record in imported:
-            node = ResultTreeNode(_result_label(record), result_id=record.id)
-            result_nodes[record.id] = node
-            directory_node.children.append(node)
+        node = ResultTreeNode(_result_label(record), result_id=record.id)
+        result_nodes[record.id] = node
+        parent.children.append(node)
 
     roots: list[ResultTreeNode] = []
     formula_counts: dict[str, int] = {}
-    by_structure = defaultdict(list)
-    for record in reversed(store.results):
-        if record.structure_id is not None and not record.imported:
-            by_structure[record.structure_id].append(record)
     for structure in store.structures:
         structure_records = by_structure.get(structure.id, ())
         if not structure_records:
@@ -261,15 +263,9 @@ def present_result_tree(
                 structure_node.label = f"{structure.formula} ({number})"
             roots.append(structure_node)
 
-    roots.extend(directory_nodes)
-
-    if store.unstructured_results:
-        unknown = ResultTreeNode("Unknown structure")
+    roots.extend(directory_nodes.values())
+    if unknown.children:
         roots.append(unknown)
-        for record in store.unstructured_results:
-            node = ResultTreeNode(_result_label(record), result_id=record.id)
-            unknown.children.append(node)
-            result_nodes[record.id] = node
 
     target_id = selected_result_id if selected_result_id in result_nodes else None
     if target_id is None:
