@@ -78,7 +78,7 @@ class CalculationStateRecord:
     id: int
     structure_id: int
     parent_id: int | None
-    branch_id: int
+    branch_id: int  # ID of the first state in the branch.
     potential_path: str | None
     potential_version: FileVersion | None
     structure_snapshot: StructureSnapshot | None = None
@@ -132,17 +132,12 @@ class _PreparedState:
 
     state: CalculationStateRecord
     structure: StructureRecord | None = None
-    creates_branch: bool = False
 
 
 class ResultStore:
     """Own exact provenance independently of its user-facing tree projection."""
 
     def __init__(self) -> None:
-        self._next_structure_id = 1
-        self._next_state_id = 1
-        self._next_result_id = 1
-        self._next_branch_id = 1
         self._structures: dict[int, StructureRecord] = {}
         self._states: dict[int, CalculationStateRecord] = {}
         self._results: dict[int, ResultRecord] = {}
@@ -303,12 +298,13 @@ class ResultStore:
             if potential_version is not None and potential_version.available
             else None
         )
-        structure = StructureRecord(self._next_structure_id, formula)
+        structure = StructureRecord(len(self._structures) + 1, formula)
+        state_id = len(self._states) + 1
         state = CalculationStateRecord(
-            id=self._next_state_id,
+            id=state_id,
             structure_id=structure.id,
             parent_id=None,
-            branch_id=self._next_branch_id,
+            branch_id=state_id,
             potential_path=potential_path,
             potential_version=potential_version,
             structure_snapshot=snapshot,
@@ -317,7 +313,7 @@ class ResultStore:
             potential_source_result_id=source_result_id,
             source_dependencies=source_dependencies,
         )
-        return _PreparedState(state=state, structure=structure, creates_branch=True)
+        return _PreparedState(state=state, structure=structure)
 
     def _prepare_child_state(
         self,
@@ -373,10 +369,10 @@ class ResultStore:
             if empty_spheres is _KEEP_EMPTY_SPHERES
             else empty_spheres
         )
-        creates_branch = new_branch or parent_id in self._continued_states
-        branch_id = self._next_branch_id if creates_branch else parent.branch_id
+        state_id = len(self._states) + 1
+        branch_id = state_id if new_branch or parent_id in self._continued_states else parent.branch_id
         state = CalculationStateRecord(
-            id=self._next_state_id,
+            id=state_id,
             structure_id=parent.structure_id,
             parent_id=parent.id,
             branch_id=branch_id,
@@ -388,44 +384,25 @@ class ResultStore:
             potential_source_result_id=resolved_source,
             source_dependencies=source_dependencies,
         )
-        return _PreparedState(state=state, creates_branch=creates_branch)
-
-    def _validate_prepared_state(self, prepared: _PreparedState) -> None:
-        state = prepared.state
-        if state.id != self._next_state_id:
-            raise AssertionError(
-                "Prepared state no longer matches the store state counter."
-            )
-        if prepared.structure is not None:
-            if prepared.structure.id != self._next_structure_id:
-                raise AssertionError(
-                    "Prepared structure no longer matches the store structure counter."
-                )
-            if state.structure_id != prepared.structure.id:
-                raise AssertionError("Prepared state belongs to the wrong structure.")
-        elif state.structure_id not in self._structures:
-            raise AssertionError("Prepared state belongs to an unknown structure.")
-        if prepared.creates_branch and state.branch_id != self._next_branch_id:
-            raise AssertionError(
-                "Prepared state no longer matches the store branch counter."
-            )
+        return _PreparedState(state=state)
 
     def _commit_prepared_state(self, prepared: _PreparedState) -> None:
-        self._validate_prepared_state(prepared)
-        state = prepared.state
-        structure = prepared.structure
+        state, structure = prepared.state, prepared.structure
+        if state.id != len(self._states) + 1:
+            raise AssertionError("Prepared state no longer matches the store state counter.")
+        if structure is not None:
+            if structure.id != len(self._structures) + 1 or state.structure_id != structure.id:
+                raise AssertionError("Prepared structure no longer matches the store.")
+        elif state.structure_id not in self._structures:
+            raise AssertionError("Prepared state belongs to an unknown structure.")
+
         if structure is not None:
             self._structures[structure.id] = structure
-            self._next_structure_id += 1
-        if prepared.creates_branch:
-            self._structure_branches.setdefault(state.structure_id, []).append(
-                state.branch_id
-            )
-            self._next_branch_id += 1
-        self._states[state.id] = state
-        self._next_state_id += 1
-        if state.parent_id is not None and not prepared.creates_branch:
+        if state.branch_id == state.id:
+            self._structure_branches.setdefault(state.structure_id, []).append(state.branch_id)
+        elif state.parent_id is not None:
             self._continued_states.add(state.parent_id)
+        self._states[state.id] = state
 
     def new_structure_state(
         self,
@@ -448,8 +425,7 @@ class ResultStore:
             potential_source_result_id=potential_source_result_id,
         )
         self._commit_prepared_state(prepared)
-        assert prepared.structure is not None
-        return prepared.structure.id, prepared.state.id
+        return prepared.state.structure_id, prepared.state.id
 
     def new_child_state(
         self,
@@ -484,7 +460,7 @@ class ResultStore:
         *,
         prepared_state: _PreparedState | None = None,
     ) -> None:
-        if record.id != self._next_result_id:
+        if record.id != len(self._results) + 1:
             raise AssertionError(
                 "Prepared result no longer matches the store result counter."
             )
@@ -493,7 +469,6 @@ class ResultStore:
                 raise AssertionError("Prepared result does not reference its prepared state.")
             self._commit_prepared_state(prepared_state)
         self._results[record.id] = record
-        self._next_result_id += 1
 
         state_id = record.output_state_id or record.input_state_id
         if record.imported:
@@ -524,7 +499,7 @@ class ResultStore:
                               isinstance(result, TaskResult) and result.output_file is not None):
             raise ValueError("An output result must be assembled before publication")
         return ResultRecord(
-            id=self._next_result_id,
+            id=len(self._results) + 1,
             result=result,
             task_name=_task_name(result),
             structure_id=structure_id,
@@ -610,7 +585,7 @@ class ResultStore:
                     f"{input_state.structure_id}, not {structure_id}."
                 )
 
-        result_id = self._next_result_id
+        result_id = len(self._results) + 1
         potential_source_result_id = (
             result_id
             if result.produces_potential and output_potential_path is not None
