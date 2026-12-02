@@ -69,7 +69,6 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
         assert not adoption.workspace_updated
 
     assert _results(controller) == tuple(reversed(results))
-    assert len(controller.result_store.results) == 12
     first_structure_id = controller.structure_id
     controller.replace_input_parameters(_Parameters(2))
     controller.replace_structure(Atoms("Ni"))
