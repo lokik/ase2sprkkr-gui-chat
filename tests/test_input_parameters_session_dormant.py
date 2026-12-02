@@ -25,21 +25,22 @@ def _remember_secondary_ne(session: InputParametersSession, value: int = 87) -> 
     assert session.display_value(_NE, 1) == value
 
 
-@pytest.mark.parametrize("changed", [False, True])
-@pytest.mark.parametrize("via_mutation", [False, True])
-def test_replace_parameters_discards_dormant_state_and_restores_it_on_undo(changed, via_mutation):
+@pytest.mark.parametrize("via_preset", [False, True])
+def test_replace_parameters_discards_dormant_state_and_restores_it_on_undo(via_preset, tmp_path, monkeypatch):
     session = _session()
     _remember_secondary_ne(session)
     replacement = InputParameters.create("scf")
-    if changed:
-        replacement.SCF.NITER.set(replacement.SCF.NITER() + 1)
-    if via_mutation:
-        def replace(candidate):
-            candidate.clear()
-            if changed:
-                candidate.SCF.NITER.set(replacement.SCF.NITER())
-        assert session.mutate(replace, text="Replace with preset", reset_dormant=True)
+    if via_preset:
+        from ase2sprkkr.input_parameters.presets import PresetStore
+        from ase2sprkkr_gui.gui.flows import presets
+
+        store = PresetStore(tmp_path)
+        replacement.save_preset("clean", store=store)
+        monkeypatch.setattr(presets, "PresetStore", lambda: store)
+        monkeypatch.setattr(presets.QMessageBox, "critical", lambda *args: pytest.fail(str(args[-1])))
+        assert presets.load_preset(session, None, name="clean")
     else:
+        replacement.SCF.NITER.set(replacement.SCF.NITER() + 1)
         assert session.replace_parameters(replacement)
     assert session.display_value(_NE, 1) is None
     session.undo_stack.undo()
