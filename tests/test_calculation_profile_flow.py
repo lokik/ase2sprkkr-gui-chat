@@ -74,19 +74,21 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
     assert events == expected
 
 
-@pytest.mark.parametrize("has_directory, accepted, project", [
-    (False, False, None),
-    (False, True, None),
-    (True, True, "selected-project"),
-    (True, True, None),
+@pytest.mark.parametrize("has_directory, accepted, project, stale", [
+    (False, False, None, False),
+    (False, True, None, False),
+    (True, True, "selected-project", False),
+    (True, True, None, False),
+    (True, True, "selected-project", True),
 ])
-def test_execution_setup_publishes_only_accepted_context(
-    monkeypatch, tmp_path, has_directory, accepted, project,
+def test_execution_setup_publishes_only_current_accepted_context(
+    monkeypatch, tmp_path, has_directory, accepted, project, stale,
 ):
     controller = _controller(tmp_path)
     if not has_directory:
         controller.change_directory(None)
     initial_directory = controller.directory
+    selected_directory = str(tmp_path / "selected-directory")
     assert controller.can_calculate()
     controller.set_active_project("active-project")
     generation = controller.directory_generation
@@ -106,53 +108,26 @@ def test_execution_setup_publishes_only_accepted_context(
         assert not captured
         assert kwargs["directory"] == initial_directory
         assert kwargs["active_project_id"] == "active-project"
-        return accepted, None, None, str(tmp_path) if accepted else None, project, False, False
+        if stale:
+            controller.set_active_project("concurrent")
+        return accepted, None, None, selected_directory if accepted else None, project, False, False
 
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
+    monkeypatch.setattr(calculation_flow, "document_change_applied",
+                        lambda _parent, change: change.name == "APPLIED")
     result = calculation_flow.run_calculation(controller, RecentFiles(tmp_path / "recent.json"), object())
-    if accepted:
+    if accepted and not stale:
         assert result is not None and len(captured) == 1
         assert captured[0]["profile_name"] is None
         assert captured[0]["project_id"] == controller.active_project_id == project
-        assert captured[0]["request"].directory == controller.directory == str(tmp_path)
+        assert captured[0]["request"].directory == controller.directory == selected_directory
     else:
         assert result is None and not captured
-        assert controller.directory is None and controller.directory_generation == generation
-        assert controller.active_project_id == "active-project"
-
-
-def test_stale_project_selection_does_not_change_directory_or_launch(
-    monkeypatch, tmp_path
-):
-    controller = _controller(tmp_path)
-    controller.set_active_project("initial")
-    directory = str(tmp_path / "selected-directory")
-    created = []
-
-    def select(_parent, **kwargs):
-        assert kwargs["active_project_id"] == "initial"
-        controller.set_active_project("concurrent")
-        return True, None, None, directory, "selected", False, False
-
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
-    monkeypatch.setattr(
-        calculation_flow, "SprkkrRunWindow",
-        lambda **kwargs: created.append(kwargs),
-    )
-    # Avoid showing a Qt message box for the expected stale selection.
-    monkeypatch.setattr(
-        calculation_flow, "document_change_applied",
-        lambda _parent, change: change.name == "APPLIED",
-    )
-
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is None
-    assert created == []
-    assert controller.active_project_id == "concurrent"
-    assert controller.directory == str(tmp_path)
+        assert controller.directory == initial_directory
+        assert controller.directory_generation == generation
+        assert controller.active_project_id == ("concurrent" if stale else "active-project")
 
 
 def test_back_from_conflict_reopens_run_picker_with_previous_settings(
