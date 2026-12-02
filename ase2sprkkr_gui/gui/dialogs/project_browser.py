@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QCloseEvent, QIcon, QPaintEvent
@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 )
 from kkrunner.projects import Project, ProjectConflictError, ProjectDeleteError, ProjectRepository, ProjectRepositoryError
 
+from ase2sprkkr_gui.gui.misc.background_task import start_future
 from ase2sprkkr_gui.gui.application.window_geometry import manage_window_geometry
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.dialogs.assign_results import AssignResultsDialog
@@ -83,14 +84,6 @@ class ProjectBrowserDialog(QWidget):
         self._initial_load_timer.timeout.connect(self._start_initial_load)
         self._initial_load_pending = False
         self._initial_future: Future[tuple[Project, ...]] | None = None
-        self._project_executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="ase2sprkkr_gui-project-browser"
-        )
-        self.destroyed.connect(
-            lambda *_args, pool=self._project_executor: pool.shutdown(
-                wait=False, cancel_futures=True
-            )
-        )
 
         self._repository_signals = _RepositorySignals(self)
         self._repository_signals.changed.connect(self._repository_changed)
@@ -139,6 +132,7 @@ class ProjectBrowserDialog(QWidget):
             auto_load_results=True,
             show_project_actions=True,
         )
+        self.jobs.set_visible_refs(())
         self.jobs.backend_notice.setText("Loading saved calculations…")
         self.jobs.backend_notice.show()
         self.jobs.tree.setEnabled(False)
@@ -298,7 +292,7 @@ class ProjectBrowserDialog(QWidget):
             # A subsequent show/paint will restart the timer.
             self._initial_paint_seen = False
             return
-        future = self._project_executor.submit(self._repository.refresh)
+        future = Future()
         self._initial_future = future
         signals = self._repository_signals
 
@@ -310,6 +304,7 @@ class ProjectBrowserDialog(QWidget):
                 pass
 
         future.add_done_callback(notify)
+        start_future(future, self._repository.refresh, name="ase2sprkkr_gui-project-browser")
 
     @pyqtSlot(object)
     def _initial_projects_loaded(self, future: Future[tuple[Project, ...]]) -> None:
@@ -327,7 +322,7 @@ class ProjectBrowserDialog(QWidget):
         self.jobs.tree.setEnabled(True)
         try:
             projects = tuple(future.result())
-        except (ProjectRepositoryError, OSError, ValueError) as exc:
+        except BaseException as exc:  # Always settle the loading placeholder.
             error = str(exc)
             self._projects = ()
             self._projects_by_id = {}

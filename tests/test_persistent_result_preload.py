@@ -88,11 +88,8 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     assert source.calls[0][1] != get_ident()
     assert not adopted
     assert [job for job, _ in source.calls] == ["first"]
-    source.release.set()
-    _spin_until(app, lambda: {"name": "first"} in shown)
-    assert adopted == []
 
-    # Switching away and back reuses the same cached parsed value.
+    # Switching away and back while the first read is running must not queue another parse.
     second = next(
         view.tree.topLevelItem(i).child(j)
         for i in range(view.tree.topLevelItemCount())
@@ -107,8 +104,15 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
         if view.tree.topLevelItem(i).child(j).data(0, int(Qt.ItemDataRole.UserRole)) == "first"
     )
     view.tree.setCurrentItem(first)
+    source.release.set()
     _spin_until(app, lambda: shown and shown[-1] == {"name": "first"})
-    assert [name for name, _thread in source.calls].count("first") == 1
+    assert [name for name, _thread in source.calls] == ["first"]
+    assert adopted == []
+    view.tree.setCurrentItem(second)
+    _spin_until(app, lambda: shown and shown[-1] == {"name": "second"})
+    view.tree.setCurrentItem(first)
+    assert shown[-1] == {"name": "first"}
+    assert [name for name, _thread in source.calls] == ["first", "second"]
     view.close()
 
 
@@ -140,6 +144,8 @@ def test_background_errors_are_not_cached_and_manual_loading_can_retry(monkeypat
     monkeypatch.setattr(controller, "_publish_result", lambda *args, **kw: published.append((args, kw)))
     controller._load_result_requested(view, "first")
     assert published and published[0][0] == ("first", {"ok": "first"})
+    controller.unbind_view(view)
+    _spin_until(app, lambda: not controller._loads)
     view.close()
 
 
@@ -183,6 +189,8 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     assert opened == ["first"]
     controller._load_result_requested(view, "first")
     assert parsed == ["first", "first"]  # Load uses the refreshed cache.
+    controller.unbind_view(view)
+    _spin_until(app, lambda: not controller._loads)
     view.close()
 
 
