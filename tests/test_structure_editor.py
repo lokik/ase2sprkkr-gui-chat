@@ -308,6 +308,8 @@ def test_embedded_live_edits_and_host_geometry_are_composed_at_final_apply():
     np.testing.assert_allclose(candidate.embedding_host.cell[0, 0], 4.0)
     assert dialog._working_atoms is cluster
     assert dialog._result is None
+    np.testing.assert_allclose(cluster.positions, original_positions)
+    np.testing.assert_array_equal(cluster.embedding_host.cell, original_host_cell)
     expected = original @ np.diag([2.0, 1.0, 1.0])
     np.testing.assert_allclose(candidate.sites[0].embedding.displacement, expected)
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
