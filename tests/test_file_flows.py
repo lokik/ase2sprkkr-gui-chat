@@ -11,8 +11,8 @@ from ase2sprkkr_gui.gui.flows import files as file_flows
 from ase2sprkkr_gui.gui.flows import structures as structure_flows
 
 
-@pytest.mark.parametrize("suffix", [".pot", ".pot_new", ".xyz"])
-def test_structure_flow_loads_potential_and_document_metadata(tmp_path, monkeypatch, suffix):
+def test_structure_flow_loads_xyz_and_document_metadata(tmp_path, monkeypatch):
+    suffix = ".xyz"
     atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
     path = tmp_path / f"Fe{suffix}"
     reads = []
@@ -42,7 +42,8 @@ def test_periodic_potential_from_recent_file_is_probed_and_parsed_once(tmp_path,
     path.touch()
     atoms = Atoms("Fe", cell=(3, 3, 3), pbc=True)
     history = RecentFiles(tmp_path / "recent.json")
-    controller = WorkspaceController()
+    parameters = object()
+    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Ni"), potential_path="Ni.pot", input_parameters=parameters))
     calls = []
 
     def probe(candidate):
@@ -62,6 +63,14 @@ def test_periodic_potential_from_recent_file_is_probed_and_parsed_once(tmp_path,
     assert file_flows.load_structure(controller, history, path, None)
     assert calls == [("probe", path.resolve()), ("read", str(path.resolve()))]
     assert controller.atoms is atoms
+    assert controller.directory == str(tmp_path.resolve())
+    assert controller.potential_path == str(path.resolve())
+    assert not controller.has_unsaved_structure
+    assert controller.input_parameters is parameters
+    assert history.paths("structure") == (str(path),)
+    controller.apply_structure_edit(lambda original: original.repeat((2, 1, 1)),
+                                    expected_structure_generation=controller.structure_generation)
+    assert controller.has_unsaved_structure
 
 
 def test_input_flow_keeps_independent_structure_change(tmp_path, monkeypatch):
@@ -320,7 +329,8 @@ def test_load_output_registers_only_reusable_potential_without_activating_it(
         directory=str(tmp_path),
         input_parameters=None,
     )
-    monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: loaded)
+    reads = []
+    monkeypatch.setattr(file_flows, "load_result_file", lambda path, **kwargs: reads.append(path) or loaded)
 
     original_atoms = Atoms("Cu", cell=(3, 3, 3), pbc=True)
     controller = WorkspaceController(WorkspaceState(atoms=original_atoms))
@@ -338,6 +348,14 @@ def test_load_output_registers_only_reusable_potential_without_activating_it(
     assert len(changed) == 1
     assert controller.atoms is original_atoms
     assert controller.potential_path is None
+    if readable:
+        first_id = controller.result_store.results[0].id
+        assert file_flows.load_output(controller, history, output, None)
+        assert reads == [output]
+        assert [r.id for r in controller.result_store.results] == [first_id]
+        potential.write_text("different potential bytes")
+        assert file_flows.load_output(controller, history, output, None)
+        assert reads == [output, output]
 
 
 def test_directory_import_adds_only_successfully_loaded_potentials(
@@ -390,46 +408,6 @@ def test_directory_import_adds_only_successfully_loaded_potentials(
     )
     assert history.last_kind == "output"
     assert len(changed) == 1
-
-
-def test_reopening_unchanged_result_reuses_parsed_output(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-
-    output = tmp_path / "Fe_SCF.out"
-    potential = tmp_path / "Fe.pot_new"
-    output.write_text("SCF stdout")
-    potential.write_text("potential bytes")
-    loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
-        output_path=output, potential_path=potential,
-        atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-        potential_error=None, directory=str(tmp_path),
-    )
-    reads = []
-    monkeypatch.setattr(
-        file_flows, "load_result_file",
-        lambda path, **_kwargs: reads.append(path) or loaded,
-    )
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-    changed = []
-    controller.resultChanged.connect(changed.append)
-
-    assert file_flows.load_output(controller, history, output, None)
-    first_id = controller.result_store.results[0].id
-    assert file_flows.load_output(controller, history, output, None)
-    assert reads == [output]
-    assert len(changed) == 1
-    assert len(controller.result_store.results) == 1
-    assert controller.result_store.results[0].id == first_id
-
-    # A changed potential must not be trusted from the historical cache.
-    potential.write_text("different potential bytes")
-    assert file_flows.load_output(controller, history, output, None)
-    assert reads == [output, output]
 
 
 def test_directory_import_keeps_colliding_scf_outputs_without_false_pot_provenance(

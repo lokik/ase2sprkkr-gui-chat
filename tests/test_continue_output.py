@@ -174,21 +174,9 @@ def test_cached_output_rejects_rewrite_between_lookup_and_publication(tmp_path):
     with pytest.raises(OutputVersionChanged, match="changed after it was read"):
         controller.adopt_external_result(cached)
     assert controller.result_store.results == (record,)
-
-
-def test_overwritten_output_path_creates_new_result(tmp_path):
-    output = tmp_path / "SCF.out"
-    output.write_text("first", encoding="utf-8")
-    controller = WorkspaceController()
-
-    first = controller.adopt_external_result(_loaded_scf(output)).record
-    assert first is not None
-
-    output.write_text("a different second calculation", encoding="utf-8")
     second = controller.adopt_external_result(_loaded_scf(output)).record
-
     assert second is not None
-    assert second.id != first.id
+    assert second.id != record.id
     assert len(controller.result_store.results) == 2
 
 

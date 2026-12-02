@@ -211,33 +211,25 @@ def test_result_collection_failure_becomes_one_error_row(result, error, caplog):
 
 
 def test_broken_output_value_does_not_hide_other_rows(caplog):
-    widget = _widget()
-    result = _Result({"good": _Value(), "bad": _Value(broken_label=True)})
+    widget = _widget(show_values_without_actions=False)
+    result = _Result({"good": _Value(), "bad": _Value(broken_label=True),
+                      "bad_actions": _Value(broken_actions=True)})
 
     widget.set_result(result)
 
-    assert widget._row_count == 2
+    assert widget._row_count == 3
     assert widget._grid.itemAtPosition(0, 0).widget().text() == "Display value"
     error_name = widget._grid.itemAtPosition(1, 0).widget()
     assert error_name.text() == "bad: unavailable ⚠"
     assert "broken label" in error_name.toolTip()
     assert "Failed to display output value 'bad'" in caplog.text
-    widget.close()
-
-
-def test_broken_actions_keep_value_visible_without_buttons(caplog):
-    widget = _widget(show_values_without_actions=False)
-
-    widget.set_result(_Result({"bad": _Value(broken_actions=True)}))
-
-    assert widget._row_count == 1
-    assert widget._grid.itemAtPosition(0, 0).widget().text() == "Display value"
-    buttons = widget._grid.itemAtPosition(0, 1).widget()
+    assert widget._grid.itemAtPosition(2, 0).widget().text() == "Display value"
+    buttons = widget._grid.itemAtPosition(2, 1).widget()
     assert not buttons.findChildren(QToolButton)
-    summary = widget._grid.itemAtPosition(0, 2).widget()
+    summary = widget._grid.itemAtPosition(2, 2).widget()
     assert "Readable value" in summary.toolTip()
     assert "broken actions" in summary.toolTip()
-    assert "Failed to load actions for output value 'bad'" in caplog.text
+    assert "Failed to load actions for output value 'bad_actions'" in caplog.text
     widget.close()
 
 
