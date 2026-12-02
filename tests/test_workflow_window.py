@@ -98,8 +98,25 @@ def test_action_columns_classify_embedded_and_restart_workflows():
 
 
 def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
+    import json
+    from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
+    from ase2sprkkr_gui.gui.workflow.model import WorkflowSection
+
     application = QApplication.instance() or QApplication([])
-    _gui, window = _workflow(tmp_path)
+    workspace = WorkspaceState()
+    structure = tmp_path / "Fe.cif"
+    structure.touch()
+    history = tmp_path / "recent.json"
+    history.write_text(json.dumps({"recent_files": {"structure": [str(structure)], "input": [], "output": []}, "last_recent_kind": "structure"}))
+    gui, window = _workflow(tmp_path, workspace=workspace)
+    assert gui.controller.parent() is gui
+    assert gui.recent_files.parent() is gui
+    assert gui.recent_files.paths("structure") == (str(structure),)
+    assert gui.create_workflow_window() is window
+    assert window.controller is gui.controller
+    assert window.recent_history is gui.recent_files
+    assert gui.findChildren(PersistentJobsController) == [gui.persistent_jobs_controller]
+    assert CustomTask() in [action.command for action in window.workflow_plan.group(WorkflowSection.CUSTOM).actions]
     window.show()
     application.processEvents()
     inspector = window._structure_overview
@@ -130,6 +147,9 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     application.processEvents()
 
     assert window._structure_title.text() == "Structure"
+    assert workspace.structure.value.atoms is gui.controller.atoms
+    assert window._load_input_button.text() == "Load Input File"
+    assert "Custom calculation" in [action.title for action in window.workflow_plan.group(WorkflowSection.CUSTOM).actions]
     assert RunTask("scf") in _commands(window)
     assert CreateStructure(CreateStructureKind.THREE_D) not in _commands(window)
     assert not inspector.isHidden()
@@ -201,6 +221,8 @@ def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
     assert gui.controller.atoms is atoms
     assert gui.recent_files.paths("structure")[0] == str(old_path)
     assert len(rendered) == 2  # One refresh, two action columns.
+    gui.controller.resultChanged.emit(object())
+    assert len(rendered) == 2
 
     window.close()
 
@@ -226,21 +248,6 @@ def test_hostless_recent_cluster_refreshes_only_once(tmp_path, monkeypatch):
     assert len(rendered) == 1
     window.close()
 
-
-
-def test_result_only_notification_does_not_rebuild_workflow(tmp_path, monkeypatch):
-    gui, window = _workflow(tmp_path)
-    calls = []
-    original = window._structure_actions.set_plan
-
-    def record(plan):
-        calls.append(plan)
-        original(plan)
-
-    monkeypatch.setattr(window._structure_actions, "set_plan", record)
-    gui.controller.resultChanged.emit(object())
-    assert calls == []
-    window.close()
 
 
 def test_python_bulk_keeps_embedding_action_reachable_in_small_window(tmp_path, monkeypatch):
