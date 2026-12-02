@@ -110,16 +110,11 @@ class ExpertTreeRuntime:
     def editors_depending_on(
         self,
         paths: tuple[InputParameterPath, ...],
-        *,
-        exclude_ids: set[int] | None = None,
     ) -> tuple[EditorRegistration, ...]:
         changed = set(paths)
-        excluded = exclude_ids or set()
         return tuple(
-            registration
-            for registration in self.live_editors()
-            if id(registration.editor) not in excluded
-            and registration.dependencies.intersection(changed)
+            registration for registration in self.live_editors()
+            if registration.dependencies.intersection(changed)
         )
 
     def set_error(self, item: QTreeWidgetItem, label: str, message: str) -> None:
