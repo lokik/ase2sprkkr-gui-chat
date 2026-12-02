@@ -9,7 +9,7 @@ from ase2sprkkr import Potential, ResultLoader, TaskResult
 from ase2sprkkr.outputs.file_provenance import manifest_file_version, result_file_manifest
 from ase2sprkkr.potentials.potentials import PotentialFileChanged
 
-from kkrunner.files import FileVersion
+from kkrunner.files import FileEntry, FileVersion
 
 
 class PotentialVersionChanged(RuntimeError):
@@ -47,25 +47,9 @@ class LoadedResult:
     source_dependencies: tuple[tuple[Path, FileVersion], ...] = ()
 
     @property
-    def stdout(self):
+    def stdout(self) -> FileEntry | None:
         files = result_file_manifest(self.result) if isinstance(self.result, TaskResult) else None
         return files.outputs.stdout if files is not None else None
-
-    @property
-    def output_path(self) -> Path | None:
-        stdout = self.stdout
-        return Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
-
-    @property
-    def directory(self) -> str | None:
-        path = self.output_path
-        return str(path.parent) if path is not None else None
-
-    @property
-    def output_version(self) -> FileVersion | None:
-        stdout = self.stdout
-        return stdout.version if stdout is not None else None
-
 
 def load_potential_atoms(file_path: str | Path, *, embedding_host=None, check_file_unchanged=True) -> Any:
     """Read a native potential, using the parser's own format dispatch."""
@@ -181,13 +165,14 @@ def load_companion_scf_result(
     loaded: LoadedResult, *, cache: ResultLoader | None = None,
 ) -> LoadedResult | None:
     """Find the companion SCF through the canonical backend ResultLoader."""
-    if loaded.output_path is None or loaded.potential_path is None:
+    stdout = loaded.stdout
+    if stdout is None or stdout.local_path is None or loaded.potential_path is None:
         return None
     loader = cache if cache is not None else ResultLoader()
     result = loader.companion_scf(loaded.result)
     if result is None:
         return None
-    return load_result(result, fallback_directory=loaded.directory, import_cache=loader)
+    return load_result(result, fallback_directory=Path(stdout.local_path).parent, import_cache=loader)
 
 
 def _load_input_parameters(result: TaskResult) -> tuple[Any | None, Exception | None]:

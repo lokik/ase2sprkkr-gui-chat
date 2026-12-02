@@ -255,7 +255,7 @@ def run_calculation(
                         on_result_loaded(loaded, request))
             loaded = adoption.loaded
             recent_files.remember_result(
-                loaded.output_path,
+                adoption.record.output_path,
                 potential_path=(
                     loaded.potential_path if loaded.potential_error is None else None
                 ),

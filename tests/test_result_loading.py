@@ -42,14 +42,13 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     ResultLoader().associate_result(result)
     loaded = load_result(result, fallback_directory=tmp_path / "unused-fallback")
 
-    assert loaded.output_path == output.resolve()
+    assert loaded.stdout.local_path == str(output.resolve())
     assert loaded.potential_path == converged.resolve()
     assert loaded.atoms is atoms
     assert loaded.parsed_potential_version is result_loading_module.manifest_file_version(
         result.file_manifest, converged.resolve(),
     )
     assert loaded.potential_error is None
-    assert loaded.directory == str(run_directory.resolve())
     assert loaded.input_parameters is parameters
     assert loaded.input_parameters_error is None
     assert potential_reads == [str(converged.resolve())]
@@ -80,15 +79,16 @@ def test_result_loading_uses_only_manifest_stdout(tmp_path):
 
     result.file_manifest = FileManifest()
     loaded = load_result(result, fallback_directory=tmp_path)
-    assert loaded.output_path is loaded.output_version is loaded.directory is None
+    assert loaded.stdout is None
 
     output = tmp_path / "captured.out"
     output.touch()
     result.file_manifest = capture_local_manifest(FileManifest.from_declarations(output_file=output))
     loaded = load_result(result, fallback_directory=tmp_path)
-    assert loaded.output_path == output
-    assert loaded.directory == str(tmp_path)
-    assert loaded.output_version is result.file_manifest.outputs.stdout.version
+    assert loaded.stdout is result.file_manifest.outputs.stdout
+    record = WorkspaceController().adopt_external_result(loaded).record
+    assert record.output_path == output
+    assert record.directory == str(tmp_path)
 
 
 def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace(
@@ -373,7 +373,6 @@ def test_import_uses_manifest_stdout_at_publication(tmp_path, monkeypatch):
     ResultLoader().associate_result(result)
     monkeypatch.setattr(ResultLoader, "load_file", lambda self, path: result)
     loaded = load_result_file(output)
-    assert loaded.output_version is result.file_manifest.outputs.stdout.version
     output.write_text("replacement")
     controller = WorkspaceController()
     with pytest.raises(result_loading_module.OutputVersionChanged):
