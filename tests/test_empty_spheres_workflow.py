@@ -45,7 +45,7 @@ def test_empty_sphere_search_without_geometry_change_is_repeatable_and_restorabl
     request = CalculationRequest(atoms, object(), "", controller.state_id)
     controller.replace_input_parameters(object())
     result = SimpleNamespace(task_name="dos", produces_potential=False)
-    controller.adopt_calculation_result(
+    controller.adopt_result(
         LoadedResult(result=result, potential_path=None,
                      atoms=None, potential_error=None),
         request=request,
