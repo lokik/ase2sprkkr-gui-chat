@@ -113,9 +113,30 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
         lambda path, **_kwargs: loaded_atoms,
     )
 
+    application = QApplication.instance() or QApplication([])
+    widget = ResultActionsWidget(lambda _value, _action: None, show_values_without_actions=True)
+
+    def refresh():
+        widget.set_model(present_result_tree(
+            store, current_structure_id=controller.structure_id,
+            current_state_id=controller.state_id, selected_result_id=scf1.id,
+        ))
+
+    refresh()
+    action = present_result_record(
+        store, scf1, current_structure_id=controller.structure_id,
+        current_state_id=controller.state_id,
+    ).actions.use_state
+    assert action.label == "Continue with current version of this potential"
+    assert action.expected_potential == (potential.resolve(), version2)
+    selected = []
+    widget.useStateRequested.connect(selected.append)
+    widget._use_state_button.click()
+    assert selected == [scf1.id]
+
     structures_before = store.structures
     generation_before = controller.structure_generation
-    controller.use_result_state(scf1.id, (potential.resolve(), version2))
+    controller.use_result_state(selected[0], action.expected_potential)
 
     assert controller.state_id == scf2.output_state_id
     assert controller.structure_id == scf2_state.structure_id
@@ -123,6 +144,11 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     assert store.structures == structures_before
     assert controller.structure_generation != generation_before
     assert store.potential_source_result(controller.state_id) is scf2
+
+    refresh()
+    assert widget.selected_result_id == scf1.id
+    assert not widget._use_state_button.isEnabled()
+    widget.close()
 
     generation_after = controller.structure_generation
     controller.use_result_state(scf1.id, (potential.resolve(), version2))
@@ -138,72 +164,6 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     )
     assert dos.input_state_id == scf2.output_state_id
     assert store.potential_source_result(dos.input_state_id) is scf2
-
-
-def test_current_version_action_disables_when_scf2_state_is_active(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    potential = tmp_path / "Fe.pot"
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    scf1, scf2 = _make_two_scf_versions(controller, potential, tmp_path)
-    store = controller.result_store
-    scf2_state = store.state(scf2.output_state_id)
-
-    widget = ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=True,
-    )
-    widget.set_model(
-        present_result_tree(
-            store,
-            current_structure_id=scf2_state.structure_id,
-            current_state_id=scf2_state.id,
-            selected_result_id=scf1.id,
-        )
-    )
-
-    assert widget.selected_result_id == scf1.id
-    assert not widget._use_state_button.isEnabled()
-    widget.close()
-
-
-def test_current_version_policy_approves_version_and_widget_emits_only_intent(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    potential = tmp_path / "Fe.pot"
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    scf1, _scf2 = _make_two_scf_versions(controller, potential, tmp_path)
-    store = controller.result_store
-
-    presentation = present_result_record(
-        store,
-        scf1,
-        current_structure_id=controller.structure_id,
-        current_state_id=controller.state_id,
-    )
-    assert presentation.actions.use_state is not None
-    assert presentation.actions.use_state.label == (
-        "Continue with current version of this potential"
-    )
-    assert presentation.actions.use_state.expected_potential == (potential.resolve(), FileVersion.capture(potential))
-
-    widget = ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=True,
-    )
-    widget.set_model(
-        present_result_tree(
-            store,
-            current_structure_id=controller.structure_id,
-            current_state_id=controller.state_id,
-            selected_result_id=scf1.id,
-        )
-    )
-
-    captured = []
-    widget.useStateRequested.connect(captured.append)
-    widget._use_state_button.click()
-
-    assert captured == [scf1.id]
-    widget.close()
 
 
 def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_path, monkeypatch):

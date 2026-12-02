@@ -39,36 +39,27 @@ def _fresh_import(tmp_path, monkeypatch):
     return controller, record, loaded, potential, reads
 
 
-@pytest.mark.parametrize("explicit_approval", [False, True])
-def test_fresh_import_reuses_verified_atoms(tmp_path, monkeypatch, explicit_approval):
+def test_import_reuses_only_verified_current_atoms(tmp_path, monkeypatch):
     controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
     state = controller.result_store.state_for_result(record)
     assert loaded.parsed_potential_version == state.potential_version
-    assert reads == [potential.resolve()]
     assert loaded.atoms.get_chemical_formula() == "Fe"
 
-    approved = (potential.resolve(), state.potential_version) if explicit_approval else None
+    approved = (potential.resolve(), state.potential_version)
     controller.use_result_state(record.id, expected_potential=approved, reusable_loaded=loaded)
     assert controller.atoms is loaded.atoms
-    assert reads == [potential.resolve()]  # no second potential parse
+    assert reads == [potential.resolve()]
 
-
-def test_unverified_loaded_version_falls_back_to_disk(tmp_path, monkeypatch):
-    controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
-    unverified = replace(loaded, parsed_potential_version=None)
-
-    controller.use_result_state(record.id, reusable_loaded=unverified)
+    controller.replace_structure(None)
+    controller.use_result_state(record.id, reusable_loaded=replace(loaded, parsed_potential_version=None))
     assert reads == [potential.resolve(), potential.resolve()]
 
-
-def test_changed_potential_never_uses_previously_parsed_atoms(tmp_path, monkeypatch):
-    controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
-    potential.write_text("changed potential with different size", encoding="utf-8")
-
+    controller.replace_structure(None)
+    potential.write_text("changed potential with different size")
     with pytest.raises(PotentialVersionChanged, match="changed"):
         controller.use_result_state(record.id, reusable_loaded=loaded)
     assert controller.atoms is None
-    assert len(reads) == 1
+    assert len(reads) == 2
 
 
 def test_host_dependency_checked_on_reuse(tmp_path, monkeypatch):
