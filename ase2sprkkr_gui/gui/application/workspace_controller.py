@@ -944,62 +944,10 @@ class WorkspaceController(QObject):
         expected_structure_generation: Generation | None = None,
         reusable_loaded: LoadedResult | None = None,
     ) -> DocumentChange:
-        rejected, _ = self._prepare_change(
-            ((
-                "structure",
-                self._workspace.structure,
-                expected_structure_generation,
-            ),)
-        )
-        if rejected is not None:
-            return rejected
-        baseline = self.structure_generation
-
-        resolution = resolve_historical_state(
-            self._results,
-            result_id,
-            active_state_id=self.state_id,
-            expected_potential=expected_potential,
+        return self._activate_calculation_state(
+            result_id, expected_potential, expected_structure_generation,
             reusable_loaded=reusable_loaded,
         )
-        if isinstance(resolution, HistoricalStateAlreadyActive):
-            return DocumentChange.APPLIED
-
-        rejected, force = self._prepare_change(
-            (("structure", self._workspace.structure, baseline),)
-        )
-        if rejected is not None:
-            return rejected
-
-        atoms = resolution.atoms
-        if isinstance(resolution, NewHistoricalPotential):
-            target_state_id = self._results.new_child_state(
-                resolution.parent_state.id,
-                potential_path=resolution.parent_state.potential_path,
-                potential_version=resolution.potential_version,
-                source_dependencies=resolution.parent_state.source_dependencies,
-                empty_spheres=None,
-            )
-            target_state = self._results.state(target_state_id)
-        else:
-            target_state = resolution.state
-
-        structure = StructureState(
-            atoms=atoms,
-            state_id=target_state.id,
-            restarted=(
-                target_state.parent_id is not None and not _atoms_has_potential(atoms)
-            ),
-        )
-        self._commit_locked(
-            self._workspace.structure,
-            structure,
-            expected_generation=baseline,
-            force=force,
-        )
-        self._mark_file_backed_structure_saved(target_state.id)
-        self._publish_structure(atoms)
-        return DocumentChange.APPLIED
 
     def reset(self) -> None:
         """Clear calculation values while preserving history and active project."""
@@ -1028,72 +976,75 @@ class WorkspaceController(QObject):
         expected_structure_generation: Generation | None = None,
     ) -> DocumentChange:
         """Create one new calculation branch from active or historical state."""
-        rejected, _ = self._prepare_change(
-            ((
-                "structure",
-                self._workspace.structure,
-                expected_structure_generation,
-            ),)
+        return self._activate_calculation_state(
+            result_id, expected_potential, expected_structure_generation,
+            new_branch=True,
         )
+
+    def _activate_calculation_state(
+        self,
+        result_id: int | None,
+        expected_potential: tuple[Path, FileVersion] | None,
+        expected_generation: Generation | None,
+        *,
+        new_branch: bool = False,
+        reusable_loaded: LoadedResult | None = None,
+    ) -> DocumentChange:
+        locked = self._workspace.structure
+        rejected, _ = self._prepare_change((("structure", locked, expected_generation),))
         if rejected is not None:
             return rejected
-        baseline = self.structure_generation
-        # Branching a calculation changes provenance, not necessarily geometry.
+        baseline = locked.generation
         source_was_saved = not self.has_unsaved_structure
         source_state_id = self.state_id
+        atoms, parent_state_id = self.atoms, source_state_id
 
-        child_kwargs: dict[str, Any] = {}
-        if result_id is None:
-            atoms = self.atoms
-            parent_state_id = self.state_id
-        else:
+        child_kwargs = {}
+        if result_id is not None:
             resolution = resolve_historical_state(
-                self._results,
-                result_id,
-                active_state_id=self.state_id,
+                self._results, result_id,
+                active_state_id=source_state_id,
                 expected_potential=expected_potential,
+                reusable_loaded=reusable_loaded,
             )
             if isinstance(resolution, HistoricalStateAlreadyActive):
-                atoms = self.atoms
-                parent_state_id = self.state_id
-            elif isinstance(resolution, NewHistoricalPotential):
-                atoms = resolution.atoms
-                parent_state_id = resolution.parent_state.id
-                child_kwargs = {
-                    "potential_path": resolution.parent_state.potential_path,
-                    "potential_version": resolution.potential_version,
-                    "source_dependencies": resolution.parent_state.source_dependencies,
-                    "empty_spheres": None,
-                }
+                if not new_branch and locked.is_current(baseline):
+                    return DocumentChange.APPLIED
             else:
                 atoms = resolution.atoms
-                parent_state_id = resolution.state.id
+                if isinstance(resolution, NewHistoricalPotential):
+                    parent = resolution.parent_state
+                    parent_state_id = parent.id
+                    child_kwargs = dict(
+                        atoms=atoms,
+                        potential_path=parent.potential_path,
+                        potential_version=resolution.potential_version,
+                        source_dependencies=parent.source_dependencies,
+                        empty_spheres=None,
+                    )
+                else:
+                    parent_state_id = resolution.state.id
 
-        rejected, force = self._prepare_change(
-            (("structure", self._workspace.structure, baseline),)
-        )
+        rejected, force = self._prepare_change((("structure", locked, baseline),))
         if rejected is not None:
             return rejected
         if atoms is None or parent_state_id is None:
-            raise ValueError("No calculation state is available for a new branch.")
+            raise ValueError("No calculation state is available.")
 
-        state_id = self._results.new_child_state(
-            parent_state_id,
-            new_branch=True,
-            **child_kwargs,
-        )
-        structure = StructureState(
-            atoms=atoms,
-            state_id=state_id,
-            restarted=True,
+        state_id = parent_state_id
+        if new_branch or child_kwargs:
+            state_id = self._results.new_child_state(
+                parent_state_id, new_branch=new_branch, **child_kwargs,
+            )
+        restarted = new_branch or (
+            self._results.state(state_id).parent_id is not None
+            and not _atoms_has_potential(atoms)
         )
         self._commit_locked(
-            self._workspace.structure,
-            structure,
-            expected_generation=baseline,
-            force=force,
+            locked, StructureState(atoms=atoms, state_id=state_id, restarted=restarted),
+            expected_generation=baseline, force=force,
         )
-        if source_was_saved and parent_state_id == source_state_id:
+        if new_branch and source_was_saved and parent_state_id == source_state_id:
             self.mark_structure_saved(self.structure_generation)
         else:
             self._mark_file_backed_structure_saved(state_id)
