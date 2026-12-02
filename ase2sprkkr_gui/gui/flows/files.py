@@ -400,19 +400,10 @@ def choose_and_load_output_directory(
     )
 
 
-def _existing_scf_potentials(controller: WorkspaceController) -> frozenset[Path]:
-    """Snapshot GUI history before starting a worker; never read the store from it."""
-    return frozenset(
-        record.potential_path for record in controller.result_store.results
-        if record.task_name == "scf" and record.potential_path is not None
-    )
-
-
 def _read_output(
     file_path: str | Path,
     parent: QWidget,
     *,
-    known_scf_potentials: frozenset[Path],
     on_success,
 ):
     """Read result and optional SCF off-thread, then publish before Working closes."""
@@ -422,12 +413,10 @@ def _read_output(
         # either TaskResult or the GUI's persistent result history.
         cache = ResultLoader()
         loaded = load_result_file(file_path, cache=cache)
-        companion = None
-        if loaded.potential_path not in known_scf_potentials:
-            try:
-                companion = load_companion_scf_result(loaded, cache=cache)
-            except Exception:  # noqa: BLE001 - companion history is best effort
-                pass
+        try:
+            companion = load_companion_scf_result(loaded, cache=cache)
+        except Exception:  # noqa: BLE001 - companion history is best effort
+            companion = None
         return loaded, companion
 
     publishing = False
@@ -477,21 +466,15 @@ def _show_output_warnings(
     _show_input_parameters_warning(adoption, parent)
 
 
-def _adopt_companion_scf(
-    controller: WorkspaceController, companion: LoadedResult | None,
-) -> None:
-    """Adopt companion history on the GUI thread, at most once, without failing load."""
-    if companion is None:
-        return
-    try:
-        if any(
-            record.task_name == "scf" and record.potential_path == companion.potential_path
-            for record in controller.result_store.results
-        ):
-            return
-        controller.adopt_external_result(companion)
-    except Exception:  # noqa: BLE001 - optional import never blocks primary result
-        pass
+def _adopt_output(controller, loaded, companion):
+    """Publish the primary result and optional SCF using captured result identity."""
+    with controller.batch_external_results():
+        if companion is not None:
+            try:
+                controller.adopt_external_result(companion)
+            except Exception:  # optional import never blocks primary result
+                pass
+        return controller.adopt_external_result(loaded, select_result=True)
 
 
 def load_output(
@@ -502,14 +485,12 @@ def load_output(
 ) -> bool:
     """Import an output into result history without changing the workspace."""
     def publish(loaded: LoadedResult, companion: LoadedResult | None):
-        _adopt_companion_scf(controller, companion)
-        adoption = controller.adopt_external_result(loaded, select_result=True)
+        adoption = _adopt_output(controller, loaded, companion)
         _remember_output_load(adoption, recent_files, file_path)
         return adoption
 
     adoption = _read_output(
         file_path, parent,
-        known_scf_potentials=_existing_scf_potentials(controller),
         on_success=publish,
     )
     if adoption is None:
@@ -558,8 +539,7 @@ def continue_output(
         return None
 
     def publish(loaded: LoadedResult, companion: LoadedResult | None):
-        _adopt_companion_scf(controller, companion)
-        adoption = controller.adopt_external_result(loaded, select_result=True)
+        adoption = _adopt_output(controller, loaded, companion)
         if adoption.record is None:
             return adoption, ("missing_record", None)
         problem = restore(loaded, adoption.record)
@@ -568,7 +548,6 @@ def continue_output(
 
     outcome = _read_output(
         file_path, parent,
-        known_scf_potentials=_existing_scf_potentials(controller),
         on_success=publish,
     )
     if outcome is None:
