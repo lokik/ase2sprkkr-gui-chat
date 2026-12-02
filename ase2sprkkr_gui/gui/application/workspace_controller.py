@@ -88,8 +88,8 @@ class CalculationRequest:
     # An explicit host Potential can be used without rebuilding it from a copy
     # of its atoms (which would lose its native SCFSTATUS).
     potential: Any | None = None
-    # Exact native sources, primary first. Without state_id they belong to
-    # the native input parameters; otherwise they back the active workspace.
+    # Exact native sources in the parameter snapshot, primary first.
+    # state_id describes provenance, not the native input mode.
     source_versions: tuple[tuple[Path, FileVersion], ...] = ()
 
     def __post_init__(self):
@@ -392,28 +392,6 @@ class WorkspaceController(QObject):
     def structure_change_requires_scf_restart(self) -> bool:
         return self.is_scf_converged() or self.scf_status() not in (None, "START")
 
-    def _reusable_source_versions(self) -> tuple[tuple[Path, FileVersion], ...]:
-        """Return an exact POTFIL source only for an unedited, file-backed state.
-
-        GUI edits create a new state without a source path. A restart must
-        serialize SCFSTATUS=START, so cannot reuse the original file unchanged.
-        The caller must revalidate the captured version at submission time.
-        """
-        structure = self.structure_state
-        if (
-            structure.state_id is None
-            # Embedded runs have a distinct POTFIL (host) and POTFIL_CLU.
-            # Reusing one path as a periodic POTFIL would be incorrect.
-            or structure.atoms.info.get(EMBEDDING_HOST) is not None
-            or self.has_unsaved_structure
-        ):
-            return ()
-        state = self._results.state(structure.state_id)
-        version = state.potential_version
-        if state.potential_path is None or version is None or not version.available:
-            return ()
-        return ((Path(state.potential_path).expanduser().absolute(), version),)
-
     def create_calculation_request(self, parameters=None, *, restart_scf=False) -> CalculationRequest:
         """Capture workspace inputs before choosing the execution directory."""
         atoms = self.atoms
@@ -434,13 +412,24 @@ class WorkspaceController(QObject):
                 "An embedded calculation requires a host SPR-KKR Potential."
             )
         restart_scf = self.restarted or restart_scf
+        parameters = parameters.copy(copy_values=True)
+        sources = ()
+        # Reuse an unchanged periodic POTFIL; embedded or restarted inputs
+        # require native preparation of their current atoms and potentials.
+        if not restart_scf and not self.has_unsaved_structure and atoms.info.get(EMBEDDING_HOST) is None:
+            state = self._results.state(state_id)
+            version = state.potential_version
+            if state.potential_path is not None and version is not None and version.available:
+                path = Path(state.potential_path).expanduser().absolute()
+                parameters.CONTROL.POTFIL = str(path)
+                sources = ((path, version),)
         return CalculationRequest(
             atoms=atoms,
-            input_parameters=parameters.copy(copy_values=True),
+            input_parameters=parameters,
             directory=directory or "",
             state_id=state_id,
             restart_scf=restart_scf,
-            source_versions=() if restart_scf else self._reusable_source_versions(),
+            source_versions=sources,
         )
 
     @staticmethod

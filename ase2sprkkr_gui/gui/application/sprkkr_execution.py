@@ -120,9 +120,7 @@ class SprkkrExecution:
             for path, version in request.source_versions:
                 if not version.available or not version.is_current(path):
                     raise PotentialVersionChanged(f"Source potential changed before calculation: {path}")
-            if request.state_id is None:
-                return {"potential": False, "atoms": request.atoms}
-            return {"potential": str(request.source_versions[0][0])}
+            return {"potential": False, "atoms": request.atoms}
         if request.potential is not None:
             return {"potential": request.potential, "potential_file": potential_file}
         return {"atoms": request.atoms, "potential_file": potential_file}
