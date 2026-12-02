@@ -245,6 +245,7 @@ class InputParametersSession(QObject):
         return {path for path in paths if self.is_changed(path)}
 
     def is_modified(self) -> bool:
+        """Whether effective calculation values differ; history also tracks explicit assignments."""
         return self._initial.task_name != self.task_name or not values_equal(
             self._initial.as_dict(only_changed=False),
             self._snapshot.parameters.as_dict(only_changed=False),
@@ -273,7 +274,7 @@ class InputParametersSession(QObject):
         source_page: str | None = None,
         path: InputParameterPath | None = None,
         field_index: int | None = None,
-        preserve_explicit: bool = False,
+        reset_dormant: bool = False,
     ) -> bool:
         """Apply a compound edit to a copy and record it as one command.
 
@@ -281,13 +282,15 @@ class InputParametersSession(QObject):
         without installing the candidate; an unchanged candidate adds no command.
         Return whether a command was added. Page/path/index identify the field
         to reveal on undo or redo, not a separate store of parameter values.
+        Full replacement starts with empty dormant state.
         """
-        candidate = self._snapshot.parameters.copy(copy_values=True)
+        candidate = self.result()
         callback(candidate)
+        dormant = {} if reset_dormant else deepcopy(self._snapshot.dormant)
         return self._push_snapshot(
-            self._prepare_snapshot(candidate, deepcopy(self._snapshot.dormant)),
+            self._prepare_snapshot(candidate, dormant),
             text=text, source_page=source_page, path=path,
-            field_index=field_index, preserve_explicit=preserve_explicit,
+            field_index=field_index,
         )
 
     def replace_parameters(
@@ -296,7 +299,6 @@ class InputParametersSession(QObject):
         *,
         text: str = "Replace input parameters",
         source_page: str | None = None,
-        preserve_explicit: bool = False,
     ) -> bool:
         """Install same-schema serialized input as one undoable full replacement.
 
@@ -312,7 +314,6 @@ class InputParametersSession(QObject):
         return self._push_snapshot(
             self._prepare_snapshot(parameters.copy(copy_values=True), {}),
             text=text, source_page=source_page, path=None,
-            preserve_explicit=preserve_explicit,
         )
 
     def replace_from_session(
@@ -333,7 +334,6 @@ class InputParametersSession(QObject):
         return self._push_snapshot(
             _SessionSnapshot(session.result(), deepcopy(session._snapshot.dormant)),
             text=text, source_page=source_page, path=None,
-            preserve_explicit=True,
         )
 
     def _check_schema(self, parameters: InputParameters) -> None:
@@ -359,18 +359,14 @@ class InputParametersSession(QObject):
         source_page: str | None,
         path: InputParameterPath | None,
         field_index: int | None = None,
-        preserve_explicit: bool = False,
     ) -> bool:
         candidate = snapshot.parameters
         changes = dict(_changed_values(self._snapshot.parameters, candidate))
-        unchanged = (not changes and candidate.task_name == self.task_name
-                     and values_equal(snapshot.dormant, self._snapshot.dormant))
-        if unchanged and not preserve_explicit:
-            return False
-        # A default assigned explicitly still changes a sparse preset.
+        # A default assigned explicitly is part of every edit's state.
         for key, values in _changed_values(self._snapshot.parameters, candidate, "explicit"):
             changes.setdefault(key, values)
-        if unchanged and not changes:
+        if (not changes and candidate.task_name == self.task_name
+                and values_equal(snapshot.dormant, self._snapshot.dormant)):
             return False
         command = _ReplaceParametersCommand(
             self,

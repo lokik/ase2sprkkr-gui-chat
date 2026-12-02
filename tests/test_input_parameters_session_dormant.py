@@ -26,13 +26,21 @@ def _remember_secondary_ne(session: InputParametersSession, value: int = 87) -> 
 
 
 @pytest.mark.parametrize("changed", [False, True])
-def test_replace_parameters_discards_dormant_state_and_restores_it_on_undo(changed):
+@pytest.mark.parametrize("via_mutation", [False, True])
+def test_replace_parameters_discards_dormant_state_and_restores_it_on_undo(changed, via_mutation):
     session = _session()
     _remember_secondary_ne(session)
     replacement = InputParameters.create("scf")
     if changed:
         replacement.SCF.NITER.set(replacement.SCF.NITER() + 1)
-    assert session.replace_parameters(replacement)
+    if via_mutation:
+        def replace(candidate):
+            candidate.clear()
+            if changed:
+                candidate.SCF.NITER.set(replacement.SCF.NITER())
+        assert session.mutate(replace, text="Replace with preset", reset_dormant=True)
+    else:
+        assert session.replace_parameters(replacement)
     assert session.display_value(_NE, 1) is None
     session.undo_stack.undo()
     assert session.display_value(_NE, 1) == 87

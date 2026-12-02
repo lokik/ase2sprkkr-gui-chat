@@ -110,30 +110,23 @@ def load_preset(
         else {str(task).upper() for task in compatible_tasks}
     )
 
+    required_task = next(iter(allowed)) if allowed and len(allowed) == 1 else None
+
     def apply(candidate):
         candidate.load_preset(
-            name, clear_first=clear_first, store=store,
-            required_task=(next(iter(allowed)) if allowed and len(allowed) == 1 else None),
+            name, clear_first=clear_first, store=store, required_task=required_task,
         )
-        if allowed is not None and candidate.task_name not in allowed:
+        if required_task is None and allowed is not None and candidate.task_name not in allowed:
             raise ValueError(
                 f"Preset selects {candidate.task_name}, expected "
                 + "/".join(sorted(allowed))
             )
 
     try:
-        if clear_first:
-            candidate = session.result()
-            apply(candidate)
-            session.replace_parameters(
-                candidate, text=f"Replace with preset {name}", source_page="preset",
-                preserve_explicit=True,
-            )
-        else:
-            session.mutate(
-                apply, text=f"Merge preset {name}", source_page="preset",
-                preserve_explicit=True,
-            )
+        session.mutate(
+            apply, text=f"{'Replace with' if clear_first else 'Merge'} preset {name}",
+            source_page="preset", reset_dormant=clear_first,
+        )
     except Exception as exc:
         QMessageBox.critical(parent, "Load preset failed", str(exc))
         return False

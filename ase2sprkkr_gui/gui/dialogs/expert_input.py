@@ -139,7 +139,7 @@ class InputParametersDialog(QDialog):
         self.replace_preset_menu.aboutToShow.connect(self._refresh_preset_menus)
         self.merge_preset_menu.aboutToShow.connect(self._refresh_preset_menus)
         self.save_preset_btn = add_button('Save as preset…', self._save_preset)
-        self.save_preset_btn.setVisible(preset_scope is None)
+        self.save_preset_btn.setVisible(preset_scope is None and not allow_incomplete)
         self._refresh_preset_menus()
         self.edit_input_btn = add_button('Edit input file…', self._edit_input_file)
         file_actions.addStretch(1)
