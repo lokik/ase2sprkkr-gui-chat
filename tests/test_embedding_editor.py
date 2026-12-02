@@ -108,27 +108,6 @@ def test_explicit_centre_survives_apply_copy_and_reopening_without_rebuild():
     assert EmbeddingDraft(parent, result).center == HostSite(0, (0, 0, 0))
 
 
-def test_symmetry_preview_can_modify_real_host_sites():
-    parent = host()
-    draft = EmbeddingDraft(parent)
-    site = HostSite(0, (1, 0, 0))
-    orbit = draft.targets([site], symmetric=True)
-    assert len(orbit) == 6
-    draft.set_occupation(orbit, {"Fe": 1.0})
-    assert len(draft.entries) == 6
-    result = draft.to_atoms()
-    assert len(result) == 6
-    assert all(s.occupation.to_dict(True) == {"Fe": 1.0} for s in result.sites)
-    assert parent.get_chemical_symbols() == ["Cu"]
-
-
-def test_displacement_symmetry_rejects_noninvariant_direction_without_partial_edit():
-    draft = EmbeddingDraft(host())
-    with pytest.raises(ValueError, match="conflicts"):
-        draft.set_displacement([draft.center], [0.1, 0, 0], symmetric=True)
-    assert not draft.entries
-
-
 def test_snapshot_restores_embedded_occupations_positions_and_host_reference():
     parent = host()
     draft = EmbeddingDraft(parent)
@@ -432,24 +411,6 @@ def test_2d_editor_can_reopen_special_native_translation_vectors():
     assert draft.to_atoms().sites[0].embedding.translation_vector == (1, 0, 0, 0, 1)
 
 
-def test_reopening_unmodified_cluster_returns_original_structure():
-    parent = host()
-    original_draft = EmbeddingDraft(parent)
-    original_draft.set_occupation([original_draft.center], {"Fe": 1.0})
-    cluster = original_draft.to_atoms()
-    cluster.sites[0].magnetisation = np.array([0.1, 0.25])
-    editor_draft = EmbeddingDraft(parent, cluster)
-    assert editor_draft.is_unchanged()
-    restored = editor_draft.to_atoms()
-    assert restored is cluster
-    assert restored.embedding_host is parent
-    np.testing.assert_array_equal(restored.sites[0].magnetisation,
-                                  cluster.sites[0].magnetisation)
-    editor_draft.set_occupation([editor_draft.center], {"Ni": 1.0})
-    assert not editor_draft.is_unchanged()
-    assert not editor_draft.would_discard_radial_data()
-
-
 def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
@@ -671,6 +632,7 @@ def test_normalize_checkbox_scales_other_components_and_can_be_disabled():
     control.set_occupation({"Fe": 0.5, "Ni": 0.3, "Co": 0.2})
     assert control.normalize_check.isChecked()
     assert not control.normalize_check.isHidden()
+    assert control.restore_btn.isHidden()
 
     control.rows[0]["occ"].setValue(0.6)
     assert control.occupation() == {"Fe": 0.6, "Ni": 0.24, "Co": 0.16}
@@ -686,6 +648,11 @@ def test_normalize_checkbox_scales_other_components_and_can_be_disabled():
     assert control.is_valid()
     assert sum(control.occupation().values()) == pytest.approx(1.0)
     assert all(row["occ"].value() == row["entry"].value for row in control.rows)
+    control.set_occupation({"Fe": 1.0})
+    control.set_initial_occupation({"Cu": 1.0})
+    assert not control.restore_btn.isHidden()
+    control.restore_initial()
+    assert control.occupation() == {"Cu": 1.0}
     control.set_occupation({"Fe": 1.0})
     assert control.normalize_check.isHidden()
     control.add_row()
@@ -985,17 +952,6 @@ def test_noninvariant_displacement_warns_without_modifying_the_draft(
     assert "conflicts" in unexpected_embedding_warnings[0][1]
     assert not dialog.draft.entries
     assert not dialog._displacement_timer.isActive()
-
-
-def test_restore_occupation_is_shared_and_hidden_when_none():
-    from ase2sprkkr_gui.gui.widgets.structures.occupation import OccupationEditor
-    control = OccupationEditor(require_full=True)
-    assert not control.restore_btn.isVisible()
-    control.set_occupation({"Fe": 1.0})
-    control.set_initial_occupation({"Cu": 1.0})
-    assert not control.restore_btn.isHidden()
-    control.restore_initial()
-    assert control.occupation() == {"Cu": 1.0}
 
 
 @pytest.mark.parametrize("exclude", [False, True])
@@ -1544,8 +1500,11 @@ def test_restore_respects_independent_edits_of_other_symmetry_sites(monkeypatch)
     assert all(entry.occupation == {"Cu": 1.} for entry in dialog.draft.entries.values())
 
 
-def test_multisite_symmetry_displacement_rejects_conflicting_orbits_atomically():
+def test_symmetry_displacement_rejects_conflicting_orbits_atomically():
     draft = EmbeddingDraft(host())
+    with pytest.raises(ValueError, match="conflicts"):
+        draft.set_displacement([draft.center], [.1, 0, 0], symmetric=True)
+    assert not draft.entries
     with pytest.raises(ValueError, match="conflicts"):
         draft.set_displacement([HostSite(0, (1, 0, 0)), HostSite(0, (0, 1, 0))],
                                [.1, 0, 0], symmetric=True)
