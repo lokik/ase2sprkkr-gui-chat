@@ -100,14 +100,25 @@ def test_expert_bound_energy_compound_edit_commits_once_and_undoes_once(applicat
     parameters.ENERGY.EMIN.set(0.5)
     dialog = InputParametersDialog(parameters)
     editor = _expert_energy_editor(dialog)
-
+    flags = Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive
+    assert not dialog.tree_editor.tree.findItems("EMINEV", flags, 0)
     editor.relative.setChecked(True)
-
     assert dialog.session.undo_stack.count() == 1
     assert dialog.parameters().ENERGY.EMIN() is None
     assert dialog.parameters().ENERGY.EMINEV() is not None
     dialog.session.undo_stack.undo()
     assert dialog.parameters().ENERGY.EMIN() == 0.5
+    assert dialog.parameters().ENERGY.EMINEV() is None
+    editor.relative.setChecked(True)
+    editor.units.setCurrentText("eV")
+    editor.number.setValue(-5.)
+    assert editor.commit()
+    assert dialog.parameters().ENERGY.EMINEV() == -5.
+    assert dialog.parameters().ENERGY.EMIN() is None
+    application.processEvents()
+    editor.relative.setChecked(False)
+    from ase2sprkkr_gui.gui.input_parameters.energy import convert_energy
+    assert dialog.parameters().ENERGY.EMIN() == pytest.approx(convert_energy(-5., "eV", "Ry"))
     assert dialog.parameters().ENERGY.EMINEV() is None
     dialog.close()
 

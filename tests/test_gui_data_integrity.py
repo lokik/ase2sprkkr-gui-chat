@@ -92,7 +92,8 @@ def test_implicit_controls_show_backend_defaults_as_placeholders(app, task, path
 def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, expert):
     p = InputParameters.create('scf')
     before = p.to_string(validate=False)
-    d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
+    d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p,
+        atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
     if expert:
         item, control = tree_editor(d, 'MIX')
         d.tree_editor.tree.scrollToItem(item)
@@ -102,6 +103,12 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
         d.select_page(editor.page_id)
         control = editor.control
         current = d.session.result
+        assert not d.editors_for(('CONTROL', 'DATASET'))
+        assert not d.editors_for(('CONTROL', 'ADSI'))
+        assert d.session.value(('SCF', 'QIONSCL')) is None
+        assert d._commit_pending()
+        assert not d.session.is_modified()
+        assert d.session.value(('SCF', 'QIONSCL')) is None
     d.show()
     control.setFocus()
     app.processEvents()
