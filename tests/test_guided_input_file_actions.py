@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+import numpy as np
 from ase import Atoms
 from ase2sprkkr import InputParameters
 from PyQt6.QtWidgets import QApplication
@@ -53,6 +54,12 @@ def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_pat
             if p.SCF.NITER() != 314 else None
         ),
     )
+    assert dialog._commit_pending()
+    assert not dialog.session.option(("SCF", "MIX")).is_set()
+    assert dialog.session.value(("SCF", "QIONSCL")) is None
+    assert not dialog.session.is_modified() and dialog.session.undo_stack.count() == 0
+    assert not dialog.editors_for(("CONTROL", "DATASET"))
+    assert not dialog.editors_for(("CONTROL", "ADSI"))
     source = dialog.session.working_parameters
     original = source.SCF.NITER()
     assert not dialog.calculate_button.isEnabled()
@@ -115,3 +122,15 @@ def test_calculate_invalid_input_is_disabled_without_disabling_save(monkeypatch)
     dialog.close()
 
 
+def test_commit_pending_applies_unfinished_text_draft(application):
+    parameters = InputParameters.create("dos")
+    parameters.SITES.NL = [3, 4]
+    dialog = GuidedInputParametersDialog("dos", parameters)
+    editor = dialog.editors_for(("SITES", "NL"))[0]
+
+    editor.control.setText("[3, 5]")
+    np.testing.assert_array_equal(dialog.session.value(("SITES", "NL")), [3, 4])
+
+    assert dialog._commit_pending()
+    np.testing.assert_array_equal(dialog.session.value(("SITES", "NL")), [3, 5])
+    dialog.close()

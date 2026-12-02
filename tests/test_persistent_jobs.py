@@ -145,7 +145,10 @@ def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypa
 
     other = record()
     other.id = "run-2"
-    records, errors = [other], []
+    foreign = record(RunState.FINISHED)
+    foreign.id = "foreign"
+    foreign.metadata = {"other_application": {"task": "DOS"}}
+    records, errors = [other, foreign], []
 
     def runs(*, on_error):
         for error in errors:
@@ -155,7 +158,9 @@ def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypa
     store.runs = runs
     source.reload()
     assert len(updates) == 2 and set(updates[-1]) == {initial.id, other.id}
-    assert source.jobs()[0].id == other.id
+    assert tuple(job.id for job in source.jobs()) == (other.id,)
+    store.current = foreign
+    assert source.job_changed(foreign.id) is None
     errors.append(CorruptRunRecord(tmp_path / "unreadable.json", "invalid"))
     source.reload()
     assert updates[-1] == () and source.history_warning
@@ -183,14 +188,6 @@ def test_attach_and_load_delegate_to_backend_api(monkeypatch, make_job_source):
     assert source.attach(item.id) is runner
     assert source.load_result(item.id) is result
     assert calls == [("attach", item.id), ("load", {"allow_unparsed": True})]
-
-def test_history_excludes_records_from_other_applications(make_job_source):
-    foreign = record(RunState.FINISHED)
-    foreign.metadata = {"other_application": {"task": "DOS"}}
-    source = make_job_source(SimpleNamespace(store=Store(foreign)))
-    assert source.jobs() == ()
-    assert source.job_changed(foreign.id) is None
-
 
 @pytest.mark.parametrize("operation, state, file_state, failure", [
     ("retry_postprocessing", RunState.CANCELLED, RunFileState.FAILED, FailurePhase.POSTPROCESSING),

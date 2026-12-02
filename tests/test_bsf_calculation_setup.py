@@ -1,8 +1,3 @@
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
-
 import numpy as np
 import pytest
 from ase import Atoms
@@ -22,11 +17,6 @@ pytestmark = pytest.mark.filterwarnings(
     r"ignore:ENERGY\.NE selects BSF-(EK|KK), (but|although) BSF-(EK|KK) was requested:"
     r"ase2sprkkr.common.warnings.DataValidityWarning"
 )
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def ek_parameters():
@@ -362,6 +352,14 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     from PyQt6.QtWidgets import QLineEdit
 
     dialog = GuidedInputParametersDialog("bsf", kk_parameters())
+    dialog.show()
+    dialog.select_page("path")
+    application.processEvents()
+    for name in ("KA", "K1", "K2"):
+        table = dialog.editors_for(("TASK", name))[0].control.table
+        assert table.rowCount() == 1
+        assert table.height() == table.horizontalHeader().sizeHint().height() + table.rowHeight(0) + 2 * table.frameWidth()
+        assert table.viewport().height() <= table.rowHeight(0) + 1
     vector = dialog.editors_for(("TASK", "K1"))[0].control
     index = vector.table.model().index(0, 1)
     editor = QLineEdit()

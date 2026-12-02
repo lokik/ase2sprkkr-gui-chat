@@ -1,5 +1,3 @@
-
-
 import numpy as np
 import pytest
 from ase import Atoms
@@ -416,6 +414,15 @@ def test_single_site_toggle_restores_clean_input_and_remembers_values(task, swit
     flag = dialog.editors_for(switch)[0].control
     main_grid, ss_grid = dialog.editors_for(("ENERGY", "GRID"))
     ss_ne = dialog.editors_for(("ENERGY", "NE"))[-1]
+    if switch == ("ENERGY", "SPLITSS"):
+        dialog.select_page("energy")
+        dialog.show()
+        application.processEvents()
+        first, second = (grid.mapTo(dialog, QPoint(0, 0)) for grid in (main_grid, ss_grid))
+        assert first.y() == second.y() and second.x() >= first.x() + main_grid.width()
+        assert main_grid.width() == ss_grid.width()
+        assert all("grid" in grid.placement.label.lower() for grid in (main_grid, ss_grid))
+        assert not session.is_modified()
     flag.setChecked(True)
     assert session.undo_stack.count() == 1
     for name in ("GRID", "NE"):
@@ -552,25 +559,6 @@ def test_requested_task_provenance_does_not_force_single_site_contour(monkeypatc
     assert not session.working_parameters.uses_separate_single_site_contour()
     assert list(session.value(("ENERGY", "GRID"))) == ["5"]
     assert list(session.value(("ENERGY", "NE"))) == [32]
-
-
-@pytest.mark.parametrize("task", ["scf", "bsf"])
-def test_energy_grids_are_aligned_side_by_side(task):
-    application = QApplication.instance()
-    dialog = GuidedInputParametersDialog(task, InputParameters.create(_backend_task(task)))
-    dialog.select_page("energy")
-    dialog.show()
-    application.processEvents()
-    main, single = dialog.editors_for(("ENERGY", "GRID"))
-    main_position = main.mapTo(dialog, QPoint(0, 0))
-    single_position = single.mapTo(dialog, QPoint(0, 0))
-    assert main_position.y() == single_position.y()
-    assert single_position.x() >= main_position.x() + main.width()
-    assert main.width() == single.width()
-    assert "grid" in main.placement.label.lower()
-    assert "grid" in single.placement.label.lower()
-    assert not dialog.session.is_modified()
-    dialog.close()
 
 
 @pytest.mark.parametrize("task", ["scf", "bsf"])

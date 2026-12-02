@@ -135,9 +135,6 @@ def test_file_only_recovery_does_not_create_runner():
     assert source.calls == []
     assert cancellation.runner is None
 
-    with pytest.raises(ExecutionCancelled):
-        AttachedRunExecution(source, "run-1", _Cancellation(requested=True), files_only=True).run()
-    assert calls == ["run-1"]
 
 
 @pytest.mark.parametrize("files_only", [False, True])

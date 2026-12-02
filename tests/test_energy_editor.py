@@ -1,5 +1,3 @@
-
-
 from io import StringIO
 import pytest
 from PyQt6.QtCore import Qt
@@ -52,16 +50,26 @@ def test_unit_change_only_converts_display_with_full_precision(application, task
 
 @pytest.mark.parametrize('unit', ['Ry', 'eV'])
 @pytest.mark.parametrize('relative', [False, True])
-def test_all_unit_reference_combinations_roundtrip(application, unit, relative):
+@pytest.mark.parametrize('expert', [False, True])
+def test_all_unit_reference_combinations_roundtrip(application, unit, relative, expert):
     parameters = InputParameters.create('dos')
     parameters.CONTROL.POTFIL.set('Fe.pot')
-    dialog = GuidedInputParametersDialog('dos', parameters)
-    editor = dialog.editors_for(('ENERGY', 'EMIN'))[-1].control
+    if expert:
+        dialog = InputParametersDialog(parameters)
+        tree = dialog.tree_editor.tree
+        flags = Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive
+        item, = tree.findItems('EMIN / EMINEV', flags, 0)
+        assert not tree.findItems('EMINEV', flags, 0)
+        editor = tree.itemWidget(item, 2)
+        assert isinstance(editor, EnergyEditor)
+    else:
+        dialog = GuidedInputParametersDialog('dos', parameters)
+        editor = dialog.editors_for(('ENERGY', 'EMIN'))[-1].control
     editor.units.setCurrentText(unit)
     editor.relative.setChecked(relative)
     editor.number.setValue(-.3)
     assert editor.commit()
-    current = dialog.session.result()
+    current = dialog.parameters() if expert else dialog.session.result()
     target = 'EMINEV' if relative else 'EMIN'
     other = 'EMIN' if relative else 'EMINEV'
     expected = convert_energy(-.3, unit, 'eV' if relative else 'Ry')
@@ -72,6 +80,12 @@ def test_all_unit_reference_combinations_roundtrip(application, unit, relative):
     loaded.read_from_file(StringIO(source))
     assert loaded.ENERGY[target]() == pytest.approx(expected)
     assert loaded.ENERGY[other]() is None
+    if relative:
+        editor.relative.setChecked(False)
+        application.processEvents()
+        current = dialog.parameters() if expert else dialog.session.result()
+        assert current.ENERGY.EMIN() == pytest.approx(convert_energy(expected, 'eV', 'Ry'))
+        assert current.ENERGY.EMINEV() is None
     dialog.close()
 
 
@@ -84,28 +98,6 @@ def test_imaginary_energy_has_units_without_relative_checkbox(application):
     editor.number.setValue(.02)
     assert editor.commit()
     assert float(dialog.session.value(('ENERGY', 'ImE')).to_value('eV')) == pytest.approx(.02)
-    dialog.close()
-
-
-def test_expert_combines_pair_and_uses_identical_control(application):
-    parameters = InputParameters.create('dos')
-    dialog = InputParametersDialog(parameters)
-    flags = Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive
-    tree = dialog.tree_editor.tree
-    item, = tree.findItems('EMIN / EMINEV', flags, 0)
-    assert not tree.findItems('EMINEV', flags, 0)
-    editor = tree.itemWidget(item, 2)
-    assert isinstance(editor, EnergyEditor)
-    editor.relative.setChecked(True)
-    editor.units.setCurrentText('eV')
-    editor.number.setValue(-5.)
-    assert editor.commit()
-    assert dialog.parameters().ENERGY.EMINEV() == -5.
-    assert dialog.parameters().ENERGY.EMIN() is None
-    application.processEvents()
-    editor.relative.setChecked(False)
-    assert dialog.parameters().ENERGY.EMIN() == pytest.approx(convert_energy(-5., 'eV', 'Ry'))
-    assert dialog.parameters().ENERGY.EMINEV() is None
     dialog.close()
 
 
