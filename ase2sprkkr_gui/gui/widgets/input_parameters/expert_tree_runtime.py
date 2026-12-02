@@ -38,8 +38,7 @@ class ExpertTreeRuntime:
     ) -> None:
         self.tree = tree
         self._errors_changed = errors_changed
-        self._option_rows: dict[InputParameterPath, QTreeWidgetItem] = {}
-        self._option_shapes: dict[InputParameterPath, ValueShape | None] = {}
+        self._option_rows: dict[InputParameterPath, tuple[QTreeWidgetItem, ValueShape | None]] = {}
         self._option_paths: dict[int, InputParameterPath] = {}
         self._editors: dict[int, EditorRegistration] = {}
         self._errors: dict[int, tuple[QTreeWidgetItem, str, str]] = {}
@@ -54,22 +53,19 @@ class ExpertTreeRuntime:
 
     def option_items(self) -> tuple[tuple[InputParameterPath, QTreeWidgetItem], ...]:
         """Return a stable snapshot of currently registered option rows."""
-        self.prune()
-        return tuple(self._option_rows.items())
+        return tuple((path, row[0]) for path in tuple(self._option_rows)
+                     if (row := self.option_row(path)) is not None)
+
+    def option_row(self, path: InputParameterPath) -> tuple[QTreeWidgetItem, ValueShape | None] | None:
+        row = self._option_rows.get(path)
+        if row is not None and sip.isdeleted(row[0]):
+            self._remove_option(row[0])
+            return None
+        return row
 
     def option_item(self, path: InputParameterPath) -> QTreeWidgetItem | None:
-        item = self._option_rows.get(path)
-        if item is not None and sip.isdeleted(item):
-            self._remove_option(path, item)
-            return None
-        return item
-
-    def option_path_for_item(self, item: QTreeWidgetItem) -> InputParameterPath | None:
-        """Return a path only when ``item`` is itself a registered option row."""
-        return self._option_paths.get(id(item))
-
-    def option_shape(self, path: InputParameterPath) -> ValueShape | None:
-        return self._option_shapes.get(path)
+        row = self.option_row(path)
+        return row[0] if row is not None else None
 
     def register_option(
         self,
@@ -78,14 +74,10 @@ class ExpertTreeRuntime:
         shape: ValueShape | None = None,
     ) -> None:
         previous = self._option_rows.get(path)
-        if previous is not None and previous is not item:
-            self._option_paths.pop(id(previous), None)
-        old_path = self._option_paths.get(id(item))
-        if old_path is not None and old_path != path:
-            self._option_rows.pop(old_path, None)
-            self._option_shapes.pop(old_path, None)
-        self._option_rows[path] = item
-        self._option_shapes[path] = shape
+        if previous is not None:
+            self._remove_option(previous[0])
+        self._remove_option(item)
+        self._option_rows[path] = item, shape
         self._option_paths[id(item)] = path
 
     def register_editor(
@@ -146,7 +138,6 @@ class ExpertTreeRuntime:
     def clear(self) -> None:
         before = self.error_messages
         self._option_rows.clear()
-        self._option_shapes.clear()
         self._option_paths.clear()
         self._editors.clear()
         self._errors.clear()
@@ -154,17 +145,6 @@ class ExpertTreeRuntime:
 
     def prune(self) -> None:
         before = self.error_messages
-        live_options = {
-            path: item
-            for path, item in self._option_rows.items()
-            if not sip.isdeleted(item)
-        }
-        self._option_rows = live_options
-        self._option_shapes = {
-            path: self._option_shapes.get(path)
-            for path in live_options
-        }
-        self._option_paths = {id(item): path for path, item in live_options.items()}
         self._editors = {
             key: registration
             for key, registration in self._editors.items()
@@ -196,10 +176,7 @@ class ExpertTreeRuntime:
         if editor is not None:
             self._editors.pop(id(editor), None)
         self._errors.pop(id(item), None)
-        path = self._option_paths.pop(id(item), None)
-        if path is not None and self._option_rows.get(path) is item:
-            self._option_rows.pop(path, None)
-            self._option_shapes.pop(path, None)
+        self._remove_option(item)
 
         # QTreeWidget owns widgets installed with setItemWidget().  Remove them
         # while the item's model index is still valid; the renderer detaches
@@ -208,11 +185,10 @@ class ExpertTreeRuntime:
             if self.tree.itemWidget(item, column) is not None:
                 self.tree.removeItemWidget(item, column)
 
-    def _remove_option(self, path: InputParameterPath, item: QTreeWidgetItem) -> None:
-        if self._option_rows.get(path) is item:
-            self._option_rows.pop(path, None)
-            self._option_shapes.pop(path, None)
-        self._option_paths.pop(id(item), None)
+    def _remove_option(self, item: QTreeWidgetItem) -> None:
+        path = self._option_paths.pop(id(item), None)
+        if path is not None:
+            self._option_rows.pop(path)
 
     def _publish_errors_if_changed(self, before: tuple[str, ...]) -> None:
         current = self.error_messages
