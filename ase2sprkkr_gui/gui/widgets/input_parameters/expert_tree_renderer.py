@@ -726,14 +726,12 @@ class ExpertTreeRenderer:
         editor = self.tree.itemWidget(item, 2)
         if not isinstance(editor, ParameterValueEditor):
             editor = create_editor(binding, placement, atoms=self.atoms, parent=self.tree)
-            self.tree.setItemWidget(item, 2, editor)
-            self._connect_editor(item, editor)
+        self.runtime.install_editor(editor, item, placement)
         editor.refresh()
         self.apply_placement_presentation(editor, placement)
         if spec and spec.minimum_width:
             editor.setMinimumWidth(spec.minimum_width)
             self.tree.setColumnWidth(2, max(spec.minimum_width, self.tree.columnWidth(2)))
-        self.runtime.register_editor(editor, item, placement)
         return editor
 
     def _install_full_editor(
@@ -778,22 +776,12 @@ class ExpertTreeRenderer:
         item.setToolTip(2, text)
         label = QLabel(text)
         label.setToolTip(text)
-        self.tree.setItemWidget(item, 2, label)
+        self.runtime.set_value_widget(item, label)
 
     def _clear_children(self, item: QTreeWidgetItem) -> None:
         self.runtime.unregister_subtree(item, include_root=False)
         while item.childCount():
             item.removeChild(item.child(0))
-
-    def _connect_editor(self, item: QTreeWidgetItem, editor: ParameterValueEditor) -> None:
-        editor.validationChanged.connect(
-            lambda message, row=item: self.runtime.set_error(
-                row,
-                row.text(0),
-                message,
-            )
-        )
-        item.setSizeHint(2, editor.sizeHint())
 
     def _open_full_editor(self, path: InputParameterPath, spec: ExpertFieldSpec) -> None:
         option = resolve_option(self.parameters, path)
