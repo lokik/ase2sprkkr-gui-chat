@@ -149,6 +149,11 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
         controller.result_store.branch_id_for_result(adoption_c.record)
     )
 
+    controller.use_result_state(adoption_a.record.id)
+    assert controller.state_id == adoption_a.record.output_state_id
+    assert controller.potential_path == str(tmp_path / "pa.pot_new")
+    assert controller.result is result_a
+
 
 def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     controller = _controller(tmp_path, potential_path="p0.pot")
@@ -186,32 +191,6 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     )
     assert new.workspace_updated
     assert controller.result_store.branch_id_for_result(new.record) == restart_branch
-
-
-def test_use_result_state_explicitly_switches_to_historical_potential(tmp_path):
-    controller = _controller(tmp_path, potential_path="p0.pot")
-    request_a = controller.create_calculation_request()
-    request_b = controller.create_calculation_request()
-    result_a = _result("scf")
-    result_b = _result("scf")
-
-    a = controller.adopt_calculation_result(
-        _loaded(result_a, atoms=Atoms("Fe"), potential_path=tmp_path / "pa.pot_new"),
-        request=request_a,
-    )
-    assert a.workspace_updated
-    b = controller.adopt_calculation_result(
-        _loaded(result_b, atoms=Atoms("Fe"), potential_path=tmp_path / "pb.pot_new"),
-        request=request_b,
-    )
-    assert not b.workspace_updated
-    assert controller.result is result_a
-
-    controller.use_result_state(b.record.id)
-
-    assert controller.state_id == b.record.output_state_id
-    assert controller.potential_path == str(tmp_path / "pb.pot_new")
-    assert controller.result is result_b
 
 
 def test_empty_spheres_without_structure_change_creates_restorable_state(tmp_path):
