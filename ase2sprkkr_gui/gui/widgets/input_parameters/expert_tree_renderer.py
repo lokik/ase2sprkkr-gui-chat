@@ -6,7 +6,6 @@ from dataclasses import replace
 from enum import IntEnum
 from typing import Any
 
-import numpy as np
 from ase2sprkkr.common.configuration_containers import Section
 from ase2sprkkr.common.grammar_types import Array, SetOf, String, Table
 from ase2sprkkr.common.grammar_types import Sequence as GrammarSequence
@@ -41,7 +40,6 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_structure import (
     ValueShape,
     describe_repeated,
     describe_value,
-    value_items,
 )
 from ase2sprkkr_gui.gui.widgets.input_parameters.modal_editor import ExpertFieldEditorDialog
 from ase2sprkkr_gui.gui.widgets.input_parameters.registry import create_editor
@@ -150,7 +148,7 @@ class ExpertTreeRenderer:
             node_item, placement.label, type_label, option.info, placement.related_paths,
         )
         if self._is_repeated(shape):
-            self._render_repeated(option, path, placement, node_item)
+            self._render_repeated(option, path, placement, node_item, shape)
         else:
             binding = SessionFieldBinding(self.session, placement, "expert")
             grammar = (
@@ -273,10 +271,10 @@ class ExpertTreeRenderer:
             self._render_array(binding, placement, grammar, item, path, shape)
             return
         if shape.kind == "sequence":
-            self._render_sequence(binding, placement, grammar, item, path)
+            self._render_sequence(binding, placement, grammar, item, path, shape)
             return
         if shape.kind == "table":
-            self._render_table(binding, placement, grammar, item, path)
+            self._render_table(binding, grammar, item, path, shape)
             return
         raise RuntimeError(f"Unsupported Expert tree value shape: {shape.kind}")
 
@@ -299,8 +297,8 @@ class ExpertTreeRenderer:
         grammar: GrammarSequence,
         item: QTreeWidgetItem,
         path: InputParameterPath,
+        shape: ValueShape,
     ) -> None:
-        values = value_items(binding.model_value_from(binding.parameters))
         self._install_editor(item, binding, placement)
         self._clear_children(item)
         names = grammar.names
@@ -309,7 +307,7 @@ class ExpertTreeRenderer:
             for name, index in names.items():
                 if isinstance(index, int) and 0 <= index < len(labels):
                     labels[index] = str(name)
-        for index, subtype in enumerate(grammar.types):
+        for index, (subtype, child_shape) in enumerate(zip(grammar.types, shape.detail)):
             child_placement = FieldPlacement(path, labels[index])
             child_binding = sequence_item_binding(
                 binding,
@@ -319,7 +317,6 @@ class ExpertTreeRenderer:
                 allows_unset=False,
             )
             child = self._new_item(item, labels[index], str(subtype))
-            child_shape = describe_value(subtype, values[index])
             self._render_value(
                 child_binding,
                 child_placement,
@@ -332,80 +329,33 @@ class ExpertTreeRenderer:
     def _render_table(
         self,
         binding: Any,
-        placement: FieldPlacement,
         grammar: Table,
         item: QTreeWidgetItem,
         path: InputParameterPath,
+        shape: ValueShape,
     ) -> None:
         self._clear_children(item)
-        value = binding.model_value_from(binding.parameters)
-        if value is None:
-            self._set_value_label(item, "<Table>")
-            return
-        try:
-            array = value if isinstance(value, np.ndarray) else grammar.convert(value)
-        except Exception:  # noqa: BLE001 - preserve opaque input fallback.
-            self._set_value_label(item, "<Data>")
-            return
-        if not isinstance(array, np.ndarray):
-            self._set_value_label(item, "<Data>")
+        detail = shape.detail
+        self._set_value_label(item, "<Data>" if detail == "opaque" else "<Table>")
+        if detail is None or detail == "opaque" or len(detail) != 3:
             return
 
-        self._set_value_label(item, "<Table>")
-        sequence = grammar.sequence
-        if array.dtype.names:
-            names = list(array.dtype.names)
-            rows = range(len(array))
-            cells_for_row = lambda row: [
-                (name, row, name, index) for index, name in enumerate(names)
-            ]
-        else:
-            data = np.asarray(array)
-            if data.ndim == 1:
-                if len(sequence.types) != 1:
-                    return
-                data = data.reshape((-1, 1))
-            if data.ndim != 2:
-                return
-            names = grammar.names or [
-                f"[{i}]" for i in range(data.shape[1])
-            ]
-            rows = range(data.shape[0])
-            cells_for_row = lambda row: [
-                (
-                    names[col] if col < len(names) else f"[{col}]",
-                    row,
-                    col,
-                    col,
-                )
-                for col in range(data.shape[1])
-            ]
-
-        for row_index in rows:
-            row_item = self._new_item(item, f"[{row_index}]", "row")
-            for label, row, column, column_index in cells_for_row(row_index):
-                subtype = (
-                    sequence.types[column_index]
-                    if column_index < len(sequence.types)
-                    else String()
-                )
-                cell_placement = FieldPlacement(path, str(label))
+        _, names, rows = detail
+        types = grammar.sequence.types
+        labels = names or grammar.names or ()
+        for row, row_shapes in enumerate(rows):
+            row_item = self._new_item(item, f"[{row}]", "row")
+            for index, cell_shape in enumerate(row_shapes):
+                column = names[index] if names else index
+                label = str(labels[index]) if index < len(labels) else f"[{index}]"
+                subtype = types[index] if index < len(types) else String()
+                cell_placement = FieldPlacement(path, label)
                 cell_binding = table_cell_binding(
-                    binding,
-                    row,
-                    column,
-                    cell_placement,
-                    value_type=subtype,
+                    binding, row, column, cell_placement, value_type=subtype,
                 )
-                cell = self._new_item(row_item, str(label), str(subtype))
-                cell_shape = describe_value(subtype, array[row][column] if array.dtype.names else data[row, column])
+                cell = self._new_item(row_item, label, str(subtype))
                 self._render_value(
-                    cell_binding,
-                    cell_placement,
-                    subtype,
-                    cell,
-                    path,
-                    shape=cell_shape,
+                    cell_binding, cell_placement, subtype, cell, path, shape=cell_shape,
                 )
 
     def _render_repeated(
@@ -414,14 +364,13 @@ class ExpertTreeRenderer:
         path: InputParameterPath,
         placement: FieldPlacement,
         item: QTreeWidgetItem,
+        shape: ValueShape,
     ) -> None:
         root = SessionFieldBinding(self.session, placement, "expert")
         grammar = option._definition.type
-        repeated = option._definition.is_repeated
-        value = _all_values(option)
         self._clear_children(item)
-        if repeated.is_dict:
-            mapping = value if isinstance(value, Mapping) else {}
+        if shape.kind == "repeated-dict":
+            (_, default_shape), *entries = shape.detail
             default = mapping_value_binding(
                 root,
                 "def",
@@ -434,12 +383,6 @@ class ExpertTreeRenderer:
                 whole_placement = replace(placement, editor="text")
                 self._install_editor(item, default, whole_placement)
             else:
-                default_shape = describe_value(
-                    grammar,
-                    mapping.get("def", option.default_value),
-                    placement.editor,
-                    allow_append=False,
-                )
                 self._render_value(
                     default,
                     placement,
@@ -462,14 +405,10 @@ class ExpertTreeRenderer:
                     grammar,
                     group,
                     path,
-                    append=False,
+                    shape=default_shape,
                 )
                 group.setData(0, ExpertTreeRole.COLLAPSE, True)
-            keys = sorted(
-                (key for key in mapping if key != "def"),
-                key=lambda key: (not isinstance(key, int), key),
-            )
-            for key in keys:
+            for key, child_shape in entries:
                 child_placement = FieldPlacement(path, f"[{key}]", editor=placement.editor)
                 binding = mapping_value_binding(
                     root,
@@ -490,10 +429,9 @@ class ExpertTreeRenderer:
                         grammar,
                         child,
                         path,
-                        append=False,
+                        shape=child_shape,
                     )
                 else:
-                    child_shape = describe_value(grammar, mapping[key], child_placement.editor)
                     self._render_value(
                         binding,
                         child_placement,
@@ -509,7 +447,7 @@ class ExpertTreeRenderer:
                     lambda current=binding: current.set_value(None),
                     remove=True,
                 )
-            numeric = [key for key in keys if isinstance(key, int)]
+            numeric = [key for key, _ in entries if isinstance(key, int)]
             next_key = max(numeric, default=0) + 1
             append_placement = FieldPlacement(
                 path,
@@ -544,20 +482,19 @@ class ExpertTreeRenderer:
                     grammar,
                     append_item,
                     path,
-                    append=False,
                 )
         else:
-            sequence = value_items(value)
+            sequence = shape.detail
             summary = f"<{len(sequence)} value{'s' if len(sequence) != 1 else ''}>"
             self._set_value_label(item, summary)
-            for index, entry in enumerate(sequence):
+            for index, occurrence_shape in enumerate(sequence):
                 self._render_sequence_occurrence(
                     root,
                     grammar,
                     path,
                     item,
                     index,
-                    value=entry,
+                    shape=occurrence_shape,
                     append=False,
                 )
             self._render_sequence_occurrence(
@@ -566,7 +503,7 @@ class ExpertTreeRenderer:
                 path,
                 item,
                 len(sequence),
-                value=None,
+                shape=None,
                 append=True,
             )
 
@@ -578,28 +515,20 @@ class ExpertTreeRenderer:
         item: QTreeWidgetItem,
         path: InputParameterPath,
         *,
-        append: bool | None = None,
         shape: ValueShape | None = None,
     ) -> None:
         self._clear_children(item)
-        value = binding.model_value_from(binding.parameters)
         if shape is None:
-            shape = describe_value(
-                grammar,
-                value,
-                allow_append=True if append is None else append,
-            )
+            shape = describe_value(grammar, binding.model_value_from(binding.parameters),
+                                   allow_append=False)
         if shape is None or shape.kind != "array":
             raise RuntimeError("Array child rendering requires an array ValueShape")
 
-        display_length, fixed, can_append, incomplete, child_shapes = shape.detail
-        values = value_items(value)
-        display = list(values)
-        if fixed:
-            display.extend([None] * max(0, display_length - len(display)))
-        minimum = grammar.min_length
-        draft = FixedArrayDraft(binding, minimum, value) if incomplete else None
-        for index, _component in enumerate(display):
+        display_length, _fixed, can_append, incomplete, child_shapes = shape.detail
+        draft = (FixedArrayDraft(binding, grammar.min_length,
+                                 binding.model_value_from(binding.parameters))
+                 if incomplete else None)
+        for index, child_shape in enumerate(child_shapes):
             child_placement = FieldPlacement(path, f"[{index}]")
             child_binding = (
                 DraftFieldBinding(binding, draft, index, child_placement)
@@ -612,19 +541,11 @@ class ExpertTreeRenderer:
                 )
             )
             child = self._new_item(item, child_placement.label, str(grammar.type))
-            if isinstance(child_binding, DraftFieldBinding):
-                self._install_editor(child, child_binding, child_placement)
-            else:
-                self._render_value(
-                    child_binding,
-                    child_placement,
-                    grammar.type,
-                    child,
-                    path,
-                    shape=child_shapes[index],
-                )
+            self._render_value(
+                child_binding, child_placement, grammar.type, child, path, shape=child_shape,
+            )
         if can_append:
-            index = len(values)
+            index = display_length
             child_placement = FieldPlacement(
                 path,
                 f"[{index}]",
@@ -654,7 +575,7 @@ class ExpertTreeRenderer:
         parent: QTreeWidgetItem,
         index: int,
         *,
-        value: Any,
+        shape: ValueShape | None,
         append: bool,
     ) -> None:
         label = f"[{index + 1}]"
@@ -686,17 +607,15 @@ class ExpertTreeRenderer:
             self._install_editor(item, binding, whole_placement)
             if not append:
                 item.setData(0, ExpertTreeRole.COLLAPSE, True)
-                occurrence_shape = describe_value(grammar, value, allow_append=False)
                 self._render_array_children(
                     binding,
                     placement,
                     grammar,
                     item,
                     path,
-                    shape=occurrence_shape,
+                    shape=shape,
                 )
         else:
-            occurrence_shape = None if append else describe_value(grammar, value)
             self._render_value(
                 binding,
                 placement,
@@ -704,7 +623,7 @@ class ExpertTreeRenderer:
                 item,
                 path,
                 append=not append,
-                shape=_SHAPE_UNSET if append else occurrence_shape,
+                shape=_SHAPE_UNSET if append else shape,
             )
         if not append:
             self._install_action(

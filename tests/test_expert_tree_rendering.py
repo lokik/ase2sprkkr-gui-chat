@@ -34,42 +34,31 @@ def _option(dialog, path):
     return item
 
 
-def test_table_cells_render_through_shared_scalar_editors(application, monkeypatch):
+@pytest.mark.parametrize("imported", [False, True])
+def test_table_cells_render_through_shared_scalar_editors(application, monkeypatch, imported):
     parameters = InputParameters.create("scf")
     option = parameters.SCF.NITER
     table_type = Table(columns=[Integer(), Real()], header=False)
     monkeypatch.setattr(option._definition, "type", table_type)
     monkeypatch.setattr(option._definition, "grammar_type", table_type)
-    option.set(table_type.convert([(1, 2.5), (3, 4.5)]))
+    if imported:
+        option._value = table_type.convert([[1, 2.5], [3, 4.5]])
+    else:
+        option.set(table_type.convert([(1, 2.5), (3, 4.5)]))
     dialog = InputParametersDialog(parameters)
     tree = dialog.tree_editor.tree
     item = _option(dialog, ("SCF", "NITER"))
 
     assert item.text(2) == "<Table>"
     assert item.childCount() == 2
-    first_row = item.child(0)
-    second_row = item.child(1)
-    assert isinstance(tree.itemWidget(first_row.child(0), 2), IntegerEditor)
-    assert isinstance(tree.itemWidget(first_row.child(1), 2), RealEditor)
-    editor = tree.itemWidget(second_row.child(1), 2)
-    editor.setValue(8.25)
-    assert dialog.session.value(("SCF", "NITER"))[1]["f1"] == 8.25
-    assert dialog.session.undo_stack.count() == 1
-    dialog.close()
-
-
-def test_table_structured_2d_imported_shape_keeps_existing_rendering(application, monkeypatch):
-    parameters = InputParameters.create("scf")
-    option = parameters.SCF.NITER
-    table_type = Table(columns=[Integer(), Real()], header=False)
-    monkeypatch.setattr(option._definition, "type", table_type)
-    monkeypatch.setattr(option._definition, "grammar_type", table_type)
-    option._value = table_type.convert([[1, 2.5], [3, 4.5]])
-    dialog = InputParametersDialog(parameters)
-    item = _option(dialog, ("SCF", "NITER"))
-
-    assert item.text(2) == "<Table>"
-    assert item.childCount() == 2
+    if not imported:
+        first_row, second_row = item.child(0), item.child(1)
+        assert isinstance(tree.itemWidget(first_row.child(0), 2), IntegerEditor)
+        assert isinstance(tree.itemWidget(first_row.child(1), 2), RealEditor)
+        editor = tree.itemWidget(second_row.child(1), 2)
+        editor.setValue(8.25)
+        assert dialog.session.value(("SCF", "NITER"))[1]["f1"] == 8.25
+        assert dialog.session.undo_stack.count() == 1
     dialog.close()
 
 
