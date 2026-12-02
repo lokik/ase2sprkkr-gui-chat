@@ -254,7 +254,17 @@ def test_job_source_change_recomputes_project_projection(tmp_path):
     )
     application.processEvents()
 
-    assert _find_project_item(dialog, "Unassigned").text(1) == "2"
+    unassigned = _find_project_item(dialog, "Unassigned")
+    assert unassigned.text(1) == "2"
+    dialog.project_tree.setCurrentItem(unassigned)
+    row = dialog.jobs.tree.topLevelItem(0).child(0)
+    from dataclasses import replace
+    updated = replace(source.job("free-1"), updated_at="2026-12-01T10:00:00+00:00")
+    source.replace_jobs((updated, source.job("free-2")), updated.id)
+    application.processEvents()
+    assert _find_project_item(dialog, "Unassigned") is unassigned
+    assert dialog.jobs.tree.topLevelItem(0).child(0) is row
+    assert updated in dialog.jobs.visible_jobs
     dialog.close()
 
 
@@ -778,3 +788,4 @@ def test_closing_browser_unbinds_its_shared_controller(tmp_path):
     browser.close()
     assert browser._closed
     assert not any(reference() is browser.jobs for reference in controller._views)
+

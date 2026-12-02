@@ -1,7 +1,7 @@
 """Three-pane browser for projects, persistent runs, and results."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import Future
 
@@ -138,7 +138,7 @@ class ProjectBrowserDialog(QWidget):
         self.jobs.tree.setEnabled(False)
         self.jobs.moveRunsRequested.connect(self._move_selected_runs)
         self.jobs.addResultRequested.connect(self._request_add_result)
-        self.jobs.jobsChanged.connect(self._refresh_project_projection)
+        self.jobs.membershipChanged.connect(self._refresh_project_projection)
 
 
         project_layout.addWidget(self.project_tree, 1)
@@ -397,17 +397,13 @@ class ProjectBrowserDialog(QWidget):
 
     def _populate_project_tree(self) -> None:
         previous = self._selected_project_id
-        available_refs = {job.id for job in self.jobs.all_jobs}
+        counts = Counter(job.project_id if job.project_id in self._projects_by_id else _UNASSIGNED
+                         for job in self.jobs.all_jobs)
         children: dict[str | None, list[Project]] = defaultdict(list)
         for project in self._projects:
             children[project.parent_id].append(project)
         for siblings in children.values():
             siblings.sort(key=lambda project: project.name.casefold())
-
-        unassigned_refs = {
-            job.id for job in self.jobs.all_jobs
-            if job.project_id not in self._projects_by_id
-        }
 
         self.project_tree.blockSignals(True)
         try:
@@ -416,10 +412,7 @@ class ProjectBrowserDialog(QWidget):
 
             def add_project(project: Project, parent: QTreeWidgetItem | None) -> None:
                 nonlocal selected_item
-                total = sum(
-                    job.project_id == project.id for job in self.jobs.all_jobs
-                )
-                item = QTreeWidgetItem([project.name, str(total)])
+                item = QTreeWidgetItem([project.name, str(counts[project.id])])
                 item.setData(0, _PROJECT_ID_ROLE, project.id)
                 item.setToolTip(0, project.id)
                 if parent is None:
@@ -434,8 +427,8 @@ class ProjectBrowserDialog(QWidget):
             for project in children.get(None, ()):
                 add_project(project, None)
 
-            if unassigned_refs:
-                item = QTreeWidgetItem(["Unassigned", str(len(unassigned_refs))])
+            if counts[_UNASSIGNED]:
+                item = QTreeWidgetItem(["Unassigned", str(counts[_UNASSIGNED])])
                 item.setData(0, _PROJECT_ID_ROLE, _UNASSIGNED)
                 self.project_tree.addTopLevelItem(item)
                 if previous == _UNASSIGNED:

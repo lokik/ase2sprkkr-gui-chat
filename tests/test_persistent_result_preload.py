@@ -114,6 +114,13 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     view.tree.setCurrentItem(first)
     assert shown[-1] == {"name": "first"}
     assert [name for name, _thread in source.calls] == ["first", "second"]
+
+    from dataclasses import replace
+    shown.clear()
+    source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-12-01T12:00:00+00:00")
+    controller._source_changed("first")
+    assert not shown
+    assert [job for job, _ in source.calls] == ["first", "second"]
     view.close()
 
 
@@ -341,3 +348,4 @@ def test_explicit_load_uses_selected_read_without_another_worker(monkeypatch):
     assert [job for job, _ in source.calls] == ["first"]
     assert adopted == [("first", {"name": "first"}, True)]
     view.close()
+
