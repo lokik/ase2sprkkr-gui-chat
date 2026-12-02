@@ -115,23 +115,17 @@ class SprkkrExecution:
         )
 
     def _input_source(self, potential_file):
-        if self.request.file_source is not None:
-            # The parsed atoms establish geometry, but the native POTFIL files
-            # remain authoritative and must never be regenerated from them.
-            return {"potential": False, "atoms": self.request.atoms}
-        if self.request.potential is not None:
-            return {"potential": self.request.potential, "potential_file": potential_file}
-        versions = self._reused_versions()
-        if versions:
-            # A string without potential_file selects ASE2SPRKKR's existing
-            # POTFIL path: it references the original bytes without rewriting.
-            path, version = versions[0]
-            if not version.available or not version.is_current(path):
-                raise PotentialVersionChanged(
-                    f"Source potential changed before calculation: {path}"
-                )
-            return {"potential": str(path)}
-        return {"atoms": self.request.atoms, "potential_file": potential_file}
+        request = self.request
+        if request.source_versions:
+            for path, version in request.source_versions:
+                if not version.available or not version.is_current(path):
+                    raise PotentialVersionChanged(f"Source potential changed before calculation: {path}")
+            if request.state_id is None:
+                return {"potential": False, "atoms": request.atoms}
+            return {"potential": str(request.source_versions[0][0])}
+        if request.potential is not None:
+            return {"potential": request.potential, "potential_file": potential_file}
+        return {"atoms": request.atoms, "potential_file": potential_file}
 
     def _notify_persistent_job_changed(self, record: RunRecord | None) -> None:
         callback = self._persistent_job_changed
@@ -147,7 +141,7 @@ class SprkkrExecution:
             logger.exception("Persistent-job change observer failed for %s", record.id)
 
     def _execute(self, calculator: SPRKKR):
-        validate = self._validate_file_input if self._reused_versions() else None
+        validate = self._validate_file_input if self.request.source_versions else None
         runner = self._create_runner(calculator)
         register_runner(self.cancellation, runner)
 
@@ -175,17 +169,9 @@ class SprkkrExecution:
             self._notify_persistent_job_changed(runner.record)
         return runner, result
 
-    def _reused_versions(self):
-        request = self.request
-        if request.file_source is not None:
-            return request.file_source.versions
-        if request.potential is None and not request.restart_scf and request.reusable_potential_version is not None:
-            return (request.reusable_potential_version,)
-        return ()
-
     def _validate_file_input(self, manifest):
         """Verify all reused source bytes against their staged manifest entries."""
-        for path, expected in self._reused_versions():
+        for path, expected in self.request.source_versions:
             staged = next((entry.version for entry in manifest.input_members
                            if entry.local_path == str(path)), None)
             if staged is None or staged != expected or not expected.is_current(path):

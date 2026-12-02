@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -50,7 +49,7 @@ def test_native_input_references_original_bytes_without_generating_fe2_pot(tmp_p
     expert = controller.create_calculation_request()
     request = _one_off_task_request(controller, parameters,
                                     expected_structure_generation=controller.structure_generation, parent=None)
-    assert request.reusable_potential_version == expert.reusable_potential_version
+    assert request.source_versions == expert.source_versions
     assert request.input_parameters is not parameters
     execution = _execution(request)
     assert execution.file_names() == ("Fe2_%T.inp", "Fe2.pot", "Fe2_%T.out")
@@ -68,7 +67,7 @@ def test_native_input_references_original_bytes_without_generating_fe2_pot(tmp_p
 @pytest.mark.parametrize("edit", [False, True])
 def test_restart_or_edit_invalidates_direct_file_reuse(tmp_path, edit):
     _source, controller = _file_backed_workspace(tmp_path)
-    assert controller.reusable_potential_version() is not None
+    assert controller.create_calculation_request().source_versions
     if edit:
         def change_geometry(atoms):
             atoms.positions[0, 0] += 0.2
@@ -79,10 +78,9 @@ def test_restart_or_edit_invalidates_direct_file_reuse(tmp_path, edit):
     else:
         controller.use_for_new_calculation()
     assert controller.restarted
-    assert controller.reusable_potential_version() is None
     request = controller.create_calculation_request()
     assert request.restart_scf
-    assert request.reusable_potential_version is None
+    assert not request.source_versions
     assert _execution(request)._input_source("Fe2.pot") == {
         "atoms": request.atoms, "potential_file": "Fe2.pot"
     }
@@ -91,8 +89,7 @@ def test_restart_or_edit_invalidates_direct_file_reuse(tmp_path, edit):
 def test_staged_manifest_must_match_original_potential_version(tmp_path):
     source, controller = _file_backed_workspace(tmp_path)
     request = controller.create_calculation_request()
-    assert request.reusable_potential_version is not None
-    path, version = request.reusable_potential_version
+    (path, version), = request.source_versions
     assert path == source
     execution = _execution(request)
     from kkrunner.files import FileEntry, FileManifest
@@ -111,10 +108,8 @@ def test_staged_manifest_must_match_original_potential_version(tmp_path):
         execution._validate_file_input(good_manifest)
 
 
-def test_explicit_potential_is_not_overridden_by_workspace_file(tmp_path):
+@pytest.mark.parametrize("override", [{"potential": "other.pot"}, {"restart_scf": True}])
+def test_request_cannot_combine_reused_files_and_replacement(tmp_path, override):
     _source, controller = _file_backed_workspace(tmp_path)
-    request = replace(controller.create_calculation_request(), potential="other.pot")
-    execution = _execution(request)
-    assert execution._input_source("new.pot") == {
-        "potential": "other.pot", "potential_file": "new.pot"
-    }
+    with pytest.raises(ValueError, match="Reused potential files"):
+        replace(controller.create_calculation_request(), **override)

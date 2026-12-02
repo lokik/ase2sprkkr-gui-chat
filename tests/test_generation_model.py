@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 
 from ase import Atoms
-from ase2sprkkr.sprkkr.input_sources import ExistingPotentialInput
 from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
@@ -267,7 +266,7 @@ def test_file_backed_result_records_its_source_without_adopting_it(tmp_path):
     atoms = Atoms("Fe")
     request = CalculationRequest(
         atoms, None, str(tmp_path), None,
-        file_source=ExistingPotentialInput(SimpleNamespace(atoms=atoms), None, ((source, source_version),)),
+        source_versions=((source, source_version),),
     )
     loaded = LoadedResult(
         _result("SCF", produces_potential=True), output, atoms, None,
