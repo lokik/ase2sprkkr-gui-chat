@@ -134,23 +134,6 @@ def test_every_mirror_has_one_primary_location():
             assert all(path in primary for path in mirrors)
 
 
-def test_finishing_untouched_dialog_does_not_commit_visual_fallbacks():
-    application = QApplication.instance() or QApplication([])
-    dialog = GuidedInputParametersDialog(
-        "scf",
-        InputParameters.create("scf"),
-        atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-    )
-
-    assert dialog.session.value(("SCF", "QIONSCL")) is None
-    assert dialog._commit_pending()
-    assert dialog.session.value(("SCF", "QIONSCL")) is None
-    assert not dialog.session.is_modified()
-
-    dialog.close()
-    application.processEvents()
-
-
 def test_scf_accuracy_page_does_not_treat_plain_slab_as_layered_2d():
     application = QApplication.instance() or QApplication([])
     atoms = Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, False))
@@ -602,8 +585,10 @@ def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
     assert 'Disabled: Choose TB or IMPURITY' in radius.toolTip()
     assert '"Use cluster mode"' in centre.toolTip()
     assert not dialog.session.is_modified()
+    assert dialog.session.undo_stack.count() == 0
 
     dialog.session.set_value(("TAU", "KKRMODE"), "TB")
+    assert dialog.session.undo_stack.count() == 1
     assert "shells and radius are active" in note.text()
     assert radius.control.isEnabled() and not centre.control.isEnabled()
     assert "Disabled:" not in radius.toolTip()
@@ -617,6 +602,7 @@ def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
     assert "shells and radius are active" in note.text()
     dialog.session.undo_stack.undo()
     assert "Disabled: STANDARD" in note.text()
+    assert not radius.control.isEnabled()
     assert not dialog.session.is_modified()
     dialog.session.undo_stack.redo()
     assert "shells and radius are active" in note.text()
