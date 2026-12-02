@@ -97,13 +97,9 @@ class SubmissionConflictDialog(QDialog):
     def proposed_record(self):
         return self._conflict.record
 
-    @property
-    def conflicting_records(self):
-        return self._conflict.conflicts
-
-    def selected_keys(self, *, runs_only=False) -> tuple[tuple, ...]:
+    def selected_records(self, *, runs_only=False) -> tuple:
         return tuple(
-            item.data(0, Qt.ItemDataRole.UserRole).key
+            item.data(0, Qt.ItemDataRole.UserRole)
             for index in range(self.details.topLevelItemCount())
             for item in (self.details.topLevelItem(index),)
             if item.data(0, Qt.ItemDataRole.UserRole) is not None
@@ -113,7 +109,7 @@ class SubmissionConflictDialog(QDialog):
 
     def set_conflicts(self, conflict, *, errors=None) -> None:
         """Replace the live blocker list, retaining checked jobs that remain."""
-        selected = set(self.selected_keys()) if self.details.topLevelItemCount() else set()
+        selected = {record.key for record in self.selected_records()}
         self._conflict = conflict
         self._verified = True
         self._errors = dict(errors or {})
@@ -203,8 +199,8 @@ class SubmissionConflictDialog(QDialog):
 
     def _update_buttons(self, *_args) -> None:
         idle = self.operation is None
-        self.stop_button.setEnabled(idle and bool(self.selected_keys(runs_only=True)))
-        self.delete_button.setEnabled(not self.deleting and bool(self.selected_keys()))
+        self.stop_button.setEnabled(idle and bool(self.selected_records(runs_only=True)))
+        self.delete_button.setEnabled(not self.deleting and bool(self.selected_records()))
         self.refresh_button.setEnabled(idle)
         self.calculate_button.setEnabled(
             idle and self._verified and not self._conflict.conflicts
@@ -214,7 +210,7 @@ class SubmissionConflictDialog(QDialog):
     def _request(self, action: str) -> None:
         if self.deleting or (self.operation is not None and action != "delete"):
             return
-        selected = () if action == "refresh" else self.selected_keys(runs_only=action == "stop")
+        selected = () if action == "refresh" else self.selected_records(runs_only=action == "stop")
         if action != "refresh" and not selected:
             return
         if action == "delete":

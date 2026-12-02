@@ -266,7 +266,6 @@ class SprkkrRunWindow(RunMonitorWindow):
         dialog = self._conflict_dialog
         operation = dialog.operation
         proposed = dialog.proposed_record
-        records = dialog.conflicting_records
 
         def finished(outcome, error):
             if self._conflict_dialog is dialog and dialog.operation is operation:
@@ -274,12 +273,12 @@ class SprkkrRunWindow(RunMonitorWindow):
 
         self._start_background_operation(
             f"resolve-conflicting-runs/{action}/{id(operation)}",
-            lambda: self._resolve_conflict_action(action, tuple(selected), proposed, records),
+            lambda: self._resolve_conflict_action(action, selected, proposed),
             finished,
         )
 
     def _resolve_conflict_action(
-        self, action: str, selected: tuple, proposed, records
+        self, action: str, selected: tuple, proposed
     ) -> tuple:
         """Resolve only selected records, then recheck the global reservations.
 
@@ -301,11 +300,8 @@ class SprkkrRunWindow(RunMonitorWindow):
                     logger.exception("Failed to refresh conflicting job statuses")
                     errors["Refresh"] = str(exc)
             elif action in ("stop", "delete"):
-                by_key = {record.key: record for record in records}
-                for key in selected:
-                    record = by_key.get(key)
-                    if record is None:
-                        continue
+                for record in selected:
+                    key = record.key
                     try:
                         if action == "stop":
                             manager.cancel(record)

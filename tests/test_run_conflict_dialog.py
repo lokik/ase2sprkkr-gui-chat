@@ -95,7 +95,7 @@ def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
     _select(dialog)
     assert dialog.delete_button.isEnabled()
     dialog.stop_button.click()
-    assert requests == [("stop", (conflict.conflicts[0].key,))]
+    assert requests == [("stop", (conflict.conflicts[0],))]
     assert not dialog.calculate_button.isEnabled()
     assert app is QApplication.instance()
 
