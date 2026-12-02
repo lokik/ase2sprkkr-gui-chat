@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
@@ -73,7 +73,8 @@ class FieldView:
         tooltip = self.editor.toolTip()
         if primary_title:
             tooltip += f"\n\nPrimary location: {primary_title}"
-        self.label.setToolTip(tooltip)
+        if self.label.toolTip() != tooltip:
+            self.label.setToolTip(tooltip)
 
     def reveal(self, path: InputParameterPath, index: int | None) -> None:
         if self.detail_toggle is not None:
@@ -86,40 +87,36 @@ class FieldView:
 
 @dataclass(eq=False)
 class GroupView:
-    """Rendered group with its fields, optional toggle and dynamic note."""
+    """Rendered group and its optional dynamic presentation."""
 
     spec: GroupSpec
     widget: QGroupBox
-    fields: list[FieldView] = field(default_factory=list)
     toggle: QToolButton | None = None
     note: QLabel | None = None
 
     def apply_presentation(self, context: PresentationContext) -> None:
-        visible = self.spec.visible_when(context) if self.spec.visible_when else True
-        self.widget.setVisible(bool(visible))
-        title = self.spec.title_when(context) if self.spec.title_when else self.spec.title
-        if self.toggle is None:
-            self.widget.setTitle(title)
-        else:
-            self.toggle.setText(title)
-        if self.note is not None:
-            text = self.spec.note_when(context) if self.spec.note_when else self.spec.note or ""
-            self.note.setText(text)
+        if self.spec.visible_when:
+            self.widget.setVisible(bool(self.spec.visible_when(context)))
+        if self.spec.title_when:
+            (self.widget.setTitle if self.toggle is None else self.toggle.setText)(
+                self.spec.title_when(context)
+            )
+        if self.spec.note_when:
+            self.note.setText(self.spec.note_when(context))
 
 
 @dataclass(eq=False)
 class PageView:
-    """Rendered page and its groups."""
+    """Rendered page and its scroll area."""
 
     spec: PageSpec
     scroll: QScrollArea
-    groups: list[GroupView] = field(default_factory=list)
 
 
 class GuidedFormRenderer(QObject):
     """Own the anatomy, presentation state and validation state of a form."""
 
-    statusChanged = pyqtSignal()
+    statusChanged = pyqtSignal(bool)  # whether the model changed
 
     def __init__(
         self,
@@ -138,10 +135,9 @@ class GuidedFormRenderer(QObject):
         self._select_page = select_page
         self.primary_pages = spec.primary_pages()
         self._page_titles = {page.id: page.title for page in spec.pages}
-        self.page_views: list[PageView] = []
+        self._group_views: list[GroupView] = []
         self.field_views: list[FieldView] = []
         self._views_by_path: dict[InputParameterPath, list[FieldView]] = defaultdict(list)
-        self._views_by_editor: dict[ParameterEditor, FieldView] = {}
         self._group_notes: dict[str, QLabel] = {}
         self._rule_errors: dict[InputParameterPath, tuple[FieldView, str]] = {}
 
@@ -182,15 +178,12 @@ class GuidedFormRenderer(QObject):
     def views_for(self, path: InputParameterPath) -> tuple[FieldView, ...]:
         return tuple(self._views_by_path.get(path, ()))
 
-    def view_for_editor(self, editor: ParameterEditor) -> FieldView:
-        return self._views_by_editor[editor]
-
     def group_note(self, group_id: str) -> QLabel:
         return self._group_notes[group_id]
 
     def _validate_paths(self) -> None:
         """Reject specifications referring to options absent from the task."""
-        for path in self.spec.all_paths():
+        for path in self.primary_pages:
             try:
                 self.session.option(path)
             except (AttributeError, KeyError) as exc:
@@ -209,12 +202,11 @@ class GuidedFormRenderer(QObject):
         layout.setSpacing(SPACE_MD)
         for group_spec in spec.groups:
             group = self._add_group(page, group_spec, content)
-            page.groups.append(group)
+            self._group_views.append(group)
             layout.addWidget(group.widget)
         layout.addStretch(1)
         scroll.setWidget(content)
         self.pages_widget.addWidget(scroll)
-        self.page_views.append(page)
 
     def _add_group(
         self,
@@ -250,7 +242,7 @@ class GuidedFormRenderer(QObject):
 
         group = GroupView(spec, group_widget, toggle=toggle)
         for row, placement in enumerate(spec.fields):
-            view = self._add_field(
+            self._add_field(
                 page,
                 group,
                 fields,
@@ -259,7 +251,6 @@ class GuidedFormRenderer(QObject):
                 placement,
                 column=row % 2 if paired else None,
             )
-            group.fields.append(view)
 
         if spec.note or spec.note_when:
             note = QLabel(spec.note or "", fields)
@@ -314,7 +305,6 @@ class GuidedFormRenderer(QObject):
         label = QLabel(placement.label, parent)
         label.setFixedWidth(LABEL_WIDTH)
         label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        label.setToolTip(editor.toolTip())
         display_widgets: list[QWidget]
         auxiliary: list[QWidget] = []
         block_layout: QVBoxLayout | None = None
@@ -379,8 +369,8 @@ class GuidedFormRenderer(QObject):
             lambda _path, _page_id, _message, source=view:
             self._editor_validation_changed(source)
         )
+        editor.setAccessibleName(placement.label.rstrip(":"))
         self.field_views.append(view)
-        self._views_by_editor[editor] = view
         for path in placement.paths:
             self._views_by_path[path].append(view)
         return view
@@ -394,7 +384,7 @@ class GuidedFormRenderer(QObject):
 
     def _editor_validation_changed(self, view: FieldView) -> None:
         self._update_field_tooltip(view)
-        self.statusChanged.emit()
+        self.statusChanged.emit(False)
 
     @staticmethod
     def _missing(value: Any) -> bool:
@@ -425,25 +415,22 @@ class GuidedFormRenderer(QObject):
         """Apply rules to views without mutating parameters or undo history."""
         context = PresentationContext(self.session.working_parameters, self.atoms)
         rule_errors: dict[InputParameterPath, tuple[FieldView, str]] = {}
-        for page in self.page_views:
-            for group in page.groups:
-                group.apply_presentation(context)
+        for group in self._group_views:
+            group.apply_presentation(context)
 
         for view in self.field_views:
             placement = view.placement
-            visible = placement.visible_when(context) if placement.visible_when else True
-            view.set_visible(bool(visible))
-            enabled = placement.enabled_when(context) if placement.enabled_when else True
-            reason = (
-                placement.disabled_reason_when(context)
-                if not enabled and placement.disabled_reason_when
-                else None
-            )
-            view.set_enabled(bool(enabled), reason)
-            label = placement.label_when(context) if placement.label_when else placement.label
-            view.set_label(label)
-            help_text = placement.tooltip_when(context) if placement.tooltip_when else ""
-            view.editor.set_presentation_help(help_text)
+            if placement.visible_when:
+                view.set_visible(bool(placement.visible_when(context)))
+            if placement.enabled_when:
+                enabled = bool(placement.enabled_when(context))
+                reason = (
+                    placement.disabled_reason_when(context)
+                    if not enabled and placement.disabled_reason_when else None
+                )
+                view.set_enabled(enabled, reason)
+            if placement.label_when:
+                view.set_label(placement.label_when(context))
             self._update_field_tooltip(view)
             if placement.required_when and placement.required_when(context):
                 for path in placement.paths:
@@ -458,7 +445,7 @@ class GuidedFormRenderer(QObject):
 
         self._rule_errors = rule_errors
         if emit:
-            self.statusChanged.emit()
+            self.statusChanged.emit(True)
 
     def update_changed(self, changed: set[InputParameterPath]) -> None:
         for view in self.field_views:
