@@ -89,17 +89,3 @@ def test_historical_result_never_substitutes_a_different_calculation(tmp_path):
     assert new.value is new_value
     assert new.warning is None
     assert "open" in new.actions
-
-
-def test_uncaptured_file_cannot_be_adopted_by_old_gui_result(tmp_path):
-    path = tmp_path / "missing.dos"
-    store = ResultStore()
-    record, value = _add_result(store, path)
-    path.write_text("later run")
-    presentation = present_result_record(
-        store, record, current_structure_id=store.state_for_result(record).structure_id,
-        current_state_id=record.input_state_id,
-    )
-    native = next(item for item in presentation.values if item.value is value)
-    assert native.actions == ("open_unverified", "open_directory", "plot_unverified")
-    assert "separately" in native.warning

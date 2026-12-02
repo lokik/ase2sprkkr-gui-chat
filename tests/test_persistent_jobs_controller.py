@@ -322,7 +322,8 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     late.write_text("new calculation")
     controller._refresh_cached_presentations((job.id,))
     shown = next(item for item in view.result_widget._current_presentation.values if item.value is value)
-    assert "plot_unverified" in shown.actions and shown.warning and not value.is_current()
+    assert shown.actions == ("open_unverified", "open_directory", "plot_unverified")
+    assert "separately" in shown.warning and not value.is_current()
     view.close()
 
 
