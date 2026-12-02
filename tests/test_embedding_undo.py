@@ -224,6 +224,9 @@ def test_symmetry_occupation_is_a_single_complete_undo_step(dialog, atoms):
     assert not dialog.draft.entries
     dialog._redo()
     assert all(entry.occupation == {"Fe": 1.} for entry in dialog.draft.entries.values())
+    result = dialog.draft.to_atoms()
+    assert len(result) == 6
+    assert all(s.occupation.to_dict(True) == {"Fe": 1.0} for s in result.sites)
     assert atoms.get_chemical_symbols() == ["Cu"]
 
 
@@ -345,13 +348,19 @@ def test_undo_to_original_cluster_preserves_unchanged_acceptance(atoms):
     draft = EmbeddingDraft(atoms)
     draft.include([draft.center])
     original = draft.to_atoms()
+    original.sites[0].magnetisation = np.array([0.1, 0.25])
     dialog = BuildEmbeddingDialog(original)
+    assert dialog.draft.is_unchanged()
+    assert dialog.draft.to_atoms() is original
     dialog.occupation.rows[0]["elem"].setText("Fe")
     assert not dialog.draft.is_unchanged()
+    assert not dialog.draft.would_discard_radial_data()
     dialog._undo()
     assert dialog.draft.is_unchanged()
     dialog._accept()
     assert dialog.result_atoms is original
+    assert dialog.result_atoms.embedding_host is atoms
+    np.testing.assert_array_equal(dialog.result_atoms.sites[0].magnetisation, [.1, .25])
 
 
 def test_normalized_occupation_numbers_merge_both_components_into_one_edit(atoms):
