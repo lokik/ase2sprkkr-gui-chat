@@ -130,47 +130,23 @@ def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(tmp_path,
     window.close()
 
 
-def test_new_unusable_parse_does_not_inherit_cached_structure(tmp_path, native_output_result):
-    """A new import without atoms must not inherit another structure."""
+def test_import_distinguishes_changed_output_and_unusable_structure(tmp_path, native_output_result):
     output = tmp_path / "SCF.out"
-    output.write_text("unchanged output", encoding="utf-8")
+    output.write_text("first calculation")
     controller = WorkspaceController()
-
     first = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
-    assert first is not None
     assert first.output_state_id is not None
 
-    missing_structure = LoadedResult(
-        result=first.result,
-        output_path=output,
-        potential_path=None,
-        atoms=None,
-        potential_error=ValueError("no structure"),
-        directory=str(tmp_path),
-        input_parameters=None,
-    )
-    second = controller.adopt_external_result(missing_structure).record
-
-    assert second is not None
+    missing = LoadedResult(first.result, output, None, None, ValueError("no structure"), str(tmp_path))
+    second = controller.adopt_external_result(missing).record
     assert second.id != first.id
     assert controller.result_store.state_for_result(second) is None
     assert controller.result_store.state_for_result(first) is not None
 
-
-def test_overwritten_output_path_creates_new_result(tmp_path, native_output_result):
-    output = tmp_path / "SCF.out"
-    output.write_text("first", encoding="utf-8")
-    controller = WorkspaceController()
-
-    first = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
-    assert first is not None
-
-    output.write_text("a different second calculation", encoding="utf-8")
-    second = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
-
-    assert second is not None
-    assert second.id != first.id
-    assert len(controller.result_store.results) == 2
+    output.write_text("different second calculation")
+    third = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
+    assert third.output_state_id is not None
+    assert controller.result_store.results == (third, second, first)
 
 
 @pytest.mark.parametrize("potential_error", [None, ValueError("invalid POT section")])
