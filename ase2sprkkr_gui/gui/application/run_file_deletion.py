@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from kkrunner.files.queries import remote_file_cleanup
+from kkrunner.runs.conflicts import FileReference, file_reference_overlaps
 
 
 @dataclass(frozen=True)
@@ -107,46 +108,22 @@ def _absolute(path: str, directory: str) -> str:
     return os.path.abspath(os.path.join(directory, os.fspath(path)))
 
 
-def referenced_local_paths(manifest, directory: str) -> tuple[str, ...]:
-    """All local manifest paths, including input, cache and captured versions."""
-    if manifest is None:
-        return ()
-    entries = (
-        *manifest.inputs, *manifest.outputs, *(cache.file for cache in manifest.caches),
-        manifest.stdin, manifest.stdout, manifest.stderr,
-    )
-    paths = [
-        _absolute(entry.local_path, directory)
-        for entry in entries
-        if entry is not None and entry.local_path is not None
-    ]
-    paths.extend(
-        _absolute(version.path, directory)
-        for version in (*manifest.input_versions, *manifest.output_versions)
-    )
-    return tuple(sorted(set(paths)))
-
-
 def declared_local_kinds(manifest, directory: str) -> dict[str, str]:
-    """Expected filesystem kinds from persisted entries, not filesystem observations."""
+    """Concrete deletion candidates and their recorded filesystem kinds."""
     if manifest is None:
         return {}
-    entries = (
-        *manifest.inputs, *manifest.outputs, *(cache.file for cache in manifest.caches),
-        manifest.stdin, manifest.stdout, manifest.stderr,
-    )
     result = {}
-    for entry in entries:
-        if entry is None or entry.local_path is None:
+    for entry in manifest.concrete_entries:
+        if entry.local_path is None:
             continue
         path = _absolute(entry.local_path, directory)
         kind = entry.kind
         if path in result and result[path] != kind:
             raise ValueError(f"Conflicting file/directory declarations: {path}")
         result[path] = kind
-    for version in (*manifest.input_versions, *manifest.output_versions):
+    for version in manifest.all_versions:
         path = _absolute(version.path, directory)
-        result.setdefault(path, "file")
+        result.setdefault(path, version.kind)
     return result
 
 
@@ -154,48 +131,25 @@ def referenced_remote_paths(manifest) -> tuple[str, ...]:
     """Collect exact target-side manifest paths for an optional SSH cleanup."""
     if manifest is None:
         return ()
-    entries = (
-        *manifest.inputs, *manifest.outputs, *(cache.file for cache in manifest.caches),
-        manifest.stdin, manifest.stdout, manifest.stderr,
-    )
     return tuple(sorted({
-        entry.remote_path for entry in entries
-        if entry is not None and entry.remote_path is not None
+        entry.remote_path for entry in manifest.concrete_entries
+        if entry.remote_path is not None
     }))
-
-
-def _references_for(
-    path: str, directory: bool, other_references: Iterable[str],
-) -> tuple[str, ...]:
-    """A directory is shared when another record refers to a descendant.
-
-    Also protect an individual file if another run references an ancestor
-    directory, because that run may own the entire directory's contents.
-    """
-    real = os.path.realpath(path)
-    matches = []
-    for candidate in other_references:
-        reference = os.path.realpath(candidate)
-        if reference == real or (
-            directory and os.path.commonpath((real, reference)) == real
-        ) or os.path.commonpath((real, reference)) == reference:
-            matches.append(candidate)
-    return tuple(matches)
 
 
 def plan_file_deletion(
     candidates: Iterable[str],
     *,
-    other_references: Iterable[str],
+    other_references: Iterable[FileReference],
     remote_references: Iterable[str] = (),
-    reference_details: Mapping[str, Iterable[str]] | None = None,
+    reference_details: Mapping[FileReference, Iterable[str]] | None = None,
     expected_kinds: Mapping[str, str] | None = None,
 ) -> FileDeletionPlan:
     """Preview manifest files and directories, including complete directory trees."""
     other_references = tuple(other_references)
     referrers = {
-        os.path.realpath(path): tuple(sorted(set(labels)))
-        for path, labels in (reference_details or {}).items()
+        reference: tuple(sorted(set(labels)))
+        for reference, labels in (reference_details or {}).items()
     }
     files: list[str] = []
     shared: list[str] = []
@@ -247,12 +201,15 @@ def plan_file_deletion(
             snapshot = FileDeletionSnapshot(
                 path, info.st_mtime_ns, info.st_size, info.st_dev, info.st_ino,
             )
-        matches = _references_for(path, is_dir, other_references)
+        matches = tuple(
+            reference for reference in other_references
+            if file_reference_overlaps(path, reference, directory=is_dir)
+        )
         if matches:
             labels = sorted({
                 label
                 for reference in matches
-                for label in referrers.get(os.path.realpath(reference), ())
+                for label in referrers.get(reference, ())
             })
             shared_details.append((path, tuple(labels)))
             if is_dir:

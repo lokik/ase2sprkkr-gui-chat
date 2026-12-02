@@ -11,23 +11,23 @@ import posixpath
 from kkrunner.runs import RunManager, RunRecord
 from typing import Any
 
+from kkrunner.client.file_access import FileAccess
+from kkrunner.files.paths import local_path_identities
 from kkrunner.runs.conflicts import (
-    file_reference_overlaps, filesystem_namespace, referenced_paths,
+    FileReference, file_reference_overlaps, filesystem_namespace, referenced_paths,
 )
 from ase2sprkkr_gui.gui.application.imported_project_results import assignments
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
     FileDeletionPlan, RemoteFileReview, declared_local_kinds, delete_local_files,
-    expected_identity, plan_file_deletion, referenced_local_paths,
-    referenced_remote_paths, snapshot_from_review,
+    expected_identity, plan_file_deletion, referenced_remote_paths, snapshot_from_review,
 )
 
 logger = logging.getLogger(__name__)
 
 
-def _run_records(manager):
-    """Include process-local reservations in the same file-reference scope."""
-    for store in (manager.store, *manager.conflict_stores):
-        yield from store.runs()
+def _has_remote_files(record):
+    target = record.execution.target
+    return target.available and target.transfers_files(shared_filesystem=record.files.shared_filesystem)
 
 
 def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, job: Any) -> FileDeletionPlan:
@@ -43,7 +43,7 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     if not job.is_final:
         raise RuntimeError("Files of active or unknown calculations cannot be deleted")
 
-    runs = tuple(_run_records(manager))
+    runs = tuple(manager.file_reference_records())
     imported = assignments(projects)
     remote: tuple[str, ...] = ()
     if job.imported_path is not None:
@@ -58,17 +58,16 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
         if not record.state.is_terminal:
             raise RuntimeError("The calculation is no longer in a final state")
         directory = str(record.execution.directory.local)
-        candidates = referenced_local_paths(record.files, directory)
         candidate_kinds = declared_local_kinds(record.files, directory)
+        candidates = tuple(candidate_kinds)
         remote = (
             referenced_remote_paths(record.files)
-            if not record.execution.transport.is_local else ()
+            if _has_remote_files(record) else ()
         )
         ignored_key = None
         ignored_run_key = record.key
 
-    other_paths: list[str] = []
-    reference_details: dict[str, set[str]] = {}
+    reference_details: dict[FileReference, set[str]] = {}
     for record in runs:
         if record.key == ignored_run_key:
             continue
@@ -77,33 +76,30 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
             f"Run {record.id} ({metadata.get('dataset') or 'unknown dataset'}, "
             f"project {record.project_id or 'unassigned'})"
         )
-        for path in referenced_local_paths(
-            record.files, str(record.execution.directory.local)
-        ):
-            other_paths.append(path)
-            reference_details.setdefault(path, set()).add(label)
+        for reference in referenced_paths(record, remote=False):
+            reference_details.setdefault(reference, set()).add(label)
 
     for key, project_id in imported.items():
         if key == ignored_key:
             continue
         path = key.split("::", 1)[0]
-        other_paths.append(path)
-        reference_details.setdefault(path, set()).add(
-            f"Imported result (project {project_id or 'unassigned'})"
-        )
+        for identity in local_path_identities(path):
+            reference_details.setdefault(FileReference(identity), set()).add(
+                f"Imported result (project {project_id or 'unassigned'})"
+            )
     return plan_file_deletion(
-        candidates, other_references=other_paths, remote_references=remote,
+        candidates, other_references=reference_details, remote_references=remote,
         reference_details=reference_details, expected_kinds=candidate_kinds,
     )
 
 
-def _remote_reference_details(manager: RunManager, record: RunRecord) -> dict[str, tuple[str, ...]]:
+def _remote_reference_details(manager: RunManager, record: RunRecord) -> dict[FileReference, tuple[str, ...]]:
     """Other persisted runs referencing the same execution filesystem."""
-    references: dict[str, set[str]] = {}
-    for other in _run_records(manager):
+    references: dict[FileReference, set[str]] = {}
+    for other in manager.file_reference_records():
         if (
             other.key == record.key
-            or other.execution.transport.is_local
+            or other.execution.target.is_local
             or filesystem_namespace(other) != filesystem_namespace(record)
         ):
             continue
@@ -112,9 +108,9 @@ def _remote_reference_details(manager: RunManager, record: RunRecord) -> dict[st
             f"Run {other.id} ({metadata.get('dataset') or 'unknown dataset'}, "
             f"project {other.project_id or 'unassigned'})"
         )
-        for path in referenced_paths(other):
-            references.setdefault(posixpath.normpath(path), set()).add(label)
-    return {path: tuple(sorted(labels)) for path, labels in references.items()}
+        for reference in referenced_paths(other, remote=True):
+            references.setdefault(reference, set()).add(label)
+    return {reference: tuple(sorted(labels)) for reference, labels in references.items()}
 
 
 def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFileReview:
@@ -122,11 +118,11 @@ def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFile
     if job is None or job.imported_path is not None or not job.is_final:
         raise ValueError("Remote deletion is available only for finished tracked SSH runs")
     record = manager.store.get(str(job_id))
-    if record.execution.transport.is_local or not record.execution.available:
+    if not _has_remote_files(record):
         raise ValueError("This run has no remote files")
     candidates = referenced_remote_paths(record.files)
     referrers = _remote_reference_details(manager, record)
-    replies = manager.client_for(record).inspect_remote_files(record, candidates)
+    replies = FileAccess(record.execution.target).inspect_remote_files(record, candidates)
     snapshots = []
     unavailable = []
     for item in replies:
@@ -150,7 +146,7 @@ def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFile
     )
     shared = tuple(sorted(path for path, _labels in details))
     return RemoteFileReview(
-        record.execution.transport.host, tuple(snapshots),
+        record.execution.target.host, tuple(snapshots),
         shared, details, tuple(unavailable),
     )
 
@@ -160,7 +156,7 @@ def capture_remote_cleanup(manager: RunManager, job_id: str, job: Any) -> Any:
     if job is None or not job.is_final or job.imported_path is not None:
         raise ValueError("Remote cleanup requires a finished persisted run")
     record = manager.store.get(str(job_id))
-    if record.execution.transport.is_local or not record.execution.available:
+    if not _has_remote_files(record):
         raise ValueError("The selected run has no SSH connection")
     return record
 
@@ -212,7 +208,7 @@ def cleanup_remote_files(
     if not approved:
         return tuple(skipped)
     try:
-        outcomes = manager.client_for(record).delete_remote_files(record, approved)
+        outcomes = FileAccess(record.execution.target).delete_remote_files(record, approved)
     except Exception as exc:  # noqa: BLE001 - background SSH I/O boundary
         logger.warning("Remote cleanup failed on %s: %s", review.host, exc)
         outcomes = tuple(
