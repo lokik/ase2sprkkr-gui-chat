@@ -11,7 +11,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QDialog
 
 from ase2sprkkr_gui.gui.dialogs import guided_input
-from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
+from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog, edit_input_parameters, edit_input_parameters_session
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.bindings import values_equal
 from ase2sprkkr_gui.gui.input_parameters.field_binding import create_field_binding
@@ -88,19 +88,25 @@ def test_expert_binding_mutate_is_atomic_after_partial_callback_failure():
     assert session.undo_stack.count() == 0
 
 
-def test_expert_dialog_forks_supplied_session(application):
-    session = create_input_parameters_session(InputParameters.create("scf"))
-    before = _editable_values(session.result())
-    history_count = session.undo_stack.count()
+@pytest.mark.parametrize("standalone", [False, True])
+def test_expert_edit_isolates_supplied_parameters_or_session(application, monkeypatch, standalone):
+    parameters = InputParameters.create("scf")
+    session = create_input_parameters_session(parameters)
+    before = _editable_values(parameters)
 
-    dialog = InputParametersDialog(session)
-    assert dialog.session is not session
-    dialog.session.set_value(("SCF", "NITER"), 17)
+    def edit(dialog):
+        assert dialog.session is not session
+        assert dialog._allow_incomplete
+        dialog.session.set_value(("SCF", "NITER"), 17)
+        return QDialog.DialogCode.Accepted
 
-    assert values_equal(_editable_values(session.result()), before)
-    assert session.undo_stack.count() == history_count
-    assert dialog.parameters().SCF.NITER() == 17
-    dialog.close()
+    monkeypatch.setattr(InputParametersDialog, "exec", edit)
+    accepted = (edit_input_parameters(parameters) if standalone
+                else edit_input_parameters_session(session).result())
+    assert values_equal(_editable_values(parameters), before)
+    assert values_equal(_editable_values(session.working_parameters), before)
+    assert session.undo_stack.count() == 0
+    assert accepted.SCF.NITER() == 17
 
 
 def test_expert_bound_energy_compound_edit_commits_once_and_undoes_once(application):
