@@ -270,10 +270,7 @@ def test_manual_refresh_reads_external_project_changes_once(tmp_path, monkeypatc
 
     second = ProjectRepository(directory)
     snapshot = second.project(project.id)
-    second.save(
-        snapshot.modify(name="Changed elsewhere"),
-        expected_generation=snapshot.generation,
-    )
+    second.save(snapshot.modify(name="Changed elsewhere"))
 
     assert _find_project_item(dialog, "Original")
     reads = []
@@ -301,10 +298,7 @@ def test_conflict_replays_only_requested_project_change(tmp_path, monkeypatch):
 
     external = ProjectRepository(directory)
     current = external.project(project.id)
-    external.save(
-        current.modify(name="Externally renamed"),
-        expected_generation=current.generation,
-    )
+    external.save(current.modify(name="Externally renamed"))
 
     monkeypatch.setattr(
         QMessageBox,
@@ -334,20 +328,17 @@ def test_failed_conflict_retry_reloads_external_project_state(tmp_path, monkeypa
 
     external = ProjectRepository(directory)
     current = external.project(project.id)
-    external.save(
-        current.modify(name="Changed elsewhere"),
-        expected_generation=current.generation,
-    )
+    external.save(current.modify(name="Changed elsewhere"))
 
     original_save = repository.save
     save_calls = 0
 
-    def fail_retry(edited, *, expected_generation):
+    def fail_retry(edited):
         nonlocal save_calls
         save_calls += 1
         if save_calls == 2:
             raise ProjectRepositoryError("simulated write failure")
-        return original_save(edited, expected_generation=expected_generation)
+        return original_save(edited)
 
     monkeypatch.setattr(repository, "save", fail_retry)
     monkeypatch.setattr(
