@@ -53,24 +53,11 @@ def test_guided_model_error_navigates_by_structured_path(
 
     assert selected_pages == [dialog.form.primary_pages[path]]
     assert messages == ["The wording deliberately does not name the option."]
-    dialog.close()
-
-
-def test_guided_model_error_does_not_infer_path_from_message(
-    monkeypatch, application
-):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    selected_pages = []
-    monkeypatch.setattr(dialog, "select_page", selected_pages.append)
-    monkeypatch.setattr(
-        guided_input.QMessageBox,
-        "critical",
-        lambda *_args: None,
-    )
-
     dialog._show_model_error(
         InputParametersValidationError("SCF.MIX appears only in human-readable text")
     )
-
-    assert selected_pages == []
+    assert selected_pages == [dialog.form.primary_pages[path]]
+    assert messages[-1] == "SCF.MIX appears only in human-readable text"
     dialog.close()
+
+

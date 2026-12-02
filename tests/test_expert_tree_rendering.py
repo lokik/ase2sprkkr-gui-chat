@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 from ase2sprkkr.common.grammar_types import Array, Integer, Real, Sequence, Table
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-from PyQt6.QtCore import Qt
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
@@ -85,7 +86,14 @@ def test_subtree_rebuild_keeps_dependency_registry_deduplicated(application):
     registered = [registration.editor for registration in tree_editor._runtime.live_editors()]
     assert len(registered) == len(installed)
     assert {id(editor) for editor in registered} == {id(editor) for editor in installed}
-    dialog.close()
+    dialog.session.set_value(path, {"def": 0.8, 2: 0.4})
+    assert tree_editor._session_update_timer.isActive()
+    assert tree_editor._session_update_timer.parent() is tree_editor
+    assert tree_editor._append_focus_timer.parent() is tree_editor
+    dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(dialog)
+    application.processEvents()
 
 
 def test_removing_invalid_repeated_editor_clears_validation_state(application):
