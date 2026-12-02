@@ -217,8 +217,10 @@ def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp
     monkeypatch.setattr(execution_module, "load_result", load_result)
     standalone = project_id == "standalone"
     selected = None if standalone else project_id
+    request = _request(tmp_path, clear_cache=clear_cache)
+    monkeypatch.setattr(request.atoms, "copy", lambda: pytest.fail("Do not copy the authoritative structure"))
     execution = SprkkrExecution(
-        _request(tmp_path, clear_cache=clear_cache), _Cancellation(),
+        request, _Cancellation(),
         profile_name="cluster",
         execution_manager=None if standalone else Manager() if selected else manager,
         project_id=selected,
@@ -229,33 +231,8 @@ def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp
     assert captured["print_output"] is False
     assert captured["empty_spheres"] is False
     assert captured["clear_cache"] is clear_cache
-
-
-def test_execution_retains_request_structure_without_copying(monkeypatch, tmp_path):
-    request = _request(tmp_path)
-
-    def forbid_copy():
-        raise AssertionError("Execution must use the authoritative structure as is")
-
-    monkeypatch.setattr(request.atoms, "copy", forbid_copy)
-    execution = SprkkrExecution(request, _Cancellation())
     assert execution.request is request
-    captured = []
-
-    class Calculator:
-        def create_run(self, **kwargs):
-            captured.append(kwargs["atoms"])
-            return object()
-
-        def save_input(self, **kwargs):
-            captured.append(kwargs["atoms"])
-            return object()
-
-    calculator = Calculator()
-    monkeypatch.setattr(execution, "_calculator", lambda: calculator)
-    execution._create_runner(calculator)
-    execution.prepare_files()
-    assert all(atoms is request.atoms for atoms in captured)
+    assert captured["atoms"] is request.atoms
 
 
 @pytest.mark.parametrize("before_registration", [True, False])
@@ -383,7 +360,9 @@ def test_prepare_only_uses_save_input_without_creating_a_runner(monkeypatch, tmp
         def create_run(self, **kwargs):
             raise AssertionError("Preparing files must not launch a runner")
 
-    execution = SprkkrExecution(_request(tmp_path, restart_scf=True), _Cancellation())
+    request = _request(tmp_path, restart_scf=True)
+    monkeypatch.setattr(request.atoms, "copy", lambda: pytest.fail("Do not copy the authoritative structure"))
+    execution = SprkkrExecution(request, _Cancellation())
     monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
     assert execution.prepare_files() == ("parameters", "input.inp", "host.pot", None)
     assert captured["directory"] == str(tmp_path)
@@ -392,6 +371,8 @@ def test_prepare_only_uses_save_input_without_creating_a_runner(monkeypatch, tmp
     assert captured["output_file"] is False
     assert captured["input_file"] == "%a_%T.inp"
     assert captured["potential_file"] == "%a.pot"
+    assert execution.request is request
+    assert captured["atoms"] is request.atoms
 
 
 @pytest.mark.parametrize("failure_point", ["none", "submit", "wait"])

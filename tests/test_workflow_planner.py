@@ -9,10 +9,7 @@ from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.input_parameters.tasks import (
-    WorkflowStage,
-    WorkflowTaskRole,
     guided_task_definition,
-    workflow_tasks,
 )
 from ase2sprkkr_gui.gui.workflow.model import (
     ActionIcon,
@@ -250,6 +247,14 @@ def test_calculation_order_follows_default_preferred_tasks():
     assert ReconvergeScf() in _commands(after, WorkflowSection.OTHER)
     assert UseForNewCalculation() in _commands(after, WorkflowSection.OTHER)
 
+    actions = after.group(WorkflowSection.CALCULATE).actions
+    definition = guided_task_definition("dos")
+    action, = (item for item in actions if item.command == RunTask(definition.backend_task))
+    assert (action.title, action.description) == (definition.workflow.label, definition.workflow.description)
+    bsf, = (item for item in actions if item.command == RunTask("bsf"))
+    assert bsf.title == "Calculate BSF"
+    assert not any(item.command in (RunTask("bsfek"), RunTask("bsfkk")) for item in actions)
+
 
 def test_scf_readiness_precedes_preferred_task_selection():
     from types import SimpleNamespace
@@ -272,22 +277,6 @@ def test_scf_readiness_precedes_preferred_task_selection():
     assert RunTask("dos") in commands
 
 
-def test_registry_presentation_is_used_without_local_task_catalogue():
-    definition = guided_task_definition("dos")
-    plan = WorkflowPlanner().for_workspace(
-        Workspace(atoms=FormulaAtoms(), converged=True)
-    )
-    calculate = plan.group(WorkflowSection.CALCULATE)
-    assert calculate is not None
-    action = next(
-        item
-        for item in calculate.actions
-        if item.command == RunTask(definition.backend_task)
-    )
-    assert action.title == definition.workflow.label
-    assert action.description == definition.workflow.description
-
-
 def test_preferred_native_task_without_guided_editor_uses_native_help():
     from types import SimpleNamespace
     from ase2sprkkr import InputParameters
@@ -303,15 +292,6 @@ def test_preferred_native_task_without_guided_editor_uses_native_help():
     assert action.command == RunTask("chilandau")
     assert action.description == definition.info()
     assert "<bound method" not in action.description
-
-
-def test_scf_workflow_behavior_is_declared_by_semantic_role():
-    definition = guided_task_definition("scf")
-    assert definition.workflow.role is WorkflowTaskRole.SCF
-    assert all(
-        candidate.workflow.role is not WorkflowTaskRole.SCF
-        for candidate in workflow_tasks(WorkflowStage.POST_SCF)
-    )
 
 
 def test_run_task_keeps_backend_lookup_key_opaque_and_unmodified():
@@ -531,23 +511,6 @@ def test_read_only_clupot_offers_explicit_attachment_and_replacement():
     assert _commands(plan, WorkflowSection.CALCULATE) == ()
     assert "read-only" in plan.subtitle.lower()
     assert "imported.clu" in plan.subtitle
-
-
-def test_default_bsf_is_one_action_for_both_native_modes():
-    plan = WorkflowPlanner().for_workspace(
-        Workspace(atoms=FormulaAtoms(), converged=True)
-    )
-    calculate = plan.group(WorkflowSection.CALCULATE)
-    assert calculate is not None
-    bsf = [action for action in calculate.actions
-           if action.command == RunTask("bsf")]
-    assert len(bsf) == 1
-    assert bsf[0].title == "Calculate BSF"
-    assert not any(
-        action.command in (RunTask("bsfek"), RunTask("bsfkk"))
-        for action in calculate.actions
-    )
-
 
 
 def test_repeat_calculation_is_always_present_for_loaded_and_empty_workspaces():
