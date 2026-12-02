@@ -17,9 +17,9 @@ from .bsf import BsfKPathEditor, BsfMeshEditor, BsfVectorsEditor
 from .common import (
     BoundEnergyParameterEditor,
     EnergyParameterEditor,
-    RelativisticScalingParameterEditor,
 )
 from .kpath import VectorEditor
+from .relativistic_scaling import RelativisticScalingEditor
 from .scalar import (
     BooleanEditor,
     ChoiceEditor,
@@ -43,7 +43,7 @@ EDITORS: dict[str, type[ParameterValueEditor]] = {
     "energy": EnergyParameterEditor,
     "vector": VectorEditor,
     "energy_bound": BoundEnergyParameterEditor,
-    "scaling": RelativisticScalingParameterEditor,
+    "scaling": RelativisticScalingEditor,
     "bsf_mesh": BsfMeshEditor,
     "bsf_kpath": BsfKPathEditor,
     "bsf_vectors": BsfVectorsEditor,
