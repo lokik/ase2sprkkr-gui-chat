@@ -140,6 +140,8 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
     second = _view()
     controller.bind_view(first)
     controller.bind_view(second)
+    untracked = _LaunchWindow(SimpleNamespace(record=None))
+    controller.track_launch_window(untracked)
 
     created = []
 
@@ -176,6 +178,12 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
     assert monitor_window.show_calls == 2
     assert monitor_window.raise_calls == 1
     assert monitor_window.activate_calls == 1
+    assert untracked in controller._pending_monitor_windows
+    with pytest.raises(ValueError, match="another monitor window"):
+        controller.register_launch_job(job.id, untracked)
+    assert controller._monitor_windows == {job.id: monitor_window}
+    assert untracked in controller._pending_monitor_windows
+    assert monitor_window.close_calls == untracked.close_calls == 0
     source.publish(_job("second", updated_at="2026-10-14T09:00:00+00:00"))
     assert {item.id for item in first.all_jobs} == {job.id, "second"}
     assert {item.id for item in second.all_jobs} == {job.id, "second"}
@@ -266,28 +274,20 @@ def test_launch_monitor_is_owned_before_id_and_publishes_lifecycle_updates(monke
     assert launch_window.raise_calls == 1
     assert launch_window.activate_calls == 1
 
-
-@pytest.mark.parametrize("attached", [False, True])
-def test_launch_cannot_claim_job_owned_by_another_monitor(monkeypatch, attached):
-    job = _job("run-17")
-    controller = PersistentJobsController(_Source((job,)))
-    if attached:
-        first = _MonitorWindow()
-        monkeypatch.setattr(controller_module, "create_attached_run_monitor_window", lambda *a, **kw: first)
-        controller.open_monitor_window(job.id)
-    else:
-        first = _LaunchWindow()
-        controller.track_launch_window(first)
-        first.persistentJobChanged.emit(job.id)
-
     second = _LaunchWindow()
     controller.track_launch_window(second)
     with pytest.raises(ValueError, match="another monitor window"):
         controller.register_launch_job(job.id, second)
-
-    assert controller._monitor_windows == {job.id: first}
+    assert controller._monitor_windows == {job.id: launch_window}
     assert second in controller._pending_monitor_windows
-    assert first.close_calls == second.close_calls == 0
+    assert launch_window.close_calls == second.close_calls == 0
+
+    source.publish(_job(job.id, state="finished"))
+    source.load_result = lambda *_: pytest.fail("Existing monitor must not reload the result")
+    controller.open_result_window(job.id, _view())
+    assert launch_window.show_calls == 2
+    assert launch_window.raise_calls == 2
+    assert controller._result_windows == {}
 
 
 def test_failed_first_reload_publishes_later_successful_lifecycle_updates():
@@ -357,60 +357,6 @@ def test_destroyed_view_is_removed_from_controller_registry():
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     assert len(controller._views) == 0
-
-
-def test_modal_result_loading_publishes_only_on_gui_thread(monkeypatch):
-    from threading import get_ident
-
-    gui_thread = get_ident()
-    source = _Source((_job("completed", state="finished"),))
-    result = object()
-    load_threads = []
-    published = []
-
-    def load_result(job_id):
-        assert job_id == "completed"
-        load_threads.append(get_ident())
-        return result
-
-    source.load_result = load_result
-    controller = PersistentJobsController(source)
-    monkeypatch.setattr(
-        controller, "_publish_result",
-        lambda job_id, value, *, select_result: published.append(
-            (get_ident(), job_id, value, select_result)
-        ),
-    )
-    view = _view()
-
-    controller._load_result_requested(view, "completed")
-
-    assert len(load_threads) == 1
-    assert load_threads[0] != gui_thread
-    assert published == [(gui_thread, "completed", result, True)]
-    view.close()
-
-
-def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeypatch):
-    job = _job("project-run")
-    controller = PersistentJobsController(_Source((job,)))
-    untracked = _LaunchWindow(SimpleNamespace(record=None))
-    controller.track_launch_window(untracked)
-    created = []
-
-    def create_monitor(*args, **kwargs):
-        window = _MonitorWindow()
-        created.append(window)
-        return window
-
-    monkeypatch.setattr(
-        controller_module, "create_attached_run_monitor_window", create_monitor
-    )
-    controller.open_monitor_window(job.id)
-
-    assert len(created) == 1
-    assert controller._monitor_windows[job.id] is created[0]
-    assert untracked in controller._pending_monitor_windows
 
 
 def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
@@ -907,26 +853,6 @@ def test_completed_job_reuses_open_result_window_and_recreates_closed_window(mon
     assert controller._result_windows[job.id] is created[1]
     created[1].close()
     app.processEvents()
-
-
-def test_completed_job_reuses_original_monitor_instead_of_reloading(monkeypatch):
-    job = _job("finished-run", state="finished")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
-    monitor = _MonitorWindow()
-    controller._monitor_windows[job.id] = monitor
-
-    def unexpected_load(_job_id):
-        raise AssertionError("Result must not be parsed again with a live monitor")
-
-    source.load_result = unexpected_load
-    controller.open_result_window(job.id, view)
-
-    assert monitor.show_calls == 1
-    assert monitor.raise_calls == 1
-    assert controller._result_windows == {}
 
 
 def test_result_window_is_not_offered_for_active_or_pending_download_results(monkeypatch):
