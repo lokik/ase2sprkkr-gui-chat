@@ -15,11 +15,7 @@ from ase2sprkkr.sprkkr.input_sources import ExistingPotentialInput
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ase2sprkkr_gui.ase.copy import copy_for_edit
-from ase2sprkkr_gui.gui.application.historical_state import (
-    HistoricalStateAlreadyActive,
-    NewHistoricalPotential,
-    resolve_historical_state,
-)
+from ase2sprkkr_gui.gui.application.historical_state import resolve_historical_state
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_loading import (
@@ -1007,23 +1003,20 @@ class WorkspaceController(QObject):
                 expected_potential=expected_potential,
                 reusable_loaded=reusable_loaded,
             )
-            if isinstance(resolution, HistoricalStateAlreadyActive):
+            if resolution is None:
                 if not new_branch and locked.is_current(baseline):
                     return DocumentChange.APPLIED
             else:
-                atoms = resolution.atoms
-                if isinstance(resolution, NewHistoricalPotential):
-                    parent = resolution.parent_state
-                    parent_state_id = parent.id
+                atoms, parent = resolution.atoms, resolution.state
+                parent_state_id = parent.id
+                if resolution.new_potential_version is not None:
                     child_kwargs = dict(
                         atoms=atoms,
                         potential_path=parent.potential_path,
-                        potential_version=resolution.potential_version,
+                        potential_version=resolution.new_potential_version,
                         source_dependencies=parent.source_dependencies,
                         empty_spheres=None,
                     )
-                else:
-                    parent_state_id = resolution.state.id
 
         rejected, force = self._prepare_change((("structure", locked, baseline),))
         if rejected is not None:

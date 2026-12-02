@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
 
 from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_loading import (
@@ -15,32 +15,12 @@ from ase2sprkkr_gui.gui.application.result_store import CalculationStateRecord, 
 
 
 @dataclass(frozen=True)
-class ExistingHistoricalState:
-    """A historical input already represented by a recorded calculation state."""
+class HistoricalStateResolution:
+    """Loaded input, with a new potential version only when a child is needed."""
 
     atoms: Any
     state: CalculationStateRecord
-
-
-@dataclass(frozen=True)
-class NewHistoricalPotential:
-    """A user-approved POTFIL version not yet represented in the result lineage."""
-
-    atoms: Any
-    parent_state: CalculationStateRecord
-    potential_version: FileVersion
-
-
-@dataclass(frozen=True)
-class HistoricalStateAlreadyActive:
-    """The approved historical calculation input is already the active state."""
-
-
-HistoricalStateResolution = Union[
-    ExistingHistoricalState,
-    NewHistoricalPotential,
-    HistoricalStateAlreadyActive,
-]
+    new_potential_version: FileVersion | None = None
 
 
 def _state_for_result(store: ResultStore, result_id: int) -> CalculationStateRecord:
@@ -104,18 +84,18 @@ def resolve_historical_state(
     active_state_id: int | None = None,
     expected_potential: tuple[Path, FileVersion] | None = None,
     reusable_loaded: LoadedResult | None = None,
-) -> HistoricalStateResolution:
+) -> HistoricalStateResolution | None:
     """Resolve the physical input for a historical result without mutating ``store``.
 
     When ``expected_potential`` is supplied it represents an explicit user-approved
     version of the result's POTFIL path. The function loads exactly that version.
     If the version is not represented by an existing state, the returned resolution
-    asks the controller to create a child of the historical state; doing so remains
-    part of the controller's atomic mutation boundary.
+    supplies its new version for child creation at the controller's mutation
+    boundary. None means the approved input is already active.
     """
     state = _state_for_result(store, result_id)
     if expected_potential is None:
-        return ExistingHistoricalState(
+        return HistoricalStateResolution(
             atoms=_restore_state_atoms(state, reusable_loaded=reusable_loaded),
             state=state,
         )
@@ -133,7 +113,7 @@ def resolve_historical_state(
                                     source_dependencies=state.source_dependencies):
             require_potential_version_current(state_path, expected_version)
             _require_source_dependencies(active)
-            return HistoricalStateAlreadyActive()
+            return None
 
     if state.potential_version == expected_version:
         target_state = state
@@ -145,10 +125,8 @@ def resolve_historical_state(
         )
 
     atoms = _load_state_version(expected_version, target_state or state)
-    if target_state is not None:
-        return ExistingHistoricalState(atoms=atoms, state=target_state)
-    return NewHistoricalPotential(
+    return HistoricalStateResolution(
         atoms=atoms,
-        parent_state=state,
-        potential_version=expected_version,
+        state=target_state or state,
+        new_potential_version=expected_version if target_state is None else None,
     )
