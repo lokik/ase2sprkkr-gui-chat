@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from ase2sprkkr import SPRKKR
 from kkrunner.backends.contracts import SubmissionNotStarted
-from kkrunner.runs import MpiNotFoundWarning, Run, RunRecord, RunFileState
+from kkrunner.runs import MpiNotFoundWarning, RunRecord, RunFileState
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     Cancellation,

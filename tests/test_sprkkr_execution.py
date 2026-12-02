@@ -645,6 +645,6 @@ def test_execution_notifies_with_authoritative_run_record(tmp_path):
     changes = []
     execution = SprkkrExecution(_request(tmp_path), _Cancellation(),
                                 persistent_job_changed=changes.append)
-    execution._notify_persistent_job_changed(SimpleNamespace(id=record.id, record=record))
+    execution._notify_persistent_job_changed(record)
     assert changes == [record]
     assert changes[0].store is manager.store
