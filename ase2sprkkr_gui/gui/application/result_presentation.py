@@ -224,11 +224,11 @@ def present_result_tree(
                 parent = directory_nodes[record.directory] = ResultTreeNode(
                     record.directory or "(unknown directory)"
                 )
-        elif record.structure_id is None:
-            parent = unknown
-        else:
-            by_structure[record.structure_id].append(record)
+        elif (state := store.state_for_result(record)) is not None:
+            by_structure[state.structure_id].append(record)
             continue
+        else:
+            parent = unknown
         node = ResultTreeNode(_result_label(record), result_id=record.id)
         result_nodes[record.id] = node
         parent.children.append(node)

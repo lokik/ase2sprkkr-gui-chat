@@ -147,7 +147,7 @@ class WorkspaceController(QObject):
         structure_lock = self._workspace.structure
         structure = structure_lock.value
         if structure.atoms is not None:
-            structure_id, state_id = self._results.new_structure_state(
+            _, state_id = self._results.new_structure_state(
                 structure.atoms,
                 potential_path=structure.potential_path,
                 potential_version=FileVersion.capture(structure.potential_path) if structure.potential_path is not None else None,
@@ -156,7 +156,6 @@ class WorkspaceController(QObject):
             self._workspace.structure = OptimisticLocked(
                 replace(
                     structure,
-                    structure_id=structure_id,
                     state_id=state_id,
                 ),
                 generation=structure_lock.generation,
@@ -226,7 +225,8 @@ class WorkspaceController(QObject):
 
     @property
     def structure_id(self) -> int | None:
-        return self.structure_state.structure_id
+        state_id = self.state_id
+        return self._results.state(state_id).structure_id if state_id is not None else None
 
     @property
     def state_id(self) -> int | None:
@@ -370,7 +370,6 @@ class WorkspaceController(QObject):
         self._workspace.structure.force_change(StructureState(
             atoms=updated,
             potential_path=None,
-            structure_id=state.structure_id,
             state_id=state.id,
             empty_spheres=None,
             restarted=False,
@@ -573,9 +572,9 @@ class WorkspaceController(QObject):
             return rejected
 
         if atoms is None:
-            structure_id = state_id = None
+            state_id = None
         else:
-            structure_id, state_id = self._results.new_structure_state(
+            _, state_id = self._results.new_structure_state(
                 atoms,
                 potential_path=potential_path,
                 potential_version=potential_version,
@@ -584,7 +583,6 @@ class WorkspaceController(QObject):
         structure = StructureState(
             atoms=atoms,
             potential_path=potential_path,
-            structure_id=structure_id,
             state_id=state_id,
             empty_spheres=None,
             restarted=restarted,
@@ -650,7 +648,7 @@ class WorkspaceController(QObject):
         if rejected is not None:
             return rejected
 
-        structure_id, state_id = self._results.new_structure_state(
+        _, state_id = self._results.new_structure_state(
             atoms,
             potential_path=None,
             empty_spheres=None,
@@ -658,7 +656,6 @@ class WorkspaceController(QObject):
         structure = StructureState(
             atoms=atoms,
             potential_path=None,
-            structure_id=structure_id,
             state_id=state_id,
             empty_spheres=None,
             # New embedded clusters already start with SCFSTATUS=START.
@@ -954,7 +951,6 @@ class WorkspaceController(QObject):
                 StructureState(
                     atoms=loaded.atoms,
                     potential_path=state.potential_path,
-                    structure_id=state.structure_id,
                     state_id=state.id,
                     empty_spheres=state.empty_spheres,
                     restarted=False,
@@ -1022,7 +1018,6 @@ class WorkspaceController(QObject):
         structure = StructureState(
             atoms=atoms,
             potential_path=target_state.potential_path,
-            structure_id=target_state.structure_id,
             state_id=target_state.id,
             empty_spheres=target_state.empty_spheres,
             restarted=(
@@ -1047,7 +1042,6 @@ class WorkspaceController(QObject):
         if (
             structure.atoms is not None
             or structure.potential_path is not None
-            or structure.structure_id is not None
             or structure.state_id is not None
             or structure.empty_spheres is not None
             or structure.restarted
@@ -1127,7 +1121,6 @@ class WorkspaceController(QObject):
         structure = StructureState(
             atoms=atoms,
             potential_path=state.potential_path,
-            structure_id=state.structure_id,
             state_id=state.id,
             empty_spheres=state.empty_spheres,
             restarted=True,
@@ -1196,7 +1189,6 @@ class WorkspaceController(QObject):
         structure = StructureState(
             atoms=active_atoms,
             potential_path=state.potential_path,
-            structure_id=state.structure_id,
             state_id=state.id,
             empty_spheres=state.empty_spheres,
             restarted=self.restarted or structure_changed,

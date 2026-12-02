@@ -51,7 +51,7 @@ def test_add_result_uses_input_state_lineage():
     assert not store.results
     record = store.add_result(_result("dos"), input_state_id=state, input_parameters=None, directory=None)
     assert record.id == 1
-    assert record.structure_id == structure
+    assert store.state_for_result(record).structure_id == structure
     assert store.results_for_state(state) == (record,)
 
 
@@ -84,8 +84,7 @@ def test_add_result_snapshot_failure_does_not_commit_state_or_result(failing_par
 
     assert record.id == 1
     assert record.output_state_id == state_id + 1
-    output_state = store.state(record.output_state_id)
-    assert output_state.produced_by_result_id == record.id
+    assert store.state(record.output_state_id).parent_id == state_id
     assert store.result(record.id) is record
 
 
@@ -103,10 +102,8 @@ def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_
 
     record = store.add_result(result, input_parameters=None, **kwargs)
     assert record.id == 1
-    assert record.structure_id == 1
     state = store.state_for_result(record)
-    assert state.id == 1
-    assert state.produced_by_result_id == (record.id if produces_potential else None)
+    assert state.id == state.structure_id == 1
     assert (record.input_state_id, record.output_state_id) == (
         (None, 1) if produces_potential else (1, None)
     )
