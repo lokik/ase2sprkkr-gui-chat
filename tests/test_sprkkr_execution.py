@@ -219,7 +219,7 @@ def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp
     monkeypatch.setattr(execution_module, "load_result", load_result)
     standalone = project_id == "standalone"
     selected = None if standalone else project_id
-    request = _request(tmp_path, clear_cache=clear_cache)
+    request = _request(tmp_path, clear_cache=clear_cache, restart_scf=True)
     monkeypatch.setattr(request.atoms, "copy", lambda: pytest.fail("Do not copy the authoritative structure"))
     execution = SprkkrExecution(
         request, _Cancellation(),
@@ -235,8 +235,10 @@ def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp
     assert captured["print_output"] is False
     assert captured["empty_spheres"] is False
     assert captured["clear_cache"] is clear_cache
+    assert captured["restart_scf"] is True
     assert execution.request is request
     assert captured["atoms"] is request.atoms
+    assert captured["input_parameters"] is request.input_parameters
 
 
 @pytest.mark.parametrize("before_registration", [True, False])
