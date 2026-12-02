@@ -11,9 +11,6 @@ from ase2sprkkr_gui.gui.input_parameters.energy import (
     set_bound_energy,
 )
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
-from ase2sprkkr_gui.gui.widgets.input_parameters.relativistic_scaling import (
-    RelativisticScalingEditor,
-)
 
 
 class EnergyParameterEditor(EnergyEditor):
@@ -79,18 +76,3 @@ class BoundEnergyParameterEditor(EnergyEditor):
                 binding.parameters, name
             ),
         )
-
-class RelativisticScalingParameterEditor(RelativisticScalingEditor):
-    """Adapt the shared per-type scaling table to a guided field placement."""
-
-    # The number of orbital columns follows SITES.NL as well as the edited path.
-    dependencies = (("SITES", "NL"),)
-
-    def __init__(self, binding, placement, atoms=None, parent=None):
-        self.placement = placement
-        super().__init__(binding, placement, atoms=atoms, parent=parent)
-
-    def focus_for_history(self, _path, index) -> None:
-        if self.table.rowCount():
-            self.table.setCurrentCell(min(index or 0, self.table.rowCount() - 1), 0)
-        super().focus_for_history(_path, index)
