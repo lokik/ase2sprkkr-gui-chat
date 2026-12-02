@@ -331,13 +331,17 @@ class PersistentJobSource:
     def _project(record):
         return PersistentJob.from_run_record(record) if record is not None and "ase2sprkkr" in record.metadata else None
 
-    def _publish(self, loaded, unreadable, *, complete=False):
+    def _publish(self, loaded, unreadable, *, complete=False, imports=False):
         """Commit a complete snapshot or selected updates under the cache lock.
 
         None means no change; an empty tuple means only the warning changed.
         """
         with self._lock:
-            ids = self._jobs.keys() | loaded.keys() if complete else loaded
+            ids = loaded.keys()
+            if complete:
+                ids = ids | self._jobs.keys()
+            elif imports:
+                ids = ids | {key for key in self._jobs if key.startswith("external:")}
             changed = tuple(key for key in ids if self._jobs.get(key) != loaded.get(key))
             for key in changed:
                 if (job := loaded.get(key)) is None:
@@ -353,6 +357,15 @@ class PersistentJobSource:
 
     def reload(self) -> tuple[PersistentJob, ...]:
         """Reload authoritative metadata without starting another runner."""
+        self._refresh_jobs()
+        return self.jobs()
+
+    def reload_imports(self) -> None:
+        self._refresh_jobs((), imports=True)
+
+    def _refresh_jobs(self, job_ids=None, *, imports=False):
+        """Read a complete history or selected records and/or imported references."""
+        complete = job_ids is None
         with self._update_lock:
             unreadable = set()
 
@@ -360,39 +373,32 @@ class PersistentJobSource:
                 logger.warning("Skipping unreadable persistent run: %s", error)
                 unreadable.add(error.path)
 
-            loaded = {
-                job.id: job
-                for manager in (self._manager, self._session_manager)
-                for record in manager.store.runs(on_error=on_error)
-                if (job := self._project(record)) is not None
-            }
-            for key, project_id in assignments(self._projects).items():
-                imported = PersistentJob.from_external_reference(key, project_id)
-                loaded[imported.id] = imported
-            changed = self._publish(loaded, unreadable, complete=True)
-        self._notify(changed)
-        return self.jobs()
-
-    def _refresh_jobs(self, job_ids):
-        """Re-read changed records before publishing one batch."""
-        with self._update_lock:
-            loaded, unreadable = {}, set()
-            for job_id in job_ids:
-                try:
-                    loaded[job_id] = self._project(self.record(job_id))
-                except (FileNotFoundError, KeyError, CorruptRunRecord) as exc:
-                    if isinstance(exc, CorruptRunRecord):
-                        logger.warning("Skipping unreadable persistent run: %s", exc)
-                        unreadable.add(exc.path)
-                    loaded[job_id] = None
-            changed = self._publish(loaded, unreadable)
+            loaded = {}
+            if complete:
+                for manager in (self._manager, self._session_manager):
+                    for record in manager.store.runs(on_error=on_error):
+                        if (job := self._project(record)) is not None:
+                            loaded[job.id] = job
+            else:
+                for job_id in job_ids:
+                    try:
+                        loaded[job_id] = self._project(self.record(job_id))
+                    except (FileNotFoundError, KeyError, CorruptRunRecord) as exc:
+                        if isinstance(exc, CorruptRunRecord):
+                            on_error(exc)
+                        loaded[job_id] = None
+            if complete or imports:
+                for key, project_id in assignments(self._projects).items():
+                    job = PersistentJob.from_external_reference(key, project_id)
+                    loaded[job.id] = job
+            changed = self._publish(loaded, unreadable, complete=complete, imports=imports)
         self._notify(changed)
 
     def job_changed(self, job_id) -> PersistentJob | None:
         """Read one authoritative record and publish its changed presentation."""
         job_id = job_id if isinstance(job_id, str) else job_id_for_record(job_id)
         if job_id.startswith("external:"):
-            self.reload()
+            self.reload_imports()
         else:
             self._refresh_jobs((job_id,))
         return self.job(job_id)
@@ -461,7 +467,7 @@ class PersistentJobSource:
 
         if job is not None and job.imported_path is not None:
             remove_reference(self._projects, job.imported_key)
-            self.reload()
+            self.reload_imports()
             return job
         removed = manager.forget(run_id, force=force)
         self.job_changed(job_id)
@@ -503,10 +509,7 @@ class PersistentJobSource:
                 reassign_references(self._projects, project_id, expected_project_ids=imported)
         finally:
             # The two stores are independent: publish even a partially successful move.
-            if imported:
-                self.reload()
-            elif tracked:
-                self._refresh_jobs(tracked)
+            self._refresh_jobs(tracked, imports=bool(imported))
 
     def load_result(self, job_id: str) -> Any:
         job = self.job(str(job_id))

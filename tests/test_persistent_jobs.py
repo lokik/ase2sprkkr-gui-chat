@@ -321,6 +321,7 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
 
     changes = []
     source.subscribe(changes.append)
+    monkeypatch.setattr(manager.store, "runs", lambda **kw: pytest.fail("Unrelated history scan"))
     source.reassign_runs(second.id, expected_project_ids=dict.fromkeys((native.id, imported.id), first.id))
     assert {job.project_id for job in source.jobs()} == {second.id}
     assert len(changes) == 1 and set(changes[0]) == {native.id, imported.id}
@@ -330,30 +331,15 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert source.job(imported.id).project_id == second.id
 
     source.forget(imported.id)
-    assert source.job(imported.id) is None
-    assert output.exists()
-
-
-def test_missing_imported_file_remains_visible_for_removal(tmp_path, make_job_source):
-    from kkrunner.projects import ProjectRepository
-    from ase2sprkkr_gui.gui.application.imported_project_results import assign
-
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    path = tmp_path / "missing.out"
-    path.write_text("temporary")
-    assign(projects, [SimpleNamespace(output_path=path, output_version=None)], project.id)
-    path.unlink()
-
-    source = make_job_source(
-        SimpleNamespace(store=Store(record(RunState.FINISHED))), projects=projects,
-    )
-    imported = next(job for job in source.jobs() if job.imported_path is not None)
-    assert imported.result_files_state == "missing"
-    assert imported.finished_at is None
-    assert imported.is_final
-    source.forget(imported.id)
-    assert all(job.imported_path is None for job in source.jobs())
+    assert source.job(imported.id) is None and output.exists()
+    assign(projects, [SimpleNamespace(output_path=output, output_version=None)], first.id)
+    output.unlink()
+    source.reload_imports()
+    missing = source.job(changes[-1][0])
+    assert len(source.jobs()) == 2 and missing.imported_path == str(output)
+    assert missing.result_files_state == "missing" and missing.finished_at is None and missing.is_final
+    source.forget(missing.id)
+    assert source.jobs() == (source.job(native.id),)
 
 
 def test_one_source_routes_equal_run_ids_to_their_own_store(tmp_path, monkeypatch, make_job_source):
