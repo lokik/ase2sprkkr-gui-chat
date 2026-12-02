@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import pytest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -113,53 +114,6 @@ def test_detached_monitor_close_hides_without_cancelling():
     assert window._close_requested
     assert not window.isVisible()
     assert not window._cancellation.requested
-
-
-def test_generic_monitor_uses_bounded_plain_text_output():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-
-    assert app is QApplication.instance()
-    assert isinstance(window._output, QPlainTextEdit)
-    assert window._output.maximumBlockCount() == MAX_OUTPUT_BLOCKS
-
-
-def test_generic_monitor_wraps_long_logical_lines_across_output_chunks():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-
-    window._append_output("x" * MAX_LOGICAL_LINE_LENGTH, "out")
-    window._append_output("y", "out")
-
-    assert app is QApplication.instance()
-    assert window._output.toPlainText() == (
-        "x" * MAX_LOGICAL_LINE_LENGTH + "\ny"
-    )
-
-
-def test_generic_monitor_does_not_double_wrap_at_real_newline():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-
-    window._append_output("x" * MAX_LOGICAL_LINE_LENGTH + "\ny", "out")
-
-    assert app is QApplication.instance()
-    assert window._output.toPlainText() == (
-        "x" * MAX_LOGICAL_LINE_LENGTH + "\ny"
-    )
-
-
-def test_generic_monitor_discards_old_output_blocks():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-
-    text = "".join(f"line {i}\n" for i in range(MAX_OUTPUT_BLOCKS + 10))
-    window._append_output(text, "out")
-
-    assert app is QApplication.instance()
-    assert window._output.document().blockCount() <= MAX_OUTPUT_BLOCKS
-    assert "line 0\n" not in window._output.toPlainText()
-    assert f"line {MAX_OUTPUT_BLOCKS + 9}" in window._output.toPlainText()
 
 
 def test_attached_monitor_stop_button_describes_observation_only():
@@ -300,13 +254,27 @@ def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypa
     assert not window._copy_output_btn.icon().isNull()
     assert not window._save_output_btn.icon().isNull()
 
+    assert window._info_page is None
+    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
+    assert isinstance(window._output, QPlainTextEdit)
+    assert window._output.maximumBlockCount() == MAX_OUTPUT_BLOCKS
+    line = "x" * MAX_LOGICAL_LINE_LENGTH
+    window._append_output(line, "out")
+    window._append_output("y", "out")
+    assert window._output.toPlainText() == line + "\ny"
+    window._append_output("\n" + line + "\ny", "out")
+    assert window._output.toPlainText() == (line + "\ny\n") + line + "\ny"
+
     # Screen limits and synthetic line wrapping must not affect exports.
-    initial = "first line\n" + "".join(
+    initial = "\nfirst line\n" + "".join(
         f"line {n}\n" for n in range(MAX_OUTPUT_BLOCKS + 10)
     ) + "x" * (MAX_LOGICAL_LINE_LENGTH + 5)
     window._append_output(initial, "out")
     window._append_output("\nstderr ✓\n", "stderr")
-    expected = initial + "\nstderr ✓\n"
+    expected = (line + "y\n" + line + "\ny") + initial + "\nstderr ✓\n"
+    assert window._output.document().blockCount() <= MAX_OUTPUT_BLOCKS
+    assert "line 0\n" not in window._output.toPlainText()
+    assert f"line {MAX_OUTPUT_BLOCKS + 9}" in window._output.toPlainText()
     assert "first line" not in window._output.toPlainText()
     assert window._copy_output_btn.isEnabled()
     assert window._save_output_btn.isEnabled()
@@ -322,38 +290,23 @@ def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypa
     window._save_output_btn.click()
     assert destination.read_text(encoding="utf-8") == expected
 
-    # Saving must restore the append position for later live output.
+    with monkeypatch.context() as patch:
+        patch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
+        window._save_output_btn.click()
+        assert window._save_output_btn.isEnabled()
+        patch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "missing" / "output.txt"), ""))
+        warnings = []
+        patch.setattr(QMessageBox, "warning", lambda _p, title, msg: warnings.append(title))
+        window._save_output_btn.click()
+        assert warnings == ["Could Not Save Output"]
+
+    # Saving and a failed export must restore the append position for later live output.
     window._append_output("later\n", "out")
+    window._copy_output_btn.click()
+    assert app.clipboard().text() == expected + "later\n"
     window._save_output_btn.click()
     assert destination.read_text(encoding="utf-8") == expected + "later\n"
     window.close()
-
-
-def test_run_monitor_save_cancel_and_error_do_not_discard_output(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    window._append_output("kept\n", "out")
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
-    window._save_output_btn.click()
-    assert window._save_output_btn.isEnabled()
-
-    missing = tmp_path / "missing" / "command-output.txt"
-    monkeypatch.setattr(
-        QFileDialog, "getSaveFileName", lambda *a, **k: (str(missing), ""),
-    )
-    warnings = []
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda _parent, title, message: warnings.append((title, message)),
-    )
-    window._save_output_btn.click()
-    assert len(warnings) == 1
-    assert warnings[0][0] == "Could Not Save Output"
-    window._append_output("more\n", "out")
-    window._copy_output_btn.click()
-    assert app.clipboard().text() == "kept\nmore\n"
-    window.close()
-
 
 
 def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
@@ -591,46 +544,42 @@ def test_saved_result_window_reuses_completed_run_pages(_qt_application):
     _qt_application.processEvents()
 
 
-def test_reopened_spleed_result_restores_info_and_stdout(tmp_path, _qt_application):
+@pytest.mark.parametrize("available", [True, False])
+def test_reopened_spleed_result(tmp_path, _qt_application, available):
+    from ase2sprkkr import TaskResult
     from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
     from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
 
     output = tmp_path / "Fe2_SPLEED.out"
     row = "  ".join(f"{value:12.5E}" for value in (11., .5, 0., 0., 0., 0.))
-    output.write_text(
-        row + "\nnext output section\n"
-        "program stopped regularly via STOP_REGULAR\n",
-        encoding="utf-8",
-    )
-    from ase2sprkkr import TaskResult
+    if available:
+        output.write_text(
+            row + "\nnext output section\n"
+            "program stopped regularly via STOP_REGULAR\n", encoding="utf-8",
+        )
     result = TaskResult(None, None, tmp_path, output_file=output, task_name="SPLEED")
     saved_output = read_saved_output(result)
-    assert saved_output.warning is None
-
     window = CompletedResultWindow(result, saved_output=saved_output)
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
         "INFO", "Output", "Result Overview",
     ]
-    assert "SPLEED calculation finished" in window._info_page.last_info.text()
-    assert "spectral output" in window._info_page.events.toPlainText()
-    assert window._output.toPlainText().splitlines()[0] == row
-    window.close()
-
-
-def test_reopened_spleed_shows_warning_instead_of_replaying_missing_output(
-    tmp_path, _qt_application,
-):
-    from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    from ase2sprkkr import TaskResult
-    result = TaskResult(None, None, tmp_path, output_file="missing.out", task_name="SPLEED")
-    window = CompletedResultWindow(result, saved_output=read_saved_output(result))
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "INFO", "Output", "Result Overview",
-    ]
-    assert "unavailable" in window._info_page.text()
-    assert "unavailable" in window._output.toPlainText()
+    if available:
+        live = RunMonitorWindow(lambda cancellation: object(), task_name="SPLEED", autostart=False)
+        assert len(row) == 82
+        live._append_output(row[:30], "stdout")
+        live._append_output(row[30:] + "\nnext output section\n", "stdout")
+        assert "E = 11 eV" in live._info_page.events.toPlainText()
+        assert "spectral output: 1 point read" in live._info_page.events.toPlainText()
+        live._append_output("program stopped regularly via STOP_REGULAR\n", "stdout")
+        assert window._info_page.events.toPlainText() == live._info_page.events.toPlainText()
+        live.close()
+        assert saved_output.warning is None
+        assert "SPLEED calculation finished" in window._info_page.last_info.text()
+        assert "spectral output" in window._info_page.events.toPlainText()
+        assert window._output.toPlainText().splitlines()[0] == row
+    else:
+        assert "unavailable" in window._info_page.text()
+        assert "unavailable" in window._output.toPlainText()
     window.close()
 
 
@@ -737,10 +686,11 @@ def test_saved_dos_partial_output_displays_info_warning(_qt_application):
     window.close()
 
 
-def test_closing_monitor_cancels_pending_plot_render(_qt_application, monkeypatch):
+@pytest.mark.parametrize("saved", [True, False])
+def test_closing_result_or_monitor_cancels_pending_plot_render(_qt_application, monkeypatch, saved):
     from PyQt6.QtCore import QCoreApplication, QEvent
     from ase2sprkkr.outputs import TaskResult
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage
+    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage, CompletedResultWindow
 
     result = TaskResult(None, None, None, task_name="DOS")
     result.files.add_file("DOS", "plot.dos", "dos")
@@ -749,45 +699,14 @@ def test_closing_monitor_cancels_pending_plot_render(_qt_application, monkeypatc
     monkeypatch.setattr(TaskResult, "result_values", property(lambda self: {"DOS": value}))
     calls = []
     monkeypatch.setattr(ResultFilePage, "render", lambda self: calls.append(self))
-    window = RunMonitorWindow(lambda _: object(), autostart=False)
-    window._on_finished(result)
-    assert window._tabs.tabText(window._tabs.currentIndex()) == "plot.dos"
+    if saved:
+        window = CompletedResultWindow(result)
+    else:
+        window = RunMonitorWindow(lambda _: object(), autostart=False)
+        window._on_finished(result)
+        assert window._tabs.tabText(window._tabs.currentIndex()) == "plot.dos"
     window.close()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    _qt_application.processEvents()
-    assert not calls
-
-
-def test_closing_result_window_cancels_pending_plot(_qt_application):
-    from PyQt6.QtCore import QCoreApplication, QEvent
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    calls = []
-
-    class PlotFile:
-        name = "DOS"
-        display_name = "DOS"
-        info = ""
-
-        def value_label(self):
-            return "DOS"
-
-        def actions(self):
-            return ("plot",)
-
-        def path(self):
-            return "/tmp/example.dos"
-
-        def parsed_file(self):
-            calls.append("parsed")
-            raise AssertionError("A closed window must not parse a plot")
-
-    value = PlotFile()
-    window = CompletedResultWindow(SimpleNamespace(
-        task_name="unknown", output_values={"DOS": value}, result_values={"DOS": value},
-    ))
-    window.close()
-    QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
     _qt_application.processEvents()
     assert not calls
 
