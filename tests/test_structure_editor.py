@@ -237,7 +237,7 @@ def test_navigation_preserves_embedded_draft_and_undo(monkeypatch):
     editor_module.QDialog.reject(dialog)
 
 
-def test_navigation_with_incomplete_cluster_field_stays_editable(monkeypatch):
+def test_incomplete_cluster_field_allows_navigation_but_blocks_final_apply(monkeypatch):
     dialog = _dialog(_cluster())
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
     embedded = dialog._embedded_editor
@@ -251,13 +251,6 @@ def test_navigation_with_incomplete_cluster_field_stays_editable(monkeypatch):
     assert dialog._embedded_editor is embedded
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
     assert dialog._embedded_editor is embedded
-    editor_module.QDialog.reject(dialog)
-
-
-def test_final_apply_blocks_incomplete_embedded_values(monkeypatch):
-    dialog = _dialog(_cluster())
-    embedded = dialog._embedded_editor
-    monkeypatch.setattr(embedded, "_unfinished_numbers", lambda: [object()])
     warnings = []
     monkeypatch.setattr(
         editor_module.QMessageBox, "warning",

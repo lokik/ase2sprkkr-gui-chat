@@ -199,6 +199,8 @@ def test_snapshot_restores_embedded_occupations_positions_and_host_reference():
     draft.set_occupation([site], {"Fe": 0.75, "Ni": 0.25})
     draft.set_displacement([site], [0, 0, 0.1])
     original = draft.to_atoms()
+    selected = HostSite(0, (1, 0, 0))
+    set_cluster_center(original, selected)
     snapshot = StructureSnapshot.capture(original)
     restored = snapshot.to_atoms()
     assert restored is not original
@@ -207,18 +209,8 @@ def test_snapshot_restores_embedded_occupations_positions_and_host_reference():
     assert restored.sites[0].embedding.cell_index == (1, 0, 0)
     np.testing.assert_allclose(restored.positions, original.positions)
     assert detect_structure_kind(restored) == "0d"
-
-
-def test_snapshot_retains_gui_cluster_centre():
-    parent = host()
-    draft = EmbeddingDraft(parent)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-    selected = HostSite(0, (1, 0, 0))
-    set_cluster_center(cluster, selected)
-    recovered = StructureSnapshot.capture(cluster).to_atoms()
-    assert recovered.info[GUI_CLUSTER_CENTER] == (0, 1, 0, 0, 0, 0)
-    assert EmbeddingDraft(parent, recovered).center == selected
+    assert restored.info[GUI_CLUSTER_CENTER] == (0, 1, 0, 0, 0, 0)
+    assert EmbeddingDraft(parent, restored).center == selected
 
 
 def test_dialog_builds_cluster_and_is_cancel_safe():
@@ -1189,6 +1181,11 @@ def test_bulk_occupation_uses_the_same_widget_as_embedding():
     assert editor._draft.sites[0].occupancies[0].value == 0.6
     row.occupation_editor.normalize()
     assert editor._draft.sites[0].occupancies[0].value == 1.0
+    assert not row.occupation_editor.restore_btn.isHidden()
+    row.occupation_editor.rows[0]["elem"].setText("Fe")
+    assert editor._draft.sites[0].occupancies[0].symbol == "Fe"
+    row.occupation_editor.restore_initial()
+    assert editor._draft.sites[0].occupancies[0].symbol == "Cu"
 
 
 def test_occupation_editor_rejects_unnamed_positive_fraction():
@@ -1461,24 +1458,6 @@ def test_restore_occupation_is_shared_and_hidden_when_none():
     assert not control.restore_btn.isHidden()
     control.restore_initial()
     assert control.occupation() == {"Cu": 1.0}
-
-
-def test_bulk_restore_original_occupation_restores_model_values():
-    from ase2sprkkr_gui.gui.dialogs.structures.element_assignment import (
-        ElementAssignmentDialog,
-    )
-
-    parent = host()
-    parent.info["occupancy"] = {"0": {"Cu": 1.0}}
-    parent.set_array("spacegroup_kinds", np.array([0]))
-    editor = ElementAssignmentDialog()
-    editor.setup(parent)
-    row = editor._letter_widgets[0]
-    assert not row.occupation_editor.restore_btn.isHidden()
-    row.occupation_editor.rows[0]["elem"].setText("Fe")
-    assert editor._draft.sites[0].occupancies[0].symbol == "Fe"
-    row.occupation_editor.restore_initial()
-    assert editor._draft.sites[0].occupancies[0].symbol == "Cu"
 
 
 def test_pending_displacement_is_not_lost_when_occupation_changes(

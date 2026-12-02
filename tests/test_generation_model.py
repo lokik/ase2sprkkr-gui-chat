@@ -278,7 +278,9 @@ def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(t
     first = _result("DOS")
     second = _result("BSF")
 
-    controller.adopt_calculation_result(_loaded(first), request=request_a)
+    adoption = controller.adopt_calculation_result(_loaded(first, atoms=Atoms("Cu")), request=request_a)
+    assert not adoption.workspace_updated
+    assert controller.atoms.get_chemical_symbols() == ["Fe"]
     controller.adopt_calculation_result(_loaded(second), request=request_b)
 
     assert _generations(controller) == generations
@@ -286,21 +288,6 @@ def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(t
         second,
         first,
     )
-
-
-def test_non_potential_result_atoms_do_not_fast_forward_structure(tmp_path):
-    controller = _controller(tmp_path)
-    request = controller.create_calculation_request()
-    generation = controller.structure_generation
-
-    adoption = controller.adopt_calculation_result(
-        _loaded(_result("DOS"), atoms=Atoms("Cu")),
-        request=request,
-    )
-
-    assert not adoption.workspace_updated
-    assert controller.structure_generation == generation
-    assert controller.atoms.get_chemical_symbols() == ["Fe"]
 
 
 def test_structure_change_does_not_reject_completed_job_from_history(tmp_path):

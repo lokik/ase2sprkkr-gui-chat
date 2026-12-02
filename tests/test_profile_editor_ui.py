@@ -89,11 +89,15 @@ def test_profile_form_shows_only_backend_specific_sections():
 
     form.kind.setCurrentIndex(form.kind.findData("local"))
     assert form.ssh_box.isHidden()
+    assert form.host.isHidden()
     assert form.psij_box.isHidden()
+    assert form.psij_backend.isHidden()
 
     form.kind.setCurrentIndex(form.kind.findData("ssh"))
     assert not form.ssh_box.isHidden()
+    assert not form.host.isHidden()
     assert form.psij_box.isHidden()
+    assert form.psij_backend.isHidden()
 
     form.kind.setCurrentIndex(form.kind.findData("psij"))
     assert form.ssh_box.isHidden()
@@ -101,7 +105,9 @@ def test_profile_form_shows_only_backend_specific_sections():
 
     form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
     assert not form.ssh_box.isHidden()
+    assert not form.host.isHidden()
     assert not form.psij_box.isHidden()
+    assert not form.psij_backend.isHidden()
     form.close()
 
 

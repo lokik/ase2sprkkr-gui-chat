@@ -36,24 +36,6 @@ class _ReadOnlyStore:
         }
 
 
-def test_profile_form_changes_fields_with_execution_type():
-    _application = _app()
-    form = ProfileForm()
-
-    form.kind.setCurrentIndex(form.kind.findData("local"))
-    assert form.host.isHidden()
-    assert form.psij_backend.isHidden()
-
-    form.kind.setCurrentIndex(form.kind.findData("ssh"))
-    assert not form.host.isHidden()
-    assert form.psij_backend.isHidden()
-
-    form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
-    assert not form.host.isHidden()
-    assert not form.psij_backend.isHidden()
-    form.close()
-
-
 def test_profile_form_parses_mpi_and_backend_specific_values():
     _application = _app()
     form = ProfileForm()

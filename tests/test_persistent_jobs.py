@@ -49,6 +49,11 @@ def test_record_metadata_maps_canonical_backend_contract():
     assert job.directory == "/tmp/calc"
     assert job.attachable
     assert not job.is_final
+    item = record()
+    item.execution = replace(item.execution, backend=BackendConfig("kkrunner"))
+    supervised = PersistentJob.from_run_record(item)
+    assert supervised.target == "SSH · cluster · supervised"
+    assert supervised.attachable and not supervised.is_final
 
 
 def test_persistent_job_projects_validated_run_record(tmp_path):
@@ -89,6 +94,7 @@ def test_submitting_run_without_backend_identity_cannot_be_attached():
 
 def test_download_retry_is_explicit_and_requires_successful_execution():
     job = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.DOWNLOAD, return_code=0))
+    assert job.is_final
     assert job.can_retry_download
     assert not job.attachable
     assert not PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1)).can_retry_download
@@ -118,12 +124,13 @@ def test_attach_and_load_delegate_to_backend_api(monkeypatch, make_job_source):
         attach=lambda *args, **kwargs: None,
         retrieve_result_files=lambda *_args: None,
     )
-    monkeypatch.setattr(module, "attach_project_run", lambda _manager, ref, **kwargs: calls.append("attach") or object())
-    monkeypatch.setattr(module, "load_project_result", lambda _manager, ref, **kwargs: calls.append(("load", kwargs)) or result)
+    runner = object()
+    monkeypatch.setattr(module, "attach_project_run", lambda _manager, ref, **kwargs: calls.append(("attach", ref)) or runner)
+    monkeypatch.setattr(module, "load_project_result", lambda _manager, ref, **kwargs: calls.append(("load", ref, kwargs)) or result)
     source = make_job_source(manager)
-    source.attach(item.id)
+    assert source.attach(item.id) is runner
     assert source.load_result(item.id) is result
-    assert calls == ["attach", ("load", {"allow_unparsed": True})]
+    assert calls == [("attach", item.id), ("load", item.id, {"allow_unparsed": True})]
 
 def test_postprocessing_retry_requires_successful_execution():
     ready = PersistentJob.from_run_record(
