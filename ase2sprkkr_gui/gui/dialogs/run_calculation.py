@@ -248,7 +248,7 @@ class SprkkrRunWindow(RunMonitorWindow):
             self._set_status("Conflicts resolved — starting calculation…")
             self._retry_after_conflict()
         else:
-            self._set_status("New calculation cancelled; existing jobs were kept")
+            self._set_status("New calculation cancelled")
             self._return_to_setup()
 
     def _conflict_manager(self):
@@ -292,9 +292,7 @@ class SprkkrRunWindow(RunMonitorWindow):
             manager = self._conflict_manager()
             if action == "refresh":
                 try:
-                    runs = tuple(record for record in manager.conflicts(proposed)
-                                 if isinstance(record, RunRecord))
-                    for refreshed in manager.refresh(runs):
+                    for refreshed in manager.refresh(selected):
                         self.conflictJobChanged.emit(refreshed)
                 except Exception as exc:  # noqa: BLE001 - backend status query
                     logger.exception("Failed to refresh conflicting job statuses")

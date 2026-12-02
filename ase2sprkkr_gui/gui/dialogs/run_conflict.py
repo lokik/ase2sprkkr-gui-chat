@@ -32,7 +32,6 @@ class SubmissionConflictDialog(QDialog):
         self._conflict = conflict
         self.operation = None
         self._verified = True
-        self._errors: dict[tuple | str, str] = {}
 
         layout = QVBoxLayout(self)
         introduction = QLabel(
@@ -109,7 +108,7 @@ class SubmissionConflictDialog(QDialog):
         selected = {record.key for record in self.selected_records()}
         self._conflict = conflict
         self._verified = True
-        self._errors = dict(errors or {})
+        errors = errors or {}
         self.details.blockSignals(True)
         self.details.clear()
         for record in conflict.conflicts:
@@ -136,17 +135,12 @@ class SubmissionConflictDialog(QDialog):
             parent_item.setCheckState(
                 0, Qt.CheckState.Checked if record.key in selected else Qt.CheckState.Unchecked
             )
-            if record.key in self._errors:
-                QTreeWidgetItem(parent_item, ("Operation failed", self._errors[record.key]))
+            if record.key in errors:
+                QTreeWidgetItem(parent_item, ("Operation failed", errors[record.key]))
             overlaps = conflict.file_conflicts.get(record.key, ())
             if not overlaps:
-                QTreeWidgetItem(parent_item, ("Overlapping files", "Details unavailable"))
-            seen = set()
+                QTreeWidgetItem(parent_item, ("File accesses", "Unknown"))
             for item in overlaps:
-                key = (item.first_path, item.first_access, item.second_path, item.second_access)
-                if key in seen:
-                    continue
-                seen.add(key)
                 new_access = "writes" if item.first_access == "write" else "reads"
                 old_access = "writes" if item.second_access == "write" else "reads"
                 paths = (item.first_path if item.first_path == item.second_path else
@@ -158,10 +152,10 @@ class SubmissionConflictDialog(QDialog):
                 entry.setToolTip(0, paths)
         self.details.expandAll()
         self.details.blockSignals(False)
-        if self._errors:
+        if errors:
             self.status_label.setText(
                 "Some operations failed: "
-                + "; ".join(f"{key[-1] if isinstance(key, tuple) else key}: {message}" for key, message in self._errors.items())
+                + "; ".join(f"{key[-1] if isinstance(key, tuple) else key}: {message}" for key, message in errors.items())
             )
         elif conflict.conflicts:
             self.status_label.setText(
@@ -207,7 +201,8 @@ class SubmissionConflictDialog(QDialog):
     def _request(self, action: str) -> None:
         if self.deleting or (self.operation is not None and action != "delete"):
             return
-        selected = () if action == "refresh" else self.selected_records(runs_only=action == "stop")
+        selected = (tuple(record for record in self._conflict.conflicts if isinstance(record, RunRecord))
+                    if action == "refresh" else self.selected_records(runs_only=action == "stop"))
         if action != "refresh" and not selected:
             return
         if action == "delete":
