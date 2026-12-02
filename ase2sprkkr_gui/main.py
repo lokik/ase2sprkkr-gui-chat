@@ -552,8 +552,7 @@ class GuiApplication(QObject):
                         return loaded
                     loaded = run_modal_task(parent, load, title="Restoring Results")
                     record = self.controller.adopt_external_result(loaded, select_result=False).record
-                    if record is not None:
-                        self._show_result_window(record.id)
+                    self._show_result_window(record.id)
             except Exception:
                 logger.warning("Could not restore result window %s", reference.value, exc_info=True)
         self.persistent_jobs_controller.recover_incomplete()

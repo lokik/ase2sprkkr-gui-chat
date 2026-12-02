@@ -26,7 +26,7 @@ from ase2sprkkr_gui.gui.application.result_loading import (
     load_result_file,
     load_companion_scf_result,
 )
-from ase2sprkkr_gui.gui.application.workspace_controller import DocumentChange, ResultAdoption, WorkspaceController
+from ase2sprkkr_gui.gui.application.workspace_controller import DocumentChange, WorkspaceController
 from ase2sprkkr_gui.gui.flows.input_parameters import save_input_parameters_to_path
 from ase2sprkkr_gui.gui.flows.structure_candidates import (
     load_structure_candidate,
@@ -46,25 +46,25 @@ def _companion_host_path(cluster_path: str | Path) -> Path:
     return path.with_name(f"{path.stem}.host.pot")
 
 
-def _show_potential_warning(adoption: ResultAdoption, parent: QWidget) -> None:
-    if adoption.potential_error is None:
+def _show_potential_warning(loaded: LoadedResult, parent: QWidget) -> None:
+    if loaded.potential_error is None:
         return
     QMessageBox.warning(
         parent,
         "Potential Load Warning",
         "The result was loaded, but its potential could not be loaded:\n"
-        f"{adoption.potential_error}",
+        f"{loaded.potential_error}",
     )
 
 
-def _show_input_parameters_warning(adoption: ResultAdoption, parent: QWidget) -> None:
-    if adoption.input_parameters_error is None:
+def _show_input_parameters_warning(loaded: LoadedResult, parent: QWidget) -> None:
+    if loaded.input_parameters_error is None:
         return
     QMessageBox.warning(
         parent,
         "Input Parameters Load Warning",
         "The result was loaded, but its input parameters could not be loaded:\n"
-        f"{adoption.input_parameters_error}",
+        f"{loaded.input_parameters_error}",
     )
 
 
@@ -307,10 +307,10 @@ def _import_outputs(controller, recent_files, parent, paths, *, cache=None, fold
                 except Exception as exc:  # independent outputs need not block the batch
                     failures.append((path.name, str(exc)))
                     continue
-                if adoption.potential_error is not None:
-                    ambiguous.append((path.name, str(adoption.potential_error)))
-                elif adoption.potential_path is not None:
-                    entries.append(("structure", adoption.potential_path))
+                if adoption.loaded.potential_error is not None:
+                    ambiguous.append((path.name, str(adoption.loaded.potential_error)))
+                elif adoption.loaded.potential_path is not None:
+                    entries.append(("structure", adoption.loaded.potential_path))
                 if folder is not None:
                     entries.append(("output", path))
                 imported.append(path)
@@ -445,25 +445,25 @@ def _read_output(
 
 
 def _remember_output_load(
-    adoption: ResultAdoption, recent_files: RecentFiles, file_path: str | Path,
+    loaded: LoadedResult, recent_files: RecentFiles, file_path: str | Path,
 ) -> None:
     recent_files.remember_result(
         file_path,
         potential_path=(
-            adoption.potential_path if adoption.potential_error is None else None
+            loaded.potential_path if loaded.potential_error is None else None
         ),
     )
 
 
 def _show_output_warnings(
-    adoption: ResultAdoption,
+    loaded: LoadedResult,
     parent: QWidget,
     *,
     show_potential_warning: bool = True,
 ) -> None:
     if show_potential_warning:
-        _show_potential_warning(adoption, parent)
-    _show_input_parameters_warning(adoption, parent)
+        _show_potential_warning(loaded, parent)
+    _show_input_parameters_warning(loaded, parent)
 
 
 def _adopt_output(controller, loaded, companion):
@@ -486,7 +486,7 @@ def load_output(
     """Import an output into result history without changing the workspace."""
     def publish(loaded: LoadedResult, companion: LoadedResult | None):
         adoption = _adopt_output(controller, loaded, companion)
-        _remember_output_load(adoption, recent_files, file_path)
+        _remember_output_load(adoption.loaded, recent_files, file_path)
         return adoption
 
     adoption = _read_output(
@@ -495,7 +495,7 @@ def load_output(
     )
     if adoption is None:
         return False
-    _show_output_warnings(adoption, parent)
+    _show_output_warnings(adoption.loaded, parent)
     return True
 
 
@@ -540,10 +540,8 @@ def continue_output(
 
     def publish(loaded: LoadedResult, companion: LoadedResult | None):
         adoption = _adopt_output(controller, loaded, companion)
-        if adoption.record is None:
-            return adoption, ("missing_record", None)
-        problem = restore(loaded, adoption.record)
-        _remember_output_load(adoption, recent_files, file_path)
+        problem = restore(adoption.loaded, adoption.record)
+        _remember_output_load(adoption.loaded, recent_files, file_path)
         return adoption, problem
 
     outcome = _read_output(
@@ -556,10 +554,10 @@ def continue_output(
     kind, detail = problem or (None, None)
     if kind == "missing_state":
         message = "The result was imported into history, but no reusable calculation state could be reconstructed."
-        if adoption.potential_error is not None:
+        if adoption.loaded.potential_error is not None:
             message = (
                 "Cannot continue calculation because the potential could not be loaded:\n"
-                f"{adoption.potential_error}\n\n" + message
+                f"{adoption.loaded.potential_error}\n\n" + message
             )
         else:
             message = message.removesuffix(".") + " from it."
@@ -571,7 +569,7 @@ def continue_output(
         )
     elif kind == "document_change":
         document_change_applied(parent, detail)
-    _show_output_warnings(adoption, parent, show_potential_warning=kind != "missing_state")
+    _show_output_warnings(adoption.loaded, parent, show_potential_warning=kind != "missing_state")
     return problem is None
 
 

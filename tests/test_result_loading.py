@@ -112,8 +112,8 @@ def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace
 
     adoption = controller.adopt_external_result(load_result_file(output))
 
-    assert adoption.potential_path == missing.resolve()
-    assert isinstance(adoption.potential_error, OSError)
+    assert adoption.loaded.potential_path == missing.resolve()
+    assert isinstance(adoption.loaded.potential_error, OSError)
     assert controller.result_store.results[0].result is result
     assert controller.atoms is original_atoms
     assert controller.potential_path == "Cu.pot"
@@ -337,8 +337,7 @@ def test_import_rejects_structure_changed_after_worker_read(tmp_path, native_out
     controller = WorkspaceController()
     potential.write_text("later version")
     adoption = controller.adopt_external_result(loaded)
-    assert adoption.record is not None
-    assert adoption.potential_error is not None
+    assert adoption.loaded.atoms is None and adoption.loaded.potential_error is not None
     assert controller.result_store.state_for_result(adoption.record) is None
 
 
@@ -360,8 +359,8 @@ def test_import_preserves_preparsed_potential_version(tmp_path, native_output_re
     )
     controller = WorkspaceController()
     adoption = controller.adopt_external_result(loaded)
+    assert adoption.loaded is loaded
     state = controller.result_store.state_for_result(adoption.record)
-    assert state is not None
     assert state.potential_version is version
 
 
