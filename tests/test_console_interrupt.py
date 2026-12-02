@@ -228,6 +228,7 @@ def test_late_ctrl_c_rearms_force_window_during_modal_shutdown(monkeypatch):
         with pytest.raises(SystemExit) as exc:
             interrupt._on_readable()
         assert exc.value.code == 130
+        assert clock[0] == 13.7
         assert events == ["shutdown"]
     finally:
         interrupt.close()
