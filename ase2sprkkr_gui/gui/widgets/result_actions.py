@@ -75,15 +75,15 @@ def result_action_tooltip(action: str, info: str) -> str:
     return f"{label} — {info}" if info else label
 
 
-def result_action_buttons(parent, entry: ResultValuePresentation, handler):
+def result_action_buttons(parent, value, actions, handler, *, info="", warning=None):
     layout = QHBoxLayout()
-    for action in entry.actions:
+    for action in actions:
         button = QToolButton(parent)
         button.setAutoRaise(True)
         button.setIcon(result_action_icon(parent.style(), action))
-        tooltip = result_action_tooltip(action, entry.info)
-        button.setToolTip("\n\n".join(part for part in (tooltip, entry.warning) if part))
-        button.clicked.connect(lambda _checked=False, a=action: handler(entry.value, a))
+        tooltip = result_action_tooltip(action, info)
+        button.setToolTip("\n\n".join(part for part in (tooltip, warning) if part))
+        button.clicked.connect(lambda _checked=False, a=action: handler(value, a))
         layout.addWidget(button)
     layout.addStretch(1)
     return layout
@@ -564,7 +564,8 @@ class ResultActionsWidget(QWidget):
         self._grid.addWidget(name_label, row, 0)
 
         buttons = QWidget(self._container)
-        button_layout = result_action_buttons(buttons, entry, self._action_handler)
+        button_layout = result_action_buttons(buttons, entry.value, entry.actions, self._action_handler,
+                                              info=info, warning=warning)
         buttons.setLayout(button_layout)
         button_layout.setContentsMargins(0, 0, 0, 0)
         button_layout.setSpacing(4)

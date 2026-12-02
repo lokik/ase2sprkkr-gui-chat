@@ -5,13 +5,9 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QWidget
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QToolButton, QWidget
 
-from ase2sprkkr_gui.gui.dialogs.object_view import execute_value_action
-from ase2sprkkr_gui.gui.widgets.result_actions import (
-    result_action_icon,
-    result_action_tooltip,
-)
+from ase2sprkkr_gui.gui.dialogs.object_view import ReadOnlyObjectDialog, execute_value_action
 
 
 class _Option:
@@ -36,8 +32,10 @@ class _Option:
 
 def test_save_as_chooses_path_in_gui_then_calls_python_api(tmp_path, monkeypatch):
     _application = QApplication.instance() or QApplication([])
-    widget = QWidget()
     value = _Option(tmp_path / "output.out")
+    value.actions = lambda: ("copy_to",)
+    widget = ReadOnlyObjectDialog(value)
+    button = widget._tree.itemWidget(widget._tree.topLevelItem(0), 4).findChild(QToolButton)
     target = str(tmp_path / "saved.out")
     dialogs = []
 
@@ -46,14 +44,14 @@ def test_save_as_chooses_path_in_gui_then_calls_python_api(tmp_path, monkeypatch
         return target, ""
 
     monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
-    execute_value_action(value, "copy_to", widget)
+    button.click()
 
     assert value.calls == [("copy_to", target)]
     assert dialogs[0][0] is widget
     assert dialogs[0][1] == "Save Result File As"
     assert dialogs[0][2].endswith("output_copy.out")
-    assert result_action_tooltip(value, "copy_to") == "Save as… — Auxiliary output"
-    assert not result_action_icon(widget.style(), "copy_to").isNull()
+    assert button.toolTip() == "Save as… — Auxiliary output"
+    assert not button.icon().isNull()
     widget.close()
 
 
