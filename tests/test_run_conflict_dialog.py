@@ -157,20 +157,16 @@ def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_pat
     manager, conflict = _conflict(tmp_path, count=2)
     _window_obj, dialog = _window(tmp_path, manager, conflict)
     first, second = (r.id for r in conflict.conflicts)
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
-
     _select(dialog, 0)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Cancel)
+    dialog.delete_button.click()
+    assert manager.store.get(first).state == RunState.RUNNING
+    assert len(dialog._conflict.conflicts) == 2
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     dialog.delete_button.click()
 
-    try:
+    with pytest.raises(FileNotFoundError):
         manager.store.get(first)
-    except FileNotFoundError:
-        pass
-    else:
-        raise AssertionError("selected record must be removed")
     assert manager.store.get(second).state == RunState.RUNNING
     assert dialog.details.topLevelItemCount() == 1
     assert not dialog.calculate_button.isEnabled()
@@ -266,23 +262,6 @@ def test_conflict_recheck_failure_releases_dialog_and_prevents_calculate(monkeyp
     assert window.request_shutdown() == ()
     window._conflict_dialog = None
     window.close()
-
-
-def test_destructive_action_cancel_confirmation_changes_nothing(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path)
-    dialog = SubmissionConflictDialog(conflict)
-    _select(dialog)
-    calls = []
-    dialog.actionRequested.connect(lambda *args: calls.append(args))
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Cancel,
-    )
-    dialog.delete_button.click()
-    assert calls == []
-    assert manager.store.get(conflict.conflicts[0].id).state == RunState.RUNNING
-    assert app is QApplication.instance()
 
 
 @pytest.mark.parametrize("decision", ["cancel", "calculate", "shutdown"])

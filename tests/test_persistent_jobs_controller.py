@@ -255,31 +255,6 @@ def test_finalization_retry_uses_attached_monitor_without_marking_job_active(mon
     assert created[0].show_calls == 1
 
 
-def test_pending_launch_runner_is_reused_before_lifecycle_signal(monkeypatch):
-    job = _job("run-17")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    launch_window = _LaunchWindow(SimpleNamespace(record=SimpleNamespace(id=job.id, store=None)))
-    controller.track_launch_window(launch_window)
-
-    def fail_create(*_args, **_kwargs):
-        raise AssertionError("pending launch must be promoted instead of attaching")
-
-    monkeypatch.setattr(
-        controller_module,
-        "create_attached_run_monitor_window",
-        fail_create,
-    )
-
-    controller.open_monitor_window(job.id)
-
-    assert controller.monitor_windows() == (launch_window,)
-    assert source.job_changed_calls == [job.id]
-    assert launch_window.show_calls == 1
-    assert launch_window.raise_calls == 1
-    assert launch_window.activate_calls == 1
-
-
 def _completed_record(tmp_path):
     record = RunRecord.new(directory=str(tmp_path), metadata={"ase2sprkkr": {"task": "SCF"}})
     output = tmp_path / "run.out"
@@ -299,10 +274,19 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     job = replace(completed, state="running", file_state="waiting")
     source = _Source((job,))
     controller = PersistentJobsController(source)
-    monitor = _LaunchWindow()
+    monitor = _LaunchWindow(SimpleNamespace(record=record))
     controller.track_launch_window(monitor)
     updates = []
     controller.launchUpdated.connect(lambda *args: updates.append(args))
+    def fail_create(*_args, **_kwargs):
+        pytest.fail("pending launch must be reused instead of attaching")
+
+    monkeypatch.setattr(controller_module, "create_attached_run_monitor_window", fail_create)
+    controller.open_monitor_window(job.id)
+    assert controller.monitor_windows() == (monitor,)
+    assert monitor.show_calls == monitor.raise_calls == monitor.activate_calls == 1
+    assert source.job_changed_calls == [job.id]
+    updates.clear()
     original_reload = source.job_changed
 
     def unavailable(_):
@@ -335,6 +319,10 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     monitor.result_pending = False
     monitor.workerSettled.emit()
     assert controller.load_result(job.id) is result
+    source.load_result = lambda *_: pytest.fail("Existing monitor must not reload the result")
+    controller.open_result_window(job.id, view)
+    assert monitor.show_calls == monitor.raise_calls == 2
+    assert not controller._result_windows
     late.write_text("new calculation")
     source.publish(replace(completed, result_files_state="failed"))
     shown = next(item for item in view.result_widget._current_presentation.values if item.value is value)
@@ -500,9 +488,13 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     shared = tmp_path / "shared.pot"
     own.write_text("output")
     shared.write_text("shared")
+    extras = tuple(tmp_path / f"result_{i:02d}.dos" for i in range(24))
+    for i, path in enumerate(extras):
+        path.write_text("result")
+        os.utime(path, (1_700_000_000 + i * 60,) * 2)
     os.utime(own, (1_700_000_000, 1_700_000_000))
     source.referenced_file_deletion = lambda _job_id: plan_file_deletion(
-        {str(own): "file", str(shared): "file"}, references={FileReference(str(shared)): {"other": "Run other (Fe-SCF, project 123)"}},
+        {str(own): "file", str(shared): "file", **{str(p): "file" for p in extras}}, references={FileReference(str(shared)): {"other": "Run other (Fe-SCF, project 123)"}},
         host="cluster",
     )
     calls = []
@@ -523,18 +515,21 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         assert dialog.select_all_button.isEnabled()
         assert dialog.select_unshared_button.isEnabled()
         tree = dialog.file_table
-        assert tree.topLevelItemCount() == 3
+        assert tree.topLevelItemCount() == 27
         first = tree.topLevelItem(0)
         assert first.text(0) == str(own)
         assert first.text(1) == datetime.fromtimestamp(
             own.stat().st_mtime
         ).strftime("%Y-%m-%d %H:%M:%S")
         assert first.checkState(0) == Qt.CheckState.Unchecked
-        shared_row = tree.topLevelItem(1)
+        rows = {tree.topLevelItem(i).text(0): tree.topLevelItem(i) for i in range(tree.topLevelItemCount())}
+        last = rows[str(extras[-1])]
+        assert last.text(1) == datetime.fromtimestamp(extras[-1].stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        shared_row = rows[str(shared)]
         assert shared_row.text(0) == str(shared)
         assert "Shared" in shared_row.text(2)
         assert "Run other" in shared_row.toolTip(2)
-        assert tree.topLevelItem(2).text(0) == "SSH — checking"
+        assert tree.topLevelItem(26).text(0) == "SSH — checking"
         dialog._confirm_selection()
         return dialog.result()
 
@@ -544,8 +539,11 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
 
     def prompt_select_unshared(dialog):
         dialog.select_unshared_button.click()
-        assert _selected_paths(dialog) == (str(own),)
+        assert set(_selected_paths(dialog)) == {str(own), *map(str, extras)}
         assert _selected_paths(dialog, shared=True) == ()
+        dialog.select_none_button.click()
+        dialog.file_table.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
+        assert _selected_paths(dialog) == (str(own),)
         assert dialog.confirm_button.text() == "Delete run record and 1 file(s)"
         dialog._confirm_selection()
         return dialog.result()
@@ -563,7 +561,8 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
 
     def prompt_select_shared(dialog):
         dialog.select_all_button.click()
-        assert _selected_paths(dialog) == tuple(sorted((str(own), str(shared))))
+        assert set(_selected_paths(dialog)) == {str(own), str(shared), *map(str, extras)}
+        assert all(dialog.file_table.topLevelItem(i).checkState(0) == Qt.CheckState.Checked for i in range(26))
         assert _selected_paths(dialog, shared=True) == (str(shared),)
         assert "WARNING" in dialog.selection_summary.text()
         dialog.select_none_button.click()
@@ -608,48 +607,6 @@ def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
     assert confirmed is dialog.confirmed[0]
     assert confirmed.observations[0]["path"] == str(path)
     dialog.close()
-
-
-def test_deletion_dialog_lists_all_files_and_last_modified_dates(tmp_path):
-    _app = QApplication.instance() or QApplication([])
-    from datetime import datetime
-    from PyQt6.QtCore import Qt
-    import os
-
-    paths = tuple(tmp_path / f"result_{index:02d}.dos" for index in range(24))
-    for index, path in enumerate(paths):
-        path.write_text(f"result {index}")
-        os.utime(path, (1_700_000_000 + index * 60,) * 2)
-    plan = plan_file_deletion({str(path): "file" for path in paths}, references={})
-    dialog = DeleteRunRecordDialog(_job("complete", state="finished"), plan)
-    assert dialog.file_table.topLevelItemCount() == 24
-    assert not any(plan.observations for plan in dialog.selection())
-
-    first = dialog.file_table.topLevelItem(0)
-    last = dialog.file_table.topLevelItem(23)
-    assert first.text(0) == str(paths[0])
-    assert first.text(1) == datetime.fromtimestamp(
-        paths[0].stat().st_mtime
-    ).strftime("%Y-%m-%d %H:%M:%S")
-    assert last.text(0) == str(paths[-1])
-    assert last.text(1) == datetime.fromtimestamp(
-        paths[-1].stat().st_mtime
-    ).strftime("%Y-%m-%d %H:%M:%S")
-
-    dialog.select_all_button.click()
-    assert any(plan.observations for plan in dialog.selection())
-    assert len(_selected_paths(dialog)) == 24
-    assert all(
-        dialog.file_table.topLevelItem(i).checkState(0) == Qt.CheckState.Checked
-        for i in range(24)
-    )
-    dialog.select_none_button.click()
-    assert _selected_paths(dialog) == ()
-    # Each individual checkbox can be changed independently.
-    dialog.file_table.topLevelItem(5).setCheckState(0, Qt.CheckState.Checked)
-    assert _selected_paths(dialog) == (str(paths[5]),)
-    dialog.close()
-
 
 
 def test_ssh_preview_does_not_disable_local_selection(tmp_path):
@@ -924,27 +881,6 @@ def test_completed_job_reuses_open_result_window_and_recreates_closed_window(mon
     assert len(created) == 3
     assert created[-1].show_calls == 2
     app.processEvents()
-
-
-def test_completed_job_reuses_original_monitor_instead_of_reloading(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
-    job = _job("finished-run", state="finished")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
-    monitor = _MonitorWindow()
-    controller._monitor_windows[monitor] = job.id
-
-    def unexpected_load(_job_id):
-        raise AssertionError("Result must not be parsed again with a live monitor")
-
-    source.load_result = unexpected_load
-    controller.open_result_window(job.id, view)
-
-    assert monitor.show_calls == 1
-    assert monitor.raise_calls == 1
-    assert controller._result_windows == {}
 
 
 def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatch, tmp_path, make_job_source):
