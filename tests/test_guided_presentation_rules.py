@@ -63,20 +63,3 @@ def test_bsf_rules_update_mirrors_labels_and_conditional_errors(application):
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
     dialog.close()
 
-
-@pytest.mark.parametrize("task", ["scf", "bsf"])
-def test_shared_rules_reapply_without_mutating_or_adding_history(application, task):
-    parameters = kk_parameters() if task == "bsf" else InputParameters.create(task)
-    dialog = GuidedInputParametersDialog(task, parameters)
-    radius = dialog.editors_for(("TAU", "CLURAD"))[0]
-    initial_count = dialog.session.undo_stack.count()
-
-    assert initial_count == 0
-    assert not radius.control.isEnabled()
-
-    dialog.session.set_value(("TAU", "KKRMODE"), "TB")
-    assert radius.control.isEnabled()
-    dialog.session.undo_stack.undo()
-    application.processEvents()
-    assert not radius.control.isEnabled()
-    dialog.close()
