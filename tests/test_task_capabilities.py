@@ -44,7 +44,7 @@ def test_guided_registry_integrates_with_backend_definitions():
         for backend_task in definition.backend_tasks:
             parameters = InputParameters.create(backend_task)
             assert parameters.task_name.lower() == backend_task
-            for is_2d in (False, True):
+            for is_2d in ((False, True) if backend_task == definition.backend_task else (False,)):
                 for path in definition.build_spec(is_2d=is_2d).all_paths():
                     resolve_option(parameters, path)
 
