@@ -10,6 +10,7 @@ from ase import Atoms
 from kkrunner.files import FileVersion
 from PyQt6.QtWidgets import QApplication
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_tree
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
@@ -63,12 +64,10 @@ def test_empty_spheres_breaks_potential_source_provenance():
     store = ResultStore()
     structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=None)
     scf = store.add_result(
-        _result("scf", "scf"),
+        LoadedResult(_result("scf", "scf"), atoms=Atoms("Fe"), potential_path=Path("Fe.pot")),
         input_state_id=root,
         input_parameters=object(),
         directory="run",
-        output_atoms=Atoms("Fe"),
-        potential_path=Path("Fe.pot"),
     )
     scf_state = scf.output_state_id
     assert scf_state is not None
@@ -76,11 +75,10 @@ def test_empty_spheres_breaks_potential_source_provenance():
 
     empty_spheres_state = EmptySpheresState(count=1)
     empty_spheres = store.add_result(
-        EmptySpheresResult(found=1),
+        LoadedResult(EmptySpheresResult(found=1), atoms=Atoms("FeX")),
         input_state_id=scf_state,
         input_parameters={},
         directory="run",
-        output_atoms=Atoms("FeX"),
         output_empty_spheres=empty_spheres_state,
     )
     empty_state = empty_spheres.output_state_id
@@ -89,7 +87,7 @@ def test_empty_spheres_breaks_potential_source_provenance():
     assert store.potential_source_result(empty_state) is None
 
     dos = store.add_result(
-        _result("dos", "dos"),
+        LoadedResult(_result("dos", "dos")),
         input_state_id=empty_state,
         input_parameters=object(),
         directory="run",
@@ -115,18 +113,15 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
     store = ResultStore()
     structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=None)
     scf = store.add_result(
-        _result("scf", "scf"),
+        LoadedResult(_result("scf", "scf"), atoms=Atoms("Fe"), potential_path=first, parsed_potential_version=FileVersion.capture(first)),
         input_state_id=root,
         input_parameters=object(),
         directory="run",
-        output_atoms=Atoms("Fe"),
-        potential_path=first,
-        output_potential_version=FileVersion.capture(first),
     )
     scf_state = scf.output_state_id
     assert scf_state is not None
     unchanged = store.add_result(
-        EmptySpheresResult(found=0),
+        LoadedResult(EmptySpheresResult(found=0)),
         input_state_id=scf_state, input_parameters={}, directory="run",
         output_empty_spheres=EmptySpheresState(count=0),
     ).output_state_id
@@ -151,13 +146,10 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
     potential.parent.mkdir()
     potential.write_text("potential")
     imported_scf = store.add_result(
-        _result("scf", "imported"),
+        LoadedResult(_result("scf", "imported"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
         imported=True, input_state_id=None,
-        output_atoms=Atoms("Fe"),
         input_parameters=object(),
         directory=directory,
-        potential_path=potential,
-        output_potential_version=FileVersion.capture(potential),
     )
     state_id = imported_scf.output_state_id
     assert state_id is not None
@@ -165,7 +157,7 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
     assert store.potential_source_result(state_id) is imported_scf
 
     dos = store.add_result(
-        _result("dos", "native"),
+        LoadedResult(_result("dos", "native")),
         input_state_id=state_id,
         input_parameters=object(),
         directory="new-run",
@@ -202,13 +194,10 @@ def _import_scf_and_dos(
 
     def add(task, name, potential):
         return store.add_result(
-            _result(task, name),
+            LoadedResult(_result(task, name), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
             imported=True, input_state_id=None,
-            output_atoms=Atoms("Fe"),
             input_parameters=None,
             directory=str(directory),
-            potential_path=potential,
-            output_potential_version=FileVersion.capture(potential),
         )
 
     entries = [
@@ -251,18 +240,15 @@ def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
     potential.parent.mkdir()
     potential.write_text("potential")
     imported_scf = store.add_result(
-        _result("scf", "imported"),
+        LoadedResult(_result("scf", "imported"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
         imported=True, input_state_id=None,
-        output_atoms=Atoms("Fe"),
         input_parameters=object(),
         directory=directory,
-        potential_path=potential,
-        output_potential_version=FileVersion.capture(potential),
     )
     imported_state = imported_scf.output_state_id
     assert imported_state is not None
     store.add_result(
-        _result("dos", "native-from-import"),
+        LoadedResult(_result("dos", "native-from-import")),
         input_state_id=imported_state,
         input_parameters=object(),
         directory="new-run",
@@ -273,7 +259,7 @@ def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
         potential_path=None,
     )
     store.add_result(
-        _result("dos", "visible"),
+        LoadedResult(_result("dos", "visible")),
         input_state_id=visible_state,
         input_parameters=object(),
         directory="visible-run",

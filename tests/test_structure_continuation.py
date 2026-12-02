@@ -10,6 +10,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.result_action_policy import NewCalculationSource
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import DocumentChange, WorkspaceController
@@ -40,7 +41,7 @@ def _result(task: str = "dos"):
 
 def _record_result_for_state(controller: WorkspaceController, state_id: int):
     return controller.result_store.add_result(
-        _result(),
+        LoadedResult(_result()),
         input_state_id=state_id,
         input_parameters=None,
         directory=None,

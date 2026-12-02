@@ -9,6 +9,7 @@ from ase import Atoms
 from ase2sprkkr.outputs.task_result import TaskResult
 from PyQt6.QtWidgets import QApplication, QToolButton
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresCount, EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_presentation import (
     ResultPresentation,
@@ -251,7 +252,7 @@ def test_result_offers_reuse_of_historical_structure_or_potential(tmp_path, same
         historical_state = root
         current_structure, current_state = store.new_structure_state(Atoms("Cu"), potential_path=str(p2))
     record = store.add_result(
-        _record_result("dos"), input_state_id=historical_state,
+        LoadedResult(_record_result("dos")), input_state_id=historical_state,
         input_parameters=object(), directory=None,
     )
     widget = _widget()
@@ -276,7 +277,7 @@ def test_recompute_availability_is_independent_of_show_all_values():
         Atoms("Fe"), potential_path="Fe.pot"
     )
     record = store.add_result(
-        _record_result("dos"),
+        LoadedResult(_record_result("dos")),
         input_state_id=state_id, input_parameters=object(), directory=None,
     )
     widget = _widget(show_values_without_actions=False)
@@ -305,7 +306,7 @@ def test_empty_spheres_is_not_presented_as_recomputable_task():
     store = ResultStore()
     structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path=None)
     record = store.add_result(
-        EmptySpheresResult(found=7),
+        LoadedResult(EmptySpheresResult(found=7)),
         input_state_id=state_id,
         input_parameters={"min_radius": 0.8},
         directory=None,

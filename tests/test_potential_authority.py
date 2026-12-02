@@ -7,6 +7,7 @@ from ase import Atoms
 from ase2sprkkr.potentials.potentials import PotentialFileChanged
 from ase2sprkkr.sprkkr.sprkkr_atoms import SPRKKRAtoms
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application import result_loading
 from ase2sprkkr_gui.gui.application.historical_state import (
     resolve_historical_state,
@@ -120,7 +121,7 @@ def test_potless_historical_state_restores_structure_not_runtime_potential(tmp_p
         potential_path=None,
     )
     result = controller.result_store.add_result(
-        _result("scf"),
+        LoadedResult(_result("scf")),
         input_state_id=child,
         input_parameters=_Parameters(),
         directory=str(tmp_path),
@@ -157,11 +158,10 @@ def test_deleted_pot_backed_state_does_not_fall_back_to_retained_atoms(
     state = controller.result_store.state(state_id)
     assert state.structure_snapshot is None
     result = controller.result_store.add_result(
-        _result("dos"),
+        LoadedResult(_result("dos"), potential_path=path),
         input_state_id=state_id,
         input_parameters=_Parameters(),
         directory=str(tmp_path),
-        potential_path=path,
     )
 
     controller.replace_structure(Atoms("Cu"))
@@ -202,11 +202,10 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
     assert historical_version is not None
 
     result = controller.result_store.add_result(
-        _result("dos"),
+        LoadedResult(_result("dos"), potential_path=path),
         input_state_id=historical_state_id,
         input_parameters=_Parameters(),
         directory=str(tmp_path),
-        potential_path=path,
     )
 
     path.write_text("externally modified current potential is a different version")
