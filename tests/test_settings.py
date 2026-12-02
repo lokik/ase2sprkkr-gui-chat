@@ -152,13 +152,24 @@ def test_settings_exposes_expected_sections(tmp_path, monkeypatch):
 def test_settings_accept_commits_run_profiles_and_application_defaults(tmp_path):
     from PyQt6.QtWidgets import QDialog
 
+    from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
+    class TwoProfiles(_FakeProfileStore):
+        def drafts(self):
+            return {
+                "first": ProfileDraft("first", {"executor": "local"}),
+                "second": ProfileDraft("second", {"executor": "local"}),
+            }
+
     settings = ApplicationSettings(tmp_path / "settings.json")
-    store = _FakeProfileStore()
+    store = TwoProfiles()
     dialog = SettingsDialog(settings, profile_store=store)
     page = dialog.run_configurations_page
-    page.form.executable_dir.setText("/opt/sprkkr")
+    assert page.list.currentRow() == 0
+    page.form.executable_dir.setText("/opt/first")
+    page.list.setCurrentRow(1)
+    page.form.executable_dir.setText("/opt/second")
     dataset = dialog.general_page.dataset_default_mode
     dataset.setCurrentIndex(dataset.findData("uuid"))
     dialog.share_python_shell_history.setChecked(False)
@@ -168,7 +179,8 @@ def test_settings_accept_commits_run_profiles_and_application_defaults(tmp_path)
     dialog.accept()
 
     assert dialog.result() == QDialog.DialogCode.Accepted
-    assert store.saved[0]["local"]["executable_dir"] == "/opt/sprkkr"
+    assert store.saved[0]["first"]["executable_dir"] == "/opt/first"
+    assert store.saved[0]["second"]["executable_dir"] == "/opt/second"
     reloaded = ApplicationSettings(settings.path)
     reloaded.load()
     assert reloaded.dataset_default_mode == "uuid"
@@ -192,32 +204,6 @@ def test_settings_do_not_rewrite_profiles_without_accepted_changes(tmp_path, can
     else:
         dialog.accept()
     assert store.saved == []
-    dialog.close()
-
-
-def test_run_profile_edits_survive_switching_profiles(tmp_path):
-    from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
-    from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
-
-    class TwoProfiles(_FakeProfileStore):
-        def drafts(self):
-            return {
-                "first": ProfileDraft("first", {"executor": "local"}),
-                "second": ProfileDraft("second", {"executor": "local"}),
-            }
-
-    store = TwoProfiles()
-    dialog = SettingsDialog(
-        ApplicationSettings(tmp_path / "settings.json"), profile_store=store
-    )
-    page = dialog.run_configurations_page
-    assert page.list.currentRow() == 0
-    page.form.executable_dir.setText("/opt/first")
-    page.list.setCurrentRow(1)
-    page.form.executable_dir.setText("/opt/second")
-    dialog.accept()
-    assert store.saved[0]["first"]["executable_dir"] == "/opt/first"
-    assert store.saved[0]["second"]["executable_dir"] == "/opt/second"
     dialog.close()
 
 

@@ -205,8 +205,12 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     ):
         selected = "kkrunner" if supervised else "direct"
         values = {"executor": executor, "backend": selected, "host": "example.org"}
+        if not supervised:
+            values["detached"] = True
         form.load(ProfileDraft("run", values))
         assert form.supervised.isChecked() is supervised
+        assert form.detached.isHidden() is supervised
+        assert form.values().get("detached", False) is (not supervised)
         assert form.values()["backend"] == selected
         assert SPRKKRProfile(
             executor=executor, backend=form.values()["backend"],
@@ -223,6 +227,20 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     form.supervised.setChecked(False)
     assert form.values()["backend"] == "direct"
     assert form.run_target_description.text() == "Run directly on another computer connected over SSH."
+
+    for kind in ("local", "ssh"):
+        form.load(ProfileDraft("direct", {"executor": kind, "backend": "direct", "detached": True}))
+        assert form.detached.isChecked()
+        form.supervised.setChecked(True)
+        assert form.detached.isHidden()
+        assert "detached" not in form.values()
+        form.supervised.setChecked(False)
+        assert not form.detached.isHidden()
+        form.detached.setChecked(False)
+        assert "detached" not in form.values()
+    form.load(ProfileDraft("scheduler", {"executor": "psij"}))
+    assert form.detached.isHidden()
+    assert "detached" not in form.values()
     form.close()
 
 
@@ -243,22 +261,3 @@ def test_explicit_kkrunner_backend_is_not_misidentified_as_ssh_psij():
 
 
 
-def test_detached_is_a_direct_execution_option_for_local_and_ssh():
-    form = ProfileForm()
-    for kind in ("local", "ssh"):
-        form.load(ProfileDraft("direct", {"executor": kind, "backend": "direct",
-                                          "detached": True}))
-        assert not form.detached.isHidden()
-        assert form.detached.isChecked()
-        assert form.values()["detached"] is True
-        form.supervised.setChecked(True)
-        assert form.detached.isHidden()
-        assert "detached" not in form.values()
-        form.supervised.setChecked(False)
-        assert not form.detached.isHidden()
-        form.detached.setChecked(False)
-        assert "detached" not in form.values()
-    form.load(ProfileDraft("scheduler", {"executor": "psij"}))
-    assert form.detached.isHidden()
-    assert "detached" not in form.values()
-    form.close()
