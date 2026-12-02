@@ -22,11 +22,10 @@ def test_unregister_subtree_removes_cell_widgets_before_items_are_detached() -> 
     editor = QWidget(tree)
     action = QToolButton(tree)
     nested_editor = QWidget(tree)
-    tree.setItemWidget(child, 2, editor)
-    tree.setItemWidget(child, 3, action)
-    tree.setItemWidget(grandchild, 2, nested_editor)
-
     runtime = ExpertTreeRuntime(tree)
+    runtime.set_value_widget(child, editor)
+    tree.setItemWidget(child, 3, action)
+    runtime.set_value_widget(grandchild, nested_editor)
     runtime.register_option(("CHILD",), child)
     runtime.register_option(("GRANDCHILD",), grandchild)
 
