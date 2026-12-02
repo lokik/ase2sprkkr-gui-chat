@@ -139,15 +139,6 @@ def test_generic_monitor_wraps_and_bounds_plain_text_output():
     window.close()
 
 
-def test_attached_monitor_displays_selectable_persistent_job_id():
-    job = _job()
-    window = create_attached_run_monitor_window(job, _Source(None), autostart=False)
-
-    assert window._job_id_label.text() == job.id
-    assert not window._job_id_label.isHidden()
-    window.close()
-
-
 def test_new_run_displays_job_id_when_persistent_id_arrives():
     window = SprkkrRunWindow(SimpleNamespace(directory="/tmp/calc"))
     ids = []
@@ -162,14 +153,26 @@ def test_new_run_displays_job_id_when_persistent_id_arrives():
 
 
 def test_attached_scf_monitor_shows_info_and_accepts_replayed_iterations():
-    window = create_attached_run_monitor_window(_job(), _Source(None), autostart=False)
+    job = _job()
+    window = create_attached_run_monitor_window(job, _Source(None), autostart=False)
+    assert window._job_id_label.text() == job.id
+    assert not window._job_id_label.isHidden()
     assert window._info_page is not None
+    page = window._info_page
+    assert page.target_line is None
+    window._append_output("          SCF-tol   : ", "out")
+    window._append_output("0.0000100000\n", "out")
+    page._redraw()
+    assert page.tracker.target_error == 1e-5
+    assert list(page.target_line.get_ydata()) == [1e-5, 1e-5]
+    low, high = page.error_axis.get_ylim()
+    assert low < 1e-5 < high
 
     line = " 5 ERR 0.211E-02 0.208E-01 EF 0.76199 0.00307 D 14.537 M 2.1740 0.0536\n"
     completed = line + " ETOT -42.5 SCF - cycle not converged - continue\n"
     window._append_output(completed, "out")
     assert window._info_page.tracker.iterations[0].iteration == 5
-    assert window._output.toPlainText().strip() == completed.strip()
+    assert window._output.toPlainText().strip().endswith(completed.strip())
     window.close()
 
 
@@ -248,38 +251,23 @@ def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypa
     window._save_output_btn.click()
     assert destination.read_text(encoding="utf-8") == expected
 
-    # Saving must restore the append position for later live output.
+    with monkeypatch.context() as patch:
+        patch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
+        window._save_output_btn.click()
+        assert window._save_output_btn.isEnabled()
+        patch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "missing" / "output.txt"), ""))
+        warnings = []
+        patch.setattr(QMessageBox, "warning", lambda _p, title, msg: warnings.append(title))
+        window._save_output_btn.click()
+        assert warnings == ["Could Not Save Output"]
+
+    # Saving and a failed export must restore the append position for later live output.
     window._append_output("later\n", "out")
+    window._copy_output_btn.click()
+    assert app.clipboard().text() == expected + "later\n"
     window._save_output_btn.click()
     assert destination.read_text(encoding="utf-8") == expected + "later\n"
     window.close()
-
-
-def test_run_monitor_save_cancel_and_error_do_not_discard_output(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    window._append_output("kept\n", "out")
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
-    window._save_output_btn.click()
-    assert window._save_output_btn.isEnabled()
-
-    missing = tmp_path / "missing" / "command-output.txt"
-    monkeypatch.setattr(
-        QFileDialog, "getSaveFileName", lambda *a, **k: (str(missing), ""),
-    )
-    warnings = []
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda _parent, title, message: warnings.append((title, message)),
-    )
-    window._save_output_btn.click()
-    assert len(warnings) == 1
-    assert warnings[0][0] == "Could Not Save Output"
-    window._append_output("more\n", "out")
-    window._copy_output_btn.click()
-    assert app.clipboard().text() == "kept\nmore\n"
-    window.close()
-
 
 
 @pytest.mark.parametrize("total", [None, 300])
@@ -339,8 +327,23 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
             plt.figure()
 
     value = PlotFile()
+    class OtherFile(PlotFile):
+        def __init__(self, filename, plot=False):
+            self.filename = filename
+            self.can_plot = plot
+        def value_label(self):
+            return self.filename
+        def actions(self):
+            return ("plot",) if self.can_plot else ("open",)
+        def path(self):
+            return "/tmp/" + self.filename
+
+    values = {"dos": value, "other": OtherFile("second.dat", True),
+              "third": OtherFile("third.log")}
     result = SimpleNamespace(
-        output_values={"dos": value}, result_values={"dos": value}
+        output_values={**values, "potential": OtherFile("Fe.pot_new"),
+                       "output": OtherFile("Fe_DOS.out")},
+        result_values=values,
     )
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
@@ -355,8 +358,15 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     window._on_finished(loaded)
 
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "Output", "Result Overview", "example.dos"
+        "Output", "Result Overview", "example.dos", "second.dat", "third.log"
     ]
+    assert all(isinstance(window._tabs.widget(i), ResultFilePage) for i in (2, 3, 4))
+    assert isinstance(window._tabs.widget(3).plot_page, ResultPlotPage)
+    assert not window._tabs.widget(3).plot_page._rendered
+    assert window._tabs.widget(4).plot_page is None
+    all_files = window._completed_pages.execution_widget._current_presentation
+    assert len(all_files.values) == 5
+    assert {"Fe.pot_new", "Fe_DOS.out"} <= {item.summary for item in all_files.values}
     page = window._tabs.widget(2)
     assert isinstance(page, ResultFilePage)
     assert isinstance(page.plot_page, ResultPlotPage)
@@ -381,56 +391,6 @@ def test_monitor_formats_native_run_state_and_history_label():
     assert state_label("imported") == "Imported"
 
 
-def test_all_output_files_get_one_tab_only_after_completion(_qt_application):
-    from types import SimpleNamespace
-
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage, ResultPlotPage
-
-    class File:
-        def __init__(self, filename, *, can_plot):
-            self.filename = filename
-            self.name = filename
-            self.display_name = filename
-            self.info = ""
-            self.can_plot = can_plot
-
-        def value_label(self):
-            return self.filename
-
-        def actions(self):
-            return ("plot",) if self.can_plot else ("open",)
-
-        def path(self):
-            return "/tmp/" + self.filename
-
-    window = RunMonitorWindow(
-        lambda cancellation: object(), task_name="JXC", autostart=False
-    )
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "INFO", "Output"
-    ]
-    result = SimpleNamespace(output_values={
-        "first": File("first.agr", can_plot=True),
-        "second": File("second.dat", can_plot=True),
-        "third": File("third.log", can_plot=False),
-    })
-    result.result_values = result.output_values
-    window._on_finished(result)
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "INFO", "Output", "Result Overview", "first.agr", "second.dat", "third.log"
-    ]
-    assert window._tabs.tabText(window._tabs.currentIndex()) == "first.agr"
-    assert all(isinstance(window._tabs.widget(i), ResultFilePage) for i in (3, 4, 5))
-    assert all(
-        isinstance(window._tabs.widget(i).plot_page, ResultPlotPage)
-        for i in (3, 4)
-    )
-    assert window._tabs.widget(5).plot_page is None
-    assert not window._tabs.widget(3).plot_page._rendered
-    assert not window._tabs.widget(4).plot_page._rendered
-    window.close()
-
-
 def test_finished_without_output_values_does_not_create_results_tab(_qt_application):
     from types import SimpleNamespace
 
@@ -440,51 +400,6 @@ def test_finished_without_output_values_does_not_create_results_tab(_qt_applicat
         "Output"
     ]
     assert window._completed_pages.execution_widget is None
-    window.close()
-
-
-def test_task_metadata_selects_meaningful_result_tabs_only(_qt_application):
-    from types import SimpleNamespace
-
-    class File:
-        info = ""
-        def __init__(self, filename):
-            self.name = filename
-            self.display_name = filename
-            self.filename = filename
-
-        def value_label(self):
-            return self.filename
-
-        def actions(self):
-            return ("open",)
-
-        def path(self):
-            return "/tmp/" + self.filename
-
-    scientific = File("Fe_DOS.dos")
-    auxiliary = File("Fe.pot_new")
-    log = File("Fe_DOS.out")
-    result = SimpleNamespace(
-        output_values={"DOS": scientific, "potential": auxiliary, "output": log},
-        result_values={"DOS": scientific},
-    )
-
-    window = RunMonitorWindow(lambda _: object(), autostart=False)
-    window._on_finished(result)
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "Output", "Result Overview", "Fe_DOS.dos"
-    ]
-    assert window._tabs.tabText(window._tabs.currentIndex()) == "Fe_DOS.dos"
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage
-    page = window._tabs.currentWidget()
-    assert isinstance(page, ResultFilePage)
-    assert page.plot_page is None
-    all_files = window._completed_pages.execution_widget._current_presentation
-    assert len(all_files.values) == 3
-    assert {value.summary for value in all_files.values} == {
-        "Fe_DOS.dos", "Fe.pot_new", "Fe_DOS.out"
-    }
     window.close()
 
 
