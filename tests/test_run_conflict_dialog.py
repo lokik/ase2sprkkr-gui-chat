@@ -72,30 +72,6 @@ def _select(dialog, index=0):
     )
 
 
-def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
-    _manager, conflict = _conflict(tmp_path)
-    dialog = SubmissionConflictDialog(conflict)
-
-    assert dialog.details.topLevelItemCount() == 1
-    item = dialog.details.topLevelItem(0)
-    assert "Fe_SCF_0" in item.text(0)
-    assert conflict.conflicts[0].id in item.toolTip(0)
-    assert item.childCount() >= 1
-    assert str(tmp_path / "same.out") in item.child(0).text(0)
-    assert "writes" in item.child(0).text(1)
-    assert not dialog.calculate_button.isEnabled()
-    assert not dialog.delete_button.isEnabled()
-    assert dialog.cancel_button.isDefault()
-
-    requests = []
-    dialog.actionRequested.connect(requests.append)
-    _select(dialog)
-    assert dialog.delete_button.isEnabled()
-    dialog.stop_button.click()
-    assert requests == [("stop", (conflict.conflicts[0],))]
-    assert not dialog.calculate_button.isEnabled()
-
-
 def test_temporary_file_reservation_can_be_forcibly_forgotten(tmp_path, monkeypatch):
     manager = RunManager(RunStore(tmp_path / "history"))
     path = str(tmp_path / "same.out")
@@ -146,11 +122,29 @@ def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, t
     assert ended == [True]
 
 
-def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_path):
-    manager, conflict = _conflict(tmp_path, count=2)
-    _window_obj, dialog = _window(tmp_path, manager, conflict)
-    first, second = (r.id for r in conflict.conflicts)
+def test_refresh_and_delete_only_selected_conflicts(monkeypatch, tmp_path):
+    manager, conflict = _conflict(tmp_path)
+    window, dialog = _window(tmp_path, manager, conflict)
+    original = conflict.conflicts[0]
+    assert dialog.details.topLevelItemCount() == 1
+    item = dialog.details.topLevelItem(0)
+    assert "Fe_SCF_0" in item.text(0)
+    assert original.id in item.toolTip(0)
+    assert str(tmp_path / "same.out") in item.child(0).text(0)
+    assert "writes" in item.child(0).text(1)
+    assert not dialog.calculate_button.isEnabled() and not dialog.delete_button.isEnabled()
+    assert dialog.cancel_button.isDefault()
+
+    added = manager.store.save(replace(RunRecord.new(
+        directory=tmp_path, files=original.files,
+        metadata={"ase2sprkkr": {"dataset": "Other", "task": "SCF"}},
+    ), state=RunState.RUNNING, file_state=RunFileState.WAITING))
+    dialog.refresh_button.click()
+    assert {record.id for record in dialog._conflict.conflicts} == {original.id, added.id}
+    assert not dialog.calculate_button.isEnabled() and not window._background_operations
+    first, second = (r.id for r in dialog._conflict.conflicts)
     _select(dialog, 0)
+    assert dialog.delete_button.isEnabled()
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Cancel)
     dialog.delete_button.click()
     assert manager.store.get(first).state == RunState.RUNNING
@@ -191,8 +185,11 @@ def test_backend_stop_only_enables_calculation_when_confirmed(monkeypatch, tmp_p
         return manager.store.get(record.id)
 
     monkeypatch.setattr(manager, "cancel", cancel)
+    requests = []
+    dialog.actionRequested.connect(requests.append)
     _select(dialog)
     dialog.stop_button.click()
+    assert requests == [("stop", (original,))]
 
     assert dialog.result() == QDialog.DialogCode.Rejected
     if outcome == "confirmed":
@@ -207,25 +204,6 @@ def test_backend_stop_only_enables_calculation_when_confirmed(monkeypatch, tmp_p
         if outcome == "failed":
             assert "No verified PID" in dialog.details.topLevelItem(0).child(0).text(1)
             assert dialog.delete_button.isEnabled()
-
-
-def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
-    manager, conflict = _conflict(tmp_path)
-    window, dialog = _window(tmp_path, manager, conflict)
-    first = conflict.conflicts[0]
-    # A separate process reserves the same files after opening the dialog.
-    second = RunRecord.new(
-        directory=tmp_path, files=first.files,
-        metadata={"ase2sprkkr": {"dataset": "Other", "task": "SCF"}},
-    )
-    second = manager.store.save(replace(second, state=RunState.RUNNING,
-                                        file_state=RunFileState.WAITING))
-    dialog.refresh_button.click()
-    ids = {record.id for record in dialog._conflict.conflicts}
-
-    assert ids == {first.id, second.id}
-    assert not dialog.calculate_button.isEnabled()
-    assert not window._background_operations
 
 
 @pytest.mark.parametrize("backend_error", [False, True])
