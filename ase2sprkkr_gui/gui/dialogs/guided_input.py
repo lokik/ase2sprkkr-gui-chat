@@ -333,10 +333,6 @@ class GuidedInputParametersDialog(QDialog):
 
     def _connect_session(self) -> None:
         stack = self.session.undo_stack
-        stack.canUndoChanged.connect(self._update_history_buttons)
-        stack.canRedoChanged.connect(self._update_history_buttons)
-        stack.undoTextChanged.connect(self._update_history_buttons)
-        stack.redoTextChanged.connect(self._update_history_buttons)
         stack.indexChanged.connect(self._update_history_buttons)
         self.session.historyApplied.connect(self._history_applied)
 
