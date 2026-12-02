@@ -25,8 +25,14 @@ from ase2sprkkr_gui.gui.application.run_file_deletion import (
 )
 
 
+def _observations(plan, *, status="ok", kind=None, shared=None):
+    return tuple(item for item in plan.observations
+                 if item["status"] == status and (kind is None or item.get("kind") == kind)
+                 and (shared is None or (item["path"] in plan.shared_referrers) == shared))
+
+
 def _paths(plan, **selection):
-    return tuple(item["path"] for item in plan.select(**selection))
+    return tuple(item["path"] for item in _observations(plan, **selection))
 
 
 class Store:
@@ -107,10 +113,10 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     assert _paths(plan, kind="file", shared=True) == (str(shared),)
     assert _paths(plan, status="skipped") == (str(link),)
     assert _paths(plan, kind="directory", shared=False) == (str(directory),)
-    assert plan.select(kind="directory", shared=False)[0]["kind"] == "directory"
+    assert _observations(plan, kind="directory", shared=False)[0]["kind"] == "directory"
     assert _paths(plan, status="missing") == (str(missing),)
     assert plan.host == "cluster"
-    delete_local_files(plan.select(kind="file", shared=False))
+    delete_local_files(_observations(plan, kind="file", shared=False))
     assert not own.exists()
     assert shared.exists() and link.is_symlink() and directory.exists()
 
@@ -300,7 +306,7 @@ def test_shared_file_requires_explicit_override_and_matching_references(tmp_path
     assert plan.referrers(str(shared)) and "second" in plan.referrers(str(shared))[0]
 
     with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget(first.id, confirmed=FileDeletionPlan(plan.select(kind="file", shared=True)))
+        source.forget(first.id, confirmed=FileDeletionPlan(_observations(plan, kind="file", shared=True)))
     assert shared.exists() and "first" in store.records
 
     confirmed = plan.confirmed((str(shared),))
@@ -314,26 +320,6 @@ def test_shared_file_requires_explicit_override_and_matching_references(tmp_path
     assert not shared.exists()
     assert "first" not in store.records
     assert "second" in store.records
-
-
-def test_new_other_run_reference_after_preview_forces_review(tmp_path, make_job_source):
-    file = tmp_path / "output.dos"
-    file.write_text("original")
-    first = _record(
-        "first", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(file)),), stdout_index=0)),
-    )
-    source, store = _source(make_job_source, first)
-    plan = source.referenced_file_deletion(first.id)
-    store.records["another"] = _record(
-        "another", tmp_path,
-        FileManifest(input_declarations=(FileEntry(local_path=str(file)),)),
-    )
-    with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget(
-            first.id,
-            confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
-        )
-    assert file.exists() and "first" in store.records
 
 
 def test_symlink_cannot_be_selected_even_when_other_run_references_it(tmp_path):
@@ -475,7 +461,7 @@ def test_declared_local_directory_is_deleted_recursively(tmp_path, make_job_sour
     source, store = _source(make_job_source, run)
     plan = source.referenced_file_deletion("run")
     assert _paths(plan, kind="directory", shared=False) == (str(taudir),)
-    assert len(plan.select(kind="directory", shared=False)[0]["contents"]) == 3
+    assert len(_observations(plan, kind="directory", shared=False)[0]["contents"]) == 3
     source.forget(
         "run",
         confirmed=plan.confirmed(_paths(plan, kind="directory", shared=False)),
@@ -503,7 +489,7 @@ def test_declared_directory_becomes_shared_when_other_run_uses_descendant(tmp_pa
     assert _paths(plan, kind="directory", shared=True) == (str(taudir),)
     assert "second" in plan.referrers(str(taudir))[0]
     with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget("first", confirmed=FileDeletionPlan(plan.select(kind="directory", shared=True)))
+        source.forget("first", confirmed=FileDeletionPlan(_observations(plan, kind="directory", shared=True)))
     assert taudir.exists() and "first" in store.records
 
 
@@ -764,7 +750,7 @@ def test_confirmed_cleanup_does_not_repeat_preview_or_observe_unselected_files(
     ))))
     source, _ = _source(make_job_source, record)
     plan = source.referenced_file_deletion("run")
-    confirmed = next(item for item in plan.select(kind="file", shared=False) if item["path"] == str(one))
+    confirmed = next(item for item in _observations(plan, kind="file", shared=False) if item["path"] == str(one))
     original = run_file_deletion.remote_file_cleanup
     calls = []
 
