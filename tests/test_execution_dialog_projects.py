@@ -15,7 +15,8 @@ from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog
 def test_execution_dialog_lists_projects_and_preselects_active(application, tmp_path):
     repository = ProjectRepository(tmp_path / "projects")
     parent = repository.create("Materials")
-    nested = repository.create("Fe calculations", parent_id=parent.id)
+    project_directory = tmp_path / "project"
+    nested = repository.create("Fe calculations", parent_id=parent.id, directory=project_directory)
     other = repository.create("Other")
 
     dialog = ProfileSelectionDialog(
@@ -24,6 +25,7 @@ def test_execution_dialog_lists_projects_and_preselects_active(application, tmp_
         directory=str(tmp_path),
     )
     assert dialog.project_id() == nested.id
+    assert dialog.directory_name() == str(project_directory)
     assert dialog.project_selector.currentText() == "Materials / Fe calculations"
     assert dialog.project_selector.count() == 4  # Unassigned + 3 projects
 
@@ -33,6 +35,12 @@ def test_execution_dialog_lists_projects_and_preselects_active(application, tmp_
     assert dialog.project_id() == other.id
     dialog.project_selector.setCurrentIndex(0)
     assert dialog.project_id() is None
+    assert dialog.directory_name() == str(tmp_path)
+    dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted
+    dialog.close()
+    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=nested.id)
+    assert dialog.directory_name() == str(project_directory)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
@@ -180,34 +188,6 @@ def test_project_directory_switch_and_manual_override(application, tmp_path, mon
     dialog.close()
 
 
-def test_active_project_directory_is_default_on_dialog_open(application, tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    project_directory = tmp_path / "project"
-    active = repository.create("Active", directory=project_directory)
-    workspace_directory = tmp_path / "workspace"
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=active.id,
-        directory=str(workspace_directory),
-    )
-    assert dialog.project_id() == active.id
-    assert dialog.directory_name() == str(project_directory)
-    dialog.project_selector.setCurrentIndex(0)
-    assert dialog.directory_name() == str(workspace_directory)
-    dialog.close()
-
-    # No inherited workspace directory is required for a project default.
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=active.id,
-        directory=None,
-    )
-    assert dialog.directory_name() == str(project_directory)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-
-
 @pytest.mark.parametrize("explicit", [False, True])
 def test_edit_current_project_updates_label_and_default_directory(
     application, monkeypatch, tmp_path, explicit,
@@ -231,6 +211,23 @@ def test_edit_current_project_updates_label_and_default_directory(
         project_dialog.directory_edit.setText(str(tmp_path / "new"))
         return project_dialog.DialogCode.Accepted
 
+    from kkrunner.projects import ProjectRepositoryError
+    with monkeypatch.context() as m:
+        m.setattr(ProjectEditDialog, "exec", lambda self: self.DialogCode.Rejected)
+        dialog.edit_project_button.click()
+        assert repository.project(current.id) == current
+        m.setattr(ProjectEditDialog, "exec", edit)
+        def fail_save(*_args, **_kwargs):
+            raise ProjectRepositoryError("Concurrent edit")
+        m.setattr(repository, "save", fail_save)
+        warnings = []
+        m.setattr(profiles_module.QMessageBox, "warning",
+                  lambda _dialog, title, message: warnings.append((title, message)))
+        dialog.edit_project_button.click()
+        assert warnings == [("Edit Project Failed", "Concurrent edit")]
+        assert repository.project(current.id) == current
+        assert dialog.project_id() == current.id
+
     monkeypatch.setattr(ProjectEditDialog, "exec", edit)
     dialog.edit_project_button.click()
 
@@ -241,44 +238,21 @@ def test_edit_current_project_updates_label_and_default_directory(
     assert dialog.project_selector.currentText() == "Renamed"
     assert dialog.directory_name() == (manual if explicit else str(tmp_path / "new"))
     assert not dialog.assign_directory_checkbox.isChecked()
+    if explicit:
+        assert dialog.assign_directory_checkbox.isEnabled()
+        def match_directory(project_dialog):
+            project_dialog.directory_edit.setText(manual)
+            return project_dialog.DialogCode.Accepted
+        monkeypatch.setattr(ProjectEditDialog, "exec", match_directory)
+        dialog.edit_project_button.click()
+        assert repository.project(current.id).directory == manual
+        assert dialog.directory_name() == manual
+        assert not dialog.assign_directory_checkbox.isEnabled()
+        assert not dialog.assign_directory_checkbox.isChecked()
     dialog.close()
 
 
-def test_edit_project_cancel_and_failure_do_not_change_repository(
-    application, monkeypatch, tmp_path
-):
-    from kkrunner.projects import ProjectRepositoryError
-
-    repository = ProjectRepository(tmp_path / "projects")
-    current = repository.create("Original")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=current.id,
-    )
-    monkeypatch.setattr(ProjectEditDialog, "exec", lambda self: self.DialogCode.Rejected)
-    dialog.edit_project_button.click()
-    assert repository.project(current.id) == current
-
-    def edit(project_dialog):
-        project_dialog.name_edit.setText("Failed")
-        return project_dialog.DialogCode.Accepted
-
-    monkeypatch.setattr(ProjectEditDialog, "exec", edit)
-    def fail_save(*_args, **_kwargs):
-        raise ProjectRepositoryError("Concurrent edit")
-    monkeypatch.setattr(repository, "save", fail_save)
-    warnings = []
-    monkeypatch.setattr(
-        profiles_module.QMessageBox, "warning",
-        lambda _dialog, title, message: warnings.append((title, message)),
-    )
-    dialog.edit_project_button.click()
-    assert warnings == [("Edit Project Failed", "Concurrent edit")]
-    assert repository.project(current.id) == current
-    assert dialog.project_id() == current.id
-    dialog.close()
-
-
-def test_assign_directory_by_default_for_project_without_one(application, tmp_path):
+def test_assign_directory_by_default_for_project_without_one(application, tmp_path, monkeypatch):
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Empty")
     directory = str(tmp_path / "workspace")
@@ -304,6 +278,18 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
 
     dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=project.id, directory=directory)
     assert dialog.assign_directory_checkbox.isChecked()
+    from kkrunner.projects import ProjectRepositoryError
+    with monkeypatch.context() as m:
+        def fail_save(*_args, **_kwargs):
+            raise ProjectRepositoryError("Changed by another process")
+        m.setattr(repository, "save", fail_save)
+        warnings = []
+        m.setattr(profiles_module.QMessageBox, "warning",
+                  lambda _dialog, title, message: warnings.append((title, message)))
+        dialog.accept()
+        assert dialog.result() == dialog.DialogCode.Rejected
+        assert repository.project(project.id).directory is None
+        assert warnings == [("Assign Project Directory Failed", "Changed by another process")]
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     assert repository.project(project.id).directory == directory
@@ -311,58 +297,8 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
 
 
 @pytest.mark.parametrize("assign", [False, True])
-def test_explicit_directory_assignment_controls_project_update(
-    application, tmp_path, assign,
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Existing", directory=tmp_path / "project")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id,
-    )
-    manual = str(tmp_path / "run-only")
-    dialog.directory_edit.setText(manual)
-    dialog._directory_edited(manual)
-    assert not dialog.assign_directory_checkbox.isChecked()
-    dialog.assign_directory_checkbox.setChecked(assign)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    assert dialog.directory_name() == manual
-    assert repository.project(project.id).directory == (manual if assign else str(tmp_path / "project"))
-    dialog.close()
-
-
-def test_assign_directory_save_failure_keeps_dialog_open(
-    application, monkeypatch, tmp_path
-):
-    from kkrunner.projects import ProjectRepositoryError
-
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Empty")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id,
-        directory=str(tmp_path / "run"),
-    )
-    warnings = []
-    monkeypatch.setattr(
-        profiles_module.QMessageBox, "warning",
-        lambda _dialog, title, message: warnings.append((title, message)),
-    )
-
-    def fail_save(*_args, **_kwargs):
-        raise ProjectRepositoryError("Changed by another process")
-
-    monkeypatch.setattr(repository, "save", fail_save)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Rejected
-    assert repository.project(project.id).directory is None
-    assert warnings == [
-        ("Assign Project Directory Failed", "Changed by another process")
-    ]
-    dialog.close()
-
-
 def test_explicit_directory_assignment_choice_survives_project_switches(
-    application, tmp_path
+    application, tmp_path, assign
 ):
     repository = ProjectRepository(tmp_path / "projects")
     without_directory = repository.create("Unset")
@@ -395,6 +331,14 @@ def test_explicit_directory_assignment_choice_survives_project_switches(
         dialog.project_selector.findData(with_directory.id)
     )
     assert dialog.assign_directory_checkbox.isChecked()
+    dialog.assign_directory_checkbox.setChecked(assign)
+    dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted
+    assert dialog.directory_name() == override
+    assert repository.project(with_directory.id).directory == (
+        override if assign else str(tmp_path / "existing")
+    )
+    assert repository.project(without_directory.id).directory is None
     dialog.close()
 
 
@@ -439,32 +383,6 @@ def test_assign_directory_disabled_when_same_as_project(
     )
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-
-
-def test_editing_project_to_current_directory_disables_assignment(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Existing", directory=tmp_path / "old")
-    working = str(tmp_path / "run")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id
-    )
-    dialog.directory_edit.setText(working)
-    dialog._directory_edited(working)
-    assert dialog.assign_directory_checkbox.isEnabled()
-
-    def edit(project_dialog):
-        project_dialog.directory_edit.setText(working)
-        return project_dialog.DialogCode.Accepted
-
-    monkeypatch.setattr(ProjectEditDialog, "exec", edit)
-    dialog.edit_project_button.click()
-    assert repository.project(project.id).directory == working
-    assert dialog.directory_name() == working
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
     dialog.close()
 
 
