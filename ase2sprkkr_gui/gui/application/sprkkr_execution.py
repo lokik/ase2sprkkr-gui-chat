@@ -82,40 +82,35 @@ class SprkkrExecution:
     def _calculator(self) -> SPRKKR:
         return SPRKKR() if self.profile_name is None else SPRKKR(profile=self.profile_name)
 
-    def _create_runner(self, calculator: SPRKKR):
+    def _file_arguments(self, *, prepare_only=False):
         input_file, potential_file, output_file = self.file_names()
-        # The backend Potential.from_atoms factory recognizes embedded Atoms.
-        # Keep the same public atoms= path as periodic calculations.
+        return dict(
+            **self._input_source(potential_file),
+            input_parameters=self.request.input_parameters,
+            directory=self.request.directory,
+            input_file=input_file,
+            output_file=False if prepare_only else output_file,
+            empty_spheres=False,
+            restart_scf=self.request.restart_scf,
+            create_subdirs=True,
+        )
+
+    def _create_runner(self, calculator: SPRKKR):
         return self._with_mpi_warnings(
             lambda: calculator.create_run(
-                **self._input_source(potential_file),
-                input_parameters=self.request.input_parameters,
-                directory=self.request.directory,
-                input_file=input_file,
-                output_file=output_file,
-                empty_spheres=False,
+                **self._file_arguments(),
                 read_callback=self._output,
                 print_output=False,
                 project=self.project_id,
                 execution_manager=self.execution_manager,
-                restart_scf=self.request.restart_scf,
                 clear_cache=self.request.clear_cache,
-                create_subdirs=True,
             )
         )
 
     def prepare_files(self):
         """Write native input/potential files without submitting a runner."""
-        input_file, potential_file, _output_file = self.file_names()
         return self._calculator().save_input(
-            **self._input_source(potential_file),
-            input_parameters=self.request.input_parameters,
-            directory=self.request.directory,
-            input_file=input_file,
-            output_file=False,
-            empty_spheres=False,
-            restart_scf=self.request.restart_scf,
-            create_subdirs=True,
+            **self._file_arguments(prepare_only=True),
             run_manager=self.execution_manager,
         )
 

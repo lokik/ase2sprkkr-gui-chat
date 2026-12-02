@@ -324,7 +324,7 @@ class GuiApplication(QObject):
         """Capture execution/project context before the monitor starts its worker."""
         project_id = monitor_window.launch_project_id
         manager = self.session_manager if project_id is None else self.execution_manager
-        monitor_window.set_execution_context(manager, project_id=project_id)
+        monitor_window.set_execution_context(manager)
         monitor_window.conflictJobChanged.connect(self.persistent_jobs.job_changed)
         self.persistent_jobs_controller.track_launch_window(monitor_window)
 

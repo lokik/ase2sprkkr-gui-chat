@@ -98,27 +98,17 @@ class SprkkrRunWindow(RunMonitorWindow):
         parent: Any | None = None,
         *,
         profile_name: str | None = None,
-        profile_description: str | None = None,
         profile_fields: Sequence[tuple[str, str]] | None = None,
         project_id: str | None = None,
         on_finished=None,
         on_submitted: Callable[[str | None], None] | None = None,
         on_back_to_setup: Callable[[], None] | None = None,
     ) -> None:
-        # Preserve the old free-form interface for external callers, but use
-        # structured fields whenever the profile has been resolved by the GUI.
-        header = None
-        header_fields = [("Directory", str(request.directory))]
-        if profile_fields is None and profile_description:
-            header = f"Directory: {request.directory}\n{profile_description}"
-            header_fields = None
-        elif profile_fields is not None:
-            header_fields.extend(profile_fields)
+        header_fields = [("Directory", str(request.directory)), *(profile_fields or ())]
 
         self._request = request
         self._execution_manager = None
         self.launch_project_id = project_id
-        self._project_id: str | None = project_id
         self._back_to_setup = on_back_to_setup
         self._submitted_callback = on_submitted
         self._submission_error: str | None = None
@@ -129,7 +119,7 @@ class SprkkrRunWindow(RunMonitorWindow):
                 cancellation,
                 profile_name=profile_name,
                 execution_manager=self._execution_manager,
-                project_id=self._project_id,
+                project_id=self.launch_project_id,
             )
             worker.persistentJobChanged.connect(self._persistent_job_changed_received)
             worker.submitted.connect(self._on_submitted)
@@ -146,7 +136,6 @@ class SprkkrRunWindow(RunMonitorWindow):
             worker_factory,
             parent,
             title="SPRKKR Run",
-            header=header,
             header_fields=header_fields,
             warning_title="MPI Not Detected",
             on_finished=on_finished,
@@ -174,12 +163,11 @@ class SprkkrRunWindow(RunMonitorWindow):
             return
         super().closeEvent(event)
 
-    def set_execution_context(self, manager, *, project_id: str | None = None) -> None:
+    def set_execution_context(self, manager) -> None:
         """Capture persistent execution context before this monitor is started."""
         if self._thread is not None:
             raise RuntimeError("execution context cannot change after the run has started")
         self._execution_manager = manager
-        self._project_id = project_id
 
     @pyqtSlot(object)
     def _on_submitted(self, input_path: str | None) -> None:
