@@ -28,58 +28,35 @@ def _result(task_name: str):
     return SimpleNamespace(task_name=task_name, produces_potential=False)
 
 
-def test_potential_loader_delegates_stable_read_to_ase2sprkkr(tmp_path, monkeypatch):
+def test_potential_loader_delegates_stable_read_and_rejects_version_races(tmp_path, monkeypatch):
     path = tmp_path / "Fe.pot"
-    path.touch()
+    path.write_text("stable")
+    version = FileVersion.capture(path)
     atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
     potential = SimpleNamespace(atoms=atoms)
     calls = []
+    race = False
 
     def parse(value, *, host=None, check_file_unchanged=False):
         calls.append((value, check_file_unchanged))
+        if race:
+            raise PotentialFileChanged("Potential file changed while it was being read")
         return potential
 
-    monkeypatch.setattr(
-        result_loading.Potential,
-        "from_file",
-        staticmethod(parse),
-    )
-
-    loaded_atoms = result_loading.load_potential_atoms(path)
-
-    assert calls == [(str(path.resolve()), True)]
-    assert loaded_atoms is atoms
+    monkeypatch.setattr(result_loading.Potential, "from_file", staticmethod(parse))
+    assert result_loading.load_potential_atoms(path) is atoms
     assert potential.atoms is atoms
-
-
-def test_exact_potential_loader_translates_backend_change(tmp_path, monkeypatch):
-    path = tmp_path / "Fe.pot"
-    path.write_text("stable")
-    version = FileVersion.capture(path)
-
-    def changed(_path, *, embedding_host=None, check_file_unchanged):
-        assert check_file_unchanged == version.fingerprint
-        raise PotentialFileChanged("Potential file changed while it was being read")
-
-    monkeypatch.setattr(result_loading, "load_potential_atoms", changed)
-
+    assert result_loading.load_potential_version(path, version) is atoms
+    assert calls == [(str(path.resolve()), True), (str(path.resolve()), version.fingerprint)]
+    race = True
     with pytest.raises(PotentialVersionChanged, match="while it was being read"):
         result_loading.load_potential_version(path, version)
+    assert calls[-1] == (str(path.resolve()), version.fingerprint) and len(calls) == 3
 
-
-def test_exact_potential_loader_rejects_change_before_parse(tmp_path, monkeypatch):
-    path = tmp_path / "Fe.pot"
-    path.write_text("stable")
-    version = FileVersion.capture(path)
     path.write_text("changed after approval")
-    monkeypatch.setattr(
-        result_loading,
-        "load_potential_atoms",
-        lambda *_args, **_kwargs: pytest.fail("stale version must fail before parsing"),
-    )
-
     with pytest.raises(PotentialVersionChanged, match="after it was presented"):
         result_loading.load_potential_version(path, version)
+    assert len(calls) == 3
 
 
 def test_calculation_request_uses_atoms_not_potential_path(tmp_path):
