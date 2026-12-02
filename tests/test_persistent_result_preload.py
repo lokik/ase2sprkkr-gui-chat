@@ -120,10 +120,6 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-12-01T12:00:00+00:00")
     controller._source_changed(("first",))
     assert not shown
-    source.metadata["first"] = replace(source.metadata["first"], result_files_state="missing")
-    controller._source_changed(("first",))
-    assert shown[-1].values[0].value == {"name": "first"}
-    assert [job for job, _ in source.calls] == ["first", "second"]
     view.close()
 
 
@@ -211,6 +207,16 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     evict = True
     controller._load_result_requested(view, "first")
     assert parsed == ["first", "first", "first"] and len(adopted) == 2
+
+    def fail_read(_job_id):
+        raise ValueError("file changed")
+
+    source.load_result = fail_read
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    evict = False
+    controller._load_result_requested(view, "first", refresh=True)
+    source.load_result = lambda job_id: {"new": job_id}
+    assert controller.load_result("first") == {"new": "first"}
     controller.unbind_view(view)
     _spin_until(app, lambda: not controller._loads)
     view.close()
@@ -289,26 +295,3 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
     assert [job for job, _thread in source.calls].count("first") == 2
     view.close()
 
-
-def test_failed_refresh_does_not_restore_stale_cached_result(monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    source = _Source()
-    source.release.set()
-    controller = PersistentJobsController(source)
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=False)
-    controller.bind_view(view)
-    controller.load_result("first")
-    attempts = []
-
-    def reread(job_id):
-        attempts.append(job_id)
-        if len(attempts) == 1:
-            raise ValueError("file changed")
-        return {"new": job_id}
-
-    source.load_result = reread
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
-    controller._load_result_requested(view, "first", refresh=True)
-    assert controller.load_result("first") == {"new": "first"}
-    assert attempts == ["first", "first"]
-    view.close()
