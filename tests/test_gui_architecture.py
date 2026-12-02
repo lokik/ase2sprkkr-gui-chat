@@ -11,13 +11,9 @@ import numpy as np
 import pytest
 from ase import Atoms
 from ase2sprkkr.common.grammar_types import Energy, Real
-from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.ase.element_assignment import ElementAssignmentDraft
-from ase2sprkkr_gui.gui.input_parameters.field_binding import SessionFieldBinding
-from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
-from ase2sprkkr_gui.gui.input_parameters.specs.schema import field
 from ase2sprkkr_gui.gui.misc.resources import icon_path
 from ase2sprkkr_gui.gui.widgets.input_parameters.registry import editor_for_type
 from ase2sprkkr_gui.gui.widgets.structures.element_assignment import QLetterRow
@@ -160,23 +156,6 @@ for module in pkgutil.walk_packages(ase2sprkkr_gui.gui.__path__, 'ase2sprkkr_gui
         check=True,
         timeout=30,
     )
-
-
-def test_session_binding_parameters_follows_the_working_snapshot():
-    session = InputParametersSession(InputParameters.create("scf"))
-    binding = SessionFieldBinding(
-        session,
-        field("SCF", "NITER", "Iterations"),
-        "expert",
-    )
-
-    binding.set_value(42)
-    first_snapshot = binding.parameters
-    binding.set_value(17)
-
-    assert first_snapshot.SCF.NITER() == 42
-    assert binding.parameters is session.working_parameters
-    assert binding.parameters.SCF.NITER() == 17
 
 
 @pytest.mark.parametrize(

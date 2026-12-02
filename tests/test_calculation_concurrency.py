@@ -5,7 +5,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 from ase import Atoms
-from ase2sprkkr import TaskResult
+from ase2sprkkr import SPRKKRAtoms, TaskResult
 import pytest
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -88,6 +88,10 @@ def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path):
     )
 
     request = controller.create_calculation_request()
+    execution = SprkkrExecution(request, _Cancellation())
+    assert execution.request is request
+    assert request.atoms is controller.atoms is atoms
+    assert SPRKKRAtoms.sites_array_name not in atoms.arrays
     parameters.value = 11
 
     assert request.atoms is atoms

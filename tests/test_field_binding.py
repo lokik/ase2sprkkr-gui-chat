@@ -34,7 +34,7 @@ def _contour_session():
     )
 
 
-def test_indexed_field_binding_replaces_only_its_component():
+def test_indexed_field_binding_preserves_other_components_and_displays_dormant_mesh():
     session = _contour_session()
     session.set_value(("ENERGY", "SPLITSS"), True)
     before = list(session.value(("ENERGY", "NE")))
@@ -45,11 +45,6 @@ def test_indexed_field_binding_replaces_only_its_component():
     assert list(session.value(("ENERGY", "NE"))) == [before[0], 87]
 
 
-def test_field_binding_displays_dormant_mesh_without_storing_it():
-    session = _contour_session()
-    session.set_value(("ENERGY", "SPLITSS"), True)
-    binding = _secondary_ne_binding(session)
-    binding.set_value(87)
     session.set_value(("ENERGY", "SPLITSS"), False)
     history_count = session.undo_stack.count()
 
@@ -77,6 +72,12 @@ def test_binding_reads_plugin_result_and_tracks_undo_redo_and_other_editors():
 
     binding.set_value(17)
     assert binding.read().value == 23
+    first_snapshot = binding.parameters
+    assert first_snapshot is session.working_parameters
+    detached = session.result()
+    assert detached is not first_snapshot
+    detached.SCF.NITER.set(42)
+    assert binding.parameters.SCF.NITER() == 23
 
     session.undo_stack.undo()
     assert binding.read().value == InputParameters.create("scf").SCF.NITER()
@@ -85,6 +86,9 @@ def test_binding_reads_plugin_result_and_tracks_undo_redo_and_other_editors():
 
     session.set_value(path, 31, source_page="guided")
     assert binding.read().value == 31
+    assert first_snapshot.SCF.NITER() == 23
+    assert binding.parameters is session.working_parameters
+    assert binding.parameters.SCF.NITER() == 31
 
 
 def test_array_type_without_explicit_index_exposes_the_whole_value():
