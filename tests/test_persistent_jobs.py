@@ -84,19 +84,21 @@ def test_persistent_job_projects_validated_run_record():
     assert not job.can_retry_postprocessing
 
 
-@pytest.mark.parametrize("state", (RunState.FINISHED, RunState.FAILED, RunState.CANCELLED))
-def test_terminal_runs_cannot_be_attached(state):
-    job = PersistentJob.from_run_record(record(state))
-    assert job.is_final
-    assert not job.attachable
-    assert not job.can_retry_postprocessing
-
-
-def test_postprocessing_retry_is_independent_of_execution():
-    failed = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1))
-    assert not failed.can_retry_download and not failed.can_retry_postprocessing
-    ready = PersistentJob.from_run_record(record(RunState.CANCELLED, file_state=RunFileState.FAILED, file_failure_phase=FailurePhase.POSTPROCESSING, return_code=-15))
-    assert ready.can_retry_postprocessing
+@pytest.mark.parametrize("state, file_state, failure, code, retry", [
+    (RunState.FINISHED, RunFileState.DONE, None, 0, False),
+    (RunState.FAILED, RunFileState.DONE, FailurePhase.EXECUTION, 1, False),
+    (RunState.CANCELLED, RunFileState.DONE, None, -15, False),
+    (RunState.CANCELLED, RunFileState.FAILED, FailurePhase.POSTPROCESSING, -15, True),
+])
+def test_terminal_run_retry_capabilities(state, file_state, failure, code, retry):
+    job = PersistentJob.from_run_record(record(
+        state, file_state=file_state, return_code=code,
+        failure_phase=failure if failure == FailurePhase.EXECUTION else None,
+        file_failure_phase=failure if failure == FailurePhase.POSTPROCESSING else None,
+    ))
+    assert job.is_final and not job.attachable
+    assert not job.can_retry_download
+    assert job.can_retry_postprocessing is retry
 
 
 def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypatch):
@@ -171,24 +173,6 @@ def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypa
     assert updates[-1] == () and source.history_warning is None and len(updates) == 4
 
 
-def test_attach_and_load_delegate_to_backend_api(monkeypatch, make_job_source):
-    item = record(RunState.FINISHED)
-    store = Store(item)
-    calls = []
-    runner = object()
-    result = SimpleNamespace(run_record=item)
-    manager = SimpleNamespace(
-        store=store,
-        attach=lambda *args, **kwargs: None,
-        retrieve_result_files=lambda *_args: None,
-    )
-    monkeypatch.setattr(module, "attach_project_run", lambda _manager, ref, **kwargs: calls.append(("attach", ref)) or runner)
-    monkeypatch.setattr(module, "load_project_result", lambda _manager, ref, **kwargs: calls.append(("load", kwargs)) or result)
-    source = make_job_source(manager)
-    assert source.attach(item.id) is runner
-    assert source.load_result(item.id) is result
-    assert calls == [("attach", item.id), ("load", {"allow_unparsed": True})]
-
 @pytest.mark.parametrize("operation, state, file_state, failure", [
     ("retry_postprocessing", RunState.CANCELLED, RunFileState.FAILED, FailurePhase.POSTPROCESSING),
     ("finish_files", RunState.FINISHED, RunFileState.FINALIZING, None),
@@ -249,7 +233,7 @@ def test_direct_history_requires_valid_identity_for_cancel(identity):
     assert job.reattach_unavailable_reason is None
 
 
-def test_source_cancel_and_forget_delegate_to_manager(make_job_source):
+def test_source_operations_delegate_to_owning_manager(make_job_source, monkeypatch):
     item = record(RunState.UNKNOWN)
     store = Store(item)
     calls = []
@@ -272,11 +256,20 @@ def test_source_cancel_and_forget_delegate_to_manager(make_job_source):
         cancel=lambda job_id: calls.append(("cancel", job_id)),
         forget=forget,
     )
+    runner = object()
+    result = SimpleNamespace(run_record=item)
+    monkeypatch.setattr(module, "attach_project_run",
+                        lambda owner, ref, **kwargs: calls.append(("attach", owner, ref)) or runner)
+    monkeypatch.setattr(module, "load_project_result",
+                        lambda owner, ref, **kwargs: calls.append(("load", owner, ref, kwargs)) or result)
     source = make_job_source(manager)
+    assert source.attach(item.id) is runner
+    assert source.load_result(item.id) is result
     assert source.cancel(item.id) is not None
     source.forget(item.id, force=True)
     assert source.job(item.id) is None
-    assert calls == [("cancel", item.id), ("forget", item.id, True)]
+    assert calls == [("attach", manager, item.id), ("load", manager, item.id, {"allow_unparsed": True}),
+                     ("cancel", item.id), ("forget", item.id, True)]
 
 
 def test_file_only_results_join_project_history_without_fake_run(tmp_path, monkeypatch, make_job_source):
