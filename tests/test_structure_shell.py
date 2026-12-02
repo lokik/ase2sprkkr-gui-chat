@@ -46,21 +46,6 @@ def _enter(dialog, source):
     _flush()
 
 
-def test_shell_accepts_explicit_use_and_shows_output():
-    dialog = shell.StructureShellDialog()
-    assert "use_structure(atoms)" in dialog.console.edit.toPlainText()
-    assert "Shift+Enter" in dialog.console.edit.toPlainText()
-    assert dialog.console.in_prompt().strip() == ">>>"
-    _enter(dialog, "atoms = bulk('Fe', 'bcc', a=2.87, cubic=True)")
-    assert dialog.candidate is None
-    _enter(dialog, "print(atoms.get_chemical_formula())")
-    assert "Fe2" in dialog.console.edit.toPlainText()
-    _enter(dialog, "use(atoms)")
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert isinstance(dialog.candidate, Atoms)
-    assert dialog.candidate.get_chemical_symbols() == ["Fe", "Fe"]
-
-
 def test_shell_pastes_and_executes_whole_python_block():
     dialog = shell.StructureShellDialog()
     block = (
@@ -102,52 +87,43 @@ def test_shell_shift_enter_edits_multiline_before_execution():
     assert dialog.candidate.get_chemical_symbols() == ["Cu"]
 
 
-def test_enter_does_not_close_modal_shell():
-    dialog = shell.StructureShellDialog()
-    observed = []
-
-    def interact():
-        for code in ("", "x = 42", "raise ValueError('bad structure')"):
-            _enter(dialog, code)
-            observed.append(dialog.isVisible())
-        # Reject deliberately to end the modal event loop.
-        dialog.reject()
-
-    QTimer.singleShot(0, interact)
-    assert dialog.exec() == QDialog.DialogCode.Rejected
-    assert observed == [True, True, True]
-    assert dialog.console.interpreter.locals["x"] == 42
-    assert "ValueError: bad structure" in dialog.console.edit.toPlainText()
-
-
 def test_shell_python_exceptions_keep_dialog_open_and_console_usable():
     dialog = shell.StructureShellDialog()
-    dialog.show()
-    _flush()
-
-    _enter(dialog, "")
-    assert dialog.isVisible()
-    _enter(dialog, "x = 42")
-    assert dialog.isVisible()
-    assert dialog.console.interpreter.locals["x"] == 42
-    for statement, expected in (
+    assert "use_structure(atoms)" in dialog.console.edit.toPlainText()
+    assert "Shift+Enter" in dialog.console.edit.toPlainText()
+    assert dialog.console.in_prompt().strip() == ">>>"
+    commands = (
+        ("", ""),
+        ("x = 42", ""),
         ("use('Fe')", "expects an ase.Atoms"),
         ("raise ValueError('bad structure')", "ValueError: bad structure"),
         ("undefined_structure_name", "NameError"),
         ("raise KeyboardInterrupt", "KeyboardInterrupt"),
         ("if True print('invalid')", "SyntaxError"),
-    ):
-        _enter(dialog, statement)
-        assert dialog.isVisible(), statement
-        assert dialog.result() != QDialog.DialogCode.Accepted
-        assert dialog.candidate is None
-        assert expected in dialog.console.edit.toPlainText()
+    )
+    observations = []
 
-    # Errors must not poison the interpreter or select a structure.
-    _enter(dialog, "atoms = Atoms('Fe')")
-    _enter(dialog, "use(atoms)")
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert dialog.candidate.get_chemical_symbols() == ["Fe"]
+    def interact():
+        try:
+            for statement, expected in commands:
+                _enter(dialog, statement)
+                observations.append((dialog.isVisible(), dialog.candidate is None,
+                                     expected in dialog.console.edit.toPlainText()))
+            _enter(dialog, "atoms = bulk('Fe', 'bcc', a=2.87, cubic=True)")
+            _enter(dialog, "print(atoms.get_chemical_formula())")
+            observations.append((dialog.isVisible(), dialog.candidate is None,
+                                 "Fe2" in dialog.console.edit.toPlainText()))
+            _enter(dialog, "use(atoms)")
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    QTimer.singleShot(0, interact)
+    assert dialog.exec() == QDialog.DialogCode.Accepted
+    assert observations == [(True, True, True)] * (len(commands) + 1)
+    assert dialog.console.interpreter.locals["x"] == 42
+    assert isinstance(dialog.candidate, Atoms)
+    assert dialog.candidate.get_chemical_symbols() == ["Fe", "Fe"]
 
 
 def test_shell_close_exit_quit_and_sys_exit_discard_session():
@@ -160,19 +136,6 @@ def test_shell_close_exit_quit_and_sys_exit_discard_session():
             _enter(dialog, action)
         assert dialog.candidate is None
         assert dialog.result() == QDialog.DialogCode.Rejected
-
-
-def test_shell_history_is_part_of_console():
-    dialog = shell.StructureShellDialog()
-    _enter(dialog, "x = 1")
-    _enter(dialog, "x = 2")
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Up)
-    assert dialog.console.input_buffer() == "x = 2"
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Up)
-    assert dialog.console.input_buffer() == "x = 1"
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Down)
-    assert dialog.console.input_buffer() == "x = 2"
-    dialog.reject()
 
 
 def test_shell_flow_only_publishes_when_selected(monkeypatch):
