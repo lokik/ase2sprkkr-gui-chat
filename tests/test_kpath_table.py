@@ -68,9 +68,14 @@ def test_table_preserves_raw_precision_and_disconnected_segments(dialog):
     assert widget._rows()[1][4] == .5
 
 
-def test_add_remove_move_and_atomic_paste(dialog):
+def test_add_remove_move_and_atomic_paste(dialog, tmp_path):
     widget = geometry(dialog)
     original = widget._rows()
+    for text in ("0\tbroken", "\n".join(["0\t0\t0\t1\t0\t0"] * 10), "0\t1\n0"):
+        QApplication.clipboard().setText(text)
+        widget.paste()
+        assert widget._rows() == original
+        assert not dialog.session.is_modified()
     widget.table.setCurrentCell(1, 0)
     widget.add_segment()
     assert widget.table.rowCount() == 3
@@ -87,8 +92,22 @@ def test_add_remove_move_and_atomic_paste(dialog):
     widget.paste()
     assert widget._rows() == [[0., .5, 0., 1., 0., 0.], [1., 0., 0., 1., 1., 0.]]
     assert dialog.session.undo_stack.count() == before + 1
+    parameters = dialog.session.result()
+    parameters.CONTROL.POTFIL.set("Fe.pot")
+    filename = tmp_path / "Fe_BSF.inp"
+    parameters.save_to_file(str(filename))
+    loaded = InputParameters.from_file(str(filename))
+    np.testing.assert_allclose(loaded.TASK.KA(), parameters.TASK.KA(), atol=1e-12)
+    np.testing.assert_allclose(loaded.TASK.KE(), parameters.TASK.KE(), atol=1e-12)
     dialog.session.undo_stack.undo()
     assert widget._rows() == original
+    # Complete rows may extend the table, up to nine segments.
+    widget.table.setCurrentCell(0, 0)
+    QApplication.clipboard().setText("\n".join(["0\t0\t0\t1\t0\t0"] * 9))
+    widget.paste()
+    assert widget.table.rowCount() == 9
+    assert not widget.add_button.isEnabled()
+    assert dialog._commit_pending()
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "1/0", "bad", ""])
@@ -101,22 +120,6 @@ def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog, value):
     edit(widget, 0, 0, "-1/2")
     assert dialog._commit_pending()
 
-
-def test_paste_limits_and_invalid_input_are_non_mutating(dialog):
-    widget = geometry(dialog)
-    original = widget._rows()
-    for text in ("0\tbroken", "\n".join(["0\t0\t0\t1\t0\t0"] * 10), "0\t1\n0"):
-        QApplication.clipboard().setText(text)
-        widget.paste()
-        assert widget._rows() == original
-        assert not dialog.session.is_modified()
-    # Complete rows may extend the table, up to nine segments.
-    widget.table.setCurrentCell(0, 0)
-    QApplication.clipboard().setText("\n".join(["0\t0\t0\t1\t0\t0"] * 9))
-    widget.paste()
-    assert widget.table.rowCount() == 9
-    assert not widget.add_button.isEnabled()
-    assert dialog._commit_pending()
 
 
 @pytest.mark.filterwarnings(
@@ -142,18 +145,6 @@ def test_mode_switch_and_default_origin(dialog):
     assert widget.table.columnCount() == 6
     assert widget._rows() == original
 
-
-def test_edited_table_saves_and_reloads(dialog, tmp_path):
-    widget = geometry(dialog)
-    edit(widget, 0, 0, "-1/2")
-    widget.add_segment()
-    parameters = dialog.session.result()
-    parameters.CONTROL.POTFIL.set("Fe.pot")
-    filename = tmp_path / "Fe_BSF.inp"
-    parameters.save_to_file(str(filename))
-    loaded = InputParameters.from_file(str(filename))
-    np.testing.assert_allclose(loaded.TASK.KA(), parameters.TASK.KA(), atol=1e-12)
-    np.testing.assert_allclose(loaded.TASK.KE(), parameters.TASK.KE(), atol=1e-12)
 
 
 def test_actual_cell_editor_commits_fraction_on_tab(dialog):
