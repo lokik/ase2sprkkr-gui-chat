@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, pyqtSignal
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QSizePolicy,
@@ -82,7 +82,13 @@ class ParameterEditor(QWidget):
         dependencies = set(self.placement.paths)
         dependencies.update(self.control.dependencies)
         if reset or dependencies.intersection(paths):
-            self.refresh()
+            # The form publishes status after all session-driven refreshes.
+            with QSignalBlocker(self):
+                self.refresh()
+
+    @property
+    def error(self) -> str:
+        return self._error
 
     def _create_control(self) -> QWidget:
         return create_editor(
