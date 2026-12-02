@@ -152,6 +152,16 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
     assert controller.potential_path == str(tmp_path / "pa.pot_new")
     assert controller.result is result_a
 
+    output_atoms = Atoms("Cu")
+    adoption = controller.adopt_calculation_result(
+        _loaded(_result("scf"), atoms=output_atoms),
+        request=controller.create_calculation_request(),
+    )
+    assert adoption.workspace_updated
+    assert adoption.record.output_state_id is not None
+    assert controller.atoms is output_atoms
+    assert controller.state_id == adoption.record.output_state_id
+
 
 def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     controller = _controller(tmp_path, potential_path="p0.pot")

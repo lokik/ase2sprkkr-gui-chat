@@ -253,8 +253,18 @@ def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(t
     first = _result("DOS")
     second = _result("BSF")
 
-    adoption = controller.adopt_calculation_result(_loaded(first, atoms=Atoms("Cu")), request=request_a)
+    unexpected_potential = tmp_path / "unexpected.pot"
+    original_atoms = controller.atoms
+    original_state_id = controller.state_id
+    adoption = controller.adopt_calculation_result(
+        _loaded(first, atoms=Atoms("Cu"), potential_path=unexpected_potential), request=request_a)
     assert not adoption.workspace_updated
+    assert adoption.record.output_state_id is None
+    assert adoption.record.potential_path == unexpected_potential
+    assert controller.result_store.state_for_result(adoption.record).id == original_state_id
+    assert controller.result_store.results_for_state(original_state_id) == (adoption.record,)
+    assert controller.atoms is original_atoms
+    assert controller.state_id == original_state_id
     assert _generations(controller) == generations
     assert controller.result_store.results[0].result is first
     assert controller.atoms.get_chemical_symbols() == ["Fe"]
