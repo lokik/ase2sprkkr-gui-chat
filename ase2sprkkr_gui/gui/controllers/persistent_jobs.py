@@ -523,7 +523,6 @@ class PersistentJobsController(QObject):
         try:
             if dialog.exec() != dialog.DialogCode.Accepted:
                 return
-            selected_files = dialog.selected_files
             selected_remote = dialog.selected_remote_files
             shared_files = dialog.selected_shared_files
             snapshots = dialog.selected_file_snapshots
@@ -531,7 +530,7 @@ class PersistentJobsController(QObject):
         finally:
             dialog.deleteLater()
 
-        delete_files = bool(selected_files)
+        delete_files = bool(snapshots)
         remote_record = None
         if selected_remote:
             try:
@@ -542,7 +541,6 @@ class PersistentJobsController(QObject):
         if delete_files:
             kwargs.update(
                 delete_files=True,
-                expected_files=selected_files,
                 expected_file_snapshots=snapshots,
                 expected_shared_files=shared_files,
                 allow_shared_files=bool(shared_files),

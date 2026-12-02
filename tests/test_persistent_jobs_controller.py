@@ -15,8 +15,9 @@ from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 
 import ase2sprkkr_gui.gui.controllers.persistent_jobs as controller_module
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
+from kkrunner.runs.conflicts import FileReference
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
-    FileDeletionPlan, FileDeletionSnapshot, RemoteFileReview,
+    FileDeletionPlan, RemoteFileReview, plan_file_deletion,
 )
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.dialogs.delete_run_record import DeleteRunRecordDialog
@@ -70,7 +71,7 @@ class _Source:
         return self._jobs.get(job_id)
 
     def referenced_file_deletion(self, job_id):
-        return FileDeletionPlan((), (), (), (), ())
+        return FileDeletionPlan()
 
     def publish(self, job: PersistentJob) -> None:
         self._jobs[job.id] = job
@@ -595,9 +596,9 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     own.write_text("output")
     shared.write_text("shared")
     os.utime(own, (1_700_000_000, 1_700_000_000))
-    source.referenced_file_deletion = lambda _job_id: FileDeletionPlan(
-        (str(own),), (str(shared),), (), (), ("/remote/output.dos",),
-        shared_referrers=((str(shared), ("Run other (Fe-SCF, project 123)",)),),
+    source.referenced_file_deletion = lambda _job_id: plan_file_deletion(
+        {str(own): "file", str(shared): "file"}, references={FileReference(str(shared)): ("Run other (Fe-SCF, project 123)",)},
+        remote_references=("/remote/output.dos",),
     )
     calls = []
     source.forget = lambda job_id, **kwargs: calls.append((job_id, kwargs))
@@ -642,8 +643,9 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         job.id, {
             "force": False,
             "delete_files": True,
-            "expected_files": (str(own),),
-            "expected_file_snapshots": (),
+            "expected_file_snapshots": plan_file_deletion(
+                {str(own): "file"}, references={}
+            ).select(),
             "expected_shared_files": (),
             "allow_shared_files": False,
         },
@@ -669,10 +671,8 @@ def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
 
     path = tmp_path / "shared.out"
     path.write_text("important")
-    plan = FileDeletionPlan(
-        (), (str(path),), (), (), (),
-        shared_referrers=((str(path), ("Run another-job (DOS, project B)",)),),
-    )
+    plan = plan_file_deletion({str(path): "file"},
+        references={FileReference(str(path)): ("Run another-job (DOS, project B)",)})
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
     dialog.select_all_files()
     prompts = []
@@ -721,7 +721,7 @@ def test_deletion_dialog_lists_all_files_and_last_modified_dates(tmp_path):
     for index, path in enumerate(paths):
         path.write_text(f"result {index}")
         os.utime(path, (1_700_000_000 + index * 60,) * 2)
-    plan = FileDeletionPlan(tuple(str(path) for path in paths), (), (), (), ())
+    plan = plan_file_deletion({str(path): "file" for path in paths}, references={})
     dialog = DeleteRunRecordDialog(_job("complete", state="finished"), plan)
     assert dialog.file_table.topLevelItemCount() == 24
     assert not dialog.delete_files
@@ -761,7 +761,7 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     local.write_text("local")
     remote = "/remote/run/output.out"
     missing = "/remote/run/missing.out"
-    plan = FileDeletionPlan((str(local),), (), (), (), (remote, missing))
+    plan = plan_file_deletion({str(local): "file"}, references={}, remote_references=(remote, missing))
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
     assert dialog.selected_remote_files == ()
     assert dialog.select_all_button.isEnabled()
@@ -769,7 +769,7 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     assert dialog.selected_files == (str(local),)
     assert dialog.selected_remote_files == ()
     review = RemoteFileReview(
-        "cluster", (FileDeletionSnapshot(remote, 1_700_000_000_000_000_000, 8, 1, 3),),
+        "cluster", ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 3, 0o100644, 8, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []},),
         unavailable=((missing, "missing"),),
     )
     dialog.set_remote_preview(review)
@@ -794,12 +794,11 @@ def test_shared_ssh_files_are_not_bulk_selected_as_unshared(tmp_path):
     remote = "/remote/Fe.pot"
     dialog = DeleteRunRecordDialog(
         _job("done", state="finished"),
-        FileDeletionPlan((str(local),), (), (), (), (remote,)),
+        plan_file_deletion({str(local): "file"}, references={}, remote_references=(remote,)),
     )
     dialog.set_remote_preview(RemoteFileReview(
-        "cluster", (FileDeletionSnapshot(remote, 1700000000000000000, 5, 1, 2),),
-        shared=(remote,),
-        referrers=((remote, ("Run second (DOS, project B)",)),),
+        "cluster", ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 2, 0o100644, 5, 1700000000000000000, 1700000000000000000], "contents": []},),
+        referrers={remote: ("Run second (DOS, project B)",)},
     ))
     dialog.select_unshared_files()
     assert dialog.selected_files == (str(local),)
@@ -817,11 +816,9 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
     own = tmp_path / "output.out"
     own.write_text("local")
     remote = "/remote/output.out"
-    source.referenced_file_deletion = lambda _id: FileDeletionPlan(
-        (str(own),), (), (), (), (remote,),
-    )
+    source.referenced_file_deletion = lambda _id: plan_file_deletion({str(own): "file"}, references={}, remote_references=(remote,))
     remote_review = RemoteFileReview(
-        "cluster", (FileDeletionSnapshot(remote, 1_700_000_000_000_000_000, 5, 2, 3),),
+        "cluster", ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [2, 3, 0o100644, 5, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []},),
     )
     events = []
     pending = []
@@ -881,7 +878,7 @@ def test_local_directory_shows_children_and_requires_recursive_confirmation(
     taudir = tmp_path / "tau"
     (taudir / "nested").mkdir(parents=True)
     (taudir / "nested" / "Fe.tau").write_text("tau")
-    plan = plan_file_deletion((str(taudir),), other_references=(), expected_kinds={str(taudir): "directory"})
+    plan = plan_file_deletion({str(taudir): "directory"}, references={})
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
     root = dialog.file_table.topLevelItem(0)
     assert root.text(0) == str(taudir)
@@ -914,14 +911,14 @@ def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path)
     path = "/scratch/TAUDIR"
     child = path + "/Fe.tau"
     review = RemoteFileReview(
-        "cluster", (FileDeletionSnapshot(
-            path, 1_700_000_000_000_000_000, 64, 1, 10, "directory",
-            ((child, "file", 1_700_000_000_000_000_001, 6, 1, 11),),
-        ),),
+        "cluster", ({"path": path, "status": "ok", "kind": "directory",
+            "fingerprint": [1, 10, 0o40755, 64, 1_700_000_000_000_000_000, 0],
+            "contents": [{"path": child, "kind": "file",
+                          "fingerprint": [1, 11, 0o100644, 6, 1_700_000_000_000_000_001, 0]}]},),
     )
     dialog = DeleteRunRecordDialog(
         _job("done", state="finished"),
-        FileDeletionPlan((), (), (), (), (path,)),
+        FileDeletionPlan(remote=(path,)),
     )
     dialog.set_remote_preview(review)
     directory = dialog.file_table.topLevelItem(0)
@@ -930,7 +927,7 @@ def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path)
     assert not (directory.child(0).flags() & Qt.ItemFlag.ItemIsUserCheckable)
     dialog.select_unshared_files()
     assert dialog.selected_remote_files == (path,)
-    assert dialog.selected_remote_snapshots[0].kind == "directory"
+    assert dialog.selected_remote_snapshots[0]["kind"] == "directory"
     assert "recursively" in dialog.selection_summary.text()
     dialog.close()
 
