@@ -414,6 +414,12 @@ def test_expert_input_supports_independent_save_and_calculation_reason(monkeypat
     assert not dialog.ok_btn.isEnabled()
     assert "No structure loaded" in dialog.ok_btn.toolTip()
     assert dialog.save_btn.isEnabled()
+    validated = []
+    monkeypatch.setattr(expert_input, "validate_setup", validated.append)
+    monkeypatch.setattr(dialog, "_commit_pending", lambda: True)
+    dialog._on_ok()
+    assert validated == [dialog.session.working_parameters]
+    assert dialog.result() == 0
     saved = []
     monkeypatch.setattr(dialog.tree_editor, "commit_pending", lambda: True)
     monkeypatch.setattr(

@@ -403,7 +403,7 @@ class GuidedInputParametersDialog(QDialog):
         self._update_history_buttons()
         self._update_calculation_availability()
 
-    def _update_calculation_availability(self, *_args: Any) -> None:
+    def _update_calculation_availability(self, *_args: Any) -> InputParametersValidationError | None:
         """Explain why the edited input cannot currently be submitted.
 
         A standalone input-file entry point can supply additional constraints
@@ -411,9 +411,9 @@ class GuidedInputParametersDialog(QDialog):
         without teaching this editor about the workspace or run controller.
         """
         parameters = self.session.working_parameters
+        model_error = None
         actual_task = InputParameters.is_task_name(parameters.task_name)
-        definition = guided_task_definition(self.task)
-        if not actual_task or not definition.accepts_backend_task(actual_task):
+        if not actual_task or not guided_task_definition(self.task).accepts_backend_task(actual_task):
             expected = "/".join(name.upper() for name in self._compatible_backend_tasks)
             reason = (
                 f"This editor accepts {expected} input, not "
@@ -425,6 +425,7 @@ class GuidedInputParametersDialog(QDialog):
             try:
                 validate_setup(parameters)
             except InputParametersValidationError as error:
+                model_error = error
                 reason = f"Invalid calculation input: {error}"
             else:
                 reason = (
@@ -436,6 +437,7 @@ class GuidedInputParametersDialog(QDialog):
         self.calculate_button.setToolTip(
             reason or "Run a calculation with the edited SPR-KKR input"
         )
+        return model_error
 
     def group_note(self, group_id: str) -> QLabel:
         """Return a group's note widget for UI tests and accessibility checks."""
@@ -482,12 +484,10 @@ class GuidedInputParametersDialog(QDialog):
         if not self._commit_pending():
             QMessageBox.warning(self, "Invalid Settings", "Correct the highlighted value before calculating.")
             return
-        try:
-            validate_setup(self.session.working_parameters)
-        except InputParametersValidationError as exc:
-            self._show_model_error(exc)
+        error = self._update_calculation_availability()
+        if error is not None:
+            self._show_model_error(error)
             return
-        self._update_calculation_availability()
         if not self.calculate_button.isEnabled():
             QMessageBox.information(
                 self, "Cannot Calculate", self.calculate_button.toolTip()

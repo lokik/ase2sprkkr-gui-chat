@@ -150,7 +150,7 @@ class InputParametersDialog(QDialog):
         self.session.parametersReplaced.connect(self._update_calculation_availability)
         self._update_calculation_availability()
 
-    def _update_calculation_availability(self, *_args) -> None:
+    def _update_calculation_availability(self, *_args) -> str | None:
         if not self._calculation_mode:
             return
         parameters = self.session.working_parameters
@@ -160,7 +160,7 @@ class InputParametersDialog(QDialog):
                 self._calculation_unavailable_reason(parameters)
                 if self._calculation_unavailable_reason is not None else None
             )
-        except (InputParametersValidationError, ValueError) as error:
+        except ValueError as error:
             reason = str(error)
         if self.file_source_form is not None and self.file_source_form.errors:
             reason = "Correct the highlighted input values before calculating."
@@ -168,6 +168,7 @@ class InputParametersDialog(QDialog):
         self.ok_btn.setToolTip(
             reason or "Run a calculation with the current input parameters"
         )
+        return reason
 
     def _load_input(self) -> None:
         if choose_and_load_input_parameters(self.session, self):
@@ -220,14 +221,12 @@ class InputParametersDialog(QDialog):
         if not self._commit_pending():
             return
         try:
-            validate_setup(self.session.working_parameters)
+            reason = (self._update_calculation_availability() if self._calculation_mode
+                      else validate_setup(self.session.working_parameters))
         except InputParametersValidationError as error:
-            self._validation_error.setText(str(error))
-            self._validation_error.show()
-            return
-        self._update_calculation_availability()
-        if self._calculation_mode and not self.ok_btn.isEnabled():
-            self._validation_error.setText(self.ok_btn.toolTip())
+            reason = str(error)
+        if reason:
+            self._validation_error.setText(reason)
             self._validation_error.show()
             return
         self.accept()
