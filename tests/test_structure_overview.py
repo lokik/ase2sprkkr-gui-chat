@@ -109,6 +109,11 @@ def test_replacing_host_view_with_bulk_draws_preview_once(application, monkeypat
     widget.set_structure(Atoms("Fe", cell=(3, 3, 3), pbc=True), kind="3d")
     assert widget.cluster_radio.isChecked()
     assert len(calls) == 1
+    assert widget._view_selector.isHidden()
+    assert widget.host_heading.isHidden()
+    assert widget._host_info.isHidden()
+    assert widget.preview.projection.currentText() == "3D"
+    assert len(widget.preview._positions) == 1
     widget.close()
 
 
@@ -125,18 +130,6 @@ def test_geometric_embedding_host_has_preview_without_native_potential(applicati
     assert len(widget.preview._positions) == len(host)
     assert cluster.embedding_host is host
     assert not isinstance(host, SPRKKRAtoms)
-    widget.close()
-
-
-def test_simple_structure_hides_host_cluster_selector(application):
-    widget = StructureOverviewWidget()
-    widget.set_structure(Atoms("Fe", cell=(3, 3, 3), pbc=True))
-    assert widget._view_selector.isHidden()
-    assert widget.host_heading.isHidden()
-    assert widget._host_info.isHidden()
-    assert widget.cluster_radio.isChecked()
-    assert widget.preview.projection.currentText() == "3D"
-    assert len(widget.preview._positions) == 1
     widget.close()
 
 
