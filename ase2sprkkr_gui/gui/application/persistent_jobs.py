@@ -11,6 +11,7 @@ from typing import Any, Callable
 from kkrunner import MemoryRunStore, RunFileState
 from ase2sprkkr import ResultLoader
 from ase2sprkkr.outputs.file_provenance import result_file_version
+from ase2sprkkr.outputs.task_result import run_result_version
 from kkrunner.projects import ProjectRepository
 from kkrunner.runs.manager import RunManager
 from kkrunner.runs.records import CorruptRunRecord, RunRecord
@@ -144,17 +145,16 @@ class PersistentJob:
     cancel_unavailable_reason: str | None = None
     imported_path: str | None = None
     imported_key: str | None = None
-    captured_versions: tuple = ()
+    native_version: tuple | None = None
     can_delete_files: bool = False
 
     @property
     def result_version(self) -> tuple[Any, ...]:
-        """Recorded native file identities and metadata affecting result availability."""
-        return (
-            self.state, self.file_state, self.finished_at, self.result_files_state,
-            self.failure_phase, self.file_failure_phase, self.return_code,
-            self.directory, self.dataset, self.task, self.imported_key, self.captured_versions,
-        )
+        """Read eligibility is separate from the immutable native parse identity."""
+        if self.native_version is not None:
+            return self.native_version + (self.is_final, self.can_retry_download)
+        return (self.result_files_state, self.imported_key, self.finished_at,
+                self.state, self.file_state, self.return_code)
 
     @property
     def started_at(self) -> str:
@@ -184,7 +184,6 @@ class PersistentJob:
     @classmethod
     def from_run_record(cls, record: RunRecord) -> "PersistentJob":
         state = record.state.value
-        result_files_state = record.files.outputs.state.value
         finished_at = record.finished_at
         metadata = record.metadata.get("ase2sprkkr", {})
         attachable, reattach_unavailable_reason = _attachment_availability(record)
@@ -203,12 +202,11 @@ class PersistentJob:
             file_state=record.file_state.value,
             file_failure_phase=None if record.file_failure_phase is None else record.file_failure_phase.value,
             file_message=record.file_message,
-            result_files_state=result_files_state,
+            result_files_state=record.files.outputs.availability_state,
             finished_at=None if finished_at is None else str(finished_at),
             attachable=attachable,
             reattach_unavailable_reason=reattach_unavailable_reason,
-            captured_versions=tuple((entry.local_path, entry.version)
-                                    for entry in record.files.versioned_entries()),
+            native_version=run_result_version(record),
             failure_phase=(None if record.failure_phase is None else record.failure_phase.value),
             project_id=record.project_id,
             profile=metadata.get("profile"),

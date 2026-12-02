@@ -115,7 +115,12 @@ def _present_value(
                     "recorded_file_missing": "The historical result file no longer exists.",
                     "recorded_file_unavailable": "The historical result file cannot currently be inspected.",
                     "not_in_manifest": "No file identity was captured for this result.",
+                    "not_observed_at_import": "This file was not available at the original import.",
+                    "observed_version_changed": "The file has changed since it was imported.",
+                    "imported_provenance": "Association with this imported output is inferred, not verified.",
                 }.get(reason, "The file cannot be used for this result.")
+                if "open_unverified" in actions:
+                    warning += " The current file can be opened or plotted separately, without the original calculation's context."
         else:
             actions = tuple(str(action) for action in value.actions())
         if warning:
@@ -160,7 +165,7 @@ def present_result(
 
     values = project("output_values")
     scientific = project("result_values") if include_scientific else ()
-    file_warning = ("⚠ Some result files are no longer available."
+    file_warning = ("⚠ Some result files are no longer available or have unverified provenance."
                     if any(isinstance(item.value, OutputFileOption) and item.warning for item in values)
                     else None)
 

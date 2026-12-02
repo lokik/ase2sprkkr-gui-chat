@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QObject, Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTabWidget, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from ase2sprkkr_gui.gui.application.result_presentation import present_result
 from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
@@ -17,8 +17,7 @@ from ase2sprkkr_gui.gui.dialogs.run_display import (
 )
 from ase2sprkkr_gui.gui.widgets.result_actions import (
     ResultActionsWidget,
-    result_action_icon,
-    result_action_tooltip,
+    result_action_buttons,
 )
 
 
@@ -128,19 +127,10 @@ class ResultFilePage(QWidget):
             layout.addWidget(warning)
 
         if entry.actions and entry.value is not None:
-            buttons = QHBoxLayout()
-            for action in entry.actions:
-                button = QToolButton(self)
-                button.setAutoRaise(True)
-                button.setIcon(result_action_icon(self.style(), action))
-                button.setToolTip(result_action_tooltip(action, entry.info))
-                button.clicked.connect(
-                    lambda _checked=False, v=entry.value, a=action:
-                        execute_value_action(v, a, action_parent)
-                )
-                buttons.addWidget(button)
-            buttons.addStretch(1)
-            layout.addLayout(buttons)
+            layout.addLayout(result_action_buttons(
+                self, entry,
+                lambda value, action: execute_value_action(value, action, action_parent),
+            ))
 
         if "plot" in entry.actions and entry.value is not None:
             self.plot_page = ResultPlotPage(entry.value, self)

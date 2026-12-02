@@ -120,6 +120,9 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-12-01T12:00:00+00:00")
     controller._source_changed(("first",))
     assert not shown
+    source.metadata["first"] = replace(source.metadata["first"], result_files_state="missing")
+    controller._source_changed(("first",))
+    assert shown[-1].values[0].value == {"name": "first"}
     assert [job for job, _ in source.calls] == ["first", "second"]
     view.close()
 
@@ -179,34 +182,35 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     )
     view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
     controller.bind_view(view)
+    _spin_until(app, lambda: not controller._loads)
     shown = []
     monkeypatch.setattr(view.result_widget, "set_result", shown.append)
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
-        lambda _view, operation, **kwargs: (
-            kwargs["on_success"](resolve_operation(operation))
-            if "on_success" in kwargs else resolve_operation(operation)
-        ),
-    )
+    evict = False
+
+    def modal(_view, operation, **kwargs):
+        result = resolve_operation(operation)
+        if evict:
+            _spin_until(app, lambda: not controller._loads)
+            controller._result_cache.clear()
+        return kwargs["on_success"](result)
+
+    monkeypatch.setattr("ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task", modal)
     opened = []
     controller.resultOpened.connect(opened.append)
 
     controller._load_result_requested(view, "first", refresh=True)
-    assert parsed == ["first"]
+    assert parsed == ["first", "first"]
     assert any(p is not None and p.values[0].value == {"name": "first"} for p in shown)
     assert not adopted and not opened
     controller._load_result_requested(view, "first")
-    assert parsed == ["first"]  # Load uses already-parsed result.
+    assert parsed == ["first", "first"]  # Load uses already-parsed result.
     assert adopted == [("first", {"name": "first"}, True)]
     assert opened == ["first"]
 
-    # Refresh rereads after a previous result has been cached.
-    controller._load_result_requested(view, "first", refresh=True)
-    assert parsed == ["first", "first"]
-    assert adopted == [("first", {"name": "first"}, True)]
-    assert opened == ["first"]
+    controller._result_cache.clear()
+    evict = True
     controller._load_result_requested(view, "first")
-    assert parsed == ["first", "first"]  # Load uses the refreshed cache.
+    assert parsed == ["first", "first", "first"] and len(adopted) == 2
     controller.unbind_view(view)
     _spin_until(app, lambda: not controller._loads)
     view.close()

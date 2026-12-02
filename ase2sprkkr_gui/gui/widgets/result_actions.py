@@ -38,12 +38,16 @@ _PLOT_ICON = icon_path("labplot-xy-interpolation-curve.svg")
 _STANDARD_ICONS = {
     "copy_to": QStyle.StandardPixmap.SP_DialogSaveButton,
     "open": QStyle.StandardPixmap.SP_FileDialogContentsView,
+    "open_unverified": QStyle.StandardPixmap.SP_MessageBoxWarning,
+    "plot_unverified": QStyle.StandardPixmap.SP_MessageBoxWarning,
     "open_directory": QStyle.StandardPixmap.SP_DirOpenIcon,
     "edit": QStyle.StandardPixmap.SP_FileDialogDetailedView,
     "data": QStyle.StandardPixmap.SP_FileDialogDetailedView,
 }
 _ACTION_LABELS = {
     "data": "View data",
+    "open_unverified": "Open current file (unverified)",
+    "plot_unverified": "Plot current file (unverified)",
     "copy_to": "Save as…",
     "export_nexus": "Export to NeXus…",
     "open_directory": "Open containing directory",
@@ -69,6 +73,20 @@ def result_action_icon(style: QStyle, action: str) -> QIcon:
 def result_action_tooltip(action: str, info: str) -> str:
     label = _ACTION_LABELS.get(action, action.replace("_", " ").capitalize())
     return f"{label} — {info}" if info else label
+
+
+def result_action_buttons(parent, entry: ResultValuePresentation, handler):
+    layout = QHBoxLayout()
+    for action in entry.actions:
+        button = QToolButton(parent)
+        button.setAutoRaise(True)
+        button.setIcon(result_action_icon(parent.style(), action))
+        tooltip = result_action_tooltip(action, entry.info)
+        button.setToolTip("\n\n".join(part for part in (tooltip, entry.warning) if part))
+        button.clicked.connect(lambda _checked=False, a=action: handler(entry.value, a))
+        layout.addWidget(button)
+    layout.addStretch(1)
+    return layout
 
 
 class ElidedValueLabel(QLabel):
@@ -534,28 +552,10 @@ class ResultActionsWidget(QWidget):
         if result_id is not None:
             self.recomputeRequested.emit(result_id)
 
-    def _add_value(self, presentation: ResultValuePresentation) -> None:
-        self._add_row(
-            presentation.value,
-            presentation.actions,
-            name=presentation.name,
-            info=presentation.info,
-            summary=presentation.summary,
-            warning=presentation.warning,
-        )
-
-    def _add_row(
-        self,
-        value: Any | None,
-        actions: tuple[str, ...],
-        *,
-        name: str,
-        info: str,
-        summary: str,
-        warning: str | None = None,
-    ) -> None:
+    def _add_value(self, entry: ResultValuePresentation) -> None:
         row = self._row_count
-        name_label = QLabel(name, self._container)
+        info, warning, summary = entry.info, entry.warning, entry.summary
+        name_label = QLabel(entry.name, self._container)
         name_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         name_label.setWordWrap(True)
         tooltip = "\n\n".join(part for part in (info, warning) if part)
@@ -564,23 +564,10 @@ class ResultActionsWidget(QWidget):
         self._grid.addWidget(name_label, row, 0)
 
         buttons = QWidget(self._container)
-        button_layout = QHBoxLayout(buttons)
+        button_layout = result_action_buttons(buttons, entry, self._action_handler)
+        buttons.setLayout(button_layout)
         button_layout.setContentsMargins(0, 0, 0, 0)
         button_layout.setSpacing(4)
-        for action in actions:
-            assert value is not None
-            button = QToolButton(buttons)
-            button.setAutoRaise(True)
-            button.setIcon(result_action_icon(self.style(), action))
-            action_tooltip = result_action_tooltip(action, info)
-            if warning:
-                action_tooltip = "\n\n".join((action_tooltip, warning))
-            button.setToolTip(action_tooltip)
-            button.clicked.connect(
-                lambda _checked=False, v=value, a=action: self._action_handler(v, a)
-            )
-            button_layout.addWidget(button)
-        button_layout.addStretch(1)
         self._grid.addWidget(buttons, row, 1)
 
         summary_text = f"{summary} ⚠" if warning else summary

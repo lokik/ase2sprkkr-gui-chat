@@ -5,6 +5,8 @@ import os
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from ase2sprkkr import TaskResult
+from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 
 import pytest
 
@@ -98,7 +100,6 @@ class _Source:
 
 
 class _MonitorWindow(QWidget):
-    resultReady = pyqtSignal(object)
     workerSettled = pyqtSignal()
     result_pending = False
 
@@ -263,13 +264,21 @@ def test_pending_launch_runner_is_reused_before_lifecycle_signal(monkeypatch):
     assert launch_window.activate_calls == 1
 
 
-def _completed_record():
-    return replace(RunRecord.new(directory="/tmp/run-17", metadata={"ase2sprkkr": {"task": "SCF"}}),
-                   state=RunState.FINISHED, file_state=RunFileState.POSTPROCESSED, return_code=0)
+def _completed_record(tmp_path):
+    record = RunRecord.new(directory=str(tmp_path), metadata={"ase2sprkkr": {"task": "SCF"}})
+    output = tmp_path / "run.out"
+    output.write_text("completed OUT")
+    files = FileManifest(outputs=OutputFiles(
+        declarations=None, members=(FileEntry(local_path=str(output), version=FileVersion.capture(output),
+                                             availability_state="available"),),
+        stdout_index=0, captured_at=record.updated_at,
+    ))
+    return replace(record, files=files, state=RunState.FINISHED,
+                   file_state=RunFileState.POSTPROCESSED, return_code=0)
 
 
-def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch):
-    record = _completed_record()
+def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch, tmp_path):
+    record = _completed_record(tmp_path)
     completed = PersistentJob.from_run_record(record)
     job = replace(completed, state="running", file_state="waiting")
     source = _Source((job,))
@@ -297,14 +306,29 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     controller.bind_view(view)
     monkeypatch.setattr(controller_module, "start_future", lambda *a, **k: pytest.fail("redundant parse"))
     source.publish(completed)
-    result = SimpleNamespace(output_values={}, run_record=record)
-    monitor.resultReady.emit(result)
-    monitor.resultReady.emit(SimpleNamespace(
-        output_values={}, run_record=replace(record, return_code=139),
-    ))
+    result = TaskResult(None, None, record.execution.directory.local,
+                        output_file=record.files.outputs.stdout.local_path, task_name="SCF")._bind_run_record(record)
+    result.return_code = record.return_code
+    late = tmp_path / "late.dos"
+    value = result.files.add_file("dos", str(late), "dos")
+    monkeypatch.setattr(PersistentJob, "from_run_record",
+                        lambda *_: pytest.fail("Publication must not rebuild the job"))
+    assert monitor.accept_result(result)
+    assert not monitor.accept_result(TaskResult(None, None, None, task_name="SCF")._bind_run_record(
+        replace(record, state=RunState.CANCELLED, return_code=None)))
     monitor.result_pending = False
     monitor.workerSettled.emit()
     assert controller.load_result(job.id) is result
+    late.write_text("new calculation")
+    assert source.job(job.id).result_version == completed.result_version
+    controller._refresh_cached_presentations((job.id,))
+    shown = next(item for item in view.result_widget._current_presentation.values if item.value is value)
+    assert shown.actions == ("open_unverified", "open_directory", "plot_unverified")
+    assert "separately" in shown.warning and not value.is_current()
+    (tmp_path / "run.out").write_text("different calculation")
+    controller._refresh_cached_presentations((job.id,))
+    assert view.result_widget._current_presentation is None
+    assert controller._result_cache.lookup(job.id, completed.result_version) == (False, None)
     view.close()
 
 
@@ -383,13 +407,15 @@ def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeyp
     assert controller.monitor_windows() == (untracked, created[0])
 
 
-def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
+def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, tmp_path):
     _application = QApplication.instance() or QApplication([])
-    record = _completed_record()
+    record = _completed_record(tmp_path)
     completed = PersistentJob.from_run_record(record)
     job = replace(completed, file_state="failed", file_failure_phase="postprocessing")
     source = _Source((job,))
-    result = SimpleNamespace(output_values={}, run_record=record)
+    result = TaskResult(None, None, record.execution.directory.local,
+                        output_file=record.files.outputs.stdout.local_path, task_name="SCF")._bind_run_record(record)
+    result.return_code = record.return_code
     calls = []
 
     def retry(job_id):
@@ -410,11 +436,11 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
     assert calls == [job.id]
     assert adopted == [(job.id, result, False)]
     assert not view.retry_postprocessing_button.isVisible()
-    source.publish(job)
-    source.retry_postprocessing = lambda _: (source.publish(replace(completed, return_code=139)), result)[1]
-    monkeypatch.setattr(controller_module.QMessageBox, "warning", lambda *_args: None)
-    assert not controller._retry_postprocessing_requested(view, job.id)
-    assert adopted == [(job.id, result, False)]
+    source.publish(PersistentJob.from_run_record(replace(record, return_code=139)))
+    source.load_result = lambda _: result
+    with pytest.raises(RuntimeError, match="changed while loading"):
+        controller.load_result(job.id)
+    assert len(adopted) == 1
     view.close()
 
 def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
