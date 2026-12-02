@@ -464,6 +464,21 @@ def test_single_site_history_branch_does_not_reuse_future_cache(task):
     session.set_value(ne, [original, 87])
     session.set_value(flag, False)
     assert session.display_value(ne, 1) == 87
+    if task == "scf":
+        target = _contour_session(task)
+        assert target.replace_from_session(session)
+        assert target.display_value(ne, 1) == 87
+        replacement = InputParameters.create("scf")
+        replacement.SCF.NITER.set(replacement.SCF.NITER() + 1)
+        assert target.replace_parameters(replacement)
+        assert target.display_value(ne, 1) is None
+        target.undo_stack.undo()
+        assert target.display_value(ne, 1) == 87
+        target.undo_stack.redo()
+        assert target.display_value(ne, 1) is None
+        target.set_value(flag, True)
+        assert target.value(ne)[1] == target.value(ne)[0] != 87
+
     for _ in range(3):
         session.undo_stack.undo()
     assert not session.is_modified()
