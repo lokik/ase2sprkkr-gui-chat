@@ -27,7 +27,7 @@ from ase2sprkkr_gui.gui.application.imported_project_results import (
     assignments, reference_id, reassign_references, remove_reference,
 )
 
-from ase2sprkkr_gui.gui.application.run_file_deletion import FileDeletionPlan, RemoteFileReview
+from ase2sprkkr_gui.gui.application.run_file_deletion import FileDeletionPlan
 from ase2sprkkr_gui.gui.application.run_file_cleanup import (
     referenced_file_deletion as plan_referenced_file_deletion,
     remote_file_review as inspect_remote_file_review,
@@ -434,7 +434,7 @@ class PersistentJobSource:
             manager, self._projects, run_id, self.job(str(job_id)),
         )
 
-    def remote_file_review(self, job_id: str) -> RemoteFileReview:
+    def remote_file_review(self, job_id: str) -> FileDeletionPlan:
         manager, run_id = self._target(str(job_id))
         return inspect_remote_file_review(
             manager, run_id, self.job(str(job_id)),
@@ -447,17 +447,13 @@ class PersistentJobSource:
         )
 
     def cleanup_remote_files(
-        self, record: RunRecord, review: RemoteFileReview,
-        selected_files: tuple[str, ...],
+        self, record: RunRecord, confirmed: FileDeletionPlan,
     ) -> tuple[dict, ...]:
         manager, _ = self._target(job_id_for_record(record))
-        return perform_remote_file_cleanup(manager, record, review, selected_files)
+        return perform_remote_file_cleanup(manager, record, confirmed)
 
     def forget(
-        self, job_id: str, *, force: bool = False, delete_files: bool = False,
-        expected_file_snapshots: tuple | None = None,
-        expected_shared_files: tuple[str, ...] = (),
-        allow_shared_files: bool = False,
+        self, job_id: str, *, force: bool = False, confirmed: FileDeletionPlan | None = None,
     ) -> Any:
         """Remove a history/reference entry; optionally delete reviewed local files.
 
@@ -467,13 +463,8 @@ class PersistentJobSource:
         job_id = str(job_id)
         job = self.job(job_id)
         manager, run_id = self._target(job_id)
-        if delete_files:
-            delete_confirmed_local_files(
-                manager, self._projects, run_id, job,
-                expected_file_snapshots=expected_file_snapshots,
-                expected_shared_files=expected_shared_files,
-                allow_shared_files=allow_shared_files,
-            )
+        if confirmed is not None:
+            delete_confirmed_local_files(manager, self._projects, run_id, job, confirmed=confirmed)
 
         if job is not None and job.imported_path is not None:
             remove_reference(self._projects, job.id)

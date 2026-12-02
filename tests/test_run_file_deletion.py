@@ -21,7 +21,7 @@ from ase2sprkkr_gui.gui.application import run_file_cleanup
 from ase2sprkkr_gui.gui.application.imported_project_results import assign
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
-    delete_local_files, plan_file_deletion,
+    FileDeletionPlan, delete_local_files, plan_file_deletion,
 )
 
 
@@ -100,8 +100,8 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     plan = plan_file_deletion(
         {str(own): "file", str(shared): "file", str(link): "file",
          str(directory): "directory", str(missing): "file"},
-        references={FileReference(str(shared)): ()},
-        remote_references=("/remote/own.out",),
+        references={FileReference(str(shared)): {"other": "Other run"}},
+        host="cluster",
     )
     assert _paths(plan, kind="file", shared=False) == (str(own),)
     assert _paths(plan, kind="file", shared=True) == (str(shared),)
@@ -109,7 +109,7 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     assert _paths(plan, kind="directory", shared=False) == (str(directory),)
     assert plan.select(kind="directory", shared=False)[0]["kind"] == "directory"
     assert _paths(plan, status="missing") == (str(missing),)
-    assert plan.remote == ("/remote/own.out",)
+    assert plan.host == "cluster"
     delete_local_files(plan.select(kind="file", shared=False))
     assert not own.exists()
     assert shared.exists() and link.is_symlink() and directory.exists()
@@ -132,11 +132,11 @@ def test_run_cleanup_keeps_files_referenced_by_other_runs(tmp_path, make_job_sou
     plan = source.referenced_file_deletion("first")
     assert _paths(plan, kind="file", shared=False) == (str(own),)
     assert _paths(plan, kind="file", shared=True) == (str(shared),)
-    assert "/remote/own.dos" in plan.remote
+    assert plan.host
 
     source.forget(
-        "first", delete_files=True,
-        expected_file_snapshots=plan.select(kind="file", shared=False),
+        "first",
+        confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
     )
     assert not own.exists()
     assert shared.exists()
@@ -159,8 +159,8 @@ def test_failed_local_file_removal_preserves_history_for_retry(tmp_path, monkeyp
     monkeypatch.setattr(run_file_cleanup, "delete_local_files", fail_delete)
     with pytest.raises(OSError, match="simulated file deletion failure"):
         source.forget(
-            run.id, delete_files=True,
-            expected_file_snapshots=plan.select(kind="file", shared=False),
+            run.id,
+            confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
         )
 
     assert output.exists()
@@ -177,7 +177,7 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
     source, store = _source(make_job_source, first)
     plan = source.referenced_file_deletion(first.id)
     with pytest.raises(ValueError, match="confirmed"):
-        source.forget(first.id, delete_files=True)
+        source.forget(first.id, confirmed=plan.confirmed(()))
     assert output.exists()
 
     store.records["second"] = _record(
@@ -185,8 +185,8 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
     )
     with pytest.raises(RuntimeError, match="changed since confirmation"):
         source.forget(
-            first.id, delete_files=True,
-            expected_file_snapshots=plan.select(kind="file", shared=False),
+            first.id,
+            confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
         )
     assert output.exists()
     assert "first" in store.records
@@ -218,8 +218,8 @@ def test_imported_result_can_delete_its_file_but_not_other_references(tmp_path, 
     plan = source.referenced_file_deletion(imported.id)
     assert _paths(plan, kind="file", shared=False) == (str(output),)
     source.forget(
-        imported.id, delete_files=True,
-        expected_file_snapshots=plan.select(kind="file", shared=False),
+        imported.id,
+        confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
     )
     assert not output.exists()
     assert source.job(imported.id) is None
@@ -253,8 +253,8 @@ def test_file_changed_since_confirmation_cannot_be_deleted(tmp_path, make_job_so
     output.write_text("contents replaced after dialog opened")
     with pytest.raises(RuntimeError, match="last-modified times"):
         source.forget(
-            first.id, delete_files=True,
-            expected_file_snapshots=old_plan.select(kind="file", shared=False),
+            first.id,
+            confirmed=old_plan.confirmed(_paths(old_plan, kind="file", shared=False)),
         )
     assert output.read_text() == "contents replaced after dialog opened"
     assert "run" in store.records
@@ -277,10 +277,7 @@ def test_partial_selection_removes_only_checked_files(tmp_path, make_job_source)
     selected = (str(one),)
     source.forget(
         run.id,
-        delete_files=True,
-        expected_file_snapshots=tuple(
-            snapshot for snapshot in plan.select(kind="file", shared=False) if snapshot["path"] in selected
-        ),
+        confirmed=plan.confirmed(selected),
     )
     assert not one.exists()
     assert two.exists()
@@ -302,19 +299,18 @@ def test_shared_file_requires_explicit_override_and_matching_references(tmp_path
     assert _paths(plan, kind="file", shared=True) == (str(shared),)
     assert plan.referrers(str(shared)) and "second" in plan.referrers(str(shared))[0]
 
-    with pytest.raises(RuntimeError, match="explicit confirmation"):
-        source.forget(
-            first.id, delete_files=True,
-            expected_file_snapshots=plan.select(kind="file", shared=True),
-            expected_shared_files=(str(shared),),
-        )
+    with pytest.raises(RuntimeError, match="Shared file references changed"):
+        source.forget(first.id, confirmed=FileDeletionPlan(plan.select(kind="file", shared=True)))
     assert shared.exists() and "first" in store.records
 
-    source.forget(
-        first.id, delete_files=True,
-        expected_file_snapshots=plan.select(kind="file", shared=True),
-        expected_shared_files=(str(shared),), allow_shared_files=True,
-    )
+    confirmed = plan.confirmed((str(shared),))
+    store.records["third"] = _record("third", tmp_path, second.files)
+    with pytest.raises(RuntimeError, match="Shared file references changed"):
+        source.forget(first.id, confirmed=confirmed)
+    assert shared.exists()
+    del store.records["third"]
+    second.metadata["ase2sprkkr"]["dataset"] = "renamed"
+    source.forget(first.id, confirmed=confirmed)
     assert not shared.exists()
     assert "first" not in store.records
     assert "second" in store.records
@@ -334,9 +330,8 @@ def test_new_other_run_reference_after_preview_forces_review(tmp_path, make_job_
     )
     with pytest.raises(RuntimeError, match="Shared file references changed"):
         source.forget(
-            first.id, delete_files=True,
-            expected_file_snapshots=plan.select(kind="file", shared=False),
-            allow_shared_files=True,
+            first.id,
+            confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
         )
     assert file.exists() and "first" in store.records
 
@@ -346,7 +341,7 @@ def test_symlink_cannot_be_selected_even_when_other_run_references_it(tmp_path):
     target.write_text("target")
     link = tmp_path / "alias.dos"
     link.symlink_to(target)
-    plan = plan_file_deletion({str(link): "file"}, references={FileReference(str(link)): ()})
+    plan = plan_file_deletion({str(link): "file"}, references={FileReference(str(link)): {"other": "Other run"}})
     assert _paths(plan) == ()
     assert _paths(plan, status="skipped") == (str(link),)
 
@@ -386,9 +381,9 @@ def test_ssh_preview_uses_manifest_and_detects_shared_remote_references(tmp_path
 
     monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
     review = source.remote_file_review(first.id)
-    assert {item["path"] for item in review.snapshots} == {path, solo}
-    assert tuple(sorted(review.referrers)) == (path,)
-    assert "second" in review.referrers_for(path)[0]
+    assert {item["path"] for item in review.observations} == {path, solo}
+    assert tuple(sorted(review.shared_referrers)) == (path,)
+    assert "second" in review.referrers(path)[0]
 
 
 def test_ssh_cleanup_failure_does_not_prevent_local_or_history_deletion(tmp_path, make_job_source, monkeypatch):
@@ -415,13 +410,13 @@ def test_ssh_cleanup_failure_does_not_prevent_local_or_history_deletion(tmp_path
     plan = source.referenced_file_deletion(run.id)
     record = source.capture_remote_cleanup(run.id)
     source.forget(
-        run.id, delete_files=True,
-        expected_file_snapshots=plan.select(kind="file", shared=False),
+        run.id,
+        confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
     )
     assert not local.exists()
     assert run.id not in store.records
 
-    replies = source.cleanup_remote_files(record, review, (remote,))
+    replies = source.cleanup_remote_files(record, review.confirmed((remote,)))
     assert replies[0]["status"] == "skipped"
     assert "SSH unreachable" in replies[0]["message"]
 
@@ -461,7 +456,7 @@ def test_ssh_cleanup_skips_newly_shared_file_without_affecting_other_files(tmp_p
     )
     source.forget(run.id)
     results = source.cleanup_remote_files(
-        record, review, (first_path, second_path),
+        record, review.confirmed((first_path, second_path)),
     )
     assert len(calls) == 1 and tuple(calls[0]) == (second_path,)
     assert {item["status"] for item in results} == {"skipped", "deleted"}
@@ -484,8 +479,8 @@ def test_declared_local_directory_is_deleted_recursively(tmp_path, make_job_sour
     assert _paths(plan, kind="directory", shared=False) == (str(taudir),)
     assert len(plan.select(kind="directory", shared=False)[0]["contents"]) == 3
     source.forget(
-        "run", delete_files=True,
-        expected_file_snapshots=plan.select(kind="directory", shared=False),
+        "run",
+        confirmed=plan.confirmed(_paths(plan, kind="directory", shared=False)),
     )
     assert not taudir.exists() and outside.exists()
     assert "run" not in store.records
@@ -509,12 +504,8 @@ def test_declared_directory_becomes_shared_when_other_run_uses_descendant(tmp_pa
     assert _paths(plan, kind="directory", shared=False) == ()
     assert _paths(plan, kind="directory", shared=True) == (str(taudir),)
     assert "second" in plan.referrers(str(taudir))[0]
-    with pytest.raises(RuntimeError, match="explicit confirmation"):
-        source.forget(
-            "first", delete_files=True,
-            expected_file_snapshots=plan.select(kind="directory", shared=True),
-            expected_shared_files=(str(taudir),),
-        )
+    with pytest.raises(RuntimeError, match="Shared file references changed"):
+        source.forget("first", confirmed=FileDeletionPlan(plan.select(kind="directory", shared=True)))
     assert taudir.exists() and "first" in store.records
 
 
@@ -531,8 +522,8 @@ def test_directory_changed_after_confirmation_is_not_deleted(tmp_path, make_job_
     (taudir / "unexpected.tau").write_text("new file")
     with pytest.raises(RuntimeError, match="last-modified times"):
         source.forget(
-            "run", delete_files=True,
-            expected_file_snapshots=plan.select(kind="directory", shared=False),
+            "run",
+            confirmed=plan.confirmed(_paths(plan, kind="directory", shared=False)),
         )
     assert (taudir / "unexpected.tau").exists()
     assert "run" in store.records
@@ -564,13 +555,13 @@ def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_jo
     monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
     monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review("run")
-    assert review.snapshots[0]["kind"] == "directory"
-    assert len(review.snapshots[0]["contents"]) == 1
+    assert review.observations[0]["kind"] == "directory"
+    assert len(review.observations[0]["contents"]) == 1
     captured = source.capture_remote_cleanup("run")
     source.forget("run")
-    response = source.cleanup_remote_files(captured, review, (taudir,))
+    response = source.cleanup_remote_files(captured, review.confirmed((taudir,)))
     assert response[0]["status"] == "deleted"
-    assert recorded[0][taudir] is review.snapshots[0]
+    assert recorded[0][taudir] is review.observations[0]
     assert recorded[0][taudir]["kind"] == "directory"
     assert recorded[0][taudir]["contents"] == children
 
@@ -635,7 +626,7 @@ def test_remote_cleanup_does_not_require_original_backend(tmp_path, make_job_sou
     review = source.remote_file_review(record.id)
     captured = source.capture_remote_cleanup(record.id)
     source.forget(record.id)
-    assert source.cleanup_remote_files(captured, review, (remote,))[0]["status"] == "deleted"
+    assert source.cleanup_remote_files(captured, review.confirmed((remote,)))[0]["status"] == "deleted"
 
 
 def test_shared_filesystem_has_no_independent_remote_cleanup(tmp_path, make_job_source):
@@ -647,7 +638,7 @@ def test_shared_filesystem_has_no_independent_remote_cleanup(tmp_path, make_job_
     source, _ = _source(make_job_source, record)
     plan = source.referenced_file_deletion(record.id)
     assert _paths(plan, kind="file", shared=False) == (str(local),)
-    assert plan.remote == ()
+    assert plan.host is None
     for operation in (source.remote_file_review, source.capture_remote_cleanup):
         with pytest.raises(ValueError, match="no separate remote filesystem"):
             operation(record.id)
@@ -666,9 +657,8 @@ def test_confirmed_shared_file_cannot_be_deleted_during_active_run(tmp_path, mak
     assert _paths(plan, kind="file", shared=True) == (str(output),)
     with pytest.raises(DuplicateSubmissionError):
         source.forget(
-            old.id, delete_files=True,
-            expected_file_snapshots=plan.select(kind="file", shared=True),
-            expected_shared_files=_paths(plan, kind="file", shared=True), allow_shared_files=True,
+            old.id,
+            confirmed=plan.confirmed(_paths(plan, kind="file", shared=True)),
         )
     assert output.read_text() == "still in use"
     assert old.id in store.records
@@ -692,10 +682,10 @@ def test_remote_cleanup_rejects_active_reference_even_if_confirmed(tmp_path, mak
     monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
     monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(old.id)
-    assert tuple(sorted(review.referrers)) == (remote,)
+    assert tuple(sorted(review.shared_referrers)) == (remote,)
     captured = source.capture_remote_cleanup(old.id)
     source.forget(old.id)
-    result = source.cleanup_remote_files(captured, review, (remote,))
+    result = source.cleanup_remote_files(captured, review.confirmed((remote,)))
     assert result[0]["status"] == "skipped"
 
 def test_cleanup_includes_separate_primary_input(tmp_path):
@@ -790,8 +780,8 @@ def test_confirmed_cleanup_does_not_repeat_preview_or_observe_unselected_files(
         return original(kinds, **kwargs)
 
     monkeypatch.setattr(run_file_deletion, "remote_file_cleanup", observe)
-    source.forget("run", delete_files=True,
-                  expected_file_snapshots=(confirmed,))
+    source.forget("run",
+                  confirmed=plan.confirmed((confirmed["path"],)))
     assert len(calls) == 1
     assert calls[0][0] == {str(one): "file"}
     assert calls[0][1]["expected"][str(one)] is confirmed

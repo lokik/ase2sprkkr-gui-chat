@@ -7,23 +7,21 @@ KKRunner remains authoritative for run records and remote file operations.
 from __future__ import annotations
 
 import logging
-import posixpath
 from kkrunner.client.file_access import deletion_candidates, inspect_remote_files, delete_remote_files
 from kkrunner.files import FileEntry
 from kkrunner.files.paths import file_references, local_path_identities, local_references
 from kkrunner.files.transport import requires_file_transfer
-from kkrunner.runs import DuplicateSubmissionError
 from kkrunner.runs import FailurePhase, RunManager, RunRecord, RunState
 from typing import Any
 
 from kkrunner.runs.conflicts import (
-    FileReference, filesystem_namespace, referenced_paths,
+    filesystem_namespace, referenced_paths,
     same_filesystem_namespace,
 )
 from ase2sprkkr_gui.gui.application.imported_project_results import assignments
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
-    FileDeletionPlan, RemoteFileReview, delete_local_files,
-    plan_file_deletion, reference_labels,
+    FileDeletionPlan, classify_deletion, delete_local_files,
+    plan_file_deletion,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,7 +56,7 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
 
     runs = manager.file_reference_records()
     imported = assignments(projects)
-    remote: tuple[str, ...] = ()
+    host = None
     if job.imported_path is not None:
         if job.imported_key not in imported:
             raise RuntimeError("The imported result reference has changed; refresh first")
@@ -69,60 +67,44 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
         record = manager.store.get(job_id)
         _require_safe_cleanup(record)
         candidate_kinds = deletion_candidates(record.files)
-        remote = tuple(sorted(deletion_candidates(record.files, remote=True))) if reviewed is None and _has_remote_files(record) else ()
+        if reviewed is None and _has_remote_files(record):
+            host = record.execution.target.host
         ignored_key = None
         ignored_run_key = record.key
 
-    reference_details: dict[FileReference, set[str]] = {}
-    for record in runs:
-        if record.key == ignored_run_key:
-            continue
-        metadata = record.metadata.get("ase2sprkkr", {})
-        label = (
-            f"Run {record.id} ({metadata.get('dataset') or 'unknown dataset'}, "
-            f"project {record.project_id or 'unassigned'})"
-        )
-        for reference in referenced_paths(record, remote=False):
-            reference_details.setdefault(reference, set()).add(label)
-
+    reference_details = _run_references(runs, ignored_run_key)
     for key, imported_ref in imported.items():
         if key == ignored_key:
             continue
         refs = file_references(imported_ref.files.namespace_entries(), manifest=imported_ref.files)
         label = f"Imported result (project {imported_ref.project_id or 'unassigned'})"
         for reference in local_references(refs, local_path_identities):
-            reference_details.setdefault(reference, set()).add(label)
-    return plan_file_deletion(
-        candidate_kinds, references=reference_details, remote_references=remote, reviewed=reviewed,
-    )
+            reference_details.setdefault(reference, {})["import", key] = label
+    return plan_file_deletion(candidate_kinds, references=reference_details, host=host, reviewed=reviewed)
 
 
-def _remote_reference_details(manager: RunManager, record: RunRecord) -> dict[FileReference, tuple[str, ...]]:
-    """Other persisted runs referencing the same execution filesystem."""
-    references: dict[FileReference, set[str]] = {}
-    namespace = filesystem_namespace(record)
-    for other in manager.file_reference_records():
-        if (
-            other.key == record.key
-            or other.execution.target.is_local
-            or not same_filesystem_namespace(namespace, filesystem_namespace(other))
+def _run_references(runs, ignored_key, *, remote_of=None):
+    references = {}
+    namespace = filesystem_namespace(remote_of) if remote_of is not None else None
+    for record in runs:
+        if record.key == ignored_key:
+            continue
+        if remote_of is not None and (
+            record.execution.target.is_local
+            or not same_filesystem_namespace(namespace, filesystem_namespace(record))
         ):
             continue
-        metadata = other.metadata.get("ase2sprkkr", {})
+        metadata = record.metadata.get("ase2sprkkr", {})
         label = (
-            f"Run {other.id} ({metadata.get('dataset') or 'unknown dataset'}, "
-            f"project {other.project_id or 'unassigned'})"
+            f"Run {record.id} ({metadata.get('dataset') or 'unknown dataset'}, "
+            f"project {record.project_id or 'unassigned'})"
         )
-        for reference in referenced_paths(other, remote=True):
-            references.setdefault(reference, set()).add(label)
-    return {reference: tuple(sorted(labels)) for reference, labels in references.items()}
+        for reference in referenced_paths(record, remote=remote_of is not None):
+            references.setdefault(reference, {})["run", record.key] = label
+    return references
 
 
-def _remote_labels(references, snapshot):
-    return reference_labels(references, posixpath.normpath(snapshot["path"]),
-                            directory=snapshot["kind"] == "directory")
-
-def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFileReview:
+def remote_file_review(manager: RunManager, job_id: str, job: Any) -> FileDeletionPlan:
     """Inspect remote files; the caller runs blocking SSH work off the GUI thread."""
     if job is None or job.imported_path is not None or not job.is_final:
         raise ValueError("Remote deletion is available only for finished tracked SSH runs")
@@ -130,21 +112,11 @@ def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFile
     _require_safe_cleanup(record)
     if not _has_remote_files(record):
         raise ValueError("This run has no separate remote filesystem")
-    referrers = _remote_reference_details(manager, record)
-    replies = inspect_remote_files(record)
-    snapshots = []
-    unavailable = []
-    for item in replies:
-        if item["status"] == "ok":
-            snapshots.append(item)
-        else:
-            unavailable.append((
-                item["path"], item.get("message") or item["status"],
-            ))
-    details = {snap["path"]: labels for snap in snapshots
-               if (labels := _remote_labels(referrers, snap)) is not None}
-    return RemoteFileReview(record.execution.target.host, tuple(snapshots), details, tuple(unavailable))
-
+    return classify_deletion(
+        inspect_remote_files(record),
+        _run_references(manager.file_reference_records(), record.key, remote_of=record),
+        host=record.execution.target.host,
+    )
 
 def capture_remote_cleanup(manager: RunManager, job_id: str, job: Any) -> Any:
     """Keep the run's connection and manifest after its history is removed."""
@@ -157,89 +129,44 @@ def capture_remote_cleanup(manager: RunManager, job_id: str, job: Any) -> Any:
     return record
 
 
-def cleanup_remote_files(
-    manager: RunManager, record: RunRecord, review: RemoteFileReview,
-    selected_files: tuple[str, ...],
-) -> tuple[dict, ...]:
-    """Best-effort *post-forget* SSH cleanup; never used by local-file deletion.
-
-    The caller schedules this outside the blocking deletion workflow.
-    Shared-reference changes since the preview cause only the affected
-    remote path to be skipped. The record is already removed by this point.
-    """
-    snapshots = {snapshot["path"]: snapshot for snapshot in review.snapshots}
-    entries = tuple(FileEntry(remote_path=path, kind=snapshots[path]["kind"])
-                    for path in selected_files if path in snapshots)
+def cleanup_remote_files(manager, record, confirmed: FileDeletionPlan) -> tuple[dict, ...]:
+    """Best-effort post-forget cleanup under the existing file reservation."""
+    entries = tuple(FileEntry(remote_path=item["path"], kind=item["kind"])
+                    for item in confirmed.observations)
+    approved, skipped = {}, []
     try:
         with manager.file_mutation(entries, remote_of=record):
-            return _cleanup_reserved_remote_files(manager, record, review, selected_files, snapshots)
-    except DuplicateSubmissionError as exc:
-        return tuple({"path": path, "status": "skipped", "message": str(exc)}
-                     for path in selected_files)
-
-
-def _cleanup_reserved_remote_files(manager, record, review, selected_files, snapshots):
-    references = _remote_reference_details(manager, record)
-    approved = {}
-    skipped = []
-    for path in selected_files:
-        snapshot = snapshots.get(path)
-        if snapshot is None:
-            skipped.append({"path": path, "status": "skipped",
-                            "message": "Not present in the inspected remote file list"})
-            continue
-        if review.referrers.get(path) != _remote_labels(references, snapshot):
-            skipped.append({"path": path, "status": "skipped",
-                            "message": "Other run references changed since confirmation"})
-            continue
-        approved[path] = snapshot
-    if not approved:
-        return tuple(skipped)
-    try:
-        outcomes = delete_remote_files(record, approved)
-    except Exception as exc:  # noqa: BLE001 - background SSH I/O boundary
-        logger.warning("Remote cleanup failed on %s: %s", review.host, exc)
-        outcomes = tuple(
-            {"path": path, "status": "skipped", "message": str(exc)}
-            for path in approved
-        )
-    result = (*skipped, *outcomes)
-    for item in result:
-        if item["status"] != "deleted":
-            logger.warning(
-                "Remote cleanup skipped %s on %s: %s",
-                item["path"], review.host, item.get("message") or item["status"],
+            current = classify_deletion(
+                confirmed.observations,
+                _run_references(manager.file_reference_records(), record.key, remote_of=record),
             )
-    return result
+            for item in confirmed.observations:
+                path = item["path"]
+                if confirmed.same_references(current, path):
+                    approved[path] = item
+                else:
+                    skipped.append({"path": path, "status": "skipped",
+                                    "message": "Other run references changed since confirmation"})
+            if approved:
+                skipped.extend(delete_remote_files(record, approved))
+    except Exception as exc:  # noqa: BLE001 - optional SSH operation boundary
+        logger.warning("Remote cleanup failed on %s: %s", record.execution.target.host, exc)
+        completed = {item["path"] for item in skipped}
+        skipped.extend({"path": item["path"], "status": "skipped", "message": str(exc)}
+                       for item in confirmed.observations if item["path"] not in completed)
+    return tuple(skipped)
 
 
-def delete_confirmed_local_files(
-    manager: RunManager, projects: Any, job_id: str, job: Any, *,
-    expected_file_snapshots: tuple | None,
-    expected_shared_files: tuple[str, ...],
-    allow_shared_files: bool,
-) -> None:
-    """Revalidate a user-confirmed selection before deleting any local files."""
-    if not expected_file_snapshots:
+def delete_confirmed_local_files(manager, projects, job_id, job, *, confirmed: FileDeletionPlan):
+    """Revalidate the selected declaration and its reference identities."""
+    if not confirmed.observations:
         raise ValueError("File deletion requires a confirmed file preview")
-    selected = {snap["path"] for snap in expected_file_snapshots}
-    if len(selected) != len(expected_file_snapshots):
-        raise ValueError("File deletion requires a unique selection")
-    entries = tuple(FileEntry(local_path=snap["path"], kind=snap["kind"]) for snap in expected_file_snapshots)
+    entries = tuple(FileEntry(local_path=item["path"], kind=item["kind"])
+                    for item in confirmed.observations)
     with manager.file_mutation(entries):
-        plan = referenced_file_deletion(manager, projects, job_id, job, reviewed=expected_file_snapshots)
-        if selected != {item["path"] for item in plan.select()}:
-            raise RuntimeError(
-                "Referenced files changed since confirmation; review them again"
-            )
-        shared = tuple(sorted(selected.intersection(plan.shared_referrers)))
-        if shared != tuple(sorted(expected_shared_files)):
-            raise RuntimeError(
-                "Shared file references changed since confirmation; review them again"
-            )
-        if shared and not allow_shared_files:
-            raise RuntimeError(
-                "Deletion of files referenced by other runs requires an "
-                "additional explicit confirmation"
-            )
-        delete_local_files(expected_file_snapshots)
+        current = referenced_file_deletion(manager, projects, job_id, job, reviewed=confirmed.observations)
+        if current.observations != current.select():
+            raise RuntimeError("Referenced files changed since confirmation; review them again")
+        if any(not confirmed.same_references(current, item["path"]) for item in current.observations):
+            raise RuntimeError("Shared file references changed since confirmation; review them again")
+        delete_local_files(confirmed.observations)

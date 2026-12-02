@@ -17,7 +17,7 @@ import ase2sprkkr_gui.gui.controllers.persistent_jobs as controller_module
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from kkrunner.runs.conflicts import FileReference
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
-    FileDeletionPlan, RemoteFileReview, plan_file_deletion,
+    FileDeletionPlan, plan_file_deletion,
 )
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.dialogs.delete_run_record import DeleteRunRecordDialog
@@ -594,11 +594,13 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     shared.write_text("shared")
     os.utime(own, (1_700_000_000, 1_700_000_000))
     source.referenced_file_deletion = lambda _job_id: plan_file_deletion(
-        {str(own): "file", str(shared): "file"}, references={FileReference(str(shared)): ("Run other (Fe-SCF, project 123)",)},
-        remote_references=("/remote/output.dos",),
+        {str(own): "file", str(shared): "file"}, references={FileReference(str(shared)): {"other": "Run other (Fe-SCF, project 123)"}},
+        host="cluster",
     )
     calls = []
     source.forget = lambda job_id, **kwargs: calls.append((job_id, kwargs))
+    source.remote_file_review = lambda _id: FileDeletionPlan(host="cluster")
+    monkeypatch.setattr(controller_module, "start_future", lambda *_args, **_kwargs: None)
     controller = PersistentJobsController(source)
     view = _view()
     controller.bind_view(view)
@@ -620,7 +622,7 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         assert shared_row.text(0) == str(shared)
         assert "Shared" in shared_row.text(2)
         assert "Run other" in shared_row.toolTip(2)
-        assert tree.topLevelItem(2).text(2) == "SSH — checking"
+        assert tree.topLevelItem(2).text(0) == "SSH — checking"
         return dialog.DialogCode.Accepted
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_record_only)
@@ -639,12 +641,9 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     assert calls[-1] == (
         job.id, {
             "force": False,
-            "delete_files": True,
-            "expected_file_snapshots": plan_file_deletion(
+            "confirmed": plan_file_deletion(
                 {str(own): "file"}, references={}
-            ).select(),
-            "expected_shared_files": (),
-            "allow_shared_files": False,
+            ).confirmed((str(own),)),
         },
     )
 
@@ -669,7 +668,7 @@ def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
     path = tmp_path / "shared.out"
     path.write_text("important")
     plan = plan_file_deletion({str(path): "file"},
-        references={FileReference(str(path)): ("Run another-job (DOS, project B)",)})
+        references={FileReference(str(path)): {"another-job": "Run another-job (DOS, project B)"}})
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
     dialog.select_all_files()
     prompts = []
@@ -758,16 +757,16 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     local.write_text("local")
     remote = "/remote/run/output.out"
     missing = "/remote/run/missing.out"
-    plan = plan_file_deletion({str(local): "file"}, references={}, remote_references=(remote, missing))
+    plan = plan_file_deletion({str(local): "file"}, references={}, host="cluster")
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
     assert dialog.selected_remote_files == ()
     assert dialog.select_all_button.isEnabled()
     dialog.select_unshared_button.click()
     assert dialog.selected_files == (str(local),)
     assert dialog.selected_remote_files == ()
-    review = RemoteFileReview(
-        "cluster", ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 3, 0o100644, 8, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []},),
-        unavailable=((missing, "missing"),),
+    review = FileDeletionPlan(
+        ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 3, 0o100644, 8, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []}, {"path": missing, "status": "missing"}),
+        host="cluster",
     )
     dialog.set_remote_preview(review)
     assert dialog.file_table.topLevelItem(1).text(1).startswith("2023")
@@ -791,11 +790,11 @@ def test_shared_ssh_files_are_not_bulk_selected_as_unshared(tmp_path):
     remote = "/remote/Fe.pot"
     dialog = DeleteRunRecordDialog(
         _job("done", state="finished"),
-        plan_file_deletion({str(local): "file"}, references={}, remote_references=(remote,)),
+        plan_file_deletion({str(local): "file"}, references={}, host="cluster"),
     )
-    dialog.set_remote_preview(RemoteFileReview(
-        "cluster", ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 2, 0o100644, 5, 1700000000000000000, 1700000000000000000], "contents": []},),
-        referrers={remote: ("Run second (DOS, project B)",)},
+    dialog.set_remote_preview(FileDeletionPlan(
+        ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 2, 0o100644, 5, 1700000000000000000, 1700000000000000000], "contents": []},),
+        shared_referrers={remote: {"second": "Run second (DOS, project B)"}}, host="cluster",
     ))
     dialog.select_unshared_files()
     assert dialog.selected_files == (str(local),)
@@ -813,9 +812,9 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
     own = tmp_path / "output.out"
     own.write_text("local")
     remote = "/remote/output.out"
-    source.referenced_file_deletion = lambda _id: plan_file_deletion({str(own): "file"}, references={}, remote_references=(remote,))
-    remote_review = RemoteFileReview(
-        "cluster", ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [2, 3, 0o100644, 5, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []},),
+    source.referenced_file_deletion = lambda _id: plan_file_deletion({str(own): "file"}, references={}, host="cluster")
+    remote_review = FileDeletionPlan(
+        ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [2, 3, 0o100644, 5, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []},), host="cluster",
     )
     events = []
     pending = []
@@ -907,15 +906,15 @@ def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path)
 
     path = "/scratch/TAUDIR"
     child = path + "/Fe.tau"
-    review = RemoteFileReview(
-        "cluster", ({"path": path, "status": "ok", "kind": "directory",
+    review = FileDeletionPlan(
+        ({"path": path, "status": "ok", "kind": "directory",
             "fingerprint": [1, 10, 0o40755, 64, 1_700_000_000_000_000_000, 0],
             "contents": [{"path": child, "kind": "file",
-                          "fingerprint": [1, 11, 0o100644, 6, 1_700_000_000_000_000_001, 0]}]},),
+                          "fingerprint": [1, 11, 0o100644, 6, 1_700_000_000_000_000_001, 0]}]},), host="cluster",
     )
     dialog = DeleteRunRecordDialog(
         _job("done", state="finished"),
-        FileDeletionPlan(remote=(path,)),
+        FileDeletionPlan(host="cluster"),
     )
     dialog.set_remote_preview(review)
     directory = dialog.file_table.topLevelItem(0)
