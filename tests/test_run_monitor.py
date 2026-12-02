@@ -598,7 +598,7 @@ def test_saved_dos_replay_matches_live_monitor_with_mpi_energy_total(_qt_applica
     from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
     from ase2sprkkr_gui.gui.dialogs.run_display import info_page_settings
 
-    parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: 300))
+    parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: 200))
     result = SimpleNamespace(
         task_name="DOS", output_values={}, result_values={},
     )
@@ -607,25 +607,34 @@ def test_saved_dos_replay_matches_live_monitor_with_mpi_energy_total(_qt_applica
         input_state_id=None, output_state_id=None, input_parameters=parameters,
         directory=None, result_files={},
     )
-    stdout = (
+    chunks = (
         "MPI calculation with NPROCS = 4\n"
-        " 226 E= 0.4061 0.0100 IT= 1 Fe\n"
-        " 227 E= 0.4081 0.0100 IT= 1 Fe\n"
-        " 228 E= 0.4101 0.0100 IT= 1 Fe\n"
-        "program stopped regularly via STOP_REGULAR\n"
+        " 151 E= 0.40 0.01 IT= 1 Fe\n",
+        " 176 E= 0.42 0.01 IT= 1 Fe\n",
+        "program stopped regularly via STOP_REGULAR\n",
     )
+    stdout = "".join(chunks)
     live = RunMonitorWindow(
         lambda _: object(), task_name="DOS",
         **info_page_settings("DOS", parameters), autostart=False,
     )
-    live._append_output(stdout, "out")
+    live._append_output(chunks[0], "stdout")
+    assert live._info_page.progress.value() == 0
+    assert live._info_page.progress.format() == "≈%p%"
+    live._append_output(chunks[1], "stdout")
+    assert live._info_page.progress.value() == 100
+    assert live._info_page.progress.maximum() == 200
+    assert "~50% done" in live._info_page.last_info.text()
+    live._append_output(chunks[2], "stdout")
+    assert live._info_page.progress.value() == 200
+    assert live._info_page.progress.format() == "%p%"
     reopened = CompletedResultWindow(
         result, record=record, saved_output=SavedOutput(text=stdout),
     )
-    assert reopened._info_page.progress.maximum() == 300
-    assert reopened._info_page.progress.value() == 300
+    assert reopened._info_page.progress.maximum() == 200
+    assert reopened._info_page.progress.value() == 200
     assert reopened._info_page.progress.isHidden() is False
-    assert reopened._info_page.last_info.text() == "300/300 done."
+    assert reopened._info_page.last_info.text() == "200/200 done."
     assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
     live.close()
     reopened.close()
