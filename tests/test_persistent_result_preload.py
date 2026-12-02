@@ -74,7 +74,7 @@ def _spin_until(app, predicate, timeout=5):
     assert predicate(), "Timed out waiting for background result"
 
 
-def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
+def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_closed(monkeypatch):
     app = QApplication.instance()
     source = _Source()
     adopted = []
@@ -118,6 +118,31 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-12-01T12:00:00+00:00")
     controller._source_changed(("first",))
     assert not shown
+
+    # A new result revision clears the old presentation and reads once.
+    source.metadata["first"] = replace(source.metadata["first"], return_code=7)
+    controller._source_changed(("first",))
+    assert shown and shown[0] is None
+    _spin_until(app, lambda: not controller._loads and shown[-1] is not None)
+    assert [name for name, _ in source.calls] == ["first", "second", "first"]
+
+    # A complete snapshot uses the same invalidation path. Closing the
+    # browser during that read must suppress further display and reads.
+    shown.clear()
+    source.started.clear()
+    source.release.clear()
+    source.metadata["first"] = replace(source.metadata["first"], return_code=8)
+    try:
+        view.set_jobs(source.jobs())
+        assert shown and shown[0] is None
+        assert source.started.wait(timeout=5)
+        controller.unbind_view(view)
+        assert not any(bound() is view for bound in controller._views)
+    finally:
+        source.release.set()
+    _spin_until(app, lambda: not controller._loads)
+    assert not any(isinstance(result, ResultPresentation) for result in shown)
+    assert [name for name, _ in source.calls] == ["first", "second", "first", "first"]
     view.close()
 
 
@@ -217,29 +242,6 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     assert controller.load_result("first") == {"new": "first"}
     controller.unbind_view(view)
     _spin_until(app, lambda: not controller._loads)
-    view.close()
-
-
-def test_unbinding_browser_stops_followup_reads_and_displays():
-    app = QApplication.instance()
-    source = _Source()
-    controller = PersistentJobsController(source)
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
-    shown = []
-    original_set_result = view.result_widget.set_result
-    view.result_widget.set_result = lambda result: (
-        shown.append(result), original_set_result(result)
-    )
-    controller.bind_view(view)
-    assert source.started.wait(timeout=5)
-
-    controller.unbind_view(view)
-    assert not any(bound() is view for bound in controller._views)
-    source.release.set()
-    _spin_until(app, lambda: not controller._loads)
-    assert not any(isinstance(result, ResultPresentation) for result in shown)
-    assert [job for job, _ in source.calls] == ["first"]
-
     view.close()
 
 
