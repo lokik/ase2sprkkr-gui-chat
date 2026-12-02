@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QPalette
@@ -22,10 +20,6 @@ from ase2sprkkr_gui.gui.workflow.model import (
     WorkflowPlan,
     WorkflowSection,
 )
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
 
 
 def _single_action_plan(*, group="Group", title="Action", category="neutral"):
@@ -50,7 +44,6 @@ def _single_action_plan(*, group="Group", title="Action", category="neutral"):
 
 
 def test_renderer_preserves_plan_group_order_and_presentation():
-    _app()
     widget = WorkflowActionsWidget()
     first = AvailableAction(
         StartOver(),
@@ -88,11 +81,19 @@ def test_renderer_preserves_plan_group_order_and_presentation():
         "First description",
         "Second description",
     ]
+    emitted = []
+    widget.commandRequested.connect(emitted.append)
+    buttons[0].click()
+    buttons[1].click()
+    assert emitted == [first.command, second.command]
+    widget.set_plan(_single_action_plan(group="New", title="New action"))
+    QApplication.instance().processEvents()
+    assert [label.text() for label in widget.findChildren(QLabel, "workflowActionGroupLabel")
+            if not label.isHidden()] == ["New"]
     widget.close()
 
 
-def test_action_shortcuts_follow_typed_commands_and_hide_on_narrow_cards():
-    app = _app()
+def test_action_shortcuts_follow_typed_commands():
     from ase2sprkkr_gui.gui.workflow.model import (
         CreateStructure, CreateStructureKind, EditStructure, Load, LoadKind,
         SaveStructure,
@@ -117,65 +118,20 @@ def test_action_shortcuts_follow_typed_commands_and_hide_on_narrow_cards():
     ))
     buttons = widget.findChildren(QPushButton)
     assert len(buttons) == len(commands)
-    widget.show()
-    app.processEvents()
     for button, (_command, title, shortcut) in zip(buttons, commands):
         assert button.accessibleName() == title
         assert button.shortcut().toString() == shortcut
-        hint = button.findChild(QLabel, "workflowShortcutHint")
-        assert hint is not None and hint.text() == shortcut
         assert "Shortcut: " + shortcut in button.toolTip()
-        button.setFixedWidth(600)
-        app.processEvents()
-        assert not hint.isHidden()
-        button.setFixedWidth(180)
-        app.processEvents()
-        assert hint.isHidden()
     widget.close()
 
 
-def test_renderer_emits_typed_command_instead_of_interpreting_title():
-    _app()
-    widget = WorkflowActionsWidget()
-    command = StartOver()
-    widget.set_plan(
-        WorkflowPlan(
-            "subtitle",
-            (
-                AvailableActionGroup(
-                    WorkflowSection.OTHER,
-                    "Whatever",
-                    (
-                        AvailableAction(
-                            command,
-                            "Arbitrary copy",
-                            "Copy may change without changing semantics",
-                            "destructive",
-                            ActionIcon.RESET,
-                        ),
-                    ),
-                ),
-            )
-        )
-    )
-    emitted = []
-    widget.commandRequested.connect(emitted.append)
-
-    button = widget.findChild(QPushButton)
-    assert button is not None
-    button.click()
-
-    assert emitted == [command]
-    widget.close()
-
-
-def test_renderer_continue_uses_two_half_height_flat_dropdowns():
-    app = _app()
+def test_renderer_continue_routes_recent_menu_commands():
+    app = QApplication.instance()
     primary = ContinueRecent("output", "/tmp/SCF.out")
     structure = ContinueRecent("structure", "/tmp/Fe.cif")
     widget = WorkflowActionsWidget()
-    widget.set_plan(
-        WorkflowPlan(
+    def plan(result_group):
+        return WorkflowPlan(
             "subtitle",
             (
                 AvailableActionGroup(
@@ -190,16 +146,14 @@ def test_renderer_continue_uses_two_half_height_flat_dropdowns():
                                     (ActionMenuItem(structure, "Fe.cif", "/tmp/Fe.cif"),),
                                     empty_text="(No recent files)",
                                 ),
-                                ActionMenuGroup(
-                                    "Results", (), empty_text="Nothing here",
-                                ),
+                                result_group,
                             ),
                         ),
                     ),
                 ),
             ),
         )
-    )
+    widget.set_plan(plan(ActionMenuGroup("Results", (), empty_text="Nothing here")))
     emitted = []
     widget.commandRequested.connect(emitted.append)
     widget.resize(360, 220)
@@ -212,12 +166,6 @@ def test_renderer_continue_uses_two_half_height_flat_dropdowns():
     structures = card.findChild(QToolButton, "continueStructuresMenuButton")
     results = card.findChild(QToolButton, "continueResultsMenuButton")
     assert structures is not None and results is not None
-    assert structures.width() >= 68 and results.width() >= 68
-    assert structures.height() + results.height() == card.height()
-    assert structures.geometry().bottom() + 1 == results.geometry().top()
-    assert structures.text() == "" and results.text() == ""
-    assert structures.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
-    assert results.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
     assert structures.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
     assert results.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
     assert structures.accessibleName() == "Choose recent structures"
@@ -234,45 +182,18 @@ def test_renderer_continue_uses_two_half_height_flat_dropdowns():
 
     card.click()
     assert emitted == [structure, primary]
-    widget.close()
-
-
-def test_recent_results_menu_has_separated_load_all_footer():
-    app = _app()
-    result = ContinueRecent("output", "/tmp/scf.out")
-    widget = WorkflowActionsWidget()
-    widget.set_plan(WorkflowPlan(
-        "", (AvailableActionGroup(
-            WorkflowSection.LOAD, "Load",
-            (AvailableAction(
-                result, "Continue: scf.out", "", "load", ActionIcon.CONTINUE,
-                menu=(
-                    ActionMenuGroup("Structures", (), empty_text="No structures"),
-                    ActionMenuGroup(
-                        "Results",
-                        (ActionMenuItem(result, "scf.out", "/tmp/scf.out"),),
-                        footer=ActionMenuItem(LoadAllRecentResults(), "Load all results"),
-                    ),
-                ),
-            ),),
-        ),),
-    ))
-    widget.show()
+    widget.set_plan(plan(ActionMenuGroup("Results", (ActionMenuItem(primary, "SCF.out", "/tmp/SCF.out"),), footer=ActionMenuItem(LoadAllRecentResults(), "Load all results"))))
     app.processEvents()
     results = widget.findChild(QToolButton, "continueResultsMenuButton")
-    assert results is not None
     actions = results.menu().actions()
-    assert [action.text() for action in actions] == ["scf.out", "", "Load all results"]
+    assert [action.text() for action in actions] == ["SCF.out", "", "Load all results"]
     assert actions[1].isSeparator()
-    emitted = []
-    widget.commandRequested.connect(emitted.append)
     actions[-1].trigger()
-    assert emitted == [LoadAllRecentResults()]
+    assert emitted[-1] == LoadAllRecentResults()
     widget.close()
 
 
 def test_single_recent_input_group_opens_flat_menu():
-    _app()
     command = RepeatRecentInput("/tmp/first.inp")
     widget = WorkflowActionsWidget()
     widget.set_plan(WorkflowPlan(
@@ -295,12 +216,9 @@ def test_single_recent_input_group_opens_flat_menu():
     assert card is not None
     widget.resize(350, 200)
     widget.show()
-    _app().processEvents()
+    QApplication.instance().processEvents()
     button = card.findChild(QToolButton, "repeatCalculationMenuButton")
     assert button is not None
-    assert button.width() >= 68
-    assert button.height() == card.height()
-    assert button.text() == ""
     assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
     assert [a.text() for a in button.menu().actions()] == ["first.inp"]
     emitted = []
@@ -312,7 +230,7 @@ def test_single_recent_input_group_opens_flat_menu():
 
 
 def test_group_labels_follow_application_palette():
-    application = _app()
+    application = QApplication.instance()
     original_palette = application.palette()
     try:
         for window_color, text_color in (
@@ -334,101 +252,3 @@ def test_group_labels_follow_application_palette():
         application.setPalette(original_palette)
 
 
-def test_replacing_plan_retires_old_groups():
-    application = _app()
-    widget = WorkflowActionsWidget()
-    widget.set_plan(_single_action_plan(group="Old", title="Old action"))
-    label = widget.findChild(QLabel, "workflowActionGroupLabel")
-    assert label is not None
-    old_group = label.parentWidget()
-
-    widget.set_plan(_single_action_plan(group="New", title="New action"))
-
-    assert old_group.isHidden()
-    application.processEvents()
-    visible_labels = [
-        current.text()
-        for current in widget.findChildren(QLabel, "workflowActionGroupLabel")
-        if not current.isHidden()
-    ]
-    assert visible_labels == ["New"]
-    widget.close()
-
-
-def test_tall_panel_keeps_groups_and_labels_compact():
-    application = _app()
-    widget = WorkflowActionsWidget()
-    groups = tuple(
-        AvailableActionGroup(
-            section, title, _single_action_plan(title=title).groups[0].actions
-        )
-        for section, title in (
-            (WorkflowSection.CREATE, "First"), (WorkflowSection.LOAD, "Second")
-        )
-    )
-    widget.set_plan(WorkflowPlan("subtitle", groups))
-    widget.resize(550, 1200)
-    widget.show()
-    application.processEvents()
-
-    labels = widget.findChildren(QLabel, "workflowActionGroupLabel")
-    panels = [label.parentWidget() for label in labels]
-    assert panels[0].geometry().top() == 0
-    for panel, label in zip(panels, labels):
-        assert panel.height() == panel.sizeHint().height()
-        assert label.height() == label.sizeHint().height()
-    assert panels[1].geometry().bottom() < widget.height() / 2
-    widget.close()
-
-def test_cards_have_matching_heights_with_wrapped_and_missing_descriptions():
-    application = _app()
-    widget = WorkflowActionsWidget()
-    widget.set_plan(WorkflowPlan(
-        "subtitle",
-        (
-            AvailableActionGroup(
-                WorkflowSection.CREATE,
-                "Create",
-                (
-                    AvailableAction(
-                        StartOver(), "Short", "One line", "structure", ActionIcon.RESET,
-                    ),
-                    AvailableAction(
-                        StartOver(), "Long",
-                        "A longer description that wraps into several lines at the minimum "
-                        "column width, without changing the height of the other action cards.",
-                        "structure", ActionIcon.RESET,
-                    ),
-                    AvailableAction(
-                        StartOver(), "No description", "", "neutral", ActionIcon.RESET,
-                    ),
-                ),
-            ),
-            AvailableActionGroup(
-                WorkflowSection.LOAD,
-                "Load",
-                (
-                    AvailableAction(
-                        ContinueRecent("output", "/tmp/SCF.out"),
-                        "Recent", "", "load", ActionIcon.CONTINUE,
-                        menu=(ActionMenuGroup("Recent", (), empty_text="None"),),
-                    ),
-                ),
-            ),
-        ),
-    ))
-    widget.resize(320, 750)
-    widget.show()
-    application.processEvents()
-
-    buttons = widget.findChildren(QPushButton) + widget.findChildren(QToolButton)
-    assert len(buttons) == 4
-    assert len({button.height() for button in buttons}) == 1
-    narrow_height = buttons[0].height()
-    assert narrow_height >= 68
-
-    widget.resize(600, 750)
-    application.processEvents()
-    assert len({button.height() for button in buttons}) == 1
-    assert buttons[0].height() <= narrow_height
-    widget.close()

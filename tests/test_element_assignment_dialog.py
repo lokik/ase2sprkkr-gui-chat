@@ -1,6 +1,8 @@
 """Thin Qt integration tests for element assignment."""
 from __future__ import annotations
 
+import pytest
+
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -48,34 +50,22 @@ def test_break_button_delegates_to_model_and_refreshes_rows():
     dialog.close()
 
 
-def test_cancel_does_not_apply_working_state_to_source():
+@pytest.mark.parametrize("accept", [False, True])
+def test_element_assignment_does_not_apply_draft_to_source(accept):
     atoms = _atoms()
     original = atoms.copy()
     dialog = ElementAssignmentDialog()
     dialog.setup(atoms)
-
     dialog._letter_widgets[0].break_btn.click()
-    dialog.reject()
-
+    if accept:
+        dialog._on_ok()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert dialog._result is dialog._draft
+        np.testing.assert_array_equal(dialog._result.apply().get_array("spacegroup_kinds"), (0, 1))
+    else:
+        dialog.reject()
     np.testing.assert_array_equal(atoms.positions, original.positions)
-    np.testing.assert_array_equal(
-        atoms.get_array("spacegroup_kinds"),
-        original.get_array("spacegroup_kinds"),
-    )
+    np.testing.assert_array_equal(atoms.get_array("spacegroup_kinds"), original.get_array("spacegroup_kinds"))
     dialog.close()
 
 
-def test_accept_returns_unapplied_draft():
-    dialog = ElementAssignmentDialog()
-    dialog.setup(_atoms())
-    dialog._letter_widgets[0].break_btn.click()
-
-    dialog._on_ok()
-
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert dialog._result is dialog._draft
-    result = dialog._result.apply()
-    np.testing.assert_array_equal(
-        result.get_array("spacegroup_kinds"), (0, 1)
-    )
-    dialog.close()

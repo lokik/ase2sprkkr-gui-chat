@@ -1,9 +1,6 @@
 """Data integrity and validation regressions found in the GUI review."""
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
 
 
 import numpy as np
@@ -97,7 +94,8 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
     before = p.to_string(validate=False)
     d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
     if expert:
-        _, control = tree_editor(d, 'MIX')
+        item, control = tree_editor(d, 'MIX')
+        d.tree_editor.tree.scrollToItem(item)
         current = d.parameters
     else:
         editor = d.editors_for(('SCF', 'MIX'))[0]
@@ -113,9 +111,12 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
     app.processEvents()
     assert not current().SCF.MIX.is_set()
     assert current().to_string(validate=False) == before
-    control.setValue(.3)
-    control.editingFinished.emit()
-    assert current().SCF.MIX() == .3
+    control.setFocus()
+    app.processEvents()
+    QTest.keyClicks(control, control.locale().toString(.35, 'f', 2))
+    QTest.keyClick(control, Qt.Key.Key_Tab)
+    app.processEvents()
+    assert current().SCF.MIX() == .35
     control.clear()
     control.editingFinished.emit()
     assert current().SCF.MIX() == .2
@@ -136,29 +137,6 @@ def test_arpes_default_energy_placeholder_follows_display_units(app):
     assert editor.commit()
     assert not d.session.option(('ENERGY', 'EMINEV')).is_set()
     assert not d.session.is_modified()
-    d.close()
-
-
-@pytest.mark.parametrize('expert', [False, True])
-def test_typing_over_numeric_default_placeholder(app, expert):
-    p = InputParameters.create('scf')
-    d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
-    if expert:
-        item, control = tree_editor(d, 'MIX')
-        d.tree_editor.tree.scrollToItem(item)
-        current = d.parameters
-    else:
-        editor = d.editors_for(('SCF', 'MIX'))[0]
-        d.select_page(editor.page_id)
-        control = editor.control
-        current = d.session.result
-    d.show()
-    control.setFocus()
-    app.processEvents()
-    QTest.keyClicks(control, control.locale().toString(.35, 'f', 2))
-    QTest.keyClick(control, Qt.Key.Key_Tab)
-    app.processEvents()
-    assert current().SCF.MIX() == .35
     d.close()
 
 
@@ -300,6 +278,10 @@ def test_reset_workspace_clears_structure_and_guided_projection(app, tmp_path):
     window = gui.create_workflow_window()
     assert "Composition: Fe" in window._structure_overview.details.text()
 
+    window.controller.replace_structure(_atoms_with_scf_status('CONVERGED'))
+    assert 'SCF status: CONVERGED' in window._structure_overview.details.text()
+    window.controller.replace_structure(_atoms_with_scf_status('START'))
+    assert 'SCF status: CONVERGED' not in window._structure_overview.details.text()
     window.controller.reset()
     app.processEvents()
 
@@ -325,6 +307,7 @@ def test_guided_overview_uses_site_aware_structure_formula(app, tmp_path):
     window.controller.replace_structure(atoms)
     assert 'occupancy' not in atoms.arrays
     assert 'Composition: (Fe|Co)2Ni' in window._structure_overview.details.text()
+    assert window.workflow_plan.subtitle.startswith("Current structure: (Fe|Co)2Ni  •  ")
     window.close()
 
 def _atoms_with_scf_status(status):
@@ -338,20 +321,6 @@ def _atoms_with_scf_status(status):
     )
     return atoms
 
-
-def test_guided_scf_status_updates_and_clears_on_reset(app, tmp_path):
-    gui = GuiApplication(recent_files_path=tmp_path / 'recent.json')
-    window = gui.create_workflow_window()
-    overview = window._structure_overview
-
-    window.controller.replace_structure(_atoms_with_scf_status('CONVERGED'))
-    assert 'SCF status: CONVERGED' in overview.details.text()
-
-    window.controller.replace_structure(_atoms_with_scf_status('START'))
-    assert 'SCF status: CONVERGED' not in overview.details.text()
-    window.controller.reset()
-    assert overview.details.text() == ''
-    window.close()
 
 @pytest.mark.parametrize('task', ['scf', 'dos'])
 def test_guided_dialog_rejects_another_parameter_task(app, task):

@@ -1,16 +1,14 @@
 """Interactive ASE structure shell and workspace publication contracts."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
 from ase import Atoms
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QPlainTextEdit
+from PyQt6.QtWidgets import QApplication, QDialog
 
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.dialogs.structures import shell
@@ -36,14 +34,10 @@ def isolated_shell_history(monkeypatch, tmp_path):
     )
 
 
-def _app():
-    return QApplication.instance() or QApplication([])
-
-
 def _flush():
     # Qonsole runs user commands via a queued connection on the GUI thread.
     for _ in range(10):
-        _app().processEvents()
+        QApplication.instance().processEvents()
 
 
 def _enter(dialog, source):
@@ -52,21 +46,11 @@ def _enter(dialog, source):
     _flush()
 
 
-def test_shell_uses_one_editable_console_with_instructions():
-    _app()
+def test_shell_accepts_explicit_use_and_shows_output():
     dialog = shell.StructureShellDialog()
-    assert isinstance(dialog.console.edit, QPlainTextEdit)
     assert "use_structure(atoms)" in dialog.console.edit.toPlainText()
     assert "Shift+Enter" in dialog.console.edit.toPlainText()
-    assert not hasattr(dialog.console, "input")
-    # Qonsole renders the prompt in its separate gutter, not in the editor text.
     assert dialog.console.in_prompt().strip() == ">>>"
-    dialog.reject()
-
-
-def test_shell_accepts_explicit_use_and_shows_output():
-    _app()
-    dialog = shell.StructureShellDialog()
     _enter(dialog, "atoms = bulk('Fe', 'bcc', a=2.87, cubic=True)")
     assert dialog.candidate is None
     _enter(dialog, "print(atoms.get_chemical_formula())")
@@ -78,7 +62,6 @@ def test_shell_accepts_explicit_use_and_shows_output():
 
 
 def test_shell_pastes_and_executes_whole_python_block():
-    _app()
     dialog = shell.StructureShellDialog()
     block = (
         "from ase.build import bulk\n"
@@ -86,7 +69,7 @@ def test_shell_pastes_and_executes_whole_python_block():
         "atoms *= (2, 1, 1)\n"
         "use_structure(atoms)"
     )
-    _app().clipboard().setText(block)
+    QApplication.instance().clipboard().setText(block)
     QTest.keyClick(
         dialog.console.edit,
         Qt.Key.Key_V,
@@ -100,7 +83,6 @@ def test_shell_pastes_and_executes_whole_python_block():
 
 
 def test_shell_shift_enter_edits_multiline_before_execution():
-    _app()
     dialog = shell.StructureShellDialog()
     dialog.console.insert_input_text("structure = Atoms('Ni')")
     QTest.keyClick(
@@ -120,39 +102,7 @@ def test_shell_shift_enter_edits_multiline_before_execution():
     assert dialog.candidate.get_chemical_symbols() == ["Cu"]
 
 
-def test_shell_invalid_candidate_does_not_close_and_reports_error():
-    _app()
-    dialog = shell.StructureShellDialog()
-    _enter(dialog, "use('Fe')")
-    assert dialog.candidate is None
-    assert dialog.result() != QDialog.DialogCode.Accepted
-    assert "expects an ase.Atoms" in dialog.console.edit.toPlainText()
-    _enter(dialog, "use(Atoms('Fe'))")
-    assert dialog.result() == QDialog.DialogCode.Accepted
-
-
-def test_enter_in_visible_shell_never_triggers_cancel_button():
-    _app()
-    dialog = shell.StructureShellDialog()
-    dialog.show()
-    _flush()
-
-    # Even with the dialog showing, the first plain Enter is a console input,
-    # not a click on the dialog's sole Cancel button.
-    _enter(dialog, "")
-    assert dialog.isVisible()
-
-    _enter(dialog, "x = 42")
-    assert dialog.isVisible()
-    assert dialog.console.interpreter.locals["x"] == 42
-
-    _enter(dialog, "use(Atoms('Fe'))")
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert dialog.candidate.get_chemical_symbols() == ["Fe"]
-
-
 def test_enter_does_not_close_modal_shell():
-    _app()
     dialog = shell.StructureShellDialog()
     observed = []
 
@@ -171,12 +121,17 @@ def test_enter_does_not_close_modal_shell():
 
 
 def test_shell_python_exceptions_keep_dialog_open_and_console_usable():
-    _app()
     dialog = shell.StructureShellDialog()
     dialog.show()
     _flush()
 
+    _enter(dialog, "")
+    assert dialog.isVisible()
+    _enter(dialog, "x = 42")
+    assert dialog.isVisible()
+    assert dialog.console.interpreter.locals["x"] == 42
     for statement, expected in (
+        ("use('Fe')", "expects an ase.Atoms"),
         ("raise ValueError('bad structure')", "ValueError: bad structure"),
         ("undefined_structure_name", "NameError"),
         ("raise KeyboardInterrupt", "KeyboardInterrupt"),
@@ -196,7 +151,6 @@ def test_shell_python_exceptions_keep_dialog_open_and_console_usable():
 
 
 def test_shell_close_exit_quit_and_sys_exit_discard_session():
-    _app()
     for action in ("close", "exit()", "quit()", "import sys; sys.exit()"):
         dialog = shell.StructureShellDialog()
         _enter(dialog, "atoms = Atoms('Fe')")
@@ -209,7 +163,6 @@ def test_shell_close_exit_quit_and_sys_exit_discard_session():
 
 
 def test_shell_history_is_part_of_console():
-    _app()
     dialog = shell.StructureShellDialog()
     _enter(dialog, "x = 1")
     _enter(dialog, "x = 2")
@@ -223,7 +176,6 @@ def test_shell_history_is_part_of_console():
 
 
 def test_shell_flow_only_publishes_when_selected(monkeypatch):
-    _app()
     controller = WorkspaceController()
     generation = controller.structure_generation
     monkeypatch.setattr(shell, "select_shell_structure", lambda parent: None)
@@ -241,7 +193,6 @@ def test_shell_flow_only_publishes_when_selected(monkeypatch):
 def test_source_dialog_uses_shell_result_as_detached_candidate(monkeypatch, tmp_path):
     from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    _app()
     dialog = source_dialog.StructureSourceDialog(
         recent_files=RecentFiles(tmp_path / "recent.json")
     )

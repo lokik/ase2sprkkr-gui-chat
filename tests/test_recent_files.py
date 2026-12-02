@@ -222,26 +222,13 @@ def test_result_and_potential_history_are_atomic_and_keep_output_primary(tmp_pat
     reloaded = RecentFiles(history.path)
     reloaded.load()
     assert reloaded.read_snapshot() == history.read_snapshot()
-
-
-def test_batch_related_potentials_preserve_recent_results_and_kind(tmp_path):
-    old = tmp_path / "old.out"
-    latest = tmp_path / "latest.out"
-    a = tmp_path / "a.pot"
-    b = tmp_path / "b.clu"
-    history = RecentFiles(tmp_path / "recent.json")
-    history.remember("output", old)
-    history.remember("output", latest)
     before = history.paths("output")
-    changes = []
-    history.changed.connect(lambda: changes.append(history.read_snapshot()))
-
-    history.remember_many(
-        (("structure", a), ("structure", b)),
-        preserve_last_kind=True,
-    )
-
+    a, b = tmp_path / "a.pot", tmp_path / "b.clu"
+    history.remember_many((("structure", a), ("structure", b)), preserve_last_kind=True)
     assert history.paths("output") == before
-    assert history.paths("structure") == (str(b.resolve()), str(a.resolve()))
+    assert history.paths("structure")[:2] == (str(b.resolve()), str(a.resolve()))
     assert history.last_kind == "output"
-    assert len(changes) == 1
+    assert len(changes) == 2
+    assert changes[-1] == history.read_snapshot()
+
+

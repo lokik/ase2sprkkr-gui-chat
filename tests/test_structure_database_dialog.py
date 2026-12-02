@@ -21,64 +21,36 @@ def test_filtered_selection_and_details_stay_synchronized():
     assert "B2" in dialog.details_label.text()
     assert dialog.table.horizontalHeaderItem(0).text() == "Description"
     assert dialog.table.horizontalHeaderItem(1).text() == "Structure type"
-    dialog.close()
-
-
-def test_unknown_structure_type_is_presented_without_source_placeholder():
-    dialog = StructureDatabaseDialog()
-
     dialog.search_edit.setText("ReSi2")
-
     assert dialog.table.item(0, 1).text() == "Unknown"
     assert "Unknown oI6 ReSi2" in dialog.details_label.text()
     assert "???" not in dialog.details_label.text()
     dialog.close()
 
 
-def test_every_database_prototype_can_preload_the_shared_editor():
+def test_database_prototypes_preload_and_representative_structures_can_be_created():
     dialog = SpaceGroupSelectorDialog()
-
-    for prototype in load_structure_database():
-        dialog.load_prototype(prototype)
-        selected_space_group = int(
-            dialog.table.item(dialog.table.currentRow(), 0).text()
-        )
-        assert selected_space_group == prototype.space_group
-        assert sum(map(len, dialog._selected_sites.values())) == len(prototype.sites)
-
-    dialog.close()
-
-
-def test_shared_editor_creates_representative_database_structures():
-    dialog = SpaceGroupSelectorDialog()
-    expected_atom_counts = {
+    counts = {
         "B2    cP2   CsCl": 2,
         "C4    tP6   TiO2 (Rutil)": 6,
         "L1_1  hR32  CuPt": 6,
         "Molecular Perovskite x": 12,
     }
-
-    prototypes = {item.name: item for item in load_structure_database()}
-    for name, atom_count in expected_atom_counts.items():
-        dialog.load_prototype(prototypes[name])
-        values = {
-            "a": 4.0,
-            "b": 5.0,
-            "c": 6.0,
-            "α": 80.0,
-            "β": 90.0,
-            "γ": 100.0,
-        }
-        for key, value in values.items():
+    created = set()
+    for prototype in load_structure_database():
+        dialog.load_prototype(prototype)
+        assert int(dialog.table.item(dialog.table.currentRow(), 0).text()) == prototype.space_group
+        assert sum(map(len, dialog._selected_sites.values())) == len(prototype.sites)
+        if prototype.name not in counts:
+            continue
+        for key, value in zip(("a", "b", "c", "α", "β", "γ"), (4., 5., 6., 80., 90., 100.)):
             if dialog._lat_vars[key].isEnabled():
                 dialog._lat_vars[key].setText(str(value))
-
         atoms = dialog.create_atoms()
-        assert len(atoms) == atom_count
-        assert len(set(atoms.arrays["spacegroup_kinds"])) == len(
-            prototypes[name].sites
-        )
-
+        assert len(atoms) == counts[prototype.name]
+        assert len(set(atoms.arrays["spacegroup_kinds"])) == len(prototype.sites)
+        created.add(prototype.name)
+    assert created == set(counts)
     dialog.close()
 
 

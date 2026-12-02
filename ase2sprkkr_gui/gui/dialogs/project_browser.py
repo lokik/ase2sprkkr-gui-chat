@@ -38,7 +38,6 @@ _UNASSIGNED = "__unassigned__"
 
 
 class _RepositorySignals(QObject):
-    changed = pyqtSignal(str)
     initialLoaded = pyqtSignal(object)
 
 
@@ -85,14 +84,9 @@ class ProjectBrowserDialog(QWidget):
         self._initial_future: Future[tuple[Project, ...]] | None = None
 
         self._repository_signals = _RepositorySignals(self)
-        self._repository_signals.changed.connect(self._repository_changed)
         self._repository_signals.initialLoaded.connect(
             self._initial_projects_loaded, Qt.ConnectionType.QueuedConnection
         )
-        self._unsubscribe_projects = self._repository.subscribe(
-            self._repository_signals.changed.emit
-        )
-        self.destroyed.connect(lambda *_args: self._stop_repository_subscription())
 
         root = QVBoxLayout(self)
         self.project_notice = QLabel(self)
@@ -236,12 +230,6 @@ class ProjectBrowserDialog(QWidget):
 
         self._refresh_action_availability()
 
-    def _stop_repository_subscription(self) -> None:
-        unsubscribe = self._unsubscribe_projects
-        self._unsubscribe_projects = None
-        if unsubscribe is not None:
-            unsubscribe()
-
     def closeEvent(self, event: QCloseEvent) -> None:
         """Stop browser-owned background work; persistent job monitoring stays alive."""
         super().closeEvent(event)
@@ -251,7 +239,6 @@ class ProjectBrowserDialog(QWidget):
         self._initial_load_timer.stop()
         if self._initial_future is not None:
             self._initial_future.cancel()
-        self._stop_repository_subscription()
         self._persistent_jobs_controller.unbind_view(self.jobs)
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -303,7 +290,7 @@ class ProjectBrowserDialog(QWidget):
                 pass
 
         future.add_done_callback(notify)
-        start_future(future, self._repository.refresh, name="ase2sprkkr_gui-project-browser")
+        start_future(future, self._repository.projects, name="ase2sprkkr_gui-project-browser")
 
     @pyqtSlot(object)
     def _initial_projects_loaded(self, future: Future[tuple[Project, ...]]) -> None:
@@ -339,31 +326,23 @@ class ProjectBrowserDialog(QWidget):
         self.set_active_project(self._active_project_id)
         self._refresh_action_availability()
 
-    @pyqtSlot(str)
-    def _repository_changed(self, _project_id: str) -> None:
+    def _refresh_projects(self) -> None:
+        self.reload_projects(preserve_on_error=True)
+
+    def reload_projects(self, *, preserve_on_error=False) -> None:
+        """Reload project JSONs, preserving selection when possible."""
         if self._closed:
             return
         if not self._initial_load_complete:
-            self._initial_load_pending = True
-            return
-        self.reload_projects()
-
-    def _refresh_projects(self) -> None:
-        try:
-            self._repository.refresh()
-        except (ProjectRepositoryError, OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Project Refresh Failed", str(exc))
-            return
-        self.reload_projects()
-
-    def reload_projects(self) -> None:
-        """Reload project JSONs, preserving selection when possible."""
-        if not self._initial_load_complete:
-            self._initial_load_pending = True
+            if self._initial_future is not None:
+                self._initial_load_pending = True
             return
         try:
             projects = tuple(self._repository.projects())
         except (ProjectRepositoryError, OSError, ValueError) as exc:
+            if preserve_on_error:
+                QMessageBox.warning(self, "Project Refresh Failed", str(exc))
+                return
             self._projects_by_id = {}
             self.project_tree.clear()
             self.project_notice.setText(f"Project repository unavailable: {exc}")
@@ -479,19 +458,21 @@ class ProjectBrowserDialog(QWidget):
             self._repository, len(expected), self,
             item_description="calculation record(s)", allow_unassigned=True,
         )
-        if dialog.exec() != dialog.DialogCode.Accepted:
-            return
-        destination = dialog.project.currentData()
         try:
-            self._persistent_jobs_controller.reassign_runs(
-                destination, expected_project_ids=expected,
-            )
-        except (OSError, RuntimeError, ValueError, KeyError) as exc:
-            QMessageBox.warning(self, "Cannot Move Calculation Records", str(exc))
-            self._persistent_jobs_controller.refresh_views()
-            return
-        self._selected_project_id = _UNASSIGNED if destination is None else destination
-        self.reload_projects()
+            if dialog.exec() != dialog.DialogCode.Accepted:
+                return
+            destination = dialog.project.currentData()
+            try:
+                self._persistent_jobs_controller.reassign_runs(
+                    destination, expected_project_ids=expected,
+                )
+            except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                QMessageBox.warning(self, "Cannot Move Calculation Records", str(exc))
+                self._persistent_jobs_controller.refresh_views()
+                return
+            self._selected_project_id = _UNASSIGNED if destination is None else destination
+        finally:
+            self.reload_projects()
 
     def _request_add_result(self) -> None:
         project = self._selected_project()
@@ -619,10 +600,7 @@ class ProjectBrowserDialog(QWidget):
             return original
 
         try:
-            saved = self._repository.save(
-                edited,
-                expected_generation=original.generation,
-            )
+            saved = self._repository.save(edited)
         except ProjectConflictError:
             answer = QMessageBox.question(
                 self,
@@ -641,10 +619,7 @@ class ProjectBrowserDialog(QWidget):
                 if edited == current:
                     saved = current
                 else:
-                    saved = self._repository.save(
-                        edited,
-                        expected_generation=current.generation,
-                    )
+                    saved = self._repository.save(edited)
             except ProjectConflictError:
                 QMessageBox.warning(
                     self,

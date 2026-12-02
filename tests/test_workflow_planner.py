@@ -9,10 +9,7 @@ from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.input_parameters.tasks import (
-    WorkflowStage,
-    WorkflowTaskRole,
     guided_task_definition,
-    workflow_tasks,
 )
 from ase2sprkkr_gui.gui.workflow.model import (
     ActionIcon,
@@ -131,7 +128,8 @@ def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
     history = RecentSnapshot(
         structures=("/tmp/Fe.cif",),
         outputs=("/tmp/scf.out", "/tmp/older.out"),
-        last_kind="output",
+        inputs=("/tmp/first.inp", "/tmp/second.inp"),
+        last_kind="input",
     )
     plan = WorkflowPlanner().initial_plan(history)
 
@@ -187,44 +185,17 @@ def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
         for item in group.items
     )
 
-
-def test_initial_recent_menu_keeps_empty_kind_visible():
-    plan = WorkflowPlanner().initial_plan(
-        RecentSnapshot(structures=("/tmp/Fe.cif",), last_kind="structure")
-    )
-    load = plan.group(WorkflowSection.LOAD)
-    assert load is not None
-    recent_action = load.actions[-1]
-
-    assert recent_action.menu[0].items
-    assert recent_action.menu[1].items == ()
-    assert recent_action.menu[1].empty_text == "(No recent files)"
-    assert recent_action.menu[1].footer is None
-
-
-def test_recent_input_is_repeated_from_custom_not_continue():
-    plan = WorkflowPlanner().initial_plan(RecentSnapshot(
-        inputs=("/tmp/first.inp", "/tmp/second.inp"),
-        outputs=("/tmp/result.out",),
-        last_kind="input",
-    ))
-    load = plan.group(WorkflowSection.LOAD)
-    assert load is not None
-    assert isinstance(load.actions[-1].command, ContinueRecent)
-    assert load.actions[-1].command.kind == "output"
-    assert [group.title for group in load.actions[-1].menu] == [
-        "Structures", "Results",
-    ]
-
-    custom = plan.group(WorkflowSection.CUSTOM)
-    assert custom is not None
-    repeat = custom.actions[1]
+    repeat = plan.group(WorkflowSection.CUSTOM).actions[1]
     assert repeat.title == "Repeat calculation"
     assert repeat.command == RepeatRecentInput("/tmp/first.inp")
-    assert [item.command for item in repeat.menu[0].items] == [
-        RepeatRecentInput("/tmp/first.inp"),
-        RepeatRecentInput("/tmp/second.inp"),
-    ]
+    assert [item.command for item in repeat.menu[0].items] == [RepeatRecentInput("/tmp/first.inp"), RepeatRecentInput("/tmp/second.inp")]
+
+    empty = WorkflowPlanner().initial_plan(RecentSnapshot(structures=("/tmp/Fe.cif",), last_kind="structure"))
+    menu = empty.group(WorkflowSection.LOAD).actions[-1].menu
+    assert menu[0].items
+    assert menu[1].items == ()
+    assert menu[1].empty_text == "(No recent files)"
+    assert menu[1].footer is None
 
 
 def test_current_structure_plan_has_canonical_group_order_without_output_loader():
@@ -276,6 +247,14 @@ def test_calculation_order_follows_default_preferred_tasks():
     assert ReconvergeScf() in _commands(after, WorkflowSection.OTHER)
     assert UseForNewCalculation() in _commands(after, WorkflowSection.OTHER)
 
+    actions = after.group(WorkflowSection.CALCULATE).actions
+    definition = guided_task_definition("dos")
+    action, = (item for item in actions if item.command == RunTask(definition.backend_task))
+    assert (action.title, action.description) == (definition.workflow.label, definition.workflow.description)
+    bsf, = (item for item in actions if item.command == RunTask("bsf"))
+    assert bsf.title == "Calculate BSF"
+    assert not any(item.command in (RunTask("bsfek"), RunTask("bsfkk")) for item in actions)
+
 
 def test_scf_readiness_precedes_preferred_task_selection():
     from types import SimpleNamespace
@@ -298,22 +277,6 @@ def test_scf_readiness_precedes_preferred_task_selection():
     assert RunTask("dos") in commands
 
 
-def test_registry_presentation_is_used_without_local_task_catalogue():
-    definition = guided_task_definition("dos")
-    plan = WorkflowPlanner().for_workspace(
-        Workspace(atoms=FormulaAtoms(), converged=True)
-    )
-    calculate = plan.group(WorkflowSection.CALCULATE)
-    assert calculate is not None
-    action = next(
-        item
-        for item in calculate.actions
-        if item.command == RunTask(definition.backend_task)
-    )
-    assert action.title == definition.workflow.label
-    assert action.description == definition.workflow.description
-
-
 def test_preferred_native_task_without_guided_editor_uses_native_help():
     from types import SimpleNamespace
     from ase2sprkkr import InputParameters
@@ -329,15 +292,6 @@ def test_preferred_native_task_without_guided_editor_uses_native_help():
     assert action.command == RunTask("chilandau")
     assert action.description == definition.info()
     assert "<bound method" not in action.description
-
-
-def test_scf_workflow_behavior_is_declared_by_semantic_role():
-    definition = guided_task_definition("scf")
-    assert definition.workflow.role is WorkflowTaskRole.SCF
-    assert all(
-        candidate.workflow.role is not WorkflowTaskRole.SCF
-        for candidate in workflow_tasks(WorkflowStage.POST_SCF)
-    )
 
 
 def test_run_task_keeps_backend_lookup_key_opaque_and_unmodified():
@@ -446,23 +400,12 @@ def test_real_controller_pending_restart_maps_to_fresh_scf_plan():
 
     assert "SCF status: not converged" in plan.subtitle
     assert _scf_action(plan).command == RunTask("scf")
+    assert _commands(plan, WorkflowSection.CREATE) == (
+        Build2D(Build2DKind.SURFACE), Build2D(Build2DKind.STRUCTURE), BuildEmbedding(),
+    )
     assert _scf_action(plan).title == guided_task_definition("scf").workflow.label
     assert UseForNewCalculation() not in _commands(plan, WorkflowSection.OTHER)
     assert _commands(plan, WorkflowSection.OTHER)[-1] == StartOver()
-
-
-def test_real_controller_build_2d_capability_drives_derived_structure_commands():
-    controller = WorkspaceController(
-        WorkspaceState(atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
-    )
-
-    plan = WorkflowPlanner().for_workspace(controller)
-
-    assert _commands(plan, WorkflowSection.CREATE) == (
-        Build2D(Build2DKind.SURFACE),
-        Build2D(Build2DKind.STRUCTURE),
-        BuildEmbedding(),
-    )
 
 
 def test_workflow_plan_rejects_duplicate_sections():
@@ -568,23 +511,6 @@ def test_read_only_clupot_offers_explicit_attachment_and_replacement():
     assert _commands(plan, WorkflowSection.CALCULATE) == ()
     assert "read-only" in plan.subtitle.lower()
     assert "imported.clu" in plan.subtitle
-
-
-def test_default_bsf_is_one_action_for_both_native_modes():
-    plan = WorkflowPlanner().for_workspace(
-        Workspace(atoms=FormulaAtoms(), converged=True)
-    )
-    calculate = plan.group(WorkflowSection.CALCULATE)
-    assert calculate is not None
-    bsf = [action for action in calculate.actions
-           if action.command == RunTask("bsf")]
-    assert len(bsf) == 1
-    assert bsf[0].title == "Calculate BSF"
-    assert not any(
-        action.command in (RunTask("bsfek"), RunTask("bsfkk"))
-        for action in calculate.actions
-    )
-
 
 
 def test_repeat_calculation_is_always_present_for_loaded_and_empty_workspaces():

@@ -1,12 +1,9 @@
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import pytest
 from ase import Atoms
 from ase.build import bulk
-from PyQt6.QtWidgets import QApplication, QComboBox
+from PyQt6.QtWidgets import QComboBox
 from ase2sprkkr.common.grammar_types import String
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
@@ -18,11 +15,6 @@ from ase2sprkkr_gui.gui.input_parameters.specs.schema import Choice, field, main
 from ase2sprkkr_gui.gui.widgets.input_parameters.registry import create_editor
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.keyword_choices import keyword_items
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def choices(combo):
@@ -56,20 +48,23 @@ def test_generic_atom_choices_apply_to_guided_and_expert_keywords(application, m
     generic.close()
 
 
-def test_optional_keyword_can_be_unset_and_undone(application):
+@pytest.mark.parametrize("expert", [False, True])
+def test_optional_keyword_can_be_unset_and_undone(application, expert):
     session = InputParametersSession(InputParameters.create("scf"))
-    editor = ParameterEditor(session, field("TAU", "KKRMODE", "Representation", "keyword"), "kkr")
-    assert editor.control.currentData() is None
-    assert editor.control.currentText() == "Not set"
-    editor.control.setCurrentIndex(editor.control.findData("TB"))
-    assert session.value(editor.path) == "TB"
-    editor.control.setCurrentIndex(editor.control.findData(None))
-    assert not session.option(editor.path).is_set()
-    assert editor.control.currentData() is None
+    spec = field("TAU", "KKRMODE", "Representation", "keyword")
+    editor = value_editor(session, spec) if expert else ParameterEditor(session, spec, "kkr")
+    combo = editor if expert else editor.control
+    assert combo.currentData() is None
+    assert combo.currentText() == "Not set"
+    combo.setCurrentIndex(combo.findData("TB"))
+    assert session.value(("TAU", "KKRMODE")) == "TB"
+    combo.setCurrentIndex(combo.findData(None))
+    assert not session.option(("TAU", "KKRMODE")).is_set()
+    assert combo.currentData() is None
     session.undo_stack.undo()
-    assert editor.control.currentData() == "TB"
+    assert combo.currentData() == "TB"
     session.undo_stack.redo()
-    assert editor.control.currentData() is None
+    assert combo.currentData() is None
     editor.close()
 
 
@@ -118,32 +113,14 @@ def test_optional_keyword_with_default_selects_default_without_unset(application
         assert None not in choices(combo)
         assert combo.currentData() == default
     assert not option.is_set() and not session.is_modified()
+    if path == ("SCF", "VXC"):
+        editor.control.setCurrentIndex(editor.control.findData("PBE"))
+        session.undo_stack.undo()
+        assert editor.control.currentData() == default
+        assert not session.option(path).is_set()
+        assert not session.is_modified()
     editor.close()
     generic.close()
-
-
-def test_undo_to_keyword_default_does_not_display_unset(application):
-    session = InputParametersSession(InputParameters.create("scf"))
-    editor = ParameterEditor(session, field("SCF", "VXC", "XC", "keyword"), "physical")
-    assert editor.control.currentData() == "VWN"
-    editor.control.setCurrentIndex(editor.control.findData("PBE"))
-    session.undo_stack.undo()
-    assert editor.control.currentData() == "VWN"
-    assert not session.option(editor.path).is_set()
-    assert not session.is_modified()
-    editor.close()
-
-
-def test_expert_optional_keyword_without_default_retains_unset(application):
-    session = InputParametersSession(InputParameters.create("scf"))
-    option = session.option(("TAU", "KKRMODE"))
-    editor = value_editor(session, field("TAU", "KKRMODE", "Representation"))
-    assert editor.currentData() is None
-    assert editor.currentText() == "Not set"
-    editor.setCurrentIndex(editor.findData("TB"))
-    editor.setCurrentIndex(editor.findData(None))
-    assert not option.is_set()
-    editor.close()
 
 
 def test_generic_text_editor_uses_grammar_conversion_not_parser(application, monkeypatch):

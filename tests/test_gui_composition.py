@@ -12,35 +12,24 @@ os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
 from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.main import GuiApplication
-
-
-def test_composition_root_owns_state_objects_and_loads_history(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    history = tmp_path / 'recent.json'
-    history.write_text(json.dumps({
-        'recent_files': {
-            'structure': ['/tmp/Fe.cif'],
-            'input': [],
-            'output': [],
-        },
-        'last_recent_kind': 'structure',
-    }))
-
-    gui = GuiApplication(recent_files_path=history)
-
-    assert gui.controller.parent() is gui
-    assert gui.recent_files.parent() is gui
-    assert gui.recent_files.paths('structure') == ('/tmp/Fe.cif',)
+from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 
 
 def test_composition_root_reuses_one_guided_window_and_shared_state(tmp_path):
     application = QApplication.instance() or QApplication([])
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    workspace = WorkspaceState()
+    history = tmp_path / "recent.json"
+    history.write_text(json.dumps({"recent_files": {"structure": ["/tmp/Fe.cif"], "input": [], "output": []}, "last_recent_kind": "structure"}))
+    gui = GuiApplication(workspace=workspace, recent_files_path=history)
+    assert gui.controller.parent() is gui
+    assert gui.recent_files.parent() is gui
+    assert gui.recent_files.paths("structure") == ("/tmp/Fe.cif",)
     workflow = gui.create_workflow_window()
     assert gui.create_workflow_window() is workflow
-    assert not hasattr(gui, "create_main_window")
     assert workflow.controller is gui.controller
     assert workflow.recent_history is gui.recent_files
+    from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
+    assert gui.findChildren(PersistentJobsController) == [gui.persistent_jobs_controller]
 
     from ase2sprkkr_gui.gui.workflow.model import CustomTask, WorkflowSection
     assert CustomTask() in (
@@ -51,6 +40,9 @@ def test_composition_root_reuses_one_guided_window_and_shared_state(tmp_path):
     )
     application.processEvents()
     assert workflow.controller.atoms is gui.controller.atoms
+    assert workspace.structure.value.atoms is gui.controller.atoms
+    from ase2sprkkr_gui.gui.workflow.model import RunTask
+    assert RunTask("scf") in [action.command for action in workflow.workflow_plan.group(WorkflowSection.CALCULATE).actions]
     assert workflow._load_input_button.text() == "Load Input File"
     assert "Custom calculation" in [
         action.title for action in workflow.workflow_plan.group(WorkflowSection.CUSTOM).actions

@@ -3,6 +3,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtWidgets import QApplication
 
@@ -15,81 +16,24 @@ def _application():
     return QApplication.instance() or QApplication([])
 
 
-def test_guided_commits_pending_before_editing_input_file(monkeypatch):
+@pytest.mark.parametrize("guided", [True, False])
+@pytest.mark.parametrize("valid", [True, False])
+def test_input_file_editor_requires_pending_commit(monkeypatch, guided, valid):
     application = _application()
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
+    parameters = InputParameters.create("scf")
+    if guided:
+        dialog = GuidedInputParametersDialog("scf", parameters)
+        target, method, module = dialog, "_commit_pending", guided_input
+    else:
+        dialog = InputParametersDialog(parameters)
+        target, method, module = dialog.tree_editor, "commit_pending", expert_input
     calls = []
-
-    monkeypatch.setattr(dialog, "_commit_pending", lambda: calls.append("commit") or True)
+    monkeypatch.setattr(target, method, lambda: calls.append("commit") or valid)
     monkeypatch.setattr(
-        guided_input,
-        "edit_input_parameters_file",
+        module, "edit_input_parameters_file",
         lambda session, parent: calls.append(("edit", session, parent)),
     )
-
     dialog._edit_input_file()
-
-    assert calls == ["commit", ("edit", dialog.session, dialog)]
-    dialog.close()
-    application.processEvents()
-
-
-def test_guided_does_not_open_input_file_editor_when_commit_fails(monkeypatch):
-    application = _application()
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    opened = []
-
-    monkeypatch.setattr(dialog, "_commit_pending", lambda: False)
-    monkeypatch.setattr(
-        guided_input,
-        "edit_input_parameters_file",
-        lambda *_args: opened.append(True),
-    )
-
-    dialog._edit_input_file()
-
-    assert not opened
-    dialog.close()
-    application.processEvents()
-
-
-def test_expert_commits_pending_before_editing_input_file(monkeypatch):
-    application = _application()
-    dialog = InputParametersDialog(InputParameters.create("scf"))
-    calls = []
-
-    monkeypatch.setattr(
-        dialog.tree_editor,
-        "commit_pending",
-        lambda: calls.append("commit") or True,
-    )
-    monkeypatch.setattr(
-        expert_input,
-        "edit_input_parameters_file",
-        lambda session, parent: calls.append(("edit", session, parent)),
-    )
-
-    dialog._edit_input_file()
-
-    assert calls == ["commit", ("edit", dialog.session, dialog)]
-    dialog.close()
-    application.processEvents()
-
-
-def test_expert_does_not_open_input_file_editor_when_commit_fails(monkeypatch):
-    application = _application()
-    dialog = InputParametersDialog(InputParameters.create("scf"))
-    opened = []
-
-    monkeypatch.setattr(dialog.tree_editor, "commit_pending", lambda: False)
-    monkeypatch.setattr(
-        expert_input,
-        "edit_input_parameters_file",
-        lambda *_args: opened.append(True),
-    )
-
-    dialog._edit_input_file()
-
-    assert not opened
+    assert calls == (["commit", ("edit", dialog.session, dialog)] if valid else ["commit"])
     dialog.close()
     application.processEvents()

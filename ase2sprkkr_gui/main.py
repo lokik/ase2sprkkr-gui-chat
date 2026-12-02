@@ -243,10 +243,14 @@ class GuiApplication(QObject):
 
     def _assign_results_to_project(self, result_ids, parent: QWidget) -> None:
         from ase2sprkkr_gui.gui.dialogs.assign_results import assign_results_to_project
-        assign_results_to_project(
-            self.projects, self.controller.result_store, result_ids, parent,
-            run_source=self.persistent_jobs,
-        )
+        try:
+            assign_results_to_project(
+                self.projects, self.controller.result_store, result_ids, parent,
+                run_source=self.persistent_jobs,
+            )
+        finally:
+            if self._project_browser is not None:
+                self._project_browser.reload_projects()
 
     def _add_result_to_project(self, project_id: str) -> None:
         """Import an external output into one project without inventing a run."""

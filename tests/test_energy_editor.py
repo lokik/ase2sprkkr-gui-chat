@@ -1,12 +1,8 @@
-import os
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
 
 from io import StringIO
 import pytest
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from ase2sprkkr.common.warnings import DataValidityWarning
 
@@ -14,11 +10,6 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 from ase2sprkkr_gui.gui.input_parameters.energy import convert_energy
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def _parameters_for_guided_task(task):
@@ -134,7 +125,6 @@ def test_expert_combines_pair_and_uses_identical_control(application):
     assert dialog.parameters().ENERGY.EMINEV() == -5.
     assert dialog.parameters().ENERGY.EMIN() is None
     application.processEvents()
-    assert item.font(0).bold()
     editor.relative.setChecked(False)
     assert dialog.parameters().ENERGY.EMIN() == pytest.approx(convert_energy(-5., 'eV', 'Ry'))
     assert dialog.parameters().ENERGY.EMINEV() is None

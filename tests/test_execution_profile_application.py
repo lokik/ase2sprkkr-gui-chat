@@ -89,19 +89,12 @@ def test_profile_description_explains_backend_and_mpi(monkeypatch):
     assert "_v8" in text
 
 
-def test_profile_store_uses_backend_read_only_contract():
-    store = ExecutionProfileStore(_Config())
-
-    drafts = store.drafts()
-
-    assert drafts["ase"].read_only is True
-    assert drafts["local"].read_only is False
-
-
 def test_profile_store_saves_only_mutable_profiles():
     config = _Config()
     store = ExecutionProfileStore(config)
     drafts = store.drafts()
+    assert drafts["ase"].read_only
+    assert not drafts["local"].read_only
     drafts["local"].values["mpi"] = 12
 
     store.save(drafts)
@@ -124,6 +117,12 @@ def test_profile_store_keeps_existing_default_on_unrelated_edits():
 
     assert config.default_profile() == "local"
     assert config.saved
+    assert config.profiles.saved == {"local": {"executor": "local", "mpi": 8}}
+    drafts = store.drafts()
+    del drafts["local"]
+    store.save(drafts)
+    assert config.profiles.saved == {}
+    assert config.default_profile() is None
 
 
 def test_profile_editor_stages_default_without_mutating_backend():
@@ -139,19 +138,6 @@ def test_profile_editor_stages_default_without_mutating_backend():
 
     editor.delete("local")
     assert editor.default_profile is None
-
-
-def test_profile_store_clears_default_when_that_profile_is_deleted():
-    config = _Config(default_profile="local")
-    store = ExecutionProfileStore(config)
-    drafts = store.drafts()
-    del drafts["local"]
-
-    store.save(drafts)
-
-    assert config.profiles.saved == {}
-    assert config.default_profile() is None
-    assert config.saved
 
 
 def test_profile_store_description_uses_injected_configuration(monkeypatch):

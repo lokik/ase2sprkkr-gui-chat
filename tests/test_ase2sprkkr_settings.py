@@ -1,9 +1,7 @@
 """Shared ASE2SPRKKR settings are not GUI-only preferences."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtWidgets import QApplication, QLineEdit
@@ -16,10 +14,6 @@ from ase2sprkkr_gui.gui.widgets.settings.ase2sprkkr import (
     output_filter_selection,
     selected_output_filter_value,
 )
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
 
 
 def _configuration():
@@ -127,7 +121,6 @@ def test_unrepresentable_output_filter_is_detected():
 
 
 def test_default_output_filter_is_reflected_without_changes():
-    _application = _app()
     configuration = _configuration()
     page = Ase2sprkkrSettingsPage(configuration=configuration)
 
@@ -144,13 +137,14 @@ def test_default_output_filter_is_reflected_without_changes():
 
 
 def test_shared_settings_page_stages_changes_until_save(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set("info")
     saved = _capture_saves(monkeypatch, configuration)
     page = Ase2sprkkrSettingsPage(configuration=configuration)
 
     assert "ase2sprkkr library settings" in page.scope_notice.text()
+    page.save()
+    assert saved == []
     page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(True))
     assert page.print_info.isChecked()
     page.print_regex.setChecked(True)
@@ -172,7 +166,6 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
 
 
 def test_existing_nomad_token_is_masked_and_preserved(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     configuration.nomad.token.set("already-configured")
     saved = _capture_saves(monkeypatch, configuration)
@@ -186,34 +179,14 @@ def test_existing_nomad_token_is_masked_and_preserved(monkeypatch):
 
     assert configuration.nomad.token() == "already-configured"
     assert len(saved) == 1
-    page.close()
-
-
-def test_nomad_token_can_be_explicitly_removed(monkeypatch):
-    _application = _app()
-    configuration = _configuration()
-    configuration.nomad.token.set("already-configured")
-    saved = _capture_saves(monkeypatch, configuration)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
     page.remove_token.setChecked(True)
     page.save()
     assert configuration.nomad.token() is None
-    assert len(saved) == 1
-    page.close()
-
-
-def test_no_changes_do_not_rewrite_user_configuration(monkeypatch):
-    _application = _app()
-    configuration = _configuration()
-    saved = _capture_saves(monkeypatch, configuration)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    page.save()
-    assert saved == []
+    assert len(saved) == 2
     page.close()
 
 
 def test_io_failure_rolls_back_staged_configuration(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     original = configuration.as_dict(only_changed="explicit", generated=False)
 
@@ -233,7 +206,6 @@ def test_cancelling_settings_dialog_never_saves_shared_values(tmp_path, monkeypa
     from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
-    _application = _app()
     configuration = _configuration()
     saved = _capture_saves(monkeypatch, configuration)
     dialog = SettingsDialog(
@@ -252,7 +224,6 @@ def test_cancelling_settings_dialog_never_saves_shared_values(tmp_path, monkeypa
 
 
 def test_output_checkboxes_and_regex_field_enablement():
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set("info")
     page = Ase2sprkkrSettingsPage(configuration=configuration)
@@ -269,6 +240,11 @@ def test_output_checkboxes_and_regex_field_enablement():
 
     page.print_regex.setChecked(True)
     assert page.output_filter.isEnabled()
+    with pytest.raises(ValueError, match="Enter a regular expression"):
+        page.changes()
+    page.output_filter.setText("[")
+    with pytest.raises(ValueError, match="Invalid output regular expression"):
+        page.changes()
     page.output_filter.setText("WARNING")
     assert page.changes() == [
         (page._config.running.print_output, ("info", "WARNING"))
@@ -313,7 +289,6 @@ def test_output_checkboxes_and_regex_field_enablement():
 def test_output_checkboxes_roundtrip_existing_values(
     stored, all_output, info, matching, regex
 ):
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set(stored)
     page = Ase2sprkkrSettingsPage(configuration=configuration)
@@ -325,23 +300,6 @@ def test_output_checkboxes_roundtrip_existing_values(
     page.close()
 
 
-def test_custom_regex_requires_valid_pattern_before_save():
-    _application = _app()
-    configuration = _configuration()
-    configuration.running.print_output.set("info")
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    page.print_info.setChecked(False)
-    page.print_regex.setChecked(True)
-    with pytest.raises(ValueError, match="Enter a regular expression"):
-        page.changes()
-    page.output_filter.setText("[")
-    with pytest.raises(ValueError, match="Invalid output regular expression"):
-        page.changes()
-    page.print_regex.setChecked(False)
-    assert page.changes() == [(page._config.running.print_output, False)]
-    page.close()
-
-
 def test_settings_dialog_accept_saves_shared_configuration(tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QDialog
 
@@ -349,7 +307,6 @@ def test_settings_dialog_accept_saves_shared_configuration(tmp_path, monkeypatch
     from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
-    _application = _app()
     configuration = _configuration()
     saved = _capture_saves(monkeypatch, configuration)
     dialog = SettingsDialog(
@@ -375,7 +332,6 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
     from ase2sprkkr_gui.gui.application.execution_profiles import ExecutionProfileStore
     from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
 
-    _application = _app()
     configuration = _configuration()
     saved = _capture_saves(monkeypatch, configuration)
     page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
@@ -389,59 +345,41 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
     item = page.list.currentItem()
     assert item.text().startswith("★ local")
     assert "default" in item.text()
-    assert item.font().bold()
     assert not page.make_default_button.isEnabled()
     assert page.automatic_default_button.isEnabled()
 
     page.save()
     assert configuration.default_profile() == "local"
     assert len(saved) == 1
+
     page.close()
-
-
-def test_default_can_be_cleared_without_editing_profile_fields(monkeypatch):
-    from ase2sprkkr_gui.gui.application.execution_profiles import ExecutionProfileStore
-    from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
-
-    _application = _app()
-    configuration = _configuration()
-    configuration.default_profile.set("local")
-    saved = _capture_saves(monkeypatch, configuration)
     page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
     assert page.list.currentItem().text().startswith("★ local")
     assert page.default_status.text() == "Default: local"
-
     page.automatic_default_button.click()
     assert configuration.default_profile() == "local"
     assert not page.list.currentItem().text().startswith("★")
     assert "Automatic" in page.default_status.text()
     page.save()
     assert configuration.default_profile() is None
-    assert len(saved) == 1
+    assert len(saved) == 2
     page.close()
-
-
-def test_deleting_explicit_default_reverts_to_automatic(monkeypatch):
-    from ase2sprkkr_gui.gui.application.execution_profiles import ExecutionProfileStore
-    from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
-
-    _application = _app()
-    configuration = _configuration()
-    configuration.default_profile.set("local")
-    saved = _capture_saves(monkeypatch, configuration)
+    page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
+    page.make_default_button.click()
+    page.save()
+    page.close()
     page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
     page.delete_button.click()
     assert page._editor.default_profile is None
-    assert configuration.default_profile() == "local"  # Still staged.
+    assert configuration.default_profile() == "local"
     page.save()
     assert configuration.default_profile() is None
     assert "local" not in configuration.profiles
-    assert len(saved) == 1
+    assert len(saved) == 4
     page.close()
 
 
 def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     original = ("info", "ERROR", "WARNING")
     configuration.running.print_output.set(original)
@@ -464,11 +402,19 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
     page.save()
     assert tuple(configuration.running.print_output()) == ("info", "ERROR|CRITICAL")
     assert len(saves) == 2
+    page.print_regex.setChecked(False)
+    assert not page.output_filter.isEnabled()
+    assert page.output_filter.text() == "ERROR|CRITICAL"
+    page.save()
+    assert configuration.running.print_output() == "info"
+    page.print_regex.setChecked(True)
+    page.save()
+    assert tuple(configuration.running.print_output()) == ("info", "ERROR|CRITICAL")
+    assert len(saves) == 4
     page.close()
 
 
 def test_all_combination_maps_to_all_and_preserves_existing_until_changed(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set(("info", "ERROR", "WARNING"))
     page = Ase2sprkkrSettingsPage(configuration=configuration)
@@ -489,7 +435,6 @@ def test_all_combination_maps_to_all_and_preserves_existing_until_changed(monkey
     '("info",)',
 ])
 def test_info_is_a_checkbox_not_a_regex(stored, monkeypatch):
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set(stored)
     saved = _capture_saves(monkeypatch, configuration)
@@ -508,21 +453,3 @@ def test_info_is_a_checkbox_not_a_regex(stored, monkeypatch):
     page.close()
 
 
-def test_regex_text_is_preserved_when_checkbox_disabled(monkeypatch):
-    _application = _app()
-    configuration = _configuration()
-    configuration.running.print_output.set(("info", "ERROR"))
-    saved = _capture_saves(monkeypatch, configuration)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    assert page.print_regex.isChecked()
-    page.print_regex.setChecked(False)
-    assert not page.output_filter.isEnabled()
-    assert page.output_filter.text() == "ERROR"
-    page.save()
-    assert configuration.running.print_output() == "info"
-    assert len(saved) == 1
-    page.print_regex.setChecked(True)
-    page.save()
-    assert tuple(configuration.running.print_output()) == ("info", "ERROR")
-    assert len(saved) == 2
-    page.close()

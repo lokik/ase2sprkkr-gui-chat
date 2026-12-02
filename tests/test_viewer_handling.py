@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from PyQt6.QtCore import Qt
@@ -16,10 +15,6 @@ from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
 from ase2sprkkr_gui.gui.dialogs import settings as settings_dialog
 from ase2sprkkr_gui.gui.flows import visualization
 from ase2sprkkr_gui.gui.widgets.settings import general as general_settings
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
 
 
 def _controller():
@@ -54,7 +49,6 @@ def test_unknown_and_builtin_viewer_availability():
 def test_settings_show_unavailable_viewers_in_red_and_warn_on_selection(
     monkeypatch, tmp_path
 ):
-    app = _app()
     monkeypatch.setattr(
         general_settings, "available_viewers", lambda: ("ase", "missing_test")
     )
@@ -78,46 +72,18 @@ def test_settings_show_unavailable_viewers_in_red_and_warn_on_selection(
     assert "not found" in dialog.viewer_warning.text()
     dialog.viewer.setCurrentText("ase")
     assert dialog.viewer_warning.text() == ""
-    dialog.reject()
-
-
-def test_settings_require_confirmation_for_unavailable_viewer(monkeypatch, tmp_path):
-    app = _app()
-    monkeypatch.setattr(
-        general_settings, "available_viewers", lambda: ("ase", "missing_test")
-    )
-    monkeypatch.setattr(
-        general_settings,
-        "viewer_unavailability",
-        lambda name: "Viewer executable missing_test is not installed"
-        if name == "missing_test" else None,
-    )
-    preferences = ApplicationSettings(tmp_path / "settings.json")
-    dialog = settings_dialog.SettingsDialog(preferences)
     dialog.viewer.setCurrentText("missing_test")
     shown = []
-    monkeypatch.setattr(
-        settings_dialog.QMessageBox, "warning",
-        lambda _parent, title, msg, *_args: (
-            shown.append((title, msg)) or QMessageBox.StandardButton.No
-        ),
-    )
+    monkeypatch.setattr(settings_dialog.QMessageBox, "warning", lambda _parent, title, msg, *_args: shown.append((title, msg)) or QMessageBox.StandardButton.No)
     dialog.accept()
-    assert shown and "not installed" in shown[0][1]
-    assert preferences.viewer == "ase"
-    assert not preferences.path.exists()
-
-    monkeypatch.setattr(
-        settings_dialog.QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
+    assert shown and "not found" in shown[0][1]
+    assert settings.viewer == "ase" and not settings.path.exists()
+    monkeypatch.setattr(settings_dialog.QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     dialog.accept()
-    assert preferences.viewer == "missing_test"
-    assert preferences.path.exists()
+    assert settings.viewer == "missing_test" and settings.path.exists()
 
 
 def test_visualize_missing_executable_offers_ase_fallback(monkeypatch):
-    app = _app()
     settings = ApplicationSettings()
     settings.viewer = "vmd"
     monkeypatch.setattr(
@@ -147,7 +113,6 @@ def test_visualize_missing_executable_offers_ase_fallback(monkeypatch):
 
 
 def test_visualize_fallback_declined_does_not_launch(monkeypatch):
-    app = _app()
     settings = ApplicationSettings()
     settings.viewer = "vmd"
     monkeypatch.setattr(
@@ -168,7 +133,6 @@ def test_visualize_fallback_declined_does_not_launch(monkeypatch):
 
 
 def test_visualize_launch_exception_is_visible_and_can_fallback(monkeypatch):
-    app = _app()
     settings = ApplicationSettings()
     settings.viewer = "vmd"
     monkeypatch.setattr(visualization, "viewer_unavailability", lambda name: None)
@@ -197,7 +161,6 @@ def test_visualize_launch_exception_is_visible_and_can_fallback(monkeypatch):
 
 
 def test_visualize_fallback_failure_is_reported(monkeypatch):
-    app = _app()
     settings = ApplicationSettings()
     settings.viewer = "vmd"
     monkeypatch.setattr(
