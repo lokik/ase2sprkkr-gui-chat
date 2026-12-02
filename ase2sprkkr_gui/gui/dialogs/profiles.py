@@ -4,7 +4,6 @@ from __future__ import annotations
 from ase2sprkkr.sprkkr.projects import default_project_repository
 from ase2sprkkr.common.warnings import DataValidityError
 
-from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
@@ -38,14 +37,6 @@ from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurat
 
 # This is a dialog-only action, not a persisted execution profile.
 _SAVE_ONLY_ROLE = Qt.ItemDataRole.UserRole + 1
-
-
-@dataclass(frozen=True)
-class RunIdentification:
-    """Output identifiers for a single calculation, independent of its profile."""
-
-    dataset: str | None
-    adsi: str
 
 
 class ProfilesDialog(QDialog):
@@ -101,7 +92,6 @@ class ProfileSelectionDialog(QDialog):
         project_repository: ProjectRepository | None = None,
         active_project_id: str | None = None,
         selected_profile_name: str | None = None,
-        initial_identification: RunIdentification | None = None,
         initial_clear_cache: bool = False,
         directory_is_explicit: bool = False,
     ) -> None:
@@ -146,10 +136,7 @@ class ProfileSelectionDialog(QDialog):
             identifier_form = QFormLayout(identifiers)
 
             self.dataset_edit = QLineEdit(identifiers)
-            self.dataset_edit.setText(
-                (dataset_value(input_parameters) if initial_identification is None
-                 else initial_identification.dataset) or ""
-            )
+            self.dataset_edit.setText(dataset_value(input_parameters) or "")
             self.dataset_edit.setPlaceholderText("Automatic naming")
             self.dataset_edit.setToolTip(
                 "SPR-KKR CONTROL.DATASET. Filename prefix, optionally including directories. "
@@ -165,10 +152,7 @@ class ProfileSelectionDialog(QDialog):
             identifier_form.addRow("", dataset_hint)
 
             self.adsi_edit = QLineEdit(identifiers)
-            adsi = (
-                input_parameters.CONTROL.ADSI() if initial_identification is None
-                else initial_identification.adsi
-            )
+            adsi = input_parameters.CONTROL.ADSI()
             self.adsi_edit.setText("" if adsi is None else str(adsi))
             self.adsi_edit.setToolTip(
                 "SPR-KKR CONTROL.ADSI. Optional suffix, appended after DATASET and an underscore. "
@@ -483,10 +467,9 @@ class ProfileSelectionDialog(QDialog):
         if self.dataset_edit is not None and self.adsi_edit is not None:
             draft = draft.copy(copy_values=True)
             draft.directory = self.directory_name()
-            identification = self.identification()
             for name, value, current, editor in (
-                ("DATASET", identification.dataset, dataset_value(draft), self.dataset_edit),
-                ("ADSI", identification.adsi, str(draft.CONTROL.ADSI() or ""), self.adsi_edit),
+                ("DATASET", self.dataset_edit.text() or None, dataset_value(draft), self.dataset_edit),
+                ("ADSI", self.adsi_edit.text(), str(draft.CONTROL.ADSI() or ""), self.adsi_edit),
             ):
                 option = getattr(draft.CONTROL, name)
                 try:
@@ -518,15 +501,6 @@ class ProfileSelectionDialog(QDialog):
                         return
         self.input_parameters = draft
         super().accept()
-
-    def identification(self) -> RunIdentification | None:
-        """Return accepted run identifiers without changing input parameters."""
-        if self.dataset_edit is None or self.adsi_edit is None:
-            return None
-        return RunIdentification(
-            dataset=self.dataset_edit.text() or None,
-            adsi=self.adsi_edit.text(),
-        )
 
     def profile_name(self) -> str | None:
         # Saving files does not define or select a real execution profile.
