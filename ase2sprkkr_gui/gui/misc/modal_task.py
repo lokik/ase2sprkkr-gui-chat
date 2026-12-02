@@ -103,10 +103,12 @@ def run_modal_task(
     future.add_done_callback(notify)
     if future is not operation:
         start_future(future, operation, name="ase2sprkkr_gui-modal-task")
-    dialog.exec()
-
-    if dialog.error is not None:
-        raise dialog.error
-    if dialog.value is _MISSING:
-        raise RuntimeError("Modal task ended without a result.")
-    return dialog.value
+    try:
+        dialog.exec()
+        if dialog.error is not None:
+            raise dialog.error
+        if dialog.value is _MISSING:
+            raise RuntimeError("Modal task ended without a result.")
+        return dialog.value
+    finally:
+        dialog.deleteLater()

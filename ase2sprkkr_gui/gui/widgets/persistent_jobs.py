@@ -448,7 +448,9 @@ class PersistentJobsWidget(QWidget):
         self._all_jobs = tuple(
             sorted(jobs, key=lambda job: job.started_at, reverse=True)
         )
-        self._jobs_by_id = {job.id: job for job in self._all_jobs}
+        jobs_by_id = {job.id: job for job in self._all_jobs}
+        self._invalidate_selected_result(jobs_by_id.get(self._selected_job_id))
+        self._jobs_by_id = jobs_by_id
         self.refresh_button.setEnabled(True)
 
         if history_warning:
@@ -475,6 +477,8 @@ class PersistentJobsWidget(QWidget):
 
     def update_job(self, job: PersistentJob) -> None:
         """Upsert one newer source snapshot without disturbing loaded results."""
+        if job.id == self._selected_job_id:
+            self._invalidate_selected_result(job)
         self._jobs_by_id[job.id] = job
         by_id = {current.id: current for current in self._all_jobs}
         by_id[job.id] = job
@@ -483,6 +487,11 @@ class PersistentJobsWidget(QWidget):
         )
         self._apply_filter()
         self.jobsChanged.emit()
+
+    def _invalidate_selected_result(self, job: PersistentJob | None) -> None:
+        previous = self._jobs_by_id.get(self._selected_job_id)
+        if previous is not None and job is not None and previous.result_version != job.result_version:
+            self._clear_loaded_result()
 
     def set_result(self, job_id: str, result: Any) -> None:
         """Show a loaded result only while its job remains selected."""

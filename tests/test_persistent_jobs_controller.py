@@ -1239,3 +1239,22 @@ def test_restore_ready_window_uses_local_processing(monkeypatch):
     monkeypatch.setattr(controller, "open_monitor_window", lambda job_id: pytest.fail("No backend attachment"))
     controller.restore_window(ready.id, None)
     assert calls == [("process", ready.id), ("result", ready.id)]
+
+
+def test_selected_result_is_invalidated_by_result_revision_not_metadata_refresh(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    job = _job("finished", state="finished")
+    view = _view()
+    view.set_jobs((job,))
+    displayed = []
+    monkeypatch.setattr(view.result_widget, "set_result", displayed.append)
+    result = object()
+    view.set_result(job.id, result)
+    view.update_job(replace(job, updated_at="2026-12-01T10:00:00+00:00"))
+    assert displayed == [result]
+    view.update_job(replace(job, return_code=7))
+    assert displayed == [result, None]
+    view.set_result(job.id, result)
+    view.set_jobs((job,))
+    assert displayed == [result, None, result, None]
+    view.close()
