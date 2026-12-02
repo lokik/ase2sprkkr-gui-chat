@@ -1,7 +1,7 @@
 """Memory-bounded LRU behavior independent of the Qt interface."""
 from __future__ import annotations
 
-from ase2sprkkr_gui.gui.application.result_cache import ResultLRU
+from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadError
 
 
 def test_result_cache_evicts_least_recently_used_and_checks_versions():
@@ -37,3 +37,16 @@ def test_result_cache_does_not_call_lazy_properties():
     assert cache.store("result", (1,), result)
     assert cache.lookup("result", (1,)) == (True, result)
 
+
+
+def test_failed_and_successful_reads_share_revision_and_eviction_rules():
+    cache = ResultLRU(max_entries=1)
+    error = ResultReadError("broken output")
+    assert cache.store("failed", (1,), error)
+    cache.invalidate("failed", unless_version=(1,))
+    assert cache.lookup("failed", (1,)) == (True, error)
+    cache.store("successful", (1,), object())
+    assert cache.lookup("failed", (1,)) == (False, None)
+    cache.store("failed", (2,), error)
+    cache.invalidate("failed", unless_version=(3,))
+    assert cache.lookup("failed", (2,)) == (False, None)

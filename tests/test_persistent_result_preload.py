@@ -141,10 +141,9 @@ def test_background_errors_are_not_cached_and_manual_loading_can_retry(monkeypat
             if "on_success" in kwargs else resolve_operation(operation)
         ),
     )
-    published = []
-    monkeypatch.setattr(controller, "_publish_result", lambda *args, **kw: published.append((args, kw)))
     controller._load_result_requested(view, "first")
-    assert published and published[0][0] == ("first", {"ok": "first"})
+    assert controller.load_result("first") == {"ok": "first"}
+    assert attempts == ["first", "first"]
     controller.unbind_view(view)
     _spin_until(app, lambda: not controller._loads)
     view.close()

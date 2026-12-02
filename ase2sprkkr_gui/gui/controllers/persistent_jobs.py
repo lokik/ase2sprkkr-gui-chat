@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import QMessageBox, QWidget
 from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJob, PersistentJobSource, is_session_job_id, job_id_for_record,
 )
-from ase2sprkkr_gui.gui.application.result_cache import ResultLRU
+from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadError
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 from ase2sprkkr_gui.gui.dialogs.attached_run import create_attached_run_monitor_window
 from ase2sprkkr_gui.gui.dialogs.delete_run_record import DeleteRunRecordDialog
@@ -90,9 +90,6 @@ class PersistentJobsController(QObject):
         self._result_windows: dict[str, CompletedResultWindow] = {}
         self._result_cache = ResultLRU()
         self._loads: dict[tuple[str, tuple[Any, ...]], Future[Any]] = {}
-        # Remember parse failures for a run revision, not just successful results.
-        # Repeated project projections must not parse the same broken output forever.
-        self._load_errors: dict[str, tuple[tuple[Any, ...], str]] = {}
         self._result_signals = _ResultSignals(self)
         self._result_signals.ready.connect(
             self._background_result_ready, Qt.ConnectionType.QueuedConnection
@@ -191,7 +188,9 @@ class PersistentJobsController(QObject):
         if not refresh and (job_id, version) not in self._loads and _can_load_result(job):
             found, result = self._result_cache.lookup(job_id, version)
             if found:
-                return True, lambda: result
+                if not isinstance(result, ResultReadError):
+                    return True, lambda: result
+                self._result_cache.invalidate(job_id)  # Explicit requests retry failed reads.
         return False, self._read_operation(job_id, version)
 
     def _read_operation(self, job_id, version, *, preview=False):
@@ -227,10 +226,7 @@ class PersistentJobsController(QObject):
         if (future is not None and future.done() and future.exception() is None
                 and future.result() is result):
             self._loads.pop(key)
-        self._load_errors.pop(job_id, None)
-        found, cached = self._result_cache.lookup(job_id, version)
-        if not found or cached is not result:
-            self._result_cache.store(job_id, version, result)
+        self._result_cache.store(job_id, version, result)
 
     def _ensure_current_result(self, job_id: str, before: PersistentJob | None) -> None:
         """Never display a result loaded against an obsolete run revision."""
@@ -251,13 +247,10 @@ class PersistentJobsController(QObject):
         version = job.result_version
         found, result = self._result_cache.lookup(job_id, version)
         if found:
-            self._set_result_in_views(job_id, result)
-            return
-        previous_error = self._load_errors.get(job_id)
-        if previous_error is not None and previous_error[0] == version:
-            for view in self._live_views():
-                if view.auto_load_results:
-                    view.set_result_error(job_id, previous_error[1])
+            if isinstance(result, ResultReadError):
+                self._show_result_error(job_id, result.message)
+            else:
+                self._set_result_in_views(job_id, result)
             return
         for view in self._live_views():
             if view.auto_load_results:
@@ -277,20 +270,24 @@ class PersistentJobsController(QObject):
             self._loads.pop(key)
         job = self._source.job(job_id)
         current = _can_load_result(job) and job.result_version == version
-        if owned and preview and current:
+        if owned and current:
             try:
                 result = future.result()
             except BaseException as exc:
-                self._load_errors[job_id] = (version, str(exc))
-                for view in self._live_views():
-                    if view.auto_load_results:
-                        view.set_result_error(job_id, str(exc))
+                self._result_cache.store(job_id, version, ResultReadError(str(exc)))
+                self._show_result_error(job_id, str(exc))
             else:
-                self._store_result(job_id, version, result)
-                self._set_result_in_views(job_id, result)
+                self._result_cache.store(job_id, version, result)
+                if preview:
+                    self._set_result_in_views(job_id, result)
         for selected in self._selected_preview_ids():
             if selected != job_id or not current:
                 self._load_in_background(selected)
+
+    def _show_result_error(self, job_id, message):
+        for view in self._live_views():
+            if view.auto_load_results:
+                view.set_result_error(job_id, message)
 
     @pyqtSlot(str)
     def _source_changed(self, job_id: str) -> None:
@@ -298,14 +295,10 @@ class PersistentJobsController(QObject):
         job = self._source.job(job_id)
         if job is None:
             self._result_cache.invalidate(job_id)
-            self._load_errors.pop(job_id, None)
             if not is_session_job_id(job_id):
                 self.refresh_views()
             return
-        self._result_cache.lookup(job_id, job.result_version)
-        failed = self._load_errors.get(job_id)
-        if failed is not None and failed[0] != job.result_version:
-            self._load_errors.pop(job_id, None)
+        self._result_cache.invalidate(job_id, unless_version=job.result_version)
         if not is_session_job_id(job_id):
             for view in self._live_views():
                 view.update_job(job)
@@ -847,7 +840,6 @@ class PersistentJobsController(QObject):
         select_result: bool,
     ) -> None:
         job = self._source.job(job_id)
-        self._load_errors.pop(job_id, None)
         if _can_load_result(job):
             self._store_result(job_id, job.result_version, result)
         if self._result_adopter is not None:
@@ -900,8 +892,6 @@ class PersistentJobsController(QObject):
         job = self._source.job(job_id)
         if not _can_load_result(job):
             return
-        revision = job.result_version
-        self._load_errors.pop(job_id, None)  # Explicit Refresh retries failed parses.
         self._result_cache.invalidate(job_id)
         _cached, reread = self._result_operation(job, job_id, refresh=True)
 
@@ -919,7 +909,6 @@ class PersistentJobsController(QObject):
                 on_success=publish,
             )
         except Exception as exc:  # noqa: BLE001 - persisted/backend data boundary
-            self._load_errors[job_id] = (revision, str(exc))
             view.set_result_error(job_id, str(exc))
             QMessageBox.warning(view, "Result Refresh Failed", str(exc))
 
