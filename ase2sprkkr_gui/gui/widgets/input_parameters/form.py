@@ -84,13 +84,6 @@ class FieldView:
         self.page.scroll.ensureWidgetVisible(self.editor, 20, 30)
         self.editor.focus_for_history(path, index)
 
-    def reveal_error(self) -> None:
-        if self.detail_toggle is not None:
-            self.detail_toggle.setChecked(True)
-        self.page.scroll.ensureWidgetVisible(self.editor, 20, 30)
-        self.editor.control.setFocus(Qt.FocusReason.OtherFocusReason)
-
-
 @dataclass(eq=False)
 class GroupView:
     """Rendered group with its fields, optional toggle and dynamic note."""
@@ -150,9 +143,7 @@ class GuidedFormRenderer(QObject):
         self._views_by_path: dict[InputParameterPath, list[FieldView]] = defaultdict(list)
         self._views_by_editor: dict[ParameterEditor, FieldView] = {}
         self._group_notes: dict[str, QLabel] = {}
-        self._editor_errors: dict[FieldView, str] = {}
-        self._rule_errors: dict[tuple[InputParameterPath, int | None], str] = {}
-        self._errors: dict[InputParameterPath, str] = {}
+        self._rule_errors: dict[InputParameterPath, tuple[FieldView, str]] = {}
 
         self._validate_paths()
         for page in spec.pages:
@@ -162,7 +153,28 @@ class GuidedFormRenderer(QObject):
 
     @property
     def errors(self) -> dict[InputParameterPath, str]:
-        return dict(self._errors)
+        errors = {}
+        for path, _view, message in self._error_entries():
+            errors.setdefault(path, message)
+        return errors
+
+    def _error_entries(self):
+        for view in self.field_views:
+            if message := view.editor.error:
+                yield view.editor.path, view, message
+        for path, (view, message) in self._rule_errors.items():
+            yield path, view, message
+
+    def commit_pending(self) -> bool:
+        for view in self.field_views:
+            view.editor.commit()
+        error = next(self._error_entries(), None)
+        if error is None:
+            return True
+        path, view, _message = error
+        self._select_page(view.page_id)
+        view.reveal(path, view.placement.index)
+        return False
 
     def editors_for(self, path: InputParameterPath) -> tuple[ParameterEditor, ...]:
         return tuple(view.editor for view in self._views_by_path.get(path, ()))
@@ -364,26 +376,25 @@ class GuidedFormRenderer(QObject):
             group.toggle,
         )
         editor.validationChanged.connect(
-            lambda _path, _page_id, message, source=view:
-            self._editor_validation_changed(source, message)
+            lambda _path, _page_id, _message, source=view:
+            self._editor_validation_changed(source)
         )
         self.field_views.append(view)
         self._views_by_editor[editor] = view
         for path in placement.paths:
             self._views_by_path[path].append(view)
-        view.update_tooltip(
-            self._page_titles[self.primary_pages[placement.path]]
-            if placement.role is FieldRole.MIRROR
-            else None
-        )
         return view
 
-    def _editor_validation_changed(self, view: FieldView, message: str) -> None:
-        if message:
-            self._editor_errors[view] = message
-        else:
-            self._editor_errors.pop(view, None)
-        self.apply_presentation()
+    def _update_field_tooltip(self, view: FieldView) -> None:
+        placement = view.placement
+        view.update_tooltip(
+            self._page_titles[self.primary_pages[placement.path]]
+            if placement.role is FieldRole.MIRROR else None
+        )
+
+    def _editor_validation_changed(self, view: FieldView) -> None:
+        self._update_field_tooltip(view)
+        self.statusChanged.emit()
 
     @staticmethod
     def _missing(value: Any) -> bool:
@@ -413,7 +424,7 @@ class GuidedFormRenderer(QObject):
     def apply_presentation(self, *, emit: bool = True) -> None:
         """Apply rules to views without mutating parameters or undo history."""
         context = PresentationContext(self.session.working_parameters, self.atoms)
-        rule_errors: dict[tuple[InputParameterPath, int | None], str] = {}
+        rule_errors: dict[InputParameterPath, tuple[FieldView, str]] = {}
         for page in self.page_views:
             for group in page.groups:
                 group.apply_presentation(context)
@@ -433,11 +444,7 @@ class GuidedFormRenderer(QObject):
             view.set_label(label)
             help_text = placement.tooltip_when(context) if placement.tooltip_when else ""
             view.editor.set_presentation_help(help_text)
-            view.update_tooltip(
-                self._page_titles[self.primary_pages[placement.path]]
-                if placement.role is FieldRole.MIRROR
-                else None
-            )
+            self._update_field_tooltip(view)
             if placement.required_when and placement.required_when(context):
                 for path in placement.paths:
                     if not self._missing(self._placement_value(placement, path)):
@@ -445,21 +452,11 @@ class GuidedFormRenderer(QObject):
                     message = placement.required_message
                     if callable(message):
                         message = message(context)
-                    rule_errors[(
-                        path,
-                        placement.index if path == placement.path else None,
-                    )] = message or (
+                    rule_errors.setdefault(path, (view, message or
                         f"{'.'.join(path)} is required for the selected settings."
-                    )
+                    ))
 
         self._rule_errors = rule_errors
-        errors: dict[InputParameterPath, str] = {}
-        for view, message in self._editor_errors.items():
-            if message:
-                errors.setdefault(view.editor.path, message)
-        for (path, _index), message in rule_errors.items():
-            errors.setdefault(path, message)
-        self._errors = errors
         if emit:
             self.statusChanged.emit()
 
@@ -492,11 +489,3 @@ class GuidedFormRenderer(QObject):
                 )
             return view, path, index
         return None
-
-    def error_view(self, path: InputParameterPath) -> FieldView:
-        views = self._views_by_path[path]
-        primary = self.primary_pages[path]
-        return next(
-            (view for view in views if view.page_id == primary),
-            views[-1],
-        )

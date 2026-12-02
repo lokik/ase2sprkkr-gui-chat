@@ -219,27 +219,6 @@ def test_grid_choices_come_from_keyword_and_both_meshes_survive_edits_and_undo()
     application.processEvents()
 
 
-@pytest.mark.parametrize("switch", [("ENERGY", "SPLITSS"), ("CONTROL", "SPLITSS"), ("CONTROL", "FSOHFF")])
-def test_enabling_split_contour_is_one_undoable_edit(switch):
-    application = QApplication.instance() or QApplication([])
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    editor, = dialog.editors_for(switch)
-    editor.control.setChecked(True)
-    assert dialog.session.undo_stack.count() == 1
-    for name in ("GRID", "NE"):
-        first, second = dialog.session.value(("ENERGY", name))
-        assert first == second
-        assert dialog.editors_for(("ENERGY", name))[-1].control.isEnabled()
-    dialog.session.undo_stack.undo()
-    assert not editor.control.isChecked()
-    assert len(dialog.session.value(("ENERGY", "GRID"))) == 1
-    assert not dialog.session.is_modified()
-    dialog.session.undo_stack.redo()
-    assert len(dialog.session.value(("ENERGY", "GRID"))) == 2
-    dialog.close()
-    application.processEvents()
-
-
 def test_krmt_zero_is_not_automatic_and_repeated_values_remain_visible():
     application = QApplication.instance() or QApplication([])
     parameters = InputParameters.create("scf")
@@ -263,9 +242,12 @@ def test_incomplete_imported_split_contour_is_reported_without_rewriting_input()
     parameters = InputParameters.create("scf")
     parameters.CONTROL.FSOHFF.set(True)
     dialog = GuidedInputParametersDialog("scf", parameters)
-    assert not dialog.session.is_modified()
+    dialog.show()
+    application.processEvents()
     assert not dialog._commit_pending()
+    assert not dialog.session.is_modified()
     assert dialog.navigation.currentRow() == dialog._page_indexes["energy"]
+    assert dialog.editors_for(("ENERGY", "GRID"))[-1].control.hasFocus()
     for name in ("GRID", "NE"):
         editor = dialog.editors_for(("ENERGY", name))[-1]
         if name == "GRID":
@@ -435,6 +417,15 @@ def test_single_site_toggle_restores_clean_input_and_remembers_values(task, swit
     main_grid, ss_grid = dialog.editors_for(("ENERGY", "GRID"))
     ss_ne = dialog.editors_for(("ENERGY", "NE"))[-1]
     flag.setChecked(True)
+    assert session.undo_stack.count() == 1
+    for name in ("GRID", "NE"):
+        first, second = session.value(("ENERGY", name))
+        assert first == second
+    assert ss_grid.control.isEnabled() and ss_ne.control.isEnabled()
+    session.undo_stack.undo()
+    assert not flag.isChecked() and not session.is_modified()
+    session.undo_stack.redo()
+    assert flag.isChecked() and ss_ne.control.isEnabled()
     flag.setChecked(False)
     assert not session.is_modified()
     assert not session.is_changed(("ENERGY", "GRID"))

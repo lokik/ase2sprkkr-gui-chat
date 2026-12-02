@@ -151,16 +151,17 @@ class InputParametersDialog(QDialog):
         if not self._calculation_mode:
             return
         parameters = self.session.working_parameters
-        try:
-            validate_setup(parameters)
-            reason = (
-                self._calculation_unavailable_reason(parameters)
-                if self._calculation_unavailable_reason is not None else None
-            )
-        except ValueError as error:
-            reason = str(error)
         if self.file_source_form is not None and self.file_source_form.errors:
             reason = "Correct the highlighted input values before calculating."
+        else:
+            try:
+                validate_setup(parameters)
+                reason = (
+                    self._calculation_unavailable_reason(parameters)
+                    if self._calculation_unavailable_reason is not None else None
+                )
+            except ValueError as error:
+                reason = str(error)
         self.ok_btn.setEnabled(not reason)
         self.ok_btn.setToolTip(
             reason or "Run a calculation with the current input parameters"
@@ -185,11 +186,8 @@ class InputParametersDialog(QDialog):
     def _commit_pending(self) -> bool:
         if self.dataset_editor is not None:
             self.dataset_editor.commit()
-        if self.file_source_form is not None:
-            for view in self.file_source_form.field_views:
-                view.editor.commit()
-            if self.file_source_form.errors:
-                return False
+        if self.file_source_form is not None and not self.file_source_form.commit_pending():
+            return False
         return self.tree_editor.commit_pending()
 
     def _refresh_preset_menus(self) -> None:
