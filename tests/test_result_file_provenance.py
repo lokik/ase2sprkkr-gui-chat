@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from ase2sprkkr.outputs import ResultLoader, TaskResult
+from ase2sprkkr.outputs import TaskResult
+from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -26,7 +27,10 @@ def _add_result(store: ResultStore, path: Path):
 
     result = TaskResult(None, None, path.parent, task_name="DOS")
     value = result.files.add_file("dos", str(path), "dos")
-    ResultLoader().associate_result(result)
+    members = (FileEntry(path, version=FileVersion.capture(path)),) if path.exists() else ()
+    result.file_manifest = FileManifest(outputs=OutputFiles(
+        declarations=None, members=members, captured_at="2026-11-22T00:00:00+00:00",
+    ))
     record = store.add_result(
         result,
         structure_id=structure_id,
