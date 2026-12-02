@@ -90,9 +90,11 @@ class GuidedInputParametersDialog(QDialog):
         file_source_directory=None,
         directory: str | Path | None = None,
         recent_files: RecentFiles | None = None,
+        preset_scope: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.recent_files = recent_files
+        self._preset_scope = preset_scope
         self._calculation_unavailable_reason = calculation_unavailable_reason
         self.task = task.lower()
         self.atoms = atoms
@@ -275,7 +277,8 @@ class GuidedInputParametersDialog(QDialog):
         self.presets_menu = QMenu(self.presets_btn)
         self.replace_preset_menu = self.presets_menu.addMenu("Replace by preset")
         self.merge_preset_menu = self.presets_menu.addMenu("Load preset")
-        self.presets_menu.addAction("Save as preset…", self._save_preset)
+        if self._preset_scope is None:
+            self.presets_menu.addAction("Save as preset…", self._save_preset)
         self.presets_menu.aboutToShow.connect(self._refresh_preset_menus)
         self.presets_btn.setMenu(self.presets_menu)
         self._refresh_preset_menus()
@@ -304,11 +307,16 @@ class GuidedInputParametersDialog(QDialog):
         self.cancel_button.setStyleSheet(button_stylesheet(self.palette()))
         self.cancel_button.clicked.connect(self.reject)
         file_actions.addWidget(self.cancel_button)
-        self.calculate_button = QPushButton("Calculate", self)
+        self.calculate_button = QPushButton(
+            "Save preset" if self._preset_scope else "Calculate", self,
+        )
         self.calculate_button.setObjectName("guidedCalculate")
         self.calculate_button.setStyleSheet(button_stylesheet(self.palette(), primary=True))
         self.calculate_button.setDefault(True)
-        self.calculate_button.setIcon(QIcon(str(icon_path("system-run.svg"))))
+        if self._preset_scope:
+            self.calculate_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
+        else:
+            self.calculate_button.setIcon(QIcon(str(icon_path("system-run.svg"))))
         self.calculate_button.clicked.connect(self._accept)
         file_actions.addWidget(self.calculate_button)
         root.addLayout(file_actions)
@@ -404,6 +412,10 @@ class GuidedInputParametersDialog(QDialog):
         (e.g. executable/task compatibility or missing required calculation state)
         without teaching this editor about the workspace or run controller.
         """
+        if self._preset_scope is not None:
+            self.calculate_button.setEnabled(not self.form.errors)
+            self.calculate_button.setToolTip("Save the edited parameter preset")
+            return None
         parameters = self.session.working_parameters
         model_error = None
         actual_task = InputParameters.is_task_name(parameters.task_name)
@@ -466,7 +478,11 @@ class GuidedInputParametersDialog(QDialog):
 
     def _accept(self) -> None:
         if not self._commit_pending():
-            QMessageBox.warning(self, "Invalid Settings", "Correct the highlighted value before calculating.")
+            QMessageBox.warning(self, "Invalid Settings", "Correct the highlighted value before continuing.")
+            return
+        if self._preset_scope is not None:
+            if preset_flows.save_preset(self.session, self, scope=self._preset_scope):
+                self.accept()
             return
         error = self._update_calculation_availability()
         if error is not None:
@@ -497,6 +513,7 @@ class GuidedInputParametersDialog(QDialog):
             atoms=self.atoms,
             directory=self.directory,
             recent_files=self.recent_files,
+            allow_incomplete=self._preset_scope is not None,
         )
         if accepted is None:
             return
