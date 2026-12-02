@@ -50,6 +50,10 @@ def test_add_result_uses_input_state_lineage():
     with pytest.raises(KeyError):
         store.add_result(LoadedResult(_result("dos")), input_state_id=999, input_parameters=None, directory=None)
     assert not store.results
+    with pytest.raises(AttributeError):
+        store.add_result(LoadedResult(SimpleNamespace(produces_potential=False)),
+                         input_state_id=None, input_parameters=None, directory=None)
+    assert not store.results
     record = store.add_result(LoadedResult(_result("dos")), input_state_id=state, input_parameters=None, directory=None)
     assert record.id == 1
     assert store.state_for_result(record).structure_id == structure

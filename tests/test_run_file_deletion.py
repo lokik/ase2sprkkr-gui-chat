@@ -92,22 +92,28 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
         path.write_text("data")
     link = tmp_path / "link.out"
     link.symlink_to(own)
+    wrong_file = tmp_path / "misleading.dir"
+    wrong_file.mkdir()
+    wrong_dir = tmp_path / "TAUDIR"
+    wrong_dir.write_text("ordinary data")
     plan = plan_file_deletion(
         {str(own): "file", str(shared): "file", str(link): "file",
-         str(directory): "directory", str(missing): "file"},
+         str(directory): "directory", str(missing): "file",
+         str(wrong_file): "file", str(wrong_dir): "directory"},
         references={FileReference(str(path)): {"other": "Other run"} for path in (shared, link)},
         host="cluster",
     )
     assert _paths(plan, kind="file", shared=False) == (str(own),)
     assert _paths(plan, kind="file", shared=True) == (str(shared),)
-    assert _paths(plan, status="skipped") == (str(link),)
+    assert set(_paths(plan, status="skipped")) == {str(link), str(wrong_file), str(wrong_dir)}
     assert _paths(plan, kind="directory", shared=False) == (str(directory),)
-    assert not plan.confirmed((str(link), str(missing))).observations
+    assert not plan.confirmed(tuple(map(str, (link, missing, wrong_file, wrong_dir)))).observations
     assert _paths(plan, status="missing") == (str(missing),)
     assert plan.host == "cluster"
     delete_local_files({item["path"]: item for item in _observations(plan, kind="file", shared=False)})
     assert not own.exists()
     assert shared.exists() and link.is_symlink() and directory.exists()
+    assert wrong_file.is_dir() and wrong_dir.is_file()
 
 
 def test_run_cleanup_keeps_files_referenced_by_other_runs(tmp_path, make_job_source):
@@ -223,19 +229,24 @@ def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, ma
     assert source.job(imported.id) is None
 
 
-def test_file_changed_since_confirmation_cannot_be_deleted(tmp_path, make_job_source):
-    output = tmp_path / "important.out"
-    output.write_text("before")
-    first = _record("run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output)),), stdout_index=0)))
-    source, store = _source(make_job_source, first)
-    old_plan = source.referenced_file_deletion(first.id)
-    output.write_text("contents replaced after dialog opened")
+@pytest.mark.parametrize("directory", [False, True])
+def test_changed_file_or_directory_requires_new_confirmation(tmp_path, make_job_source, directory):
+    path = tmp_path / "output"
+    if directory:
+        path.mkdir()
+        (path / "original.tau").write_text("before")
+    else:
+        path.write_text("before")
+    run = _record("run", tmp_path, FileManifest(outputs=OutputFiles((
+        FileEntry(local_path=str(path), kind="directory" if directory else "file"),
+    ))))
+    source, store = _source(make_job_source, run)
+    plan = source.referenced_file_deletion(run.id)
+    changed = path / "unexpected.tau" if directory else path
+    changed.write_text("contents replaced after dialog opened")
     with pytest.raises(RuntimeError, match="last-modified times"):
-        source.forget(
-            first.id,
-            confirmed=old_plan.confirmed(_paths(old_plan, kind="file", shared=False)),
-        )
-    assert output.read_text() == "contents replaced after dialog opened"
+        source.forget(run.id, confirmed=plan.confirmed((str(path),)))
+    assert changed.read_text() == "contents replaced after dialog opened"
     assert "run" in store.records
 
 
