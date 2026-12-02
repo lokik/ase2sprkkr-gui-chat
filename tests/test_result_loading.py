@@ -697,4 +697,11 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
     assert changed_host.id != latest.id
     assert adopt().id == changed_host.id
 
+    # A previous complete source identity can become current again.
+    host.write_text("first host")
+    assert adopt().id == latest.id
+    pot.write_text("first result")
+    assert adopt().id == earlier.id
+    assert len(controller.result_store.results) == 3
+
 

@@ -216,21 +216,6 @@ class ResultStore:
         return next((record for record in self.results
                      if record.persistent_ref == persistent_ref), None)
 
-    def _existing_import(self, result, output_path, persistent_ref):
-        """Compare a newly imported snapshot, not the current directory."""
-        if persistent_ref is not None:
-            return self.result_for_persistent_ref(persistent_ref)
-        if output_path is None:
-            return None
-        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
-        if files is None:
-            return None
-        for record in reversed(self._results.values()):
-            if record.output_path == output_path and record.files == replace(
-                    files, outputs=replace(files.outputs, captured_at=record.files.outputs.captured_at)):
-                return record
-        return None
-
     def state_for_result(self, record: ResultRecord) -> CalculationStateRecord | None:
         state_id = record.output_state_id or record.input_state_id
         return self._states.get(state_id) if state_id is not None else None
@@ -737,23 +722,26 @@ class ResultStore:
         source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
         parsed_potential_version: FileVersion | None = None,
     ) -> ResultRecord:
-        existing = self._existing_import(result, output_path, persistent_ref)
-        if existing is not None:
-            if persistent_ref is not None:
-                # A persistent run has an authoritative stable identity.
+        if persistent_ref is not None:
+            if (existing := self.result_for_persistent_ref(persistent_ref)) is not None:
                 return existing
-            state = self.state_for_result(existing)
-            same_potential = existing.potential_path == potential_path
-            same_structure_availability = (state is None) == (atoms is None)
-            same_sources = state is None or (
-                state.potential_version == parsed_potential_version
-                and state.source_dependencies == source_dependencies
-            )
-            if same_potential and same_structure_availability and same_sources:
-                return existing
-            # The stdout might be unchanged even though its POTFIL was
-            # overwritten or a previous ambiguous import lacked structure.
-            # Retain the historical record and create the new current state.
+        elif output_path is not None and isinstance(result, TaskResult):
+            files = result_file_manifest(result)
+            if files is not None:
+                for record in reversed(self._results.values()):
+                    if record.output_path != output_path or record.potential_path != potential_path:
+                        continue
+                    state = self.state_for_result(record)
+                    if (state is None) != (atoms is None):
+                        continue
+                    if state is not None and (
+                        state.potential_version != parsed_potential_version
+                        or state.source_dependencies != source_dependencies
+                    ):
+                        continue
+                    if record.files == replace(files, outputs=replace(
+                            files.outputs, captured_at=record.files.outputs.captured_at)):
+                        return record
 
         if atoms is None:
             return self._add_result(
