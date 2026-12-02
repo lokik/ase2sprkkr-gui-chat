@@ -263,9 +263,12 @@ def test_incomplete_imported_split_contour_is_reported_without_rewriting_input()
     parameters = InputParameters.create("scf")
     parameters.CONTROL.FSOHFF.set(True)
     dialog = GuidedInputParametersDialog("scf", parameters)
-    assert not dialog.session.is_modified()
+    dialog.show()
+    application.processEvents()
     assert not dialog._commit_pending()
+    assert not dialog.session.is_modified()
     assert dialog.navigation.currentRow() == dialog._page_indexes["energy"]
+    assert dialog.editors_for(("ENERGY", "GRID"))[-1].control.hasFocus()
     for name in ("GRID", "NE"):
         editor = dialog.editors_for(("ENERGY", name))[-1]
         if name == "GRID":
