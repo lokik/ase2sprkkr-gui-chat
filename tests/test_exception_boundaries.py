@@ -30,66 +30,32 @@ def _raise(error):
     raise error
 
 
-def test_load_reports_parser_error(monkeypatch, tmp_path, application):
+@pytest.mark.parametrize("failure", ["parse", "schema", "session"])
+def test_input_load_reports_user_errors_but_propagates_session_errors(monkeypatch, tmp_path, application, failure):
     session = create_input_parameters_session(InputParameters.create("scf"))
     messages = []
-    monkeypatch.setattr(
-        input_parameter_flows.InputParameters,
-        "from_file",
-        lambda _path: _raise(RuntimeError("broken input")),
-    )
-    monkeypatch.setattr(
-        input_parameter_flows.QMessageBox,
-        "critical",
-        lambda _parent, _title, text: messages.append(text),
-    )
 
-    assert not input_parameter_flows.load_input_parameters(
-        session, tmp_path / "broken.inp", None
-    )
-    assert messages == ["Failed to load input parameters:\nbroken input"]
+    def read(_path):
+        if failure == "parse":
+            raise RuntimeError("broken input")
+        return InputParameters.create("dos" if failure == "schema" else "scf")
 
-
-def test_load_does_not_hide_session_error(monkeypatch, tmp_path, application):
-    session = create_input_parameters_session(InputParameters.create("scf"))
-    parameters = InputParameters.create("scf")
-    monkeypatch.setattr(
-        input_parameter_flows.InputParameters,
-        "from_file",
-        lambda _path: parameters,
-    )
-    monkeypatch.setattr(
-        session,
-        "replace_parameters",
-        lambda *_args, **_kwargs: _raise(RuntimeError("session invariant")),
-    )
-
-    with pytest.raises(RuntimeError, match="session invariant"):
-        input_parameter_flows.load_input_parameters(
-            session, tmp_path / "valid.inp", None
-        )
-
-
-def test_wrong_task_is_a_user_facing_load_error(
-    monkeypatch, tmp_path, application
-):
-    session = create_input_parameters_session(InputParameters.create("scf"))
-    monkeypatch.setattr(
-        input_parameter_flows.InputParameters,
-        "from_file",
-        lambda _path: InputParameters.create("dos"),
-    )
-    messages = []
-    monkeypatch.setattr(
-        input_parameter_flows.QMessageBox,
-        "critical",
-        lambda _parent, _title, text: messages.append(text),
-    )
-
-    assert not input_parameter_flows.load_input_parameters(
-        session, tmp_path / "dos.inp", None
-    )
-    assert "Expected SCF input-parameter schema, got DOS." in messages[0]
+    monkeypatch.setattr(input_parameter_flows.InputParameters, "from_file", read)
+    monkeypatch.setattr(input_parameter_flows.QMessageBox, "critical",
+                        lambda _parent, _title, text: messages.append(text))
+    path = tmp_path / "input.inp"
+    if failure == "session":
+        monkeypatch.setattr(session, "replace_parameters",
+                            lambda *a, **kw: _raise(RuntimeError("session invariant")))
+        with pytest.raises(RuntimeError, match="session invariant"):
+            input_parameter_flows.load_input_parameters(session, path, None)
+        assert not messages
+    else:
+        assert not input_parameter_flows.load_input_parameters(session, path, None)
+        assert messages == [("Failed to load input parameters:\nbroken input" if failure == "parse"
+                             else messages[0])]
+        if failure == "schema":
+            assert "Expected SCF input-parameter schema, got DOS." in messages[0]
 
 
 def test_text_editor_flow_does_not_hide_dialog_error(monkeypatch, application):
@@ -123,27 +89,34 @@ def test_guided_expert_does_not_hide_dialog_error(monkeypatch, application):
 
 
 @pytest.mark.parametrize("kind", ["structure", "input", "output"])
-def test_workspace_load_does_not_hide_controller_error(monkeypatch, tmp_path, application, kind):
+@pytest.mark.parametrize("controller_failure", [False, True])
+def test_workspace_load_reports_backend_errors_but_not_controller_errors(monkeypatch, tmp_path, application, kind, controller_failure):
     controller = WorkspaceController()
-    fail = lambda *_args, **_kwargs: _raise(RuntimeError("controller invariant"))
     if kind == "structure":
-        monkeypatch.setattr(controller, "replace_structure", fail)
-        monkeypatch.setattr(workspace_file_flows, "ase_read", lambda _path: Atoms("Fe"))
-        load, path = workspace_file_flows.load_structure, tmp_path / "Fe.cif"
+        reader, reader_name, loaded = workspace_file_flows, "ase_read", Atoms("Fe")
+        method, load, path = "replace_structure", workspace_file_flows.load_structure, tmp_path / "Fe.cif"
+        message = "Failed to load structure:"
     elif kind == "input":
-        monkeypatch.setattr(controller, "replace_input_parameters", fail)
-        monkeypatch.setattr(workspace_file_flows.InputParameters, "from_file", lambda _path: object())
-        load, path = workspace_file_flows.load_input_parameters, tmp_path / "Fe.inp"
+        reader, reader_name, loaded = workspace_file_flows.InputParameters, "from_file", object()
+        method, load, path = "replace_input_parameters", workspace_file_flows.load_input_parameters, tmp_path / "Fe.inp"
+        message = "Failed to load input parameters:"
     else:
-        monkeypatch.setattr(controller, "adopt_external_result", fail)
+        reader, reader_name = workspace_file_flows, "load_result_file"
         loaded = SimpleNamespace(potential_path=None, output_path=None)
-        monkeypatch.setattr(workspace_file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
-        load, path = workspace_file_flows.load_output, tmp_path / "Fe.out"
+        method, load, path = "adopt_external_result", workspace_file_flows.load_output, tmp_path / "Fe.out"
+        message = "Failed to load SPR-KKR output:"
     messages = []
     monkeypatch.setattr(workspace_file_flows.QMessageBox, "critical", lambda _parent, _title, text: messages.append(text))
-    with pytest.raises(RuntimeError, match="controller invariant"):
-        load(controller, object(), path, None)
-    assert messages == []
+    if controller_failure:
+        monkeypatch.setattr(reader, reader_name, lambda *a, **kw: loaded)
+        monkeypatch.setattr(controller, method, lambda *a, **kw: _raise(RuntimeError("controller invariant")))
+        with pytest.raises(RuntimeError, match="controller invariant"):
+            load(controller, object(), path, None)
+        assert not messages
+    else:
+        monkeypatch.setattr(reader, reader_name, lambda *a, **kw: _raise(RuntimeError(kind + " parse")))
+        assert not load(controller, object(), path, None)
+        assert messages == [message + "\n" + kind + " parse"]
 
 
 def test_workspace_structure_save_does_not_hide_controller_error(
@@ -171,51 +144,6 @@ def test_workspace_structure_save_does_not_hide_controller_error(
     with pytest.raises(RuntimeError, match="controller invariant"):
         workspace_file_flows.save_structure(Controller(), object(), None)
     assert messages == []
-
-
-def test_workspace_file_loads_still_report_backend_errors(
-    monkeypatch, tmp_path, application
-):
-    controller = WorkspaceController()
-    messages = []
-    monkeypatch.setattr(
-        workspace_file_flows.QMessageBox,
-        "critical",
-        lambda _parent, _title, text: messages.append(text),
-    )
-
-    monkeypatch.setattr(
-        workspace_file_flows,
-        "ase_read",
-        lambda _path: _raise(RuntimeError("structure parse")),
-    )
-    assert not workspace_file_flows.load_structure(
-        controller, object(), tmp_path / "Fe.cif", None
-    )
-
-    monkeypatch.setattr(
-        workspace_file_flows.InputParameters,
-        "from_file",
-        lambda _path: _raise(RuntimeError("input parse")),
-    )
-    assert not workspace_file_flows.load_input_parameters(
-        controller, object(), tmp_path / "Fe.inp", None
-    )
-
-    monkeypatch.setattr(
-        workspace_file_flows,
-        "load_result_file",
-        lambda _path, **_kwargs: _raise(RuntimeError("output parse")),
-    )
-    assert not workspace_file_flows.load_output(
-        controller, object(), tmp_path / "Fe.out", None
-    )
-
-    assert messages == [
-        "Failed to load structure:\nstructure parse",
-        "Failed to load input parameters:\ninput parse",
-        "Failed to load SPR-KKR output:\noutput parse",
-    ]
 
 
 class _ValidationParameters:

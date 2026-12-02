@@ -152,25 +152,10 @@ def test_profile_form_defaults_to_simple_with_only_common_settings():
     assert not form.psij_backend.isHidden()
     assert form.psij_url.isHidden()
     assert form._psij_form.labelForField(form.psij_url).isHidden()
-    form.close()
-
-
-def test_profile_form_expert_switch_restores_all_advanced_fields():
-    _application = _app()
-    form = ProfileForm()
-    form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
     form.mode.setCurrentIndex(form.mode.findData("expert"))
-    for field in (
-        form.executable_suffix,
-        form.ssh_options,
-        form.remote_command,
-        form.input_sync,
-        form.output_sync,
-        form.psij_url,
-        form.mpi_warning,
-    ):
+    for field in (form.executable_suffix, form.ssh_options, form.remote_command,
+                  form.input_sync, form.output_sync, form.psij_url, form.mpi_warning):
         assert not field.isHidden()
-
     form.mpi.set_value(8)
     assert form.mpi_warning.isHidden()
     form.mode.setCurrentIndex(form.mode.findData("simple"))
@@ -234,6 +219,13 @@ def test_supervision_is_available_for_local_and_ssh_in_simple_mode():
     form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
     assert form.supervised.isHidden()
     assert form.values()["backend"] == "psij"
+    for executor, supervised in (("local", False), ("ssh", True)):
+        form.load(ProfileDraft("default", {"executor": executor}))
+        assert form.supervised.isChecked() is supervised
+        assert "backend" not in form.values()
+    form.kind.setCurrentIndex(form.kind.findData("local"))
+    assert not form.supervised.isChecked()
+    assert "backend" not in form.values()
     form.close()
 
 
@@ -263,19 +255,6 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     assert form.supervised.isChecked()
     form.supervised.setChecked(False)
     assert form.values()["backend"] == "direct"
-    form.close()
-
-
-def test_profile_without_explicit_backend_uses_transport_specific_default():
-    _application = _app()
-    form = ProfileForm()
-    for executor, supervised in (("local", False), ("ssh", True)):
-        form.load(ProfileDraft("default", {"executor": executor}))
-        assert form.supervised.isChecked() is supervised
-        assert "backend" not in form.values()
-    form.kind.setCurrentIndex(form.kind.findData("local"))
-    assert not form.supervised.isChecked()
-    assert "backend" not in form.values()
     form.close()
 
 

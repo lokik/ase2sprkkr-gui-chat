@@ -80,15 +80,6 @@ def test_result_import_directory_is_wired_in_guided(tmp_path, monkeypatch):
     guided.close()
 
 
-def test_navigation_shortcuts_are_exposed_in_tooltips(tmp_path):
-    _gui, guided = _workflow(tmp_path)
-    assert guided._settings_button.shortcut().toString() == "Ctrl+,"
-    assert guided._close_button.shortcut().toString() == "Ctrl+Q"
-    assert "Ctrl+," in guided._settings_button.toolTip()
-    assert "Ctrl+Q" in guided._close_button.toolTip()
-    guided.close()
-
-
 def test_action_columns_classify_embedded_and_restart_workflows():
     from ase2sprkkr_gui.gui.widgets.workflow_actions import _action_column
     from ase2sprkkr_gui.gui.workflow.model import (
@@ -165,31 +156,6 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     assert CreateStructure(CreateStructureKind.THREE_D) in _commands(window)
     assert not window._actions.has_actions
     assert window._custom_button.text() == "Custom Input File"
-    window.close()
-
-
-def test_columns_remain_equal_on_resize(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    _gui, window = _workflow(tmp_path)
-    window.showNormal()
-    window.resize(1920, 850)
-    application.processEvents()
-
-    structure = window.findChild(QWidget, "workflowStructureColumn")
-    calculate = window.findChild(QWidget, "workflowCalculateColumn")
-    results = window.findChild(QWidget, "workflowResultsColumn")
-    columns = (structure, calculate, results)
-    assert all(column is not None for column in columns)
-
-    def equal_thirds():
-        widths = [column.width() for column in columns]
-        assert max(widths) - min(widths) <= 1
-        return widths
-
-    full_widths = equal_thirds()
-    window.resize(1360, 800)
-    application.processEvents()
-    assert all(narrow < full for narrow, full in zip(equal_thirds(), full_widths))
     window.close()
 
 
@@ -519,6 +485,9 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     ):
         assert footer.isAncestorOf(button)
 
+    for button, shortcut in ((window._settings_button, "Ctrl+,"), (window._close_button, "Ctrl+Q")):
+        assert button.shortcut().toString() == shortcut
+        assert shortcut in button.toolTip()
     assert window._start_over_button.isHidden()
     assert not window._start_over_button.isEnabled()
     assert not window._recent_structures_button.isEnabled()

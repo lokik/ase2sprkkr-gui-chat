@@ -1,6 +1,8 @@
 """Recompute a historical result as a detached run, never a workspace input edit."""
 from __future__ import annotations
 
+import pytest
+
 from types import SimpleNamespace
 
 from ase import Atoms
@@ -57,141 +59,62 @@ def _assert_detached_request(calls, controller, recent_files, parent, edited,
     return request
 
 
-def test_non_guided_result_recompute_uses_expert_and_detached_request(monkeypatch):
-    historical = InputParameters.create("TORQUE")
+@pytest.mark.parametrize("effective_task", ["torque", "spleed"])
+@pytest.mark.parametrize("stale", [False, True])
+def test_expert_recompute_uses_effective_task_and_checks_structure_revision(monkeypatch, effective_task, stale):
+    definition = "TORQUE" if effective_task == "torque" else "ARPES"
+    historical = InputParameters.create(definition)
+    if effective_task == "spleed":
+        historical.TASK.TASK = "SPLEED"
+    assert historical.task_name.lower() == effective_task
     edited = historical.copy(copy_values=True)
-    record = SimpleNamespace(task_name="torque", input_parameters=historical)
+    record = SimpleNamespace(task_name=effective_task, input_parameters=historical)
     replacements = []
     controller = _controller(record, replacements)
     controller.directory = None
-    input_generation = controller.input_parameters_generation
+    generation = controller.input_parameters_generation
     workspace_input = controller.input_parameters
-    editor_calls = []
+    parent, recent, projects = object(), object(), object()
+    editor_calls, launch_calls, messages = [], [], []
 
     def edit(parameters, *, parent, atoms, directory, recent_files):
         assert directory == controller.directory
         editor_calls.append((parameters, parent, atoms, recent_files))
+        if stale:
+            controller.structure_generation = object()
         return edited
 
-    monkeypatch.setattr(calculation_flow, "edit_input_parameters", edit)
     launched = object()
-    launch_calls = []
 
     def run(controller_arg, recent_files, parent, **kwargs):
         launch_calls.append((controller_arg, recent_files, parent, kwargs))
         return launched
 
-    monkeypatch.setattr(calculation_flow, "run_calculation", run)
-    parent = object()
-    recent_files = object()
-    project_repository = object()
-
-    assert calculation_flow.recompute_result(
-        controller, recent_files, parent, 17,
-        project_repository=project_repository,
-    ) is launched
-
-    assert len(editor_calls) == 1
-    editor_parameters, editor_parent, editor_atoms, editor_recent = editor_calls[0]
-    assert editor_recent is recent_files
-    assert editor_parameters is not historical
-    assert editor_parameters.task_name.lower() == "torque"
-    assert editor_parent is parent
-    assert editor_atoms is controller.atoms
-    request = _assert_detached_request(
-        launch_calls, controller, recent_files, parent, edited,
-        task="torque", project_repository=project_repository,
-    )
-    assert request.input_parameters is not historical
-    assert replacements == []
-    assert controller.input_parameters is workspace_input
-    assert controller.input_parameters_generation is input_generation
-
-
-def test_recompute_uses_effective_task_without_adopting_expert_input(monkeypatch):
-    historical = InputParameters.create("ARPES")
-    historical.TASK.TASK = "SPLEED"
-    edited = historical.copy(copy_values=True)
-    assert historical.definition_name.upper() == "ARPES"
-    assert historical.task_name.upper() == "SPLEED"
-    record = SimpleNamespace(task_name="spleed", input_parameters=historical)
-    replacements = []
-    controller = _controller(record, replacements)
-    workspace_input = controller.input_parameters
-    input_generation = controller.input_parameters_generation
-    editor_calls = []
-
-    def edit(parameters, *, parent, atoms, directory, recent_files):
-        assert directory == controller.directory
-        editor_calls.append((parameters, parent, atoms, recent_files))
-        return edited
-
     monkeypatch.setattr(calculation_flow, "edit_input_parameters", edit)
-    monkeypatch.setattr(
-        calculation_flow, "GuidedInputParametersDialog",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("Effective SPLEED must use the Expert editor")
-        ),
-    )
-    launched = object()
-    launch_calls = []
-
-    def run(controller_arg, recent_files, parent, **kwargs):
-        launch_calls.append((controller_arg, recent_files, parent, kwargs))
-        return launched
-
+    monkeypatch.setattr(calculation_flow, "GuidedInputParametersDialog",
+                        lambda *a, **kw: pytest.fail("Effective task must use Expert"))
     monkeypatch.setattr(calculation_flow, "run_calculation", run)
-    parent = object()
-    recent_files = object()
-
-    assert calculation_flow.recompute_result(
-        controller, recent_files, parent, 18,
-    ) is launched
-
+    monkeypatch.setattr(calculation_flow.QMessageBox, "warning",
+                        lambda _parent, title, message: messages.append((title, message)))
+    result = calculation_flow.recompute_result(controller, recent, parent, 17, project_repository=projects)
     assert len(editor_calls) == 1
-    editor_parameters, editor_parent, editor_atoms, editor_recent = editor_calls[0]
-    assert editor_recent is recent_files
-    assert editor_parameters is not historical
-    assert editor_parameters.definition_name.upper() == "ARPES"
-    assert editor_parameters.task_name.upper() == "SPLEED"
-    assert editor_parent is parent
-    assert editor_atoms is controller.atoms
-    request = _assert_detached_request(
-        launch_calls, controller, recent_files, parent, edited, task="spleed",
-    )
-    assert request.input_parameters.definition_name.upper() == "ARPES"
+    parameters, editor_parent, atoms, editor_recent = editor_calls[0]
+    assert parameters is not historical
+    assert parameters.definition_name.upper() == definition
+    assert parameters.task_name.lower() == effective_task
+    assert (editor_parent, atoms, editor_recent) == (parent, controller.atoms, recent)
+    if stale:
+        assert result is None
+        assert messages[0][0] == "Structure Changed"
+        assert not launch_calls
+    else:
+        assert result is launched
+        request = _assert_detached_request(launch_calls, controller, recent, parent, edited,
+                                          task=effective_task, project_repository=projects)
+        assert request.input_parameters is not historical
+        assert request.input_parameters.definition_name.upper() == definition
     assert replacements == []
     assert controller.input_parameters is workspace_input
-    assert controller.input_parameters_generation is input_generation
+    assert controller.input_parameters_generation is generation
 
 
-def test_expert_recompute_rejects_stale_structure_before_launch(monkeypatch):
-    historical = InputParameters.create("TORQUE")
-    record = SimpleNamespace(input_parameters=historical)
-    replacements = []
-    controller = _controller(record, replacements)
-    messages = []
-
-    def change_structure_while_editing(*_args, **_kwargs):
-        controller.structure_generation = object()
-        return historical.copy(copy_values=True)
-
-    monkeypatch.setattr(
-        calculation_flow, "edit_input_parameters", change_structure_while_editing,
-    )
-    monkeypatch.setattr(
-        calculation_flow.QMessageBox, "warning",
-        lambda _parent, title, message: messages.append((title, message)),
-    )
-    monkeypatch.setattr(
-        calculation_flow, "run_calculation",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("Stale structure must not be submitted")
-        ),
-    )
-
-    assert calculation_flow.recompute_result(
-        controller, object(), None, 19,
-    ) is None
-    assert messages and messages[0][0] == "Structure Changed"
-    assert replacements == []

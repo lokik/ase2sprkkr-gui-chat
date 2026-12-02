@@ -41,35 +41,6 @@ def application():
     return QApplication.instance() or QApplication([])
 
 
-def test_run_dialog_edits_both_identifiers_without_mutating_inputs(application, tmp_path):
-    parameters = _Parameters()
-    dialog = ProfileSelectionDialog(input_parameters=parameters, store=_Profiles(), directory=str(tmp_path))
-
-    assert dialog.dataset_edit.text() == "original"
-    assert dialog.adsi_edit.text() == "SCF"
-    assert "DATASET" in dialog.dataset_edit.toolTip()
-    assert "ADSI" in dialog.adsi_edit.toolTip()
-
-    dialog.dataset_edit.setText("Fe_bcc_02")
-    dialog.adsi_edit.setText("relaxed")
-    dialog.accept()
-
-    assert dialog.identification() == RunIdentification("Fe_bcc_02", "relaxed")
-    assert parameters.CONTROL.DATASET() == "original"
-    assert parameters.CONTROL.ADSI() == "SCF"
-    dialog.close()
-
-
-def test_empty_dataset_means_automatic_naming(application, tmp_path):
-    dialog = ProfileSelectionDialog(
-        input_parameters=_Parameters(), store=_Profiles(), directory=str(tmp_path)
-    )
-    dialog.dataset_edit.clear()
-    dialog.accept()
-    assert dialog.identification().dataset is None
-    dialog.close()
-
-
 @pytest.mark.parametrize("field,value", [
     ("dataset_edit", "-3"), ("dataset_edit", "Fe$(id)"),
     ("dataset_edit", "Fe;id"), ("adsi_edit", "bad#name"),
@@ -93,17 +64,22 @@ def test_run_dialog_rejects_unsafe_identifiers(application, monkeypatch, tmp_pat
 @pytest.mark.parametrize("dataset,adsi", [
     ("sub/-Fe+@%!:^~", "SCF"), ("Fe", "labels/-run+@%!:^~"),
     ("Železo", "běh"), (".Fe", ""), ("../Fe", "-3"),
+    ("Fe_bcc_02", "relaxed"), ("", "SCF"),
 ])
 def test_run_dialog_accepts_native_identifiers(application, tmp_path, dataset, adsi):
     parameters = _Parameters()
     dialog = ProfileSelectionDialog(
         input_parameters=parameters, store=_Profiles(), directory=str(tmp_path),
     )
+    assert dialog.dataset_edit.text() == "original"
+    assert dialog.adsi_edit.text() == "SCF"
+    assert "DATASET" in dialog.dataset_edit.toolTip()
+    assert "ADSI" in dialog.adsi_edit.toolTip()
     dialog.dataset_edit.setText(dataset)
     dialog.adsi_edit.setText(adsi)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
-    assert dialog.identification() == RunIdentification(dataset, adsi)
+    assert dialog.identification() == RunIdentification(dataset or None, adsi)
     assert parameters.CONTROL.DATASET() == "original"
     assert parameters.CONTROL.ADSI() == "SCF"
 
@@ -177,9 +153,15 @@ def test_accepted_run_identification_overrides_only_request(application, monkeyp
     )
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
 
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is not None
+    generation = controller.input_parameters_generation
+    recent = RecentFiles(tmp_path / "recent.json")
+    with monkeypatch.context() as patch:
+        patch.setattr(calculation_flow, "_select_profile", lambda *a, **kw: (False, None, None, None, None, False, False))
+        assert calculation_flow.run_calculation(controller, recent, object()) is None
+        assert not captured
+        assert controller.input_parameters is parameters
+        assert controller.input_parameters_generation == generation
+    assert calculation_flow.run_calculation(controller, recent, object()) is not None
     launched = captured["request"].input_parameters
     assert launched is not parameters
     assert launched.CONTROL.DATASET() == "new_dataset"
@@ -188,30 +170,7 @@ def test_accepted_run_identification_overrides_only_request(application, monkeyp
     assert controller.input_parameters.CONTROL.ADSI() == "SCF"
 
 
-def test_cancelling_run_dialog_leaves_workspace_unchanged(application, monkeypatch, tmp_path):
-    parameters = _Parameters()
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=parameters,
-            directory=str(tmp_path),
-        )
-    )
-    generation = controller.input_parameters_generation
-    monkeypatch.setattr(
-        calculation_flow, "_select_profile",
-        lambda _parent, **_kwargs: (False, None, None, None, None, False, False),
-    )
-
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is None
-    assert controller.input_parameters is parameters
-    assert controller.input_parameters_generation == generation
-
-
-
-@pytest.mark.parametrize("edit_timing", ["none", "before_submission_ack", "after_submission_ack"])
+@pytest.mark.parametrize("edit_timing", ["none", "before_submission_ack", "after_submission_ack", "override"])
 def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     application, monkeypatch, tmp_path, edit_timing,
 ):
@@ -244,10 +203,11 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
 
     recent = RecentFiles(tmp_path / "recent.json")
+    override = {"request_override": controller.create_calculation_request()} if edit_timing == "override" else {}
     assert calculation_flow.run_calculation(
         controller, recent, object(),
         select_profile=False,
-        on_result_loaded=lambda _loaded, _request: ResultAdoption(),
+        on_result_loaded=lambda _loaded, _request: ResultAdoption(), **override,
     ) is not None
     # Preparing the monitor is not sufficient; the backend must accept submit.
     assert controller.has_unsaved_input_parameters
@@ -270,51 +230,6 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
         potential_error=None, directory=str(tmp_path),
     ))
     assert controller.has_unsaved_input_parameters is changed
-
-
-def test_submitted_host_run_does_not_mark_unrelated_workspace_inputs_saved(
-    application, monkeypatch, tmp_path,
-):
-    """An explicit request override is not the workspace's input document."""
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from ase2sprkkr_gui.gui.application.workspace_controller import ResultAdoption
-
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(dataset="workspace"),
-            directory=str(tmp_path),
-        )
-    )
-    host_request = controller.create_calculation_request()
-    launched = {}
-
-    class Window:
-        def __init__(self, **kwargs):
-            launched.update(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object(),
-        select_profile=False, request_override=host_request,
-        on_result_loaded=lambda _loaded, _request: ResultAdoption(),
-    ) is not None
-
-    launched["on_submitted"](str(tmp_path / "host_SCF.inp"))
-    assert controller.has_unsaved_input_parameters
-    launched["on_finished"](LoadedResult(
-        result=None, output_path=None, potential_path=None, atoms=None,
-        potential_error=None, directory=str(tmp_path),
-    ))
-    assert controller.has_unsaved_input_parameters
-
 
 
 @pytest.mark.parametrize("preparation_succeeds", [True, False])

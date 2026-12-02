@@ -742,25 +742,10 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     assert dialog.file_table.topLevelItem(0).flags() & checkable
     assert dialog.file_table.topLevelItem(1).flags() & checkable
     assert not (dialog.file_table.topLevelItem(2).flags() & checkable)
-    dialog.select_none()
-    assert dialog.selected_files == dialog.selected_remote_files == ()
-    dialog.close()
-
-
-def test_shared_ssh_files_are_not_bulk_selected_as_unshared(tmp_path):
-    _app = QApplication.instance() or QApplication([])
-    from PyQt6.QtWidgets import QMessageBox
-    local = tmp_path / "own.out"
-    local.write_text("local")
-    remote = "/remote/Fe.pot"
-    dialog = DeleteRunRecordDialog(
-        _job("done", state="finished"),
-        FileDeletionPlan((str(local),), (), (), (), (remote,)),
-    )
     dialog.set_remote_preview(RemoteFileReview(
-        "cluster", (FileDeletionSnapshot(remote, 1700000000000000000, 5, 1, 2),),
-        shared=(remote,),
-        referrers=((remote, ("Run second (DOS, project B)",)),),
+        "cluster", (FileDeletionSnapshot(remote, 1_700_000_000_000_000_000, 8, 1, 3),),
+        shared=(remote,), referrers=((remote, ("Run second (DOS, project B)",)),),
+        unavailable=((missing, "missing"),),
     ))
     dialog.select_unshared_files()
     assert dialog.selected_files == (str(local),)
@@ -768,6 +753,8 @@ def test_shared_ssh_files_are_not_bulk_selected_as_unshared(tmp_path):
     dialog.select_all_files()
     assert dialog.selected_remote_shared_files == (remote,)
     assert "Run second" in dialog.file_table.topLevelItem(1).toolTip(2)
+    dialog.select_none()
+    assert dialog.selected_files == dialog.selected_remote_files == ()
     dialog.close()
 
 
@@ -915,24 +902,12 @@ def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
     )
     assert controller.open_job(job.id, parent)
     assert loaded == [(parent, job.id)]
-    parent.close()
-
-
-def test_open_job_by_id_explains_unavailable_actions(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
-    job = _job("run-17", state="running")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    parent = QWidget()
     warnings = []
-    monkeypatch.setattr(
-        controller_module.QMessageBox, "warning",
-        lambda _parent, title, message: warnings.append((title, message)),
-    )
+    monkeypatch.setattr(controller_module.QMessageBox, "warning",
+                        lambda _parent, title, message: warnings.append((title, message)))
     assert not controller.open_job("no-such-id", parent)
     assert "not found" in warnings[-1][1]
-    source.publish(replace(job, attachable=False,
-                           reattach_unavailable_reason="No saved backend identity"))
+    source.publish(replace(job, attachable=False, reattach_unavailable_reason="No saved backend identity"))
     assert not controller.open_job(job.id, parent)
     assert warnings[-1] == ("Cannot Follow Job", "No saved backend identity")
     job = _job(job.id, state="failed")

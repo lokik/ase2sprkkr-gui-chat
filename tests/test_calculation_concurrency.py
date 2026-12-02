@@ -178,7 +178,8 @@ def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
         execution.run()
 
 
-def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path):
+@pytest.mark.parametrize("structure_changed", [False, True])
+def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path, structure_changed):
     original = Atoms("Fe", cell=(1, 1, 1), pbc=True)
     controller = WorkspaceController(
         WorkspaceState(
@@ -190,8 +191,10 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path):
     source_generation = controller.structure_generation
     draft = ElementAssignmentDraft(controller.atoms)
     request = controller.create_calculation_request()
-    replacement = Atoms("Cu")
-    controller.replace_structure(replacement)
+    replacement = Atoms("Cu") if structure_changed else controller.atoms
+    if structure_changed:
+        controller.replace_structure(replacement)
+    controller.change_directory(str(tmp_path / "next"))
 
     result = TaskResult(None, None, tmp_path, task_name="DOS")
     loaded = load_result(result, fallback_directory=tmp_path)
@@ -200,7 +203,10 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path):
     assert controller.atoms is replacement
     assert controller.result_store.results[0].result is result
     assert controller.result_store.results[0].structure_id == request.structure_id
+    assert controller.directory == str(tmp_path / "next")
 
+    if not structure_changed:
+        return
     change = controller.apply_structure_edit(
         lambda atoms: draft.apply(atoms),
         expected_structure_generation=source_generation,
@@ -232,59 +238,32 @@ def test_reset_advances_each_changed_revision_independently():
     assert controller.active_project_id == "project"
 
 
-def test_structure_file_load_ignores_intervening_input_parameter_change(
-    monkeypatch, tmp_path
-):
+@pytest.mark.parametrize("structure_changed", [False, True])
+def test_structure_file_load_checks_only_its_own_revision(monkeypatch, tmp_path, structure_changed):
     loaded_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
-    history = RecentFiles(tmp_path / "structure-recent.json")
-
-    def read_structure(_path):
-        controller.replace_input_parameters(object())
-        return loaded_atoms
-
-    monkeypatch.setattr(file_flows, "ase_read", read_structure)
-    monkeypatch.setattr(
-        file_flows,
-        "document_change_applied",
-        lambda _parent, change: change is DocumentChange.APPLIED,
-    )
-
-    assert file_flows.load_structure(
-        controller,
-        history,
-        tmp_path / "Fe.cif",
-        object(),
-    )
-    assert controller.atoms is loaded_atoms
-    assert history.paths("structure") == (str((tmp_path / "Fe.cif").resolve()),)
-
-
-def test_structure_file_load_rejects_intervening_structure_change(monkeypatch, tmp_path):
-    loaded_atoms = Atoms("Fe")
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
     newer = Atoms("Ni")
-    history = RecentFiles(tmp_path / "structure-recent.json")
+    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
+    history = RecentFiles(tmp_path / "recent.json")
+    path = (tmp_path / "Fe.cif").resolve()
+    reads = []
 
-    def read_structure(_path):
-        controller.replace_structure(newer)
+    def read_structure(filename):
+        reads.append(filename)
+        if structure_changed:
+            controller.replace_structure(newer)
+        else:
+            controller.replace_input_parameters(object())
         return loaded_atoms
 
     monkeypatch.setattr(file_flows, "ase_read", read_structure)
-    monkeypatch.setattr(
-        file_flows,
-        "document_change_applied",
-        lambda _parent, change: change is DocumentChange.APPLIED,
-    )
-
-    assert not file_flows.load_structure(
-        controller,
-        history,
-        tmp_path / "Fe.cif",
-        object(),
-    )
-    assert controller.atoms is newer
-    assert history.paths("structure") == ()
+    monkeypatch.setattr(file_flows, "document_change_applied",
+                        lambda _parent, change: change is DocumentChange.APPLIED)
+    parent = QWidget()
+    assert bool(file_flows.load_structure(controller, history, path, parent)) is not structure_changed
+    assert reads == [path]
+    assert controller.atoms is (newer if structure_changed else loaded_atoms)
+    assert history.paths("structure") == (() if structure_changed else (str(path),))
+    parent.close()
 
 
 def test_external_result_load_survives_intervening_workspace_change(monkeypatch, tmp_path):
@@ -310,51 +289,3 @@ def test_external_result_load_survives_intervening_workspace_change(monkeypatch,
     assert controller.result_store.results[0].result is result
 
 
-def test_directory_change_does_not_discard_completed_calculation_result(tmp_path):
-    original_directory = tmp_path / "first"
-    next_directory = tmp_path / "next"
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(1),
-            directory=str(original_directory),
-        )
-    )
-    request = controller.create_calculation_request()
-    result = TaskResult(None, None, original_directory, task_name="DOS")
-    loaded = load_result(result, fallback_directory=original_directory)
-
-    controller.change_directory(str(next_directory))
-    adoption = controller.adopt_calculation_result(loaded, request=request)
-
-    assert not adoption.workspace_updated
-    assert controller.result_store.results[0].result is result
-    assert controller.directory == str(next_directory)
-
-
-def test_structure_file_is_parsed_before_structure_revision_checked(monkeypatch, tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    parent = QWidget()
-    atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    reads = []
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
-    history = RecentFiles(tmp_path / "recent.json")
-
-    def read(path):
-        reads.append(path)
-        controller.replace_structure(Atoms("Ni"))
-        return atoms
-
-    monkeypatch.setattr(file_flows, "ase_read", read)
-    monkeypatch.setattr(
-        file_flows,
-        "document_change_applied",
-        lambda _parent, change: change is DocumentChange.APPLIED,
-    )
-
-    assert not file_flows.load_structure(
-        controller, history, tmp_path / "Fe.cif", parent
-    )
-    assert reads == [(tmp_path / "Fe.cif").resolve()]
-    assert history.paths("structure") == ()
-    parent.close()

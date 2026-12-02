@@ -92,7 +92,7 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     again.close()
 
 
-def test_cancel_create_project_preserves_selection(
+def test_project_creation_error_does_not_close_execution_dialog(
     application, monkeypatch, tmp_path
 ):
     repository = ProjectRepository(tmp_path / "projects")
@@ -104,23 +104,9 @@ def test_cancel_create_project_preserves_selection(
     )
     monkeypatch.setattr(ProjectEditDialog, "exec", lambda self: self.DialogCode.Rejected)
     dialog.new_project_button.click()
-
     assert dialog.project_id() == current.id
     assert dialog.project_selector.count() == 2
-    assert [project.name for project in repository.projects()] == ["Current"]
-    dialog.close()
-
-
-def test_project_creation_error_does_not_close_execution_dialog(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    current = repository.create("Current")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=current.id,
-        directory=str(tmp_path),
-    )
+    assert repository.projects() == (current,) or list(repository.projects()) == [current]
     monkeypatch.setattr(
         ProjectEditDialog, "exec",
         lambda self: (self.name_edit.setText("Invalid") or self.DialogCode.Accepted),
@@ -145,7 +131,8 @@ def test_project_creation_error_does_not_close_execution_dialog(
     dialog.close()
 
 
-def test_project_directory_switch_and_manual_override(application, tmp_path):
+@pytest.mark.parametrize("browse", [True, False])
+def test_project_directory_switch_and_manual_override(application, tmp_path, monkeypatch, browse):
     repository = ProjectRepository(tmp_path / "projects")
     first_directory = tmp_path / "project_work"
     second_directory = tmp_path / "other_work"
@@ -172,8 +159,13 @@ def test_project_directory_switch_and_manual_override(application, tmp_path):
 
     # An explicit directory is a per-run override, even after switching projects.
     manual = str(tmp_path / "manual")
-    dialog.directory_edit.setText(manual)
-    dialog._directory_edited(manual)
+    if browse:
+        monkeypatch.setattr(profiles_module.QFileDialog, "getExistingDirectory", lambda *_args: manual)
+        dialog._browse_directory()
+    else:
+        from PyQt6.QtTest import QTest
+        dialog.directory_edit.clear()
+        QTest.keyClicks(dialog.directory_edit, manual)
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(first.id))
     assert dialog.directory_name() == manual
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
@@ -212,32 +204,6 @@ def test_active_project_directory_is_default_on_dialog_open(application, tmp_pat
     assert dialog.directory_name() == str(project_directory)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-
-
-@pytest.mark.parametrize("browse", [True, False])
-def test_explicit_run_directory_survives_project_change(
-    application, monkeypatch, tmp_path, browse,
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    first = repository.create("First", directory=tmp_path / "first")
-    second = repository.create("Second", directory=tmp_path / "second")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=first.id,
-    )
-    assert dialog.directory_name() == str(tmp_path / "first")
-
-    chosen = str(tmp_path / "chosen")
-    if browse:
-        monkeypatch.setattr(profiles_module.QFileDialog, "getExistingDirectory", lambda *_args: chosen)
-        dialog._browse_directory()
-    else:
-        from PyQt6.QtTest import QTest
-        dialog.directory_edit.clear()
-        QTest.keyClicks(dialog.directory_edit, chosen)
-    assert dialog.directory_name() == chosen
-    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
-    assert dialog.directory_name() == chosen
     dialog.close()
 
 

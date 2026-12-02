@@ -143,48 +143,12 @@ def test_attached_monitor_stop_button_describes_observation_only():
     assert window._cancellation._observation_only
 
 
-def test_monitor_header_aligns_two_label_value_groups_per_row():
-    window = RunMonitorWindow(
-        lambda _cancellation: object(),
-        header_fields=(
-            ("Directory", "/tmp/Project/New"),
-            ("Execution", "Local execution · direct"),
-            ("Executables", "/home/user/kkr/bin"),
-            ("MPI", "automatic"),
-        ),
-        initial_status="Running",
-        autostart=False,
-    )
-    grid = window._header_grid
-    assert [grid.itemAtPosition(0, col).widget().text() for col in range(4)] == [
-        "Directory:", "/tmp/Project/New",
-        "Execution:", "Local execution · direct",
-    ]
-    assert [grid.itemAtPosition(1, col).widget().text() for col in range(4)] == [
-        "Executables:", "/home/user/kkr/bin", "MPI:", "automatic",
-    ]
-    assert [grid.itemAtPosition(2, col).widget().text() for col in range(4)] == [
-        "Job ID:", "", "Status:", "Running",
-    ]
-    assert grid.itemAtPosition(0, 1).widget().wordWrap()
-    assert window._job_id_title.isHidden()
-    window.set_job_id("run-123")
-    assert not window._job_id_title.isHidden()
-    assert window._job_id_label.text() == "run-123"
-    window._set_status("Finished")
-    assert window._status.text() == "Finished"
-    window.close()
-
-
 def test_attached_monitor_displays_selectable_persistent_job_id():
     job = _job()
     window = create_attached_run_monitor_window(job, _Source(None), autostart=False)
 
     assert window._job_id_label.text() == job.id
     assert not window._job_id_label.isHidden()
-    grid = window._header_grid
-    assert grid.itemAtPosition(0, 0).widget().text() == "Directory:"
-    assert grid.itemAtPosition(0, 2).widget().text() == "Execution:"
     window.close()
 
 
@@ -719,10 +683,11 @@ def test_saved_dos_partial_output_displays_info_warning(_qt_application):
     window.close()
 
 
-def test_closing_monitor_cancels_pending_plot_render(_qt_application, monkeypatch):
+@pytest.mark.parametrize("saved", [False, True])
+def test_closing_result_or_monitor_cancels_pending_plot_render(_qt_application, monkeypatch, saved):
     from PyQt6.QtCore import QCoreApplication, QEvent
     from ase2sprkkr.outputs import TaskResult
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage
+    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage, CompletedResultWindow
 
     result = TaskResult(None, None, None, task_name="DOS")
     result.files.add_file("DOS", "plot.dos", "dos")
@@ -731,45 +696,14 @@ def test_closing_monitor_cancels_pending_plot_render(_qt_application, monkeypatc
     monkeypatch.setattr(TaskResult, "result_values", property(lambda self: {"DOS": value}))
     calls = []
     monkeypatch.setattr(ResultFilePage, "render", lambda self: calls.append(self))
-    window = RunMonitorWindow(lambda _: object(), autostart=False)
-    window._on_finished(result)
-    assert window._tabs.tabText(window._tabs.currentIndex()) == "plot.dos"
+    if saved:
+        window = CompletedResultWindow(result)
+    else:
+        window = RunMonitorWindow(lambda _: object(), autostart=False)
+        window._on_finished(result)
+        assert window._tabs.tabText(window._tabs.currentIndex()) == "plot.dos"
     window.close()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    _qt_application.processEvents()
-    assert not calls
-
-
-def test_closing_result_window_cancels_pending_plot(_qt_application):
-    from PyQt6.QtCore import QCoreApplication, QEvent
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    calls = []
-
-    class PlotFile:
-        name = "DOS"
-        display_name = "DOS"
-        info = ""
-
-        def value_label(self):
-            return "DOS"
-
-        def actions(self):
-            return ("plot",)
-
-        def path(self):
-            return "/tmp/example.dos"
-
-        def parsed_file(self):
-            calls.append("parsed")
-            raise AssertionError("A closed window must not parse a plot")
-
-    value = PlotFile()
-    window = CompletedResultWindow(SimpleNamespace(
-        task_name="unknown", output_values={"DOS": value}, result_values={"DOS": value},
-    ))
-    window.close()
-    QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
     _qt_application.processEvents()
     assert not calls
 

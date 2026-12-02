@@ -131,32 +131,16 @@ def test_every_mirror_has_one_primary_location():
             assert all(path in primary for path in mirrors)
 
 
-def test_scf_accuracy_page_does_not_treat_plain_slab_as_layered_2d():
-    application = QApplication.instance() or QApplication([])
-    atoms = Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, False))
+@pytest.mark.parametrize("layered", [False, True])
+def test_scf_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(layered):
+    atoms = (semiinfinite_system(bulk("Cu", "sc", a=2.0), (0, 0)) if layered
+             else Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, False)))
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"), atoms=atoms)
-
-    assert dialog.editors_for(("TAU", "NKTAB"))
-    assert not dialog.editors_for(("TAU", "NKTAB2D"))
-    assert not dialog.editors_for(("TAU", "NKTAB3D"))
-
+    assert bool(dialog.editors_for(("TAU", "NKTAB"))) is not layered
+    for name in ("NKTAB2D", "NKTAB3D"):
+        assert bool(dialog.editors_for(("TAU", name))) is layered
     dialog.close()
-    application.processEvents()
-
-
-def test_scf_accuracy_page_uses_2d_kpoint_controls_for_layered_structure():
-    application = QApplication.instance() or QApplication([])
-    atoms = semiinfinite_system(bulk("Cu", "sc", a=2.0), (0, 0))
-    dialog = GuidedInputParametersDialog(
-        "scf", InputParameters.create("scf"), atoms=atoms
-    )
-
-    assert dialog.editors_for(("TAU", "NKTAB2D"))
-    assert dialog.editors_for(("TAU", "NKTAB3D"))
-    assert not dialog.editors_for(("TAU", "NKTAB"))
-
-    dialog.close()
-    application.processEvents()
+    QApplication.instance().processEvents()
 
 
 def test_scf_spec_covers_xband_and_common_input_groups():

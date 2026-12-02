@@ -130,6 +130,7 @@ def _scf_action(plan):
 def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
     history = RecentSnapshot(
         structures=("/tmp/Fe.cif",),
+        inputs=("/tmp/first.inp", "/tmp/second.inp"),
         outputs=("/tmp/scf.out", "/tmp/older.out"),
         last_kind="output",
     )
@@ -188,18 +189,12 @@ def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
     )
 
 
-def test_initial_recent_menu_keeps_empty_kind_visible():
-    plan = WorkflowPlanner().initial_plan(
-        RecentSnapshot(structures=("/tmp/Fe.cif",), last_kind="structure")
-    )
-    load = plan.group(WorkflowSection.LOAD)
-    assert load is not None
-    recent_action = load.actions[-1]
-
-    assert recent_action.menu[0].items
-    assert recent_action.menu[1].items == ()
-    assert recent_action.menu[1].empty_text == "(No recent files)"
-    assert recent_action.menu[1].footer is None
+    empty = WorkflowPlanner().initial_plan(RecentSnapshot(structures=("/tmp/Fe.cif",), last_kind="structure"))
+    menu = empty.group(WorkflowSection.LOAD).actions[-1].menu
+    assert menu[0].items
+    assert menu[1].items == ()
+    assert menu[1].empty_text == "(No recent files)"
+    assert menu[1].footer is None
 
 
 def test_recent_input_is_repeated_from_custom_not_continue():
@@ -446,23 +441,12 @@ def test_real_controller_pending_restart_maps_to_fresh_scf_plan():
 
     assert "SCF status: not converged" in plan.subtitle
     assert _scf_action(plan).command == RunTask("scf")
+    assert _commands(plan, WorkflowSection.CREATE) == (
+        Build2D(Build2DKind.SURFACE), Build2D(Build2DKind.STRUCTURE), BuildEmbedding(),
+    )
     assert _scf_action(plan).title == guided_task_definition("scf").workflow.label
     assert UseForNewCalculation() not in _commands(plan, WorkflowSection.OTHER)
     assert _commands(plan, WorkflowSection.OTHER)[-1] == StartOver()
-
-
-def test_real_controller_build_2d_capability_drives_derived_structure_commands():
-    controller = WorkspaceController(
-        WorkspaceState(atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
-    )
-
-    plan = WorkflowPlanner().for_workspace(controller)
-
-    assert _commands(plan, WorkflowSection.CREATE) == (
-        Build2D(Build2DKind.SURFACE),
-        Build2D(Build2DKind.STRUCTURE),
-        BuildEmbedding(),
-    )
 
 
 def test_workflow_plan_rejects_duplicate_sections():

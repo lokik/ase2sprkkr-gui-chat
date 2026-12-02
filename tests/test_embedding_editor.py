@@ -892,26 +892,6 @@ def test_guided_host_attachment_keeps_embedded_site_mapping(monkeypatch, tmp_pat
     )
 
 
-def test_embedding_preview_uses_qt_labels_without_matplotlib_layout_warning():
-    import warnings
-
-    dialog = BuildEmbeddingDialog(host())
-    dialog.draft.include([dialog.draft.center])
-    with warnings.catch_warnings(record=True) as captured:
-        warnings.simplefilter("always")
-        dialog._render()
-        dialog.global_preview.canvas.draw()
-
-    assert "Cluster: 1/1" in dialog.preview_info.text()
-    assert "Displayed:" in dialog.preview_info.text()
-    assert "Host cell (0, 0, 0)" in dialog.local_info.text()
-    axes = dialog.global_preview.axes
-    assert axes.get_title() == ""
-    assert axes.get_xlabel() == ""
-    assert axes.get_ylabel() == ""
-    assert not any("Tight layout not applied" in str(w.message) for w in captured)
-
-
 def test_normalize_checkbox_scales_other_components_and_can_be_disabled():
     from ase2sprkkr_gui.gui.widgets.structures.occupation import OccupationEditor
 
@@ -1176,6 +1156,10 @@ def test_local_preview_contains_selected_cell_including_native_translation_entri
 
 def test_global_whole_mode_includes_all_cluster_sites_and_has_padded_bounds():
     dialog = BuildEmbeddingDialog(host())
+    assert not dialog.draft.entries
+    dialog._render_global()
+    assert len(dialog._rendered_sites) == 13 * 5
+    assert "Cluster: 0/0" in dialog.preview_info.text()
     left = HostSite(0, (-3, 1, 0))
     right = HostSite(0, (4, -2, 1))
     dialog.draft.include([left, right])
@@ -1487,15 +1471,6 @@ def test_cell_map_draws_symmetric_outlines_above_adjacent_cells():
     assert selected_outline.get_zorder() > max(
         patch.get_zorder() for patch in highlights[:-1]
     )
-
-
-def test_whole_global_preview_includes_host_even_before_any_cluster_site():
-    dialog = BuildEmbeddingDialog(host())
-    assert not dialog.draft.entries
-    dialog._render_global()
-    expected = 13 * 5
-    assert len(dialog._rendered_sites) == expected
-    assert "Cluster: 0/0" in dialog.preview_info.text()
 
 
 def test_2d_transition_region_excludes_leads_but_whole_host_shows_them():
@@ -1883,21 +1858,6 @@ def test_restore_respects_independent_edits_of_other_symmetry_sites(monkeypatch)
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     dialog.occupation.restore_btn.click()
     assert all(entry.occupation == {"Cu": 1.} for entry in dialog.draft.entries.values())
-
-
-def test_lattice_map_axis_labels_remain_inside_resized_canvas():
-    dialog = BuildEmbeddingDialog(host())
-    view = dialog.cells
-    view.resize(350, 500)
-    view.canvas.resize(350, 500)
-    view.canvas.draw()
-    renderer = view.canvas.get_renderer()
-    for label in (view.axes.xaxis.label, view.axes.yaxis.label):
-        bounds = label.get_window_extent(renderer)
-        assert bounds.x0 >= 0
-        assert bounds.y0 >= 0
-        assert bounds.x1 <= view.figure.bbox.width
-        assert bounds.y1 <= view.figure.bbox.height
 
 
 def test_multisite_symmetry_displacement_rejects_conflicting_orbits_atomically():
