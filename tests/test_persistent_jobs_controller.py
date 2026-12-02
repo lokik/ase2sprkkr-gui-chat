@@ -1131,42 +1131,44 @@ def test_closed_result_window_can_be_created_again(monkeypatch):
 
 
 def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatch, tmp_path, make_job_source):
-    from kkrunner import MemoryRunStore, RunManager, RunStore
+    from kkrunner import MemoryRunStore, RunManager, RunStore, RunState, RunFileState
+    from kkrunner.runs import RunRecord
     from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 
     app = QApplication.instance() or QApplication([])
     disk, memory = RunManager(RunStore(tmp_path / "runs")), RunManager(MemoryRunStore())
+    same = RunRecord.new(directory=tmp_path).id
     for manager in (disk, memory):
-        manager.store.save(replace(manager.new_record(run_id="same", directory=tmp_path,
-                           metadata={"ase2sprkkr": {"task": "SCF"}}), state="running"))
+        manager.store.save(replace(RunRecord.new(run_id=same, directory=tmp_path,
+                           metadata={"ase2sprkkr": {"task": "SCF"}}), state=RunState.RUNNING, file_state=RunFileState.WAITING))
     source = make_job_source(disk, session_manager=memory)
     controller = PersistentJobsController(source)
     view = _view()
     controller.bind_view(view)
-    assert {job.id for job in view.all_jobs} == {"same"}
+    assert {job.id for job in view.all_jobs} == {same}
 
-    first = _LaunchWindow(SimpleNamespace(id="same", record=disk.store.get("same")))
-    second = _LaunchWindow(SimpleNamespace(id="same", record=memory.store.get("same")))
+    first = _LaunchWindow(SimpleNamespace(id=same, record=disk.store.get(same)))
+    second = _LaunchWindow(SimpleNamespace(id=same, record=memory.store.get(same)))
     controller.track_launch_window(first)
     controller.track_launch_window(second)
     # The pending monitor must be reused even before its queued launch signal.
     monkeypatch.setattr(controller_module, "create_attached_run_monitor_window",
                         lambda *a, **k: pytest.fail("unexpected second monitor"))
-    controller.open_monitor_window("same")
-    controller.open_monitor_window("session/same")
-    assert controller._monitor_windows == {"same": first, "session/same": second}
+    controller.open_monitor_window(same)
+    controller.open_monitor_window(f"session/{same}")
+    assert controller._monitor_windows == {same: first, f"session/{same}": second}
     assert set(controller.monitor_windows()) == {first, second}
 
-    updated = memory.store.update(memory.store.get("same"), lambda current: replace(
-        current, state="failed", updated_at=datetime.now(timezone.utc).isoformat(),
+    updated = memory.store.update(memory.store.get(same), lambda current: replace(
+        current, state=RunState.FAILED, updated_at=datetime.now(timezone.utc).isoformat(),
     ))
     source.job_changed(updated)
     app.processEvents()
-    assert {job.id for job in view.all_jobs} == {"same"}
+    assert {job.id for job in view.all_jobs} == {same}
     assert view.all_jobs[0].state == "running"
-    assert source.job("session/same").state == "failed"
+    assert source.job(f"session/{same}").state == "failed"
     controller.refresh_view(view)
-    assert {job.id for job in view.all_jobs} == {"same"}
+    assert {job.id for job in view.all_jobs} == {same}
     view.close()
 
 

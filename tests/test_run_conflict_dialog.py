@@ -14,7 +14,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 from kkrunner import RunFileState, RunManager, RunState, RunStore
 from kkrunner.files import FileEntry, FileManifest
-from kkrunner.runs import DuplicateSubmissionError
+from kkrunner.runs import DuplicateSubmissionError, RunRecord
 from kkrunner.runs.conflicts import conflicting_files
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
@@ -25,10 +25,10 @@ from ase2sprkkr_gui.gui.dialogs.run_conflict import SubmissionConflictDialog
 
 def _conflict(tmp_path, *, count=1):
     manager = RunManager(RunStore(tmp_path / "history"))
-    files = FileManifest(stdout=FileEntry(str(tmp_path / "same.out")))
-    proposed = manager.new_record(directory=tmp_path, files=files)
+    files = FileManifest.from_declarations(output_file=tmp_path / "same.out")
+    proposed = RunRecord.new(directory=tmp_path, files=files)
     for index in range(count):
-        record = manager.new_record(
+        record = RunRecord.new(
             directory=tmp_path,
             files=files,
             project_id="old-project",
@@ -86,14 +86,12 @@ def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
     assert str(tmp_path / "same.out") in item.child(0).text(0)
     assert "writes" in item.child(0).text(1)
     assert not dialog.calculate_button.isEnabled()
-    assert not dialog.failed_button.isEnabled()
     assert not dialog.delete_button.isEnabled()
     assert dialog.cancel_button.isDefault()
 
     requests = []
     dialog.actionRequested.connect(lambda action, ids: requests.append((action, ids)))
     _select(dialog)
-    assert dialog.failed_button.isEnabled()
     assert dialog.delete_button.isEnabled()
     dialog.stop_button.click()
     assert requests == [("stop", (conflict.conflicts[0].key,))]
@@ -105,7 +103,7 @@ def test_temporary_file_reservation_is_not_a_job_action(tmp_path):
     app = QApplication.instance() or QApplication([])
     manager = RunManager(RunStore(tmp_path / "history"))
     path = str(tmp_path / "same.out")
-    proposed = manager.new_record(directory=tmp_path, files=FileManifest(stdout=FileEntry(path)))
+    proposed = RunRecord.new(directory=tmp_path, files=FileManifest.from_declarations(output_file=path))
     with manager.file_mutation((FileEntry(path),)):
         conflict = DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
         window, dialog = _window(tmp_path, manager, conflict)
@@ -114,7 +112,6 @@ def test_temporary_file_reservation_is_not_a_job_action(tmp_path):
         assert path in item.child(0).text(0)
         assert not dialog.calculate_button.isEnabled()
         assert not dialog.stop_button.isEnabled()
-        assert not dialog.failed_button.isEnabled()
         assert not dialog.delete_button.isEnabled()
         dialog.refresh_button.click()
         assert not dialog.calculate_button.isEnabled()
@@ -146,32 +143,6 @@ def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, t
     assert ended == [True]
 
 
-def test_mark_failed_updates_only_history_and_keeps_dialog_open(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path, count=2)
-    window, dialog = _window(tmp_path, manager, conflict)
-    ids = [record.id for record in conflict.conflicts]
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
-
-    _select(dialog)
-    dialog.failed_button.click()
-
-    failed = manager.store.get(ids[0])
-    assert failed.state == RunState.RUNNING
-    assert failed.file_state == RunFileState.FAILED
-    assert "Manually abandoned" in failed.file_message
-    assert failed.return_code is None
-    assert manager.store.get(ids[1]).state == RunState.RUNNING
-    assert dialog.details.topLevelItemCount() == 1
-    assert not dialog.calculate_button.isEnabled()
-    assert dialog.result() == QDialog.DialogCode.Rejected
-    assert not window._background_operations
-    assert app is QApplication.instance()
-
-
 def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path, count=2)
@@ -197,7 +168,7 @@ def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_pat
     assert dialog.result() == QDialog.DialogCode.Rejected
 
     _select(dialog)
-    dialog.failed_button.click()
+    dialog.delete_button.click()
     assert not dialog._conflict.conflicts
     assert dialog.calculate_button.isEnabled()
     assert dialog.result() == QDialog.DialogCode.Rejected
@@ -221,7 +192,6 @@ def test_failed_cancellation_remains_selectable_for_other_actions(monkeypatch, t
     assert not dialog.calculate_button.isEnabled()
     assert dialog.details.topLevelItemCount() == 1
     assert "No verified PID" in dialog.details.topLevelItem(0).child(0).text(1)
-    assert dialog.failed_button.isEnabled()
     assert dialog.delete_button.isEnabled()
     assert manager.store.get(old_id).state == RunState.RUNNING
     assert app is QApplication.instance()
@@ -287,7 +257,7 @@ def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
     window, dialog = _window(tmp_path, manager, conflict)
     first = conflict.conflicts[0]
     # A separate process reserves the same files after opening the dialog.
-    second = manager.new_record(
+    second = RunRecord.new(
         directory=tmp_path, files=first.files,
         metadata={"ase2sprkkr": {"dataset": "Other", "task": "SCF"}},
     )
@@ -332,7 +302,6 @@ def test_destructive_action_cancel_confirmation_changes_nothing(monkeypatch, tmp
         QMessageBox, "warning",
         lambda *_args: QMessageBox.StandardButton.Cancel,
     )
-    dialog.failed_button.click()
     dialog.delete_button.click()
     assert calls == []
     assert manager.store.get(conflict.conflicts[0].id).state == RunState.RUNNING
@@ -405,15 +374,16 @@ def test_conflict_actions_use_foreign_store(tmp_path, monkeypatch):
     disk, original = _conflict(tmp_path)
     memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
     disk.conflict_stores = (memory.store,)
-    memory_record = memory.new_record(directory=tmp_path, files=original.record.files)
+    memory_record = RunRecord.new(directory=tmp_path, files=original.record.files)
     memory_record = memory.store.save(replace(memory_record, state=RunState.RUNNING,
                                                file_state=RunFileState.WAITING))
     conflict = DuplicateSubmissionError(original.record, ((memory_record, conflicting_files(original.record, memory_record)),))
     window, dialog = _window(tmp_path, disk, conflict)
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     _select(dialog)
-    dialog.failed_button.click()
-    assert memory.store.get(memory_record.id).file_state == RunFileState.FAILED
+    dialog.delete_button.click()
+    with pytest.raises(FileNotFoundError):
+        memory.store.get(memory_record.id)
     assert disk.store.get(original.conflicts[0].id).state == RunState.RUNNING
     assert dialog.details.topLevelItemCount() == 1
     assert app is QApplication.instance()
@@ -426,14 +396,15 @@ def test_same_id_conflicts_select_independently(tmp_path, monkeypatch):
     old = original.conflicts[0]
     memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
     disk.conflict_stores = (memory.store,)
-    other = memory.store.save(replace(memory.new_record(directory=tmp_path, files=old.files, run_id=old.id),
+    other = memory.store.save(replace(RunRecord.new(directory=tmp_path, files=old.files, run_id=old.id),
                                      state=RunState.RUNNING, file_state=RunFileState.WAITING))
     window, dialog = _window(tmp_path, disk, DuplicateSubmissionError(original.record, disk.conflicts(original.record, all_details=True)))
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     _select(dialog, 1)
-    dialog.failed_button.click()
+    dialog.delete_button.click()
     assert disk.store.get(old.id).state == RunState.RUNNING
-    assert memory.store.get(other.id).file_state == RunFileState.FAILED
+    with pytest.raises(FileNotFoundError):
+        memory.store.get(other.id)
     assert dialog.details.topLevelItemCount() == 1
     assert app is QApplication.instance()
 

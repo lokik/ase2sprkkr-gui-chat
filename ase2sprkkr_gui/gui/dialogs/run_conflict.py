@@ -37,7 +37,7 @@ class SubmissionConflictDialog(QDialog):
         layout = QVBoxLayout(self)
         introduction = QLabel(
             "Other calculations or active file operations reserve files needed by this run. "
-            "Select jobs to stop, mark failed or delete their records. "
+            "Select jobs to stop or delete their records. "
             "The window stays open until you choose Cancel or Calculate.",
             self,
         )
@@ -57,8 +57,8 @@ class SubmissionConflictDialog(QDialog):
         layout.addWidget(self.status_label)
 
         caution = QLabel(
-            "Mark failed and Delete record change stored history ONLY. Neither "
-            "action stops a process. A job with Unknown status may still be "
+            "Delete records changes stored history ONLY. It does not stop a "
+            "process. A job with Unknown status may still be "
             "writing to these files. Calculate will require confirmation if "
             "you manually clear any reservation.",
             self,
@@ -69,9 +69,6 @@ class SubmissionConflictDialog(QDialog):
         actions = QDialogButtonBox(self)
         self.stop_button = actions.addButton(
             "Stop selected jobs", QDialogButtonBox.ButtonRole.DestructiveRole
-        )
-        self.failed_button = actions.addButton(
-            "Mark failed…", QDialogButtonBox.ButtonRole.ActionRole
         )
         self.delete_button = actions.addButton(
             "Delete records…", QDialogButtonBox.ButtonRole.DestructiveRole
@@ -87,7 +84,6 @@ class SubmissionConflictDialog(QDialog):
         )
         self.cancel_button.setDefault(True)
         self.stop_button.clicked.connect(lambda: self._request("stop"))
-        self.failed_button.clicked.connect(lambda: self._request("fail"))
         self.delete_button.clicked.connect(lambda: self._request("delete"))
         self.refresh_button.clicked.connect(lambda: self._request("refresh"))
         self.cancel_button.clicked.connect(self.reject)
@@ -198,7 +194,7 @@ class SubmissionConflictDialog(QDialog):
 
     def _update_buttons(self, *_args) -> None:
         selected = bool(self.selected_keys())
-        for button in (self.stop_button, self.failed_button, self.delete_button):
+        for button in (self.stop_button, self.delete_button):
             button.setEnabled(not self._busy and selected)
         self.refresh_button.setEnabled(not self._busy)
         self.calculate_button.setEnabled(
@@ -212,12 +208,11 @@ class SubmissionConflictDialog(QDialog):
         selected = () if action == "refresh" else self.selected_keys()
         if action != "refresh" and not selected:
             return
-        if action in ("fail", "delete"):
-            label = "mark failed" if action == "fail" else "delete the records for"
+        if action == "delete":
             response = QMessageBox.warning(
                 self,
                 "Manually clear run reservations?",
-                f"Really {label} {len(selected)} selected job(s)?\n\n"
+                f"Really delete the records for {len(selected)} selected job(s)?\n\n"
                 "THIS DOES NOT STOP THEIR PROCESSES. The old calculations "
                 "might still be writing to the same files.\n\n"
                 "Manually clearing their reservations may allow new calculations "
@@ -237,7 +232,7 @@ class SubmissionConflictDialog(QDialog):
             response = QMessageBox.warning(
                 self,
                 "Original processes may still be running",
-                "You marked previous jobs failed or deleted their records. "
+                "You deleted previous job records. "
                 "This does NOT prove their processes have stopped. Starting now "
                 "may overwrite files that those processes still use.\n\n"
                 "Start the new calculation anyway?",

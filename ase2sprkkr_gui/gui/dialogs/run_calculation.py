@@ -7,7 +7,6 @@ from collections.abc import Sequence
 
 from PyQt6.QtCore import QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QMessageBox
-from kkrunner import RunFileState
 from kkrunner.backends.contracts import SubmissionNotStarted
 from kkrunner.runs import DuplicateSubmissionError, RunRecord
 
@@ -278,7 +277,7 @@ class SprkkrRunWindow(RunMonitorWindow):
     ) -> tuple:
         """Resolve only selected records, then recheck the global reservations.
 
-        An overridden FAILED state or a deleted record does not terminate a
+        Deleting a record does not terminate a
         native process. User confirmation for these operations belongs to the
         dialog, and the actual new submission still goes through reserve().
         """
@@ -296,7 +295,7 @@ class SprkkrRunWindow(RunMonitorWindow):
                 except Exception as exc:  # noqa: BLE001 - backend status query
                     logger.exception("Failed to refresh conflicting job statuses")
                     errors["Refresh"] = str(exc)
-            elif action in ("stop", "fail", "delete"):
+            elif action in ("stop", "delete"):
                 by_key = {record.key: record for record in records if isinstance(record, RunRecord)}
                 for key in selected:
                     record = by_key.get(key)
@@ -307,20 +306,6 @@ class SprkkrRunWindow(RunMonitorWindow):
                         if action == "stop":
                             if not record.state.is_terminal:
                                 manager.cancel(record)
-                        elif action == "fail":
-                            if record.is_active:
-                                result = manager.mark_failed(
-                                    record,
-                                    message=(
-                                        "Manually abandoned file processing to clear a "
-                                        "reservation; process termination was NOT verified."
-                                    ),
-                                )
-                                if result.file_state != RunFileState.FAILED:
-                                    raise RuntimeError(
-                                        "The job could not be marked failed in its current state"
-                                    )
-                                updated = True
                         else:
                             manager.forget(record, force=True)
                             updated = True
@@ -360,7 +345,7 @@ class SprkkrRunWindow(RunMonitorWindow):
                 dialog.set_conflicts(
                     conflicts,
                     errors=errors,
-                    manually_changed=updated and action in ("fail", "delete"),
+                    manually_changed=updated and action == "delete",
                 )
             elif errors:
                 # A failed store check cannot justify enabling Calculate.
