@@ -17,7 +17,7 @@ def _set_atoms(preview, sizes, widths):
         [[0., 0., 0.], [10., 0., 0.]],
         ["red", "blue"], sizes,
         cell_corners=np.empty((0, 3)),
-        widths=widths,
+        widths=widths, bulk_mask=[True, False],
     )
 
 
@@ -37,7 +37,7 @@ def _assert_markers_inside_canvas(preview):
 
 
 def test_fit_includes_large_atom_diameters_and_selected_outlines():
-    preview = EmbeddingPreview()
+    preview = EmbeddingPreview(show_bulk_opacity=True)
     preview.canvas.resize(400, 280)
     preview.set_view(90, -90)  # project the two atoms along the x axis
 
@@ -64,17 +64,19 @@ def test_fit_includes_large_atom_diameters_and_selected_outlines():
     assert preview._zoom_factor == 1.
     np.testing.assert_array_equal(preview._pan, [0., 0.])
     _assert_markers_inside_canvas(preview)
-    preview.close()
-
-
-def test_fullscreen_copy_refits_the_same_marker_diameters_on_resize():
-    preview = EmbeddingPreview()
-    preview.set_view(90, -90)
-    _set_atoms(preview, [2500., 4900.], [1., 3.])
-
     from PyQt6.QtWidgets import QApplication
 
+    preview.bulk_opacity_slider.setValue(35)
     fullscreen = preview._fullscreen_copy()
+    assert fullscreen.bulk_opacity_slider.value() == 35
+    assert fullscreen.bulk_opacity_label.text() == "Bulk opacity: 35%"
+    np.testing.assert_array_equal(fullscreen._bulk_mask, [True, False])
+    expected = np.where(fullscreen._bulk_mask[fullscreen._point_order], .35, 1.)
+    np.testing.assert_allclose(fullscreen._scatter.get_facecolors()[:, 3], expected)
+    np.testing.assert_allclose(fullscreen._scatter.get_edgecolors()[:, 3], expected)
+    assert not fullscreen.canvas._fullscreen_enabled
+    fullscreen.bulk_opacity_slider.setValue(10)
+    assert preview.bulk_opacity_slider.value() == 35
     # A hidden widget can defer resizeEvent; Fit must use the figure size
     # actually being rendered rather than the pending Qt widget dimensions.
     fullscreen.canvas.resize(440, 260)

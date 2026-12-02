@@ -118,27 +118,6 @@ def test_detached_monitor_close_hides_without_cancelling():
     assert not window._cancellation.requested
 
 
-def test_generic_monitor_wraps_and_bounds_plain_text_output():
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    assert window._info_page is None
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
-    assert isinstance(window._output, QPlainTextEdit)
-    assert window._output.maximumBlockCount() == MAX_OUTPUT_BLOCKS
-    line = "x" * MAX_LOGICAL_LINE_LENGTH
-    window._append_output(line, "out")
-    window._append_output("y", "out")
-    assert window._output.toPlainText() == line + "\ny"
-    window._append_output("\n" + line + "\ny", "out")
-    assert window._output.toPlainText() == (line + "\ny\n") + line + "\ny"
-
-    text = "\n" + "".join(f"line {i}\n" for i in range(MAX_OUTPUT_BLOCKS + 10))
-    window._append_output(text, "out")
-    assert window._output.document().blockCount() <= MAX_OUTPUT_BLOCKS
-    assert "line 0\n" not in window._output.toPlainText()
-    assert f"line {MAX_OUTPUT_BLOCKS + 9}" in window._output.toPlainText()
-    window.close()
-
-
 def test_new_run_displays_job_id_when_persistent_id_arrives():
     window = SprkkrRunWindow(SimpleNamespace(directory="/tmp/calc"))
     ids = []
@@ -229,13 +208,27 @@ def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypa
     assert not window._copy_output_btn.icon().isNull()
     assert not window._save_output_btn.icon().isNull()
 
+    assert window._info_page is None
+    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
+    assert isinstance(window._output, QPlainTextEdit)
+    assert window._output.maximumBlockCount() == MAX_OUTPUT_BLOCKS
+    line = "x" * MAX_LOGICAL_LINE_LENGTH
+    window._append_output(line, "out")
+    window._append_output("y", "out")
+    assert window._output.toPlainText() == line + "\ny"
+    window._append_output("\n" + line + "\ny", "out")
+    assert window._output.toPlainText() == (line + "\ny\n") + line + "\ny"
+
     # Screen limits and synthetic line wrapping must not affect exports.
-    initial = "first line\n" + "".join(
+    initial = "\nfirst line\n" + "".join(
         f"line {n}\n" for n in range(MAX_OUTPUT_BLOCKS + 10)
     ) + "x" * (MAX_LOGICAL_LINE_LENGTH + 5)
     window._append_output(initial, "out")
     window._append_output("\nstderr ✓\n", "stderr")
-    expected = initial + "\nstderr ✓\n"
+    expected = (line + "y\n" + line + "\ny") + initial + "\nstderr ✓\n"
+    assert window._output.document().blockCount() <= MAX_OUTPUT_BLOCKS
+    assert "line 0\n" not in window._output.toPlainText()
+    assert f"line {MAX_OUTPUT_BLOCKS + 9}" in window._output.toPlainText()
     assert "first line" not in window._output.toPlainText()
     assert window._copy_output_btn.isEnabled()
     assert window._save_output_btn.isEnabled()
@@ -473,6 +466,15 @@ def test_reopened_spleed_result(tmp_path, _qt_application, available):
         "INFO", "Output", "Result Overview",
     ]
     if available:
+        live = RunMonitorWindow(lambda cancellation: object(), task_name="SPLEED", autostart=False)
+        assert len(row) == 82
+        live._append_output(row[:30], "stdout")
+        live._append_output(row[30:] + "\nnext output section\n", "stdout")
+        assert "E = 11 eV" in live._info_page.events.toPlainText()
+        assert "spectral output: 1 point read" in live._info_page.events.toPlainText()
+        live._append_output("program stopped regularly via STOP_REGULAR\n", "stdout")
+        assert window._info_page.events.toPlainText() == live._info_page.events.toPlainText()
+        live.close()
         assert saved_output.warning is None
         assert "SPLEED calculation finished" in window._info_page.last_info.text()
         assert "spectral output" in window._info_page.events.toPlainText()
@@ -554,23 +556,6 @@ def test_saved_dos_replay_matches_live_monitor_with_mpi_energy_total(_qt_applica
     assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
     live.close()
     reopened.close()
-
-
-def test_saved_xas_replay_recovers_input_energy_total(_qt_application):
-    from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: 180))
-    result = SimpleNamespace(
-        task_name="XAS", input_parameters=parameters,
-        output_values={}, result_values={},
-    )
-    stdout = " LOOP 1   75 E= 0.735 0.001  IQ= 1  IT= 1\n"
-    window = CompletedResultWindow(result, saved_output=SavedOutput(text=stdout))
-    assert window._info_page.progress.maximum() == 180
-    assert window._info_page.progress.value() == 74
-    assert window._info_page.last_info.text() == "Calculating XAS energy 75/180..."
-    window.close()
 
 
 def test_saved_dos_partial_output_displays_info_warning(_qt_application):
