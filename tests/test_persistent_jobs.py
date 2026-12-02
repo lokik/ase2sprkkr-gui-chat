@@ -68,8 +68,12 @@ def test_record_metadata_maps_canonical_backend_contract():
 
 
 def test_persistent_job_projects_validated_run_record():
-    item = record(RunState.FINISHED, file_state=RunFileState.FAILED,
-                  file_failure_phase=FailurePhase.DOWNLOAD, return_code=0)
+    native = record(RunState.FINISHED, file_state=RunFileState.FAILED,
+                    file_failure_phase=FailurePhase.DOWNLOAD, return_code=0)
+    item = replace(RunRecord.new(directory=native.execution.directory, target=native.execution.target,
+                                 backend=native.execution.backend, metadata=native.metadata),
+                   execution=native.execution, state=native.state, file_state=native.file_state,
+                   file_failure_phase=native.file_failure_phase, return_code=0)
     job = PersistentJob.from_run_record(item)
     assert job.state == "finished"
     assert job.file_state == "failed"

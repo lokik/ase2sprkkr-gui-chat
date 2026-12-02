@@ -133,40 +133,6 @@ def test_file_based_submission_uses_geometry_from_validated_launch_files(tmp_pat
     assert launched == [True]
 
 
-def test_embedded_submission_keeps_both_input_versions(tmp_path, native_embedded_potentials):
-    from ase2sprkkr import InputParameters
-    from ase2sprkkr.sprkkr.input_sources import load_existing_potential_input
-    from kkrunner.backends.contracts import SubmissionNotStarted
-    from kkrunner.files import FileManifest
-
-    params = InputParameters.for_task("DOS")
-    params.CONTROL.CLUTYPE = "embedded"
-    params.CONTROL.POTFIL = "host.pot"
-    params.CONTROL.POTFIL_CLU = "cluster.pot"
-    source = load_existing_potential_input(params, tmp_path)
-    request = CalculationRequest(
-        source.potential.atoms, source.parameters, str(tmp_path), None,
-        file_source=source,
-    )
-    execution = SprkkrExecution(request, _Cancellation())
-    execution._validate_file_input(_manifest_with_input_versions(source.versions))
-    with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
-        execution._validate_file_input(_manifest_with_input_versions((source.versions[0],)))
-
-    # The source may remain unchanged locally while the remote staging target
-    # contains different bytes (for example under a CHANGED synchronization policy).
-    from kkrunner.files import FileVersion
-    path, version = source.versions[0]
-    different_staged_cluster = (path, FileVersion(fingerprint=None, digest="0" * 64))
-    assert version.is_current(path)
-    with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
-        execution._validate_file_input(
-            _manifest_with_input_versions((different_staged_cluster, source.versions[1])),
-        )
-
-
-
-
 def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, native_embedded_potentials):
     """Real calculator execution spec stages both potential files unchanged."""
     from dataclasses import replace
@@ -212,6 +178,16 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
         )
         execution = SprkkrExecution(request, _Cancellation())
         execution._validate_file_input(staged)
+        path, version = source.versions[0]
+        members = staged.input_members
+        with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
+            execution._validate_file_input(replace(staged, input_members=tuple(
+                entry for entry in members if entry.local_path != str(path))))
+        assert version.is_current(path)
+        with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
+            execution._validate_file_input(replace(staged, input_members=tuple(
+                replace(entry, version=FileVersion(None, "0" * 64))
+                if entry.local_path == str(path) else entry for entry in members)))
 
         (tmp_path / "host.pot").write_text("overwritten after staging")
         with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):

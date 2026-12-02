@@ -55,39 +55,6 @@ def _names(table):
     ]
 
 
-def test_default_sort_then_column_primary_keeps_other_tie_breakers():
-    assert [row.name for row in order_choices(_rows())] == ["A", "Z", "B", "C"]
-    assert [row.name for row in order_choices(_rows(), primary="name")] == [
-        "A", "B", "C", "Z"
-    ]
-    assert [row.name for row in order_choices(
-        _rows(), primary="name", descending=True
-    )] == ["Z", "C", "B", "A"]
-    assert [row.name for row in order_choices(
-        _rows(), has_structure=False
-    )] == ["A", "C", "B", "Z"]
-
-    # Experimental column: first click No/Yes, second click Yes/No.
-    assert [row.name for row in order_choices(
-        _rows(), primary="experimental", descending=True
-    )] == ["A", "C", "Z", "B"]
-    assert [row.name for row in order_choices(
-        _rows(), primary="experimental", descending=False
-    )] == ["Z", "B", "A", "C"]
-
-    # Applicable, then non-experimental, then alphabetical name.
-    mixed = (
-        TaskChoice("Z", True, "Yes", ""),
-        TaskChoice("C", False, "No", ""),
-        TaskChoice("Y", False, "Yes", ""),
-        TaskChoice("B", True, "No", ""),
-        TaskChoice("A", False, "Yes", ""),
-    )
-    assert [row.name for row in order_choices(mixed)] == [
-        "A", "Y", "Z", "C", "B"
-    ]
-
-
 @pytest.mark.parametrize("summary", ["Short purpose of the calculation.", ""])
 def test_info_column_uses_short_summary_or_first_sentence_and_full_help_in_tooltip(monkeypatch, summary):
     task = SimpleNamespace(name="TEST", experimental=False, executable="kkrgen", supports={"3d"})
@@ -159,6 +126,8 @@ def test_task_chooser_filters_sorts_and_keeps_unsupported_selectable(monkeypatch
 
     chooser._sort_by_column(chooser._fields.index("name"))
     assert _names(chooser.table) == ["A", "B", "C", "Z"]
+    chooser._sort_by_column(chooser._fields.index("name"))
+    assert _names(chooser.table) == ["Z", "C", "B", "A"]
     chooser.search.setText("unsupported")
     assert _names(chooser.table) == ["B"]
     chooser.search.clear()

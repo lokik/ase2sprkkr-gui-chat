@@ -1,6 +1,8 @@
 """Normal-exit snapshots contain no project history and are consumed once."""
 from dataclasses import replace
 
+import pytest
+
 from kkrunner import MemoryRunStore, RunFileState, RunManager, RunState
 from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 from kkrunner.runs import RunRecord
@@ -53,20 +55,28 @@ def test_invalid_session_entry_does_not_prevent_other_windows(tmp_path):
     assert take_session(path, MemoryRunStore()) == (WindowReference("persistent", "ok"),)
 
 
-def test_startup_only_reopens_visible_independent_run_windows(tmp_path):
+@pytest.mark.parametrize("finalizing", [False, True])
+def test_startup_only_reopens_visible_independent_run_windows(tmp_path, finalizing):
     from types import SimpleNamespace
     from ase2sprkkr_gui.main import GuiApplication
 
     path = tmp_path / "session.json"
     old = RunManager(MemoryRunStore())
 
-    def running():
+    def running(state, file_state):
         record = RunRecord.new(directory=tmp_path, detached=True)
-        return old.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
-                                       execution=record.execution.submitted("native-" + record.id)))
+        return old.store.save(replace(record, state=state, file_state=file_state,
+                                       execution=record.execution.submitted("native-" + record.id),
+                                       return_code=0 if state.is_terminal else None))
 
-    visible, hidden = running(), running()
-    save_session(path, old.store.runs(), (WindowReference("memory", visible.id),))
+    visible = running(RunState.FINISHED if finalizing else RunState.RUNNING,
+                      RunFileState.FINALIZING if finalizing else RunFileState.WAITING)
+    hidden = running(RunState.RUNNING, RunFileState.WAITING)
+    GuiApplication._save_run_session(SimpleNamespace(
+        session_store=old.store, _run_session_path=path,
+        persistent_jobs_controller=SimpleNamespace(visible_window_ids=lambda: ("session/" + visible.id,)),
+        persistent_jobs=SimpleNamespace(record=lambda key: visible),
+    ))
     opened = []
     recovered = []
     restored = MemoryRunStore()
@@ -83,41 +93,8 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path):
     GuiApplication.restore_result_windows(gui)
     assert opened == ["session/" + visible.id]
     assert {record.id for record in recovered} == {visible.id, hidden.id}
+    assert restored.get(visible.id) == visible
     assert not path.exists()
-
-
-def test_save_visible_monitor_while_terminal_execution_still_collects_files(tmp_path):
-    from types import SimpleNamespace
-    from ase2sprkkr_gui.main import GuiApplication
-    from ase2sprkkr_gui.gui.application.persistent_jobs import job_id_for_record
-
-    path = tmp_path / "session.json"
-    store = MemoryRunStore()
-    manager = RunManager(store)
-    output = tmp_path / "run.out"
-    # The native computation ended, but OUT has not been collected.
-    record = RunRecord.new(
-        directory=tmp_path, detached=True,
-        files=FileManifest.from_declarations(output_file=output),
-    )
-    record = store.save(replace(
-        record, state=RunState.FINISHED, file_state=RunFileState.FINALIZING,
-        execution=record.execution.submitted("native-42"), return_code=0,
-    ))
-    gui = SimpleNamespace(
-        session_store=store,
-        _run_session_path=path,
-        persistent_jobs_controller=SimpleNamespace(
-            visible_window_ids=lambda: (job_id_for_record(record),),
-        ),
-        persistent_jobs=SimpleNamespace(record=lambda job_id: record),
-    )
-
-    GuiApplication._save_run_session(gui)
-    restored = MemoryRunStore()
-    assert take_session(path, restored) == (WindowReference("memory", record.id),)
-    assert restored.get(record.id) == record
-    assert restored.get(record.id).file_state == RunFileState.FINALIZING
 
 
 def test_output_reference_uses_only_current_captured_stdout(tmp_path):

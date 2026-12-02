@@ -251,7 +251,7 @@ def test_conflict_recheck_failure_releases_dialog_and_prevents_calculate(monkeyp
         raise RuntimeError("unexpected worker failure")
 
     if backend_error:
-        monkeypatch.setattr(manager.store, "runs", fail)
+        monkeypatch.setattr(manager.store, "active_records", fail)
     else:
         monkeypatch.setattr(window, "_resolve_conflict_action", fail)
     dialog.refresh_button.click()
