@@ -57,7 +57,7 @@ def test_add_result_uses_input_state_lineage():
 
 
 @pytest.mark.parametrize("imported, produces_potential", [(False, True), (True, False), (True, True)])
-def test_result_publication_is_atomic(failing_parameters, imported, produces_potential):
+def test_result_publication_is_atomic(failing_parameters, monkeypatch, imported, produces_potential):
     store = ResultStore()
     parent_id = None if imported else store.new_structure_state(Atoms("Fe"), potential_path=None)[1]
     result = _result("scf" if produces_potential else "dos", produces_potential=produces_potential)
@@ -70,6 +70,16 @@ def test_result_publication_is_atomic(failing_parameters, imported, produces_pot
     assert store.structures == structures
     if parent_id is not None:
         assert store.results_for_state(parent_id) == ()
+
+    with monkeypatch.context() as patch:
+        def fail_capture(_atoms):
+            raise ValueError("structure snapshot failed")
+
+        patch.setattr(result_store_module.StructureSnapshot, "capture", staticmethod(fail_capture))
+        with pytest.raises(ValueError, match="structure snapshot failed"):
+            store.add_result(loaded, input_parameters=None, **kwargs)
+    assert not store.results
+    assert store.structures == structures
 
     record = store.add_result(loaded, input_parameters=None, **kwargs)
     state = store.state_for_result(record)
@@ -84,89 +94,29 @@ def test_result_publication_is_atomic(failing_parameters, imported, produces_pot
     assert store.result(record.id) is record
 
 
-def test_new_structure_state_snapshot_failure_does_not_mutate_store(monkeypatch):
-    store = ResultStore()
-
-    def fail_capture(_atoms):
-        raise ValueError("structure snapshot failed")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            result_store_module.StructureSnapshot,
-            "capture",
-            staticmethod(fail_capture),
-        )
-        with pytest.raises(ValueError, match="structure snapshot failed"):
-            store.new_structure_state(Atoms("Fe"), potential_path=None)
-
-    assert store.structures == ()
-    structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path=None)
-    assert (structure_id, state_id) == (1, 1)
-    assert store.state(state_id).branch_id == 1
-
-
-def test_replace_structure_store_failure_keeps_workspace_unchanged(monkeypatch):
+@pytest.mark.parametrize("replace", [False, True])
+def test_structure_change_store_failure_keeps_workspace_unchanged(monkeypatch, replace):
     controller = WorkspaceController()
     original = Atoms("Fe")
     controller.replace_structure(original, directory="old", restarted=True)
-    original_structure_id = controller.structure_id
-    original_state_id = controller.state_id
-    original_structure_generation = controller.structure_generation
-    original_directory_generation = controller.directory_generation
+    identity = controller.structure_id, controller.state_id
+    generations = controller.structure_generation, controller.directory_generation
 
     def fail_new_structure_state(*_args, **_kwargs):
         raise ValueError("state preparation failed")
 
-    monkeypatch.setattr(
-        controller.result_store,
-        "new_structure_state",
-        fail_new_structure_state,
-    )
-
+    monkeypatch.setattr(controller.result_store, "new_structure_state", fail_new_structure_state)
     with pytest.raises(ValueError, match="state preparation failed"):
-        controller.replace_structure(
-            Atoms("Cu"),
-            directory="new",
-            restarted=False,
-        )
+        if replace:
+            controller.replace_structure(Atoms("Cu"), directory="new", restarted=False)
+        else:
+            controller.apply_structure_edit(lambda atoms: atoms, expected_structure_generation=generations[0])
 
     assert controller.atoms is original
     assert controller.directory == "old"
-    assert controller.structure_id == original_structure_id
-    assert controller.state_id == original_state_id
-    assert controller.restarted is True
-    assert controller.structure_generation == original_structure_generation
-    assert controller.directory_generation == original_directory_generation
-
-
-def test_apply_structure_edit_store_failure_keeps_workspace_unchanged(monkeypatch):
-    controller = WorkspaceController()
-    original = Atoms("Fe")
-    controller.replace_structure(original)
-    original_structure_id = controller.structure_id
-    original_state_id = controller.state_id
-    original_generation = controller.structure_generation
-
-    def fail_new_structure_state(*_args, **_kwargs):
-        raise ValueError("state preparation failed")
-
-    monkeypatch.setattr(
-        controller.result_store,
-        "new_structure_state",
-        fail_new_structure_state,
-    )
-
-    with pytest.raises(ValueError, match="state preparation failed"):
-        controller.apply_structure_edit(
-            lambda atoms: atoms,
-            expected_structure_generation=original_generation,
-        )
-
-    assert controller.atoms is original
-    assert controller.structure_id == original_structure_id
-    assert controller.state_id == original_state_id
-    assert controller.restarted is False
-    assert controller.structure_generation == original_generation
+    assert (controller.structure_id, controller.state_id) == identity
+    assert (controller.structure_generation, controller.directory_generation) == generations
+    assert controller.restarted
 
 
 def test_result_record_snapshots_task_name_and_input_parameters():
