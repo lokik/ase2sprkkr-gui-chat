@@ -205,12 +205,8 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     ):
         selected = "kkrunner" if supervised else "direct"
         values = {"executor": executor, "backend": selected, "host": "example.org"}
-        if not supervised:
-            values["detached"] = True
         form.load(ProfileDraft("run", values))
         assert form.supervised.isChecked() is supervised
-        assert form.detached.isHidden() is supervised
-        assert form.values().get("detached", False) is (not supervised)
         assert form.values()["backend"] == selected
         assert SPRKKRProfile(
             executor=executor, backend=form.values()["backend"],
@@ -230,7 +226,9 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
 
     for kind in ("local", "ssh"):
         form.load(ProfileDraft("direct", {"executor": kind, "backend": "direct", "detached": True}))
+        assert not form.detached.isHidden()
         assert form.detached.isChecked()
+        assert form.values()["detached"] is True
         form.supervised.setChecked(True)
         assert form.detached.isHidden()
         assert "detached" not in form.values()
