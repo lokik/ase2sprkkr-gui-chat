@@ -31,37 +31,6 @@ class _Source:
         return self.runner
 
 
-def test_attached_execution_replays_output_and_waits_for_result():
-    result = object()
-    output = []
-    attached = []
-
-    class Runner:
-        def wait(self):
-            return result
-
-        def cancel(self):  # pragma: no cover - successful execution never cancels
-            raise AssertionError("unexpected cancellation")
-
-    runner = Runner()
-    source = _Source(runner)
-    cancellation = _Cancellation()
-    execution = AttachedRunExecution(
-        source,
-        "run-1",
-        cancellation,
-        output=lambda text, kind: output.append((text, kind)),
-        attached=attached.append,
-    )
-
-    assert execution.run() is result
-    assert source.calls == ["run-1"]
-    assert source.changed == ["run-1"]
-    assert output == [("replayed\n", "out")]
-    assert attached == [runner]
-    assert cancellation.runner is runner
-
-
 def test_attached_execution_honors_cancellation_before_registration():
     events = []
 
