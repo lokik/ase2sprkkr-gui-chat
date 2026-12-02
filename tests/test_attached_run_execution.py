@@ -85,35 +85,30 @@ def test_attached_execution_honors_cancellation_before_registration():
     assert events == ["stop_observation", "wait"]
 
 
-@pytest.mark.parametrize("cancelled", [False, True])
-def test_attached_execution_distinguishes_backend_failure_from_cancellation(cancelled):
+@pytest.mark.parametrize("failure", ["wait", "cancelled", "attach"])
+def test_attached_execution_distinguishes_backend_failure_from_cancellation(failure):
     cancellation = _Cancellation()
 
     class Runner:
         def wait(self):
-            cancellation.requested = cancelled
+            cancellation.requested = failure == "cancelled"
             raise RuntimeError("backend failed")
 
         def cancel(self):
             pass
 
     source = _Source(Runner())
-    if cancelled:
-        with pytest.raises(ExecutionCancelled):
-            AttachedRunExecution(source, "run-1", cancellation).run()
-    else:
-        with pytest.raises(RuntimeError, match="backend failed"):
-            AttachedRunExecution(source, "run-1", cancellation).run()
+    if failure == "attach":
+        def attach(*args, **kwargs):
+            raise OSError("connection lost")
+        source.attach = attach
+    error, message = {
+        "attach": (OSError, "connection lost"),
+        "wait": (RuntimeError, "backend failed"),
+        "cancelled": (ExecutionCancelled, None),
+    }[failure]
+    with pytest.raises(error, match=message):
+        AttachedRunExecution(source, "run-1", cancellation).run()
     assert source.changed == ["run-1"]
 
 
-def test_failed_attach_refreshes_metadata_without_masking_original_error():
-    source = _Source(None)
-
-    def attach(*args, **kwargs):
-        raise OSError("connection lost")
-
-    source.attach = attach
-    with pytest.raises(OSError, match="connection lost"):
-        AttachedRunExecution(source, "run-1", _Cancellation()).run()
-    assert source.changed == ["run-1"]

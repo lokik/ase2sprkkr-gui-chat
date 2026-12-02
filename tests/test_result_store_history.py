@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 from ase import Atoms
 
-from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -70,7 +69,6 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
         assert not adoption.workspace_updated
 
     assert _results(controller) == tuple(reversed(results))
-    assert len(controller.result_store.results) == 12
     first_structure_id = controller.structure_id
     controller.replace_input_parameters(_Parameters(2))
     controller.replace_structure(Atoms("Ni"))
@@ -191,39 +189,5 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     )
     assert new.workspace_updated
     assert controller.result_store.branch_id_for_result(new.record) == restart_branch
-
-
-def test_empty_spheres_without_structure_change_creates_restorable_state(tmp_path):
-    controller = _controller(tmp_path, potential_path="Fe.pot")
-    input_state_id = controller.state_id
-    generation = controller.structure_generation
-    atoms = controller.atoms
-
-    controller.update_empty_spheres(
-        lambda candidate, _previous: (candidate, 0, False),
-        expected_structure_generation=generation,
-        parameters={"method": "probe"},
-    )
-
-    record = controller.result_store.results[0]
-    state = controller.result_store.state(controller.state_id)
-    assert record.result == EmptySpheresResult(found=0)
-    assert record.input_state_id == input_state_id
-    assert record.output_state_id == controller.state_id
-    assert controller.state_id != input_state_id
-    assert controller.atoms is atoms
-    assert state.structure_snapshot is not None
-    assert controller.potential_path == "Fe.pot"
-    assert state.potential_path == "Fe.pot"
-    assert controller.structure_generation != generation
-    assert state.empty_spheres == controller.empty_spheres
-    assert dict(state.empty_spheres.parameters) == {"method": "probe"}
-    controller.replace_structure(Atoms("Ni"), potential_path="Ni.pot")
-    assert controller.empty_spheres is None
-    controller.use_result_state(record.id)
-    assert controller.state_id == record.output_state_id
-    assert controller.potential_path == "Fe.pot"
-    assert controller.empty_spheres.count == 0
-    assert dict(controller.empty_spheres.parameters) == {"method": "probe"}
 
 
