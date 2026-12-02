@@ -146,6 +146,8 @@ def test_deleted_pot_backed_state_does_not_fall_back_to_retained_atoms(
     state_id = controller.state_id
     assert state_id is not None
     state = controller.result_store.state(state_id)
+    assert state.potential_version is not None and state.potential_version.available
+    assert not hasattr(state, "atoms")
     assert state.structure_snapshot is None
     result = controller.result_store.add_result(
         _result("dos"),

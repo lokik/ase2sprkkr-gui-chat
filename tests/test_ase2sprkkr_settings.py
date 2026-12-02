@@ -364,28 +364,18 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
     page.save()
     assert configuration.default_profile() == "local"
     assert len(saved) == 1
+
     page.close()
-
-
-def test_default_can_be_cleared_without_editing_profile_fields(monkeypatch):
-    from ase2sprkkr_gui.gui.application.execution_profiles import ExecutionProfileStore
-    from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
-
-    _application = _app()
-    configuration = _configuration()
-    configuration.default_profile.set("local")
-    saved = _capture_saves(monkeypatch, configuration)
     page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
     assert page.list.currentItem().text().startswith("★ local")
     assert page.default_status.text() == "Default: local"
-
     page.automatic_default_button.click()
     assert configuration.default_profile() == "local"
     assert not page.list.currentItem().text().startswith("★")
     assert "Automatic" in page.default_status.text()
     page.save()
     assert configuration.default_profile() is None
-    assert len(saved) == 1
+    assert len(saved) == 2
     page.close()
 
 
@@ -432,6 +422,15 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
     page.save()
     assert tuple(configuration.running.print_output()) == ("info", "ERROR|CRITICAL")
     assert len(saves) == 2
+    page.print_regex.setChecked(False)
+    assert not page.output_filter.isEnabled()
+    assert page.output_filter.text() == "ERROR|CRITICAL"
+    page.save()
+    assert configuration.running.print_output() == "info"
+    page.print_regex.setChecked(True)
+    page.save()
+    assert tuple(configuration.running.print_output()) == ("info", "ERROR|CRITICAL")
+    assert len(saves) == 4
     page.close()
 
 
@@ -476,21 +475,3 @@ def test_info_is_a_checkbox_not_a_regex(stored, monkeypatch):
     page.close()
 
 
-def test_regex_text_is_preserved_when_checkbox_disabled(monkeypatch):
-    _application = _app()
-    configuration = _configuration()
-    configuration.running.print_output.set(("info", "ERROR"))
-    saved = _capture_saves(monkeypatch, configuration)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    assert page.print_regex.isChecked()
-    page.print_regex.setChecked(False)
-    assert not page.output_filter.isEnabled()
-    assert page.output_filter.text() == "ERROR"
-    page.save()
-    assert configuration.running.print_output() == "info"
-    assert len(saved) == 1
-    page.print_regex.setChecked(True)
-    page.save()
-    assert tuple(configuration.running.print_output()) == ("info", "ERROR")
-    assert len(saved) == 2
-    page.close()

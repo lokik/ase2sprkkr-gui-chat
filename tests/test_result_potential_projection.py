@@ -242,25 +242,10 @@ def test_imported_dos_nests_only_under_unambiguous_matching_scf(tmp_path, case):
     else:
         assert directory.childCount() == (3 if case == "ambiguous" else 2)
         assert dos_item.parent() is directory
+    if case == "matching":
+        (tmp_path / "New" / "Fe2.pot_new").write_text("different calculation", encoding="utf-8")
+        after = present_result_tree(store, current_structure_id=None, current_state_id=None).roots[0]
+        assert {node.result_id for node in after.children} == {imported["scf"].id, imported["dos"].id}
     widget.close()
-
-
-def test_overwritten_imported_scf_potential_is_not_dos_parent(tmp_path):
-    store, imported = _import_scf_and_dos(tmp_path)
-    def tree():
-        return present_result_tree(
-            store, current_structure_id=None, current_state_id=None,
-        ).roots[0]
-
-    before = tree()
-    assert [node.result_id for node in before.children] == [imported["scf"].id]
-    assert [node.result_id for node in before.children[0].children] == [imported["dos"].id]
-    (tmp_path / "New" / "Fe2.pot_new").write_text(
-        "different calculation", encoding="utf-8",
-    )
-    after = tree()
-    assert {node.result_id for node in after.children} == {
-        imported["scf"].id, imported["dos"].id,
-    }
 
 
