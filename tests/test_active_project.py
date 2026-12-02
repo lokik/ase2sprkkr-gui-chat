@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import time
+import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -86,58 +87,7 @@ def test_active_project_is_explicit_not_current_browser_selection(tmp_path):
     dialog.close()
 
 
-def test_setting_active_project_does_not_read_repository(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Project")
-    source = _JobSource()
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
-        persistent_jobs=source,
-        project_repository=repository,
-    )
-
-    def unexpected_lookup(_project_id):
-        raise AssertionError("active-project selection must not read the repository")
-
-    monkeypatch.setattr(repository, "project", unexpected_lookup)
-    gui.set_active_project(project.id)
-
-    assert gui.active_project_id == project.id
-
-
-def test_launch_captures_active_project_before_later_selection_change(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    launch_project = repository.create("Launch")
-    later_project = repository.create("Later")
-    source = _JobSource()
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
-        persistent_jobs=source,
-        project_repository=repository,
-    )
-    gui.set_active_project(launch_project.id)
-    monitor_window = _LaunchWindow()
-    monitor_window.launch_project_id = launch_project.id
-
-    gui._track_launch_monitor(monitor_window)
-    captured_manager, captured_project = monitor_window.execution_context
-
-    gui.set_active_project(later_project.id)
-
-    assert captured_manager is gui.execution_manager
-    assert captured_manager.projects is repository
-    assert captured_manager.store.directory == repository.directory.parent / "projects_runs"
-    assert captured_project == launch_project.id
-    assert gui.active_project_id == later_project.id
-    monitor_window.close()
-
-
-def test_monitor_uses_explicit_launch_project_or_session_instead_of_active_one(tmp_path):
-    _application = QApplication.instance() or QApplication([])
+def test_launch_uses_explicit_project_or_session_and_preserves_captured_context(tmp_path, monkeypatch):
     repository = ProjectRepository(tmp_path / "projects")
     active = repository.create("Active")
     chosen = repository.create("Chosen")
@@ -147,21 +97,33 @@ def test_monitor_uses_explicit_launch_project_or_session_instead_of_active_one(t
         persistent_jobs=_JobSource(),
         project_repository=repository,
     )
-    gui.set_active_project(active.id)
+
+    def unexpected_lookup(_project_id):
+        pytest.fail("active-project selection must not read the repository")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repository, "project", unexpected_lookup)
+        gui.set_active_project(active.id)
+    assert gui.active_project_id == active.id
+
     monitor = _LaunchWindow()
     monitor.launch_project_id = chosen.id
-
     gui._track_launch_monitor(monitor)
     assert monitor.execution_context == (gui.execution_manager, chosen.id)
     assert gui.active_project_id == active.id
+    manager, _ = monitor.execution_context
+    assert manager.projects is repository
+    assert manager.store.directory == repository.directory.parent / "projects_runs"
+
+    later = repository.create("Later")
+    gui.set_active_project(later.id)
+    assert monitor.execution_context == (manager, chosen.id)
     monitor.close()
 
-    monitor = _LaunchWindow()
-    monitor.launch_project_id = None
-    gui._track_launch_monitor(monitor)
-    assert monitor.execution_context == (gui.session_manager, None)
-    assert monitor in gui.persistent_jobs_controller.monitor_windows()
-    assert gui.active_project_id == active.id
-    monitor.close()
-
-
+    session_monitor = _LaunchWindow()
+    session_monitor.launch_project_id = None
+    gui._track_launch_monitor(session_monitor)
+    assert session_monitor.execution_context == (gui.session_manager, None)
+    assert session_monitor in gui.persistent_jobs_controller.monitor_windows()
+    assert gui.active_project_id == later.id
+    session_monitor.close()

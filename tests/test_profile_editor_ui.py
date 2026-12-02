@@ -223,6 +223,22 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     form.supervised.setChecked(False)
     assert form.values()["backend"] == "direct"
     assert form.run_target_description.text() == "Run directly on another computer connected over SSH."
+
+    for kind in ("local", "ssh"):
+        form.load(ProfileDraft("direct", {"executor": kind, "backend": "direct", "detached": True}))
+        assert not form.detached.isHidden()
+        assert form.detached.isChecked()
+        assert form.values()["detached"] is True
+        form.supervised.setChecked(True)
+        assert form.detached.isHidden()
+        assert "detached" not in form.values()
+        form.supervised.setChecked(False)
+        assert not form.detached.isHidden()
+        form.detached.setChecked(False)
+        assert "detached" not in form.values()
+    form.load(ProfileDraft("scheduler", {"executor": "psij"}))
+    assert form.detached.isHidden()
+    assert "detached" not in form.values()
     form.close()
 
 
@@ -243,22 +259,3 @@ def test_explicit_kkrunner_backend_is_not_misidentified_as_ssh_psij():
 
 
 
-def test_detached_is_a_direct_execution_option_for_local_and_ssh():
-    form = ProfileForm()
-    for kind in ("local", "ssh"):
-        form.load(ProfileDraft("direct", {"executor": kind, "backend": "direct",
-                                          "detached": True}))
-        assert not form.detached.isHidden()
-        assert form.detached.isChecked()
-        assert form.values()["detached"] is True
-        form.supervised.setChecked(True)
-        assert form.detached.isHidden()
-        assert "detached" not in form.values()
-        form.supervised.setChecked(False)
-        assert not form.detached.isHidden()
-        form.detached.setChecked(False)
-        assert "detached" not in form.values()
-    form.load(ProfileDraft("scheduler", {"executor": "psij"}))
-    assert form.detached.isHidden()
-    assert "detached" not in form.values()
-    form.close()
