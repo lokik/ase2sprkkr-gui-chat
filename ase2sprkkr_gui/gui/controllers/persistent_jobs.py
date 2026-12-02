@@ -40,7 +40,7 @@ class _ResultSignals(QObject):
 
 
 class _RemoteFileSignals(QObject):
-    ready = pyqtSignal(str, str, object)
+    ready = pyqtSignal(str, object, object)
 
 
 def _can_load_result(job: PersistentJob | None) -> bool:
@@ -302,6 +302,7 @@ class PersistentJobsController(QObject):
             if not is_session_job_id(job_id):
                 self.refresh_views()
             return
+        self._result_cache.lookup(job_id, job.result_version)
         failed = self._load_errors.get(job_id)
         if failed is not None and failed[0] != job.result_version:
             self._load_errors.pop(job_id, None)
@@ -515,10 +516,10 @@ class PersistentJobsController(QObject):
         except Exception as exc:  # noqa: BLE001 - remote execution boundary
             QMessageBox.warning(view, "Cancellation Failed", str(exc))
 
-    @pyqtSlot(str, str, object)
-    def _remote_file_preview_ready(self, job_id: str, dialog_id: str, future) -> None:
+    @pyqtSlot(str, object, object)
+    def _remote_file_preview_ready(self, job_id: str, dialog_ref, future) -> None:
         dialog = self._deletion_dialogs.get(job_id)
-        if dialog is None or str(id(dialog)) != dialog_id:
+        if dialog is None or dialog is not dialog_ref():
             return  # The user closed or replaced the dialog.
         try:
             review = future.result()
@@ -547,11 +548,11 @@ class PersistentJobsController(QObject):
             self._deletion_dialogs[job_id] = dialog
 
             future = Future()
-            dialog_id = str(id(dialog))
+            dialog_ref = ref(dialog)
 
             def notify(completed):
                 try:
-                    self._remote_file_signals.ready.emit(job_id, dialog_id, completed)
+                    self._remote_file_signals.ready.emit(job_id, dialog_ref, completed)
                 except RuntimeError:
                     pass  # The application may already have closed.
 
