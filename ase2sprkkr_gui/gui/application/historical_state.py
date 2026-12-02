@@ -59,11 +59,12 @@ def _require_source_dependencies(state: CalculationStateRecord) -> None:
 def _load_state_version(
     version: FileVersion, state: CalculationStateRecord
 ) -> Any:
-    snapshot = state.structure_snapshot
-    host = (
-        snapshot.info.get("sprkkr_embedding_host")
-        if snapshot is not None else None
-    )
+    if state.source_dependencies:
+        (host_path, host_version), = state.source_dependencies
+        host = load_potential_version(host_path, host_version).potential
+    else:
+        snapshot = state.structure_snapshot
+        host = snapshot.info.get("sprkkr_embedding_host") if snapshot is not None else None
     if host is not None:
         return load_potential_version(state.potential_path, version, embedding_host=host)
     return load_potential_version(state.potential_path, version)
@@ -73,7 +74,6 @@ def _restore_state_atoms(
     state: CalculationStateRecord, *,
     reusable_loaded: LoadedResult | None = None,
 ) -> Any:
-    _require_source_dependencies(state)
     version = state.potential_version
     if (
         version is not None
@@ -88,10 +88,12 @@ def _restore_state_atoms(
         # The loader verified these atoms against the very same file version.
         # Still reject a modification made after parsing / during publication.
         require_potential_version_current(state.potential_path, version)
+        _require_source_dependencies(state)
         return reusable_loaded.atoms
     if version is not None and version.available:
         return _load_state_version(version, state)
     if state.structure_snapshot is not None:
+        _require_source_dependencies(state)
         return state.structure_snapshot.to_atoms()
     raise ValueError("The selected result no longer has a reusable calculation input.")
 
@@ -148,7 +150,6 @@ def resolve_historical_state(
             source_dependencies=state.source_dependencies,
         )
 
-    _require_source_dependencies(target_state or state)
     atoms = _load_state_version(expected_version, target_state or state)
     if target_state is not None:
         return ExistingHistoricalState(atoms=atoms, state=target_state)

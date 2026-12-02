@@ -241,7 +241,8 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     assert state.source_dependencies == ((host, host_version),)
     primary.write_text("approved replacement")
     approved = (primary, FileVersion.capture(primary))
-    monkeypatch.setattr(result_loading, "load_potential_atoms", lambda path, **kwargs: atoms)
+    monkeypatch.setattr(result_loading, "load_potential_atoms",
+                        lambda path, **kwargs: SimpleNamespace(potential=object()) if path == host else atoms)
 
     resolution = resolve_historical_state(store, record.id, expected_potential=approved)
     assert isinstance(resolution, NewHistoricalPotential)

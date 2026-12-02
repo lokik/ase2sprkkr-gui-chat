@@ -55,64 +55,6 @@ def test_embedded_dos_does_not_use_host_when_cluster_reference_is_missing(tmp_pa
     assert loaded.atoms is None
 
 
-def test_imported_embedded_dos_restores_cluster_and_offers_edit_not_build(
-    tmp_path, monkeypatch,
-):
-    """Imported DOS history reopens the original cluster, never its periodic host."""
-    from ase.build import bulk
-    from ase2sprkkr import SPRKKRAtoms
-    from ase2sprkkr_gui.ase.embedding import EmbeddingDraft
-    from ase2sprkkr_gui.gui.application import historical_state
-    from ase2sprkkr_gui.gui.workflow.model import BuildEmbedding, WorkflowSection
-    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
-
-    host_potential = SPRKKRAtoms.promote_ase_atoms(
-        bulk("Fe", "bcc", a=2.87, cubic=True)
-    ).potential
-    host_potential.SCF_INFO.SCFSTATUS = "CONVERGED"
-    draft = EmbeddingDraft(host_potential)
-    draft.include([draft.center])
-    embedded_atoms = draft.to_atoms()
-
-    host_file = tmp_path / "host.pot"
-    cluster_file = tmp_path / "cluster.clu"
-    host_file.touch()
-    cluster_file.touch()
-    parameters = InputParameters.create("DOS")
-    parameters.CONTROL.CLUTYPE = "embedded"
-    parameters.CONTROL.POTFIL = host_file.name
-    parameters.CONTROL.POTFIL_CLU = cluster_file.name
-    result = TaskResult(parameters, None, tmp_path, task_name="DOS")
-    result.files.add_file("potential", host_file.name)
-    monkeypatch.setattr(result_loading_module.ResultLoader, "potential",
-                        lambda self, path, **kwargs: SimpleNamespace(atoms=embedded_atoms))
-
-    loaded = load_result(result, fallback_directory=tmp_path)
-    controller = WorkspaceController(WorkspaceState())
-    record = controller.adopt_external_result(loaded).record
-    assert record is not None
-    state = controller.result_store.state_for_result(record)
-    assert state is not None
-    assert state.potential_path == str(cluster_file.resolve())
-
-    def read_state(path, version, *, embedding_host):
-        assert Path(path) == cluster_file.resolve()
-        assert embedding_host is host_potential
-        return embedded_atoms
-
-    monkeypatch.setattr(historical_state, "load_potential_version", read_state)
-    controller.use_result_state(record.id)
-
-    assert controller.structure_kind() == "0d"
-    assert controller.atoms.embedding_host is host_potential
-    actions = WorkflowPlanner().for_workspace(controller).group(WorkflowSection.CREATE)
-    assert actions is not None
-    assert next(
-        action.title for action in actions.actions
-        if action.command == BuildEmbedding()
-    ) == "Edit Embedded Cluster"
-
-
 def test_scf_output_without_converged_registration_overrides_input(tmp_path, monkeypatch):
     from ase2sprkkr.outputs.readers.scf import ScfResult
 
@@ -367,7 +309,17 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     state = controller.result_store.state_for_result(record)
     assert state.potential_path == str(cluster)
     assert state.source_dependencies == loaded.source_dependencies
-    assert state.potential_path == str(cluster)
+    assert state.structure_snapshot is None
+
+    controller.use_result_state(record.id)
+    assert controller.atoms.embedding_host is not loaded.atoms.embedding_host
+    assert controller.atoms.get_chemical_formula() == loaded.atoms.get_chemical_formula()
+    from ase2sprkkr_gui.gui.workflow.model import BuildEmbedding, WorkflowSection
+    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
+
+    actions = WorkflowPlanner().for_workspace(controller).group(WorkflowSection.CREATE)
+    assert next(action.title for action in actions.actions
+                if action.command == BuildEmbedding()) == "Edit Embedded Cluster"
 
     host.write_text("changed host potential")
     with pytest.raises(PotentialVersionChanged, match="changed"):
