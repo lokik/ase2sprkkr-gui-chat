@@ -51,15 +51,15 @@ def test_result_import_rebuilds_tree_once_and_selection_does_not_rebuild(tmp_pat
     gui._wire_result_actions(window)
     rebuilds.clear()  # Presenter initial projection.
 
-    first = gui.controller.adopt_external_result(_loaded("first"), select_result=True)
+    first = gui.controller.adopt_result(_loaded("first"), select_result=True)
     assert first.record is not None
     assert len(rebuilds) == 1
     assert rebuilds[-1].selected_result_id == first.record.id
-    background = gui.controller.adopt_external_result(_loaded("background"))
+    background = gui.controller.adopt_result(_loaded("background"))
     assert widget.selected_result_id == first.record.id
     assert len(rebuilds) == 2
 
-    second = gui.controller.adopt_external_result(_loaded("second"), select_result=True)
+    second = gui.controller.adopt_result(_loaded("second"), select_result=True)
     assert second.record is not None
     assert len(rebuilds) == 3
     assert rebuilds[-1].selected_result_id == second.record.id
@@ -69,7 +69,7 @@ def test_result_import_rebuilds_tree_once_and_selection_does_not_rebuild(tmp_pat
 
     with gui.controller.batch_external_results():
         for name in ("third", "fourth", "fifth"):
-            final = gui.controller.adopt_external_result(_loaded(name), select_result=True)
+            final = gui.controller.adopt_result(_loaded(name), select_result=True)
         assert len(rebuilds) == 3
 
     assert len(rebuilds) == 4
