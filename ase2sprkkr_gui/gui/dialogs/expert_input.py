@@ -143,11 +143,8 @@ class InputParametersDialog(QDialog):
             'Calculate' if calculation_mode else 'OK', self._on_ok, finish=True
         )
         self.calculate_button = self.ok_btn if calculation_mode else None
-        self.tree_editor.validationChanged.connect(
-            lambda _invalid: self._update_calculation_availability()
-        )
-        self.session.valueChanged.connect(self._update_calculation_availability)
-        self.session.parametersReplaced.connect(self._update_calculation_availability)
+        if self.file_source_form is None:
+            self.session.parametersReplaced.connect(self._update_calculation_availability)
         self._update_calculation_availability()
 
     def _update_calculation_availability(self, *_args) -> str | None:

@@ -416,12 +416,14 @@ def test_expert_input_supports_independent_save_and_calculation_reason(monkeypat
     assert dialog.save_btn.isEnabled()
     validated = []
     monkeypatch.setattr(expert_input, "validate_setup", validated.append)
+    dialog.session.set_value(("SCF", "MIX"), 0.123)
+    assert validated == [dialog.session.working_parameters]
+    validated.clear()
     monkeypatch.setattr(dialog, "_commit_pending", lambda: True)
     dialog._on_ok()
     assert validated == [dialog.session.working_parameters]
     assert dialog.result() == 0
     saved = []
-    monkeypatch.setattr(dialog.tree_editor, "commit_pending", lambda: True)
     monkeypatch.setattr(
         expert_input, "choose_and_save_input_parameters",
         lambda params, parent, **_options: saved.append((params, parent)) or True,

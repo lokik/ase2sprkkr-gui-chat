@@ -136,6 +136,7 @@ class GuidedInputParametersDialog(QDialog):
         )
         self._build_ui()
         self._connect_session()
+        self._update_history_buttons()
         self._update_all_statuses()
 
     def _build_ui(self) -> None:
@@ -338,8 +339,6 @@ class GuidedInputParametersDialog(QDialog):
         stack.redoTextChanged.connect(self._update_history_buttons)
         stack.indexChanged.connect(self._update_history_buttons)
         self.session.historyApplied.connect(self._history_applied)
-        self.session.valueChanged.connect(self._update_calculation_availability)
-        self.session.parametersReplaced.connect(self._update_calculation_availability)
 
     def _history_applied(self, paths, source_page, field_indices) -> None:
         """Defer history navigation until restoring the undo command has finished."""
@@ -400,7 +399,6 @@ class GuidedInputParametersDialog(QDialog):
             navigation = self._navigation[page.id]
             navigation.item.setText(text)
             navigation.label.setText(text)
-        self._update_history_buttons()
         self._update_calculation_availability()
 
     def _update_calculation_availability(self, *_args: Any) -> InputParametersValidationError | None:
