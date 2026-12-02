@@ -232,10 +232,7 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
         controller.result_store, result.id, active_state_id=historical_state_id,
         expected_potential=(path, current_version),
     )
-    assert resolution is not None
-    assert (resolution.atoms, resolution.state.id, resolution.new_potential_version) == (
-        loaded_atoms, historical_state_id, current_version,
-    )
+    assert resolution == (loaded_atoms, historical_state)
     assert controller.state_id == historical_state_id
     assert controller.result_store.state_for_potential_version(path, current_version) is None
 

@@ -1,7 +1,6 @@
 """Resolve reusable historical calculation state without mutating a workspace."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -12,15 +11,6 @@ from ase2sprkkr_gui.gui.application.result_loading import (
     require_potential_version_current,
 )
 from ase2sprkkr_gui.gui.application.result_store import CalculationStateRecord, ResultStore
-
-
-@dataclass(frozen=True)
-class HistoricalStateResolution:
-    """Loaded input, with a new potential version only when a child is needed."""
-
-    atoms: Any
-    state: CalculationStateRecord
-    new_potential_version: FileVersion | None = None
 
 
 def _require_source_dependencies(state: CalculationStateRecord) -> None:
@@ -61,14 +51,13 @@ def resolve_historical_state(
     active_state_id: int | None = None,
     expected_potential: tuple[Path, FileVersion] | None = None,
     reusable_loaded: LoadedResult | None = None,
-) -> HistoricalStateResolution | None:
+) -> tuple[Any, CalculationStateRecord] | None:
     """Resolve the physical input for a historical result without mutating ``store``.
 
     When ``expected_potential`` is supplied it represents an explicit user-approved
     version of the result's POTFIL path. The function loads exactly that version.
-    If the version is not represented by an existing state, the returned resolution
-    supplies its new version for child creation at the controller's mutation
-    boundary. None means the approved input is already active.
+    Return the loaded atoms and matching state, or the original parent if a
+    child with the approved version is needed. None means it is already active.
     """
     state = store.state_for_result(store.result(result_id))
     if state is None:
@@ -78,7 +67,7 @@ def resolve_historical_state(
         if state.structure_snapshot is None:
             raise ValueError("The selected result no longer has a reusable calculation input.")
         _require_source_dependencies(state)
-        return HistoricalStateResolution(state.structure_snapshot.to_atoms(), state)
+        return state.structure_snapshot.to_atoms(), state
 
     if state.potential_path is None:
         raise ValueError("The selected result has no reusable potential.")
@@ -102,4 +91,4 @@ def resolve_historical_state(
             )
 
     atoms = _load_state_version(path, version, target or state, reusable_loaded=reusable_loaded)
-    return HistoricalStateResolution(atoms, target or state, version if target is None else None)
+    return atoms, target or state

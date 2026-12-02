@@ -953,7 +953,7 @@ class WorkspaceController(QObject):
         source_state_id = self.state_id
         atoms, parent_state_id = self.atoms, source_state_id
 
-        child_kwargs = {}
+        replacement = None
         if result_id is not None:
             resolution = resolve_historical_state(
                 self._results, result_id,
@@ -965,16 +965,10 @@ class WorkspaceController(QObject):
                 if not new_branch and locked.is_current(baseline):
                     return DocumentChange.APPLIED
             else:
-                atoms, parent = resolution.atoms, resolution.state
+                atoms, parent = resolution
                 parent_state_id = parent.id
-                if resolution.new_potential_version is not None:
-                    child_kwargs = dict(
-                        atoms=atoms,
-                        potential_path=str(expected_potential[0]),
-                        potential_version=resolution.new_potential_version,
-                        source_dependencies=parent.source_dependencies,
-                        empty_spheres=None,
-                    )
+                if expected_potential is not None and expected_potential[1] != parent.potential_version:
+                    replacement = expected_potential
 
         rejected, force = self._prepare_change((("structure", locked, baseline),))
         if rejected is not None:
@@ -983,10 +977,14 @@ class WorkspaceController(QObject):
             raise ValueError("No calculation state is available.")
 
         state_id = parent_state_id
-        if new_branch or child_kwargs:
+        if replacement is not None:
             state_id = self._results.new_child_state(
-                parent_state_id, new_branch=new_branch, **child_kwargs,
+                parent_state_id, new_branch=new_branch, atoms=atoms,
+                potential_path=str(replacement[0]), potential_version=replacement[1],
+                source_dependencies=parent.source_dependencies, empty_spheres=None,
             )
+        elif new_branch:
+            state_id = self._results.new_child_state(parent_state_id, new_branch=True)
         restarted = new_branch or (
             self._results.state(state_id).parent_id is not None
             and not _atoms_has_potential(atoms)

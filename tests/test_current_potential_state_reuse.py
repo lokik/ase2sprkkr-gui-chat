@@ -204,8 +204,7 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     assert actions.use_state.expected_potential == approved
     resolution = resolve_historical_state(store, record.id, active_state_id=active_id,
                                          expected_potential=approved)
-    assert resolution is not None
-    assert resolution.new_potential_version == approved[1]
+    assert resolution == (atoms, state)
 
     host.write_text("unapproved replacement host")
     with pytest.raises(PotentialVersionChanged, match="host.pot"):
