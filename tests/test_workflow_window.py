@@ -440,7 +440,17 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     assert gui._project_browser.isVisible()
     window.show()
     application.processEvents()
+    confirmations = []
+    monkeypatch.setattr(gui, "_confirm_unsaved_work", lambda: confirmations.append(False) or False)
     window._close_button.click()
+    application.processEvents()
+    assert confirmations == [False]
+    assert window.isVisible()
+    assert gui._project_browser is not None
+    assert gui._project_browser.isVisible()
+
+    monkeypatch.setattr(gui, "_confirm_unsaved_work", lambda: True)
+    window.close()
     application.processEvents()
     assert not window.isVisible()
     assert gui._project_browser is None or not gui._project_browser.isVisible()
@@ -582,30 +592,6 @@ def test_external_structure_viewer_dispatches_current_structure(tmp_path, monkey
     assert calls == [(gui.controller, gui.settings, window)]
     gui.controller.reset()
     window.close()
-
-
-def test_cancelled_exit_keeps_workflow_and_browser_open(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
-    gui, window = _workflow(tmp_path)
-    window.show()
-    gui.show_project_browser()
-    monkeypatch.setattr(gui, "_confirm_unsaved_work", lambda: False)
-
-    window._close_button.click()
-    application.processEvents()
-
-    assert window.isVisible()
-    assert gui._project_browser is not None
-    assert gui._project_browser.isVisible()
-
-    # A cancelled shutdown does not poison a subsequent accepted exit.
-    monkeypatch.setattr(gui, "_confirm_unsaved_work", lambda: True)
-    window.close()
-    application.processEvents()
-    assert not window.isVisible()
-    assert gui._project_browser is None or not gui._project_browser.isVisible()
-
-
 
 
 def test_guided_save_structure_writes_normal_atoms_without_running(tmp_path, monkeypatch):

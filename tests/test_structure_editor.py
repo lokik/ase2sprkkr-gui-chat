@@ -289,17 +289,27 @@ def test_embedded_host_preview_tracks_lattice_and_preserves_undo():
     editor_module.QDialog.reject(dialog)
 
 
-def test_embedded_live_displacements_match_final_host_rebase():
+def test_embedded_live_edits_and_host_geometry_are_composed_at_final_apply():
     cluster = _cluster()
     dialog = _dialog(cluster)
     widget = dialog._embedded_editor
     site = next(iter(widget.draft.entries))
     original = widget.draft.entries[site].displacement.copy()
+    original_positions = cluster.positions.copy()
+    original_host_cell = cluster.embedding_host.cell.copy()
+    widget.draft.set_occupation([site], {"Fe": 1.0})
     dialog.tabs.setCurrentWidget(dialog._lattice_page)
     dialog.lattice_spinboxes[0][0].setValue(4.0)
     candidate = dialog._candidate()
     assert candidate is not cluster
     assert candidate.embedding_host is not cluster.embedding_host
+    assert widget.has_unapplied_changes()
+    assert "Fe" in candidate.sites[0].occupation.to_dict(True)
+    np.testing.assert_allclose(candidate.embedding_host.cell[0, 0], 4.0)
+    assert dialog._working_atoms is cluster
+    assert dialog._result is None
+    np.testing.assert_allclose(cluster.positions, original_positions)
+    np.testing.assert_array_equal(cluster.embedding_host.cell, original_host_cell)
     expected = original @ np.diag([2.0, 1.0, 1.0])
     np.testing.assert_allclose(candidate.sites[0].embedding.displacement, expected)
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
@@ -320,7 +330,11 @@ def test_embedded_live_displacements_match_final_host_rebase():
     np.testing.assert_allclose(
         dialog._result.sites[0].embedding.displacement, new_displayed,
     )
+    assert "Fe" in dialog._result.sites[0].occupation.to_dict(True)
+    np.testing.assert_allclose(dialog._result.embedding_host.cell[0, 0], 4.0)
     np.testing.assert_allclose(cluster.sites[0].embedding.displacement, original)
+    np.testing.assert_allclose(cluster.positions, original_positions)
+    np.testing.assert_array_equal(cluster.embedding_host.cell, original_host_cell)
     dialog.close()
 
 
@@ -337,30 +351,6 @@ def test_embedded_preview_uses_uncommitted_host_occupations():
     assert "Ni" in widget.sites.item(widget._site_rows.index(site), 1).text()
     assert host[0].symbol == "Fe"
     editor_module.QDialog.reject(dialog)
-
-
-def test_host_and_embedded_changes_are_composed_at_final_apply():
-    cluster = _cluster()
-    original_positions = cluster.positions.copy()
-    original_host_cell = cluster.embedding_host.cell.copy()
-    dialog = _dialog(cluster)
-    site = next(iter(dialog._embedded_editor.draft.entries))
-    dialog._embedded_editor.draft.set_occupation([site], {"Fe": 1.0})
-    dialog.tabs.setCurrentWidget(dialog._lattice_page)
-    dialog.lattice_spinboxes[0][0].setValue(4.0)
-    assert dialog._embedded_editor.has_unapplied_changes()
-    preview = dialog._candidate()
-    assert "Fe" in preview.sites[0].occupation.to_dict(True)
-    np.testing.assert_allclose(preview.embedding_host.cell[0, 0], 4.0)
-    assert dialog._working_atoms is cluster
-    assert dialog._result is None
-    np.testing.assert_allclose(cluster.positions, original_positions)
-    np.testing.assert_array_equal(cluster.embedding_host.cell, original_host_cell)
-    dialog._on_ok()
-    assert dialog._result is not None
-    assert "Fe" in dialog._result.sites[0].occupation.to_dict(True)
-    np.testing.assert_allclose(dialog._result.embedding_host.cell[0, 0], 4.0)
-    dialog.close()
 
 
 def test_discard_cluster_keeps_pending_host_geometry(monkeypatch):
