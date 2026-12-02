@@ -367,9 +367,14 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
         lambda **_kwargs: pytest.fail("Save-only must not launch"),
     )
 
+    manager = object()
+    messages = []
+    history = RecentFiles(tmp_path / "recent.json")
+
     class Preparation:
-        def __init__(self, *_args, **_kwargs):
-            pass
+        def __init__(self, request, cancellation, *, profile_name, execution_manager):
+            assert request.directory == str(tmp_path)
+            assert profile_name is None and execution_manager is manager
 
         def prepare_files(self):
             if not preparation_succeeds:
@@ -380,13 +385,17 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
             return written, str(tmp_path / "dos.inp"), "Fe.pot", None
 
     monkeypatch.setattr(calculation_flow, "SprkkrExecution", Preparation)
-    monkeypatch.setattr(calculation_flow.QMessageBox, "information", lambda *_args: None)
-    monkeypatch.setattr(calculation_flow.QMessageBox, "critical", lambda *_args: None)
+    monkeypatch.setattr(calculation_flow.QMessageBox, "information",
+                        lambda *_args: messages.append("success"))
+    monkeypatch.setattr(calculation_flow.QMessageBox, "critical",
+                        lambda *_args: messages.append("failure"))
     assert controller.has_unsaved_input_parameters
     assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object(),
+        controller, history, object(), preparation_manager=manager,
     ) is None
     assert controller.has_unsaved_input_parameters is not preparation_succeeds
+    assert messages == ["success" if preparation_succeeds else "failure"]
+    assert history.paths("input") == ((str(tmp_path / "dos.inp"),) if preparation_succeeds else ())
 
 
 
