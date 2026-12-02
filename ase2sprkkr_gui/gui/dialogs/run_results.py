@@ -128,8 +128,9 @@ class ResultFilePage(QWidget):
 
         if entry.actions and entry.value is not None:
             layout.addLayout(result_action_buttons(
-                self, entry,
+                self, entry.value, entry.actions,
                 lambda value, action: execute_value_action(value, action, action_parent),
+                info=entry.info, warning=entry.warning,
             ))
 
         if "plot" in entry.actions and entry.value is not None:
