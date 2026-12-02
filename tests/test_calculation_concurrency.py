@@ -5,7 +5,6 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 from ase import Atoms
-from ase2sprkkr import TaskResult
 import pytest
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -196,7 +195,7 @@ def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
         execution.run()
 
 
-def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path):
+def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path, native_output_result):
     original = Atoms("Fe", cell=(1, 1, 1), pbc=True)
     controller = WorkspaceController(
         WorkspaceState(
@@ -211,13 +210,16 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path):
     replacement = Atoms("Cu")
     controller.replace_structure(replacement)
 
-    result = TaskResult(None, None, tmp_path, task_name="DOS")
+    output = tmp_path / "Fe.out"
+    output.touch()
+    result = native_output_result(output, "DOS")
     loaded = load_result(result, fallback_directory=tmp_path)
     adoption = controller.adopt_result(loaded, request=request)
     assert not adoption.workspace_updated
     assert controller.atoms is replacement
     assert controller.result_store.results[0].result is result
     assert controller.result_store.results[0].input_state_id == request.state_id
+    assert controller.result_store.state_for_result(adoption.record).structure_id != controller.structure_id
 
     change = controller.apply_structure_edit(
         lambda atoms: draft.apply(atoms),
@@ -305,12 +307,10 @@ def test_structure_file_load_rejects_intervening_structure_change(monkeypatch, t
     assert history.paths("structure") == ()
 
 
-def test_external_result_load_survives_intervening_workspace_change(monkeypatch, tmp_path):
-    result = TaskResult(None, None, tmp_path, task_name="DOS")
-    # External loading now goes through ResultLoader and fingerprints the
-    # output. Supply a real file while replacing only scientific parsing.
+def test_external_result_load_survives_intervening_workspace_change(monkeypatch, tmp_path, native_output_result):
     output_path = tmp_path / "Fe.out"
     output_path.write_text("synthetic output\n")
+    result = native_output_result(output_path, "DOS")
     monkeypatch.setattr(
         result_loading_module.ResultLoader,
         "load_file",
@@ -328,7 +328,7 @@ def test_external_result_load_survives_intervening_workspace_change(monkeypatch,
     assert controller.result_store.results[0].result is result
 
 
-def test_directory_change_does_not_discard_completed_calculation_result(tmp_path):
+def test_directory_change_does_not_discard_completed_calculation_result(tmp_path, native_output_result):
     original_directory = tmp_path / "first"
     next_directory = tmp_path / "next"
     controller = WorkspaceController(
@@ -339,7 +339,10 @@ def test_directory_change_does_not_discard_completed_calculation_result(tmp_path
         )
     )
     request = controller.create_calculation_request()
-    result = TaskResult(None, None, original_directory, task_name="DOS")
+    original_directory.mkdir()
+    output = original_directory / "Fe.out"
+    output.touch()
+    result = native_output_result(output, "DOS")
     loaded = load_result(result, fallback_directory=original_directory)
 
     controller.change_directory(str(next_directory))
@@ -348,6 +351,7 @@ def test_directory_change_does_not_discard_completed_calculation_result(tmp_path
     assert not adoption.workspace_updated
     assert controller.result_store.results[0].result is result
     assert controller.directory == str(next_directory)
+    assert adoption.record.directory == str(original_directory)
 
 
 def test_structure_file_is_parsed_before_structure_revision_checked(monkeypatch, tmp_path):
