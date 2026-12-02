@@ -835,6 +835,7 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
         def start(self):
             pending.append(self.target)
 
+    source.remote_file_review = lambda _id: remote_review
     source.capture_remote_cleanup = lambda _id: object()
 
     def forget(_id, **kwargs):

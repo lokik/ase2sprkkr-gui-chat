@@ -39,10 +39,6 @@ class _ResultSignals(QObject):
     ready = pyqtSignal(str, object, object)
 
 
-class _RemoteFileSignals(QObject):
-    ready = pyqtSignal(str, object, object)
-
-
 def _can_load_result(job: PersistentJob | None) -> bool:
     return bool(
         job is not None and job.is_final and not job.can_retry_download
@@ -94,12 +90,6 @@ class PersistentJobsController(QObject):
         self._result_signals.ready.connect(
             self._background_result_ready, Qt.ConnectionType.QueuedConnection
         )
-
-        self._remote_file_signals = _RemoteFileSignals(self)
-        self._remote_file_signals.ready.connect(
-            self._remote_file_preview_ready, Qt.ConnectionType.QueuedConnection,
-        )
-        self._deletion_dialogs: dict[str, DeleteRunRecordDialog] = {}
 
         self._source_signals = _SourceSignals(self)
         self._source_signals.changed.connect(self._source_changed)
@@ -509,19 +499,6 @@ class PersistentJobsController(QObject):
         except Exception as exc:  # noqa: BLE001 - remote execution boundary
             QMessageBox.warning(view, "Cancellation Failed", str(exc))
 
-    @pyqtSlot(str, object, object)
-    def _remote_file_preview_ready(self, job_id: str, dialog_ref, future) -> None:
-        dialog = self._deletion_dialogs.get(job_id)
-        if dialog is None or dialog is not dialog_ref():
-            return  # The user closed or replaced the dialog.
-        try:
-            review = future.result()
-        except BaseException as exc:
-            logger.info("SSH deletion preview unavailable for %s: %s", job_id, exc)
-            dialog.set_remote_error(str(exc))
-        else:
-            dialog.set_remote_preview(review)
-
     def _forget_requested(self, view: PersistentJobsWidget, job_id: str) -> None:
         """Local removal is independent of the optional, background SSH cleanup."""
         job = self._source.job(job_id)
@@ -538,14 +515,13 @@ class PersistentJobsController(QObject):
 
         dialog = DeleteRunRecordDialog(job, plan, view)
         if plan is not None and plan.remote:
-            self._deletion_dialogs[job_id] = dialog
-
             future = Future()
             dialog_ref = ref(dialog)
 
             def notify(completed):
                 try:
-                    self._remote_file_signals.ready.emit(job_id, dialog_ref, completed)
+                    if (target := dialog_ref()) is not None:
+                        target.remote_preview_ready.emit(completed)
                 except RuntimeError:
                     pass  # The application may already have closed.
 
@@ -555,14 +531,16 @@ class PersistentJobsController(QObject):
         try:
             if dialog.exec() != dialog.DialogCode.Accepted:
                 return
+            selected_files = dialog.selected_files
+            selected_remote = dialog.selected_remote_files
+            shared_files = dialog.selected_shared_files
+            snapshots = dialog.selected_file_snapshots
+            remote_review = dialog.remote_review
         finally:
-            self._deletion_dialogs.pop(job_id, None)
+            dialog.deleteLater()
 
-        selected_files = dialog.selected_files
-        selected_remote = dialog.selected_remote_files
         delete_files = bool(selected_files)
         remote_record = None
-        remote_review = dialog.remote_review
         if selected_remote:
             try:
                 remote_record = self._source.capture_remote_cleanup(job_id)
@@ -570,11 +548,10 @@ class PersistentJobsController(QObject):
                 logger.warning("Cannot prepare remote cleanup for %s: %s", job_id, exc)
         kwargs = {"force": active}
         if delete_files:
-            shared_files = dialog.selected_shared_files
             kwargs.update(
                 delete_files=True,
                 expected_files=selected_files,
-                expected_file_snapshots=dialog.selected_file_snapshots,
+                expected_file_snapshots=snapshots,
                 expected_shared_files=shared_files,
                 allow_shared_files=bool(shared_files),
             )
