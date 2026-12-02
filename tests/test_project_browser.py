@@ -410,7 +410,7 @@ def test_project_browser_separates_bulk_actions_from_single_result_detail(tmp_pa
     browser.close()
 
 
-def test_project_browser_moves_multiple_completed_records_to_another_project(tmp_path, monkeypatch):
+def test_project_browser_moves_multiple_records_to_another_project(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
     projects = ProjectRepository(tmp_path / "projects")
     origin = projects.create("Origin")
@@ -422,14 +422,14 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
             super().__init__(jobs)
             self.calls = []
 
-        def reassign_runs(self, _projects, run_ids, destination, *, expected_project_ids):
-            self.calls.append((tuple(run_ids), destination, expected_project_ids))
+        def reassign_runs(self, destination, *, expected_project_ids):
+            self.calls.append((destination, expected_project_ids))
             self._jobs = tuple(
-                replace(job, project_id=destination) if job.id in run_ids else job
+                replace(job, project_id=destination) if job.id in expected_project_ids else job
                 for job in self._jobs
             )
             for listener in tuple(self._listeners):
-                listener(tuple(run_ids))
+                listener(tuple(expected_project_ids))
 
     source = MovingSource((
         _job("run-1", dataset="A", project_id=origin.id),
@@ -452,33 +452,15 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     assert set(browser.jobs.selected_persistent_refs) == {"run-1", "run-2"}
     browser.jobs.tree.header().sectionClicked.emit(4)  # Rebuilding grouped rows keeps multiselection.
     assert set(browser.jobs.selected_persistent_refs) == {"run-1", "run-2"}
+    source.replace_jobs(tuple(replace(job, state="running", file_state="waiting") if job.id == "run-1" else job
+                              for job in source.jobs()), "run-1")
+    application.processEvents()
     assert browser.jobs.move_jobs_button.isEnabled()
     browser.jobs.move_jobs_button.click()
 
-    assert len(source.calls) == 1
-    run_ids, destination, expected = source.calls[0]
-    assert set(run_ids) == {"run-1", "run-2"}
-    assert destination == target.id
-    assert expected == {"run-1": origin.id, "run-2": origin.id}
+    assert source.calls == [(target.id, {"run-1": origin.id, "run-2": origin.id})]
     assert browser.active_project_id is None  # Moving records does not activate a project.
     assert {job.project_id for job in browser.jobs.visible_jobs} == {target.id}
-    browser.close()
-
-
-def test_project_browser_allows_reassignment_for_running_runs(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-
-    source = _JobSource((_job("one", dataset="One", project_id=project.id),))
-    browser = _dialog(projects, source)
-    browser.show()
-    application.processEvents()
-    browser.jobs.select_all_jobs_button.click()
-    assert browser.jobs.move_jobs_button.isEnabled()
-    source.replace_jobs((replace(source.jobs()[0], state="running"),), "one")
-    application.processEvents()
-    assert browser.jobs.move_jobs_button.isEnabled()
     browser.close()
 
 

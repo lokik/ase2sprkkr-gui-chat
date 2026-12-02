@@ -471,21 +471,20 @@ class ProjectBrowserDialog(QWidget):
         return self._projects_by_id.get(project_id)
 
     def _move_selected_runs(self, job_ids: tuple[str, ...]) -> None:
-        selected = {job.id: job for job in self.jobs.visible_jobs if job.id in job_ids}
-        if not selected:
+        selected_ids = set(job_ids)
+        expected = {job.id: job.project_id for job in self.jobs.visible_jobs if job.id in selected_ids}
+        if not expected:
             return
         dialog = AssignResultsDialog(
-            self._repository, len(selected), self,
+            self._repository, len(expected), self,
             item_description="calculation record(s)", allow_unassigned=True,
         )
         if dialog.exec() != dialog.DialogCode.Accepted:
             return
         destination = dialog.project.currentData()
-        expected = {job_id: job.project_id for job_id, job in selected.items()}
         try:
             self._persistent_jobs_controller.reassign_runs(
-                self._repository, tuple(selected), destination,
-                expected_project_ids=expected,
+                destination, expected_project_ids=expected,
             )
         except (OSError, RuntimeError, ValueError, KeyError) as exc:
             QMessageBox.warning(self, "Cannot Move Calculation Records", str(exc))

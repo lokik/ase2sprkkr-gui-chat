@@ -483,31 +483,30 @@ class PersistentJobSource:
         finally:
             self.job_changed(str(job_id))
 
-    def reassign_runs(
-        self, projects: ProjectRepository, job_ids, project_id: str | None,
-        *, expected_project_ids,
-    ) -> None:
-        """Move tracked runs through KKRunner and external references through their store."""
-        job_ids = tuple(job_ids)
-        if any(is_session_job_id(job_id) for job_id in job_ids):
-            raise ValueError("Session runs are not project history")
-        imported = {
-            job_id: job.imported_key for job_id in job_ids
-            if (job := self.job(job_id)) is not None and job.imported_path is not None
-        }
-        run_ids = tuple(job_id for job_id in job_ids if job_id not in imported)
-        if run_ids:
-            records = projects.reassign_runs(
-                run_ids, project_id,
-                expected_project_ids={key: expected_project_ids[key] for key in run_ids},
-            )
-            self._refresh_jobs(record.id for record in records)
-        if imported:
-            reassign_references(
-                projects, project_id,
-                expected_project_ids={key: expected_project_ids[job_id] for job_id, key in imported.items()},
-            )
-            self.reload()
+    def reassign_runs(self, project_id: str | None, *, expected_project_ids) -> None:
+        """Move the confirmed selection, publishing current history once."""
+        tracked, imported = {}, {}
+        for job_id, expected in expected_project_ids.items():
+            if is_session_job_id(job_id):
+                raise ValueError("Session runs are not project history")
+            if job_id.startswith("external:"):
+                job = self.job(job_id)
+                if job is None:
+                    raise KeyError(job_id)
+                imported[job.imported_key] = expected
+            else:
+                tracked[job_id] = expected
+        try:
+            if tracked:
+                self._projects.reassign_runs(tracked, project_id, expected_project_ids=tracked)
+            if imported:
+                reassign_references(self._projects, project_id, expected_project_ids=imported)
+        finally:
+            # The two stores are independent: publish even a partially successful move.
+            if imported:
+                self.reload()
+            elif tracked:
+                self._refresh_jobs(tracked)
 
     def load_result(self, job_id: str) -> Any:
         job = self.job(str(job_id))
