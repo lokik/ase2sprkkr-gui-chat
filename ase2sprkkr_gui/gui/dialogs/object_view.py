@@ -175,6 +175,11 @@ def execute_value_action(
 
     GUI owns file selection and retains the destination for an optional retry.
     """
+    if action in {"open_unverified", "plot_unverified"} and QMessageBox.question(
+        parent, "Inspect unverified file",
+        "This file may belong to a different calculation. Inspect the current file independently?",
+    ) != QMessageBox.StandardButton.Yes:
+        return
     destination: str | None = None
 
     def invoke() -> None:

@@ -92,6 +92,16 @@ def test_existing_no_argument_actions_and_error_reporting(tmp_path, monkeypatch)
     value = _Option(tmp_path / "output.out")
     execute_value_action(value, "open", widget)
     assert value.calls == [("open", None)]
+    value.open_unverified = lambda: value.calls.append(("open_unverified", None))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
+    execute_value_action(value, "open_unverified", widget)
+    assert value.calls == [("open", None)]
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    execute_value_action(value, "open_unverified", widget)
+    assert value.calls[-1] == ("open_unverified", None)
+    value.plot_unverified = lambda: value.calls.append(("plot_unverified", None))
+    execute_value_action(value, "plot_unverified", widget)
+    assert value.calls[-1] == ("plot_unverified", None)
 
     errors = []
     monkeypatch.setattr(

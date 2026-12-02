@@ -9,6 +9,8 @@ from collections.abc import Callable
 from typing import Any
 from weakref import ReferenceType, ref
 
+from ase2sprkkr import TaskResult
+
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
@@ -16,6 +18,7 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJob, PersistentJobSource, is_session_job_id, job_id_for_record,
 )
 from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadError
+from ase2sprkkr_gui.gui.application.result_loading import native_result_current
 from ase2sprkkr_gui.gui.application.result_presentation import present_result
 from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
@@ -37,6 +40,11 @@ def _can_load_result(job: PersistentJob | None) -> bool:
     return bool(
         job is not None and job.is_final and not job.can_retry_download
     )
+
+
+class _ResultRead(Future):
+    """The existing read receipt retains its one publication decision."""
+    accepted = False
 
 
 class PersistentJobsController(QObject):
@@ -79,7 +87,7 @@ class PersistentJobsController(QObject):
         self._monitor_windows: dict[RunMonitorWindow, str | None] = {}
         self._result_windows: dict[str | int, CompletedResultWindow] = {}
         self._result_cache = ResultLRU()
-        self._loads: dict[tuple[str, tuple[Any, ...] | None], Future[Any]] = {}
+        self._loads: dict[tuple[str, tuple[Any, ...] | None], _ResultRead] = {}
         self._readCompleted.connect(self._complete_read, Qt.ConnectionType.QueuedConnection)
 
         self._historyChanged.connect(self._source_changed)
@@ -159,6 +167,22 @@ class PersistentJobsController(QObject):
         self._adopt_result(job_id, result, select_result=select_result)
         return result
 
+    @staticmethod
+    def _result_current(job, result):
+        if job.native_version is not None:
+            return native_result_current(result, job.native_version)
+        # Keep the original auxiliary observations of a loose import.
+        return (not isinstance(result, TaskResult) or
+                ("output" in result.files and result.files["output"].is_current()))
+
+    def _cached_result(self, job, *, inspect=True):
+        found, result = self._result_cache.lookup(job.id, job.result_version)
+        if (inspect and found and not isinstance(result, ResultReadError)
+                and not self._result_current(job, result)):
+            self._result_cache.invalidate(job.id)
+            return False, None
+        return found, result
+
     def _result_future(self, job_id, job, *, refresh=False, synchronous=False):
         """Return the read receipt for an explicit consumer."""
         version = job.result_version if job is not None else None
@@ -168,18 +192,19 @@ class PersistentJobsController(QObject):
         if future is not None and (not future.done() or future.exception() is None):
             return future
         if not refresh and _can_load_result(job):
-            found, result = self._result_cache.lookup(job_id, version)
+            found, result = self._cached_result(job)
             if found:
                 if not isinstance(result, ResultReadError):
                     self._set_result_in_views(job_id, result)
-                    future = Future()
+                    future = _ResultRead()
+                    future.accepted = True
                     future.set_result(result)
                     return future
                 self._result_cache.invalidate(job_id)
         return self._start_read(job_id, version, synchronous=synchronous)
 
     def _start_read(self, job_id, version, *, synchronous=False):
-        future = Future()
+        future = _ResultRead()
         self._loads[(job_id, version)] = future
 
         def notify(completed):
@@ -206,7 +231,7 @@ class PersistentJobsController(QObject):
         if not _can_load_result(job):
             return
         version = job.result_version
-        found, result = self._result_cache.lookup(job_id, version)
+        found, result = self._cached_result(job, inspect=not resume)
         if found:
             if not resume:
                 self._set_result_in_views(job_id, result)
@@ -225,16 +250,21 @@ class PersistentJobsController(QObject):
         job = self._source.job(job_id)
         current = job is not None and job.result_version == version
         if self._loads.get(key) is future and future.done():
+            del self._loads[key]
             if current and _can_load_result(job):
                 try:
                     result = future.result()
+                    future.accepted = self._publish_result(job, result)
+                    if not future.accepted:
+                        raise RuntimeError("Calculation changed while loading its result")
                 except BaseException as exc:
-                    result = ResultReadError(str(exc))
-                self._publish_result(job, result)
-            else:
-                self._loads.pop(key)
+                    # A different producer may already have published a good
+                    # result for this revision. Do not overwrite it with an error.
+                    found, _ = self._result_cache.lookup(job.id, version)
+                    if not found:
+                        self._publish_result(job, ResultReadError(str(exc)))
             self._resume_previews()
-        return version is None or current
+        return version is None or (current and future.accepted)
 
     @pyqtSlot(object)
     def _source_changed(self, job_ids: tuple[str, ...]) -> None:
@@ -249,8 +279,17 @@ class PersistentJobsController(QObject):
             if not is_session_job_id(job_id):
                 changes[job_id] = job
         warning = self._source.history_warning
-        for view in self._live_views():
-            view.update_jobs(changes, history_warning=warning)
+        refresh = {job_id for view in self._live_views()
+                   if (job_id := view.update_jobs(changes, history_warning=warning)) is not None}
+        self._refresh_cached_presentations(refresh)
+
+    def _refresh_cached_presentations(self, job_ids):
+        for job_id in job_ids:
+            job = self._source.job(job_id)
+            if job is not None:
+                found, result = self._result_cache.lookup(job_id, job.result_version)
+                if found:
+                    self._set_result_in_views(job_id, result)
 
     def monitor_windows(self):
         """Own every live launch and attached monitor, including hidden ones."""
@@ -331,20 +370,16 @@ class PersistentJobsController(QObject):
 
     def _watch_monitor_window(self, monitor_window: RunMonitorWindow) -> None:
         monitor_window.destroyed.connect(lambda: self._monitor_windows.pop(monitor_window, None))
-        monitor_window.resultReady.connect(self._publish_native_result)
+        monitor_window.accept_result = self._publish_native_result
         monitor_window.workerSettled.connect(self._resume_previews)
 
-    @pyqtSlot(object)
     def _publish_native_result(self, result) -> bool:
         """Use the producer's record, not the current history to label its result."""
-        if result.run_record is None:
+        record = getattr(result, "run_record", None)
+        if record is None:
             return False
-        produced = PersistentJob.from_run_record(result.run_record)
-        current = self._source.job(produced.id)
-        if not _can_load_result(current) or current.result_version != produced.result_version:
-            return False
-        self._publish_result(produced, result)
-        return True
+        current = self._source.job(job_id_for_record(record))
+        return self._publish_result(current, result)
 
     def _resume_previews(self):
         for job_id in {view.selected_persistent_ref for view in self._live_views()
@@ -368,6 +403,10 @@ class PersistentJobsController(QObject):
         except Exception as exc:  # noqa: BLE001 - execution backend boundary
             QMessageBox.warning(view, "Status Refresh Failed", str(exc))
         else:
+            self._refresh_cached_presentations({
+                view.selected_persistent_ref for view in self._live_views()
+                if view.selected_persistent_ref is not None
+            })
             self.recover_incomplete()
 
     def _cancel_requested(self, view: PersistentJobsWidget, job_id: str) -> None:
@@ -688,11 +727,15 @@ class PersistentJobsController(QObject):
         self._adopt_result(job.id, result, select_result=False)
         return True
 
-    def _publish_result(self, job: PersistentJob, result: Any) -> None:
-        """Publish an already obtained result, independent of how it was produced."""
-        self._loads.pop((job.id, job.result_version), None)
+    def _publish_result(self, job: PersistentJob | None, result: Any) -> bool:
+        """Accept and publish one result, irrespective of its producer."""
+        if not _can_load_result(job):
+            return False
+        if not isinstance(result, ResultReadError) and not self._result_current(job, result):
+            return False
         self._result_cache.store(job.id, job.result_version, result)
         self._set_result_in_views(job.id, result)
+        return True
 
     def _adopt_result(self, job_id, result, *, select_result):
         if self._result_adopter is not None:

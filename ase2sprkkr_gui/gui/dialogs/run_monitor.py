@@ -70,7 +70,6 @@ class RunMonitorWindow(QDialog):
     """
 
     refreshed = pyqtSignal(str)
-    resultReady = pyqtSignal(object)
     workerSettled = pyqtSignal()
     _background_finished = pyqtSignal(str, object, object)
 
@@ -102,6 +101,7 @@ class RunMonitorWindow(QDialog):
 
         self._worker_factory = worker_factory
         self._finished_callback = on_finished
+        self.accept_result = None
         self._warning_title = warning_title
         self._background_thread_factory = background_thread_factory
         self._cancellation = RunCancellation(observation_only=observation_only)
@@ -559,7 +559,10 @@ class RunMonitorWindow(QDialog):
     def _on_finished(self, result: LoadedResult | TaskResult) -> None:
         try:
             native_result = result.result if isinstance(result, LoadedResult) else result
-            self.resultReady.emit(native_result)
+            if (self.accept_result is not None and isinstance(native_result, TaskResult)
+                    and native_result.run_record is not None and not self.accept_result(native_result)):
+                self._on_error("Calculation changed while processing. Reload the recorded result.")
+                return
             if self._finished_callback is not None:
                 self._finished_callback(result)
             # Adoption has completed, so output files and provenance are ready.

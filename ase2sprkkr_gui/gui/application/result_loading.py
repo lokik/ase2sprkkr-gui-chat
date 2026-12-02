@@ -102,6 +102,12 @@ def load_potential_version(
         raise PotentialVersionChanged(str(exc)) from exc
 
 
+def native_result_current(result, version):
+    """Publication boundary: match parsed evidence and observe its sources."""
+    return (isinstance(result, TaskResult) and version is not None
+            and result.native_result_version == version and ResultLoader().sources_are_current(result))
+
+
 def load_result_file(
     file_path: str | Path, *, cache: ResultLoader | None = None,
 ) -> LoadedResult:

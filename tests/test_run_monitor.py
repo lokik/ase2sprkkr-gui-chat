@@ -628,14 +628,24 @@ def test_task_with_auxiliary_outputs_only_gets_no_result_tabs(_qt_application):
     window.close()
 
 
-def test_native_auxiliary_files_are_not_scientific_result_tabs(_qt_application, tmp_path):
+@pytest.mark.parametrize("accepted", [True, False])
+def test_native_auxiliary_files_are_not_scientific_result_tabs(_qt_application, tmp_path, accepted):
     from ase2sprkkr import TaskResult
 
     (tmp_path / "Fe.pot_new").touch()
     result = TaskResult(None, None, tmp_path, task_name="SCF")
     result.files.add_file("converged", "Fe.pot_new")
-    window = RunMonitorWindow(lambda _: object(), autostart=False)
+    delivered = []
+    window = RunMonitorWindow(lambda _: object(), autostart=False, on_finished=delivered.append)
+    if not accepted:
+        result.run_record = SimpleNamespace()
+        window.accept_result = lambda _: False
     window._on_finished(result)
+    if not accepted:
+        assert not delivered and window._completed_pages is None
+        window.close()
+        return
+    assert delivered == [result]
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
         "Output", "Result Overview"
     ]

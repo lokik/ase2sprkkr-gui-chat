@@ -83,8 +83,8 @@ def test_historical_result_never_substitutes_a_different_calculation(tmp_path):
 
     old, = present(old_record).values
     assert old.value is old_value
-    assert old.actions == ("open_directory",)
-    assert "overwritten" in old.warning
+    assert old.actions == ("open_unverified", "open_directory", "plot_unverified")
+    assert "overwritten" in old.warning and "separately" in old.warning
     new, = present(new_record).values
     assert new.value is new_value
     assert new.warning is None
@@ -101,5 +101,5 @@ def test_uncaptured_file_cannot_be_adopted_by_old_gui_result(tmp_path):
         current_state_id=record.input_state_id,
     )
     native = next(item for item in presentation.values if item.value is value)
-    assert native.actions == ("open_directory",)
-    assert native.warning is not None
+    assert native.actions == ("open_unverified", "open_directory", "plot_unverified")
+    assert "separately" in native.warning

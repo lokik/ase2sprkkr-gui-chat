@@ -515,3 +515,7 @@ def test_result_revision_distinguishes_native_captured_content_without_metadata_
     assert first.result_files_state == second.result_files_state == "current"
     assert first.updated_at == second.updated_at
     assert first.result_version != second.result_version
+    item.files = replace(item.files, outputs=item.files.outputs.publish_results({
+        str(path): {"availability": ("failed", "transfer diagnostic")},
+    }))
+    assert PersistentJob.from_run_record(item).result_version == second.result_version

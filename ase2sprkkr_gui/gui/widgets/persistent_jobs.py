@@ -446,8 +446,8 @@ class PersistentJobsWidget(QWidget):
             self._visible_refs = visible
             self._populate_tree()
 
-    def update_jobs(self, changes, *, history_warning: str | None = None) -> None:
-        """Apply additions, removals and updates, then render the batch once."""
+    def update_jobs(self, changes, *, history_warning: str | None = None) -> str | None:
+        """Update history and identify an unchanged selection needing new file actions."""
         selected = self._jobs_by_id.get(self._selected_job_id)
         reordered = redraw = membership = False
         for key, job in changes.items():
@@ -476,6 +476,11 @@ class PersistentJobsWidget(QWidget):
             self._show_job(current, selected)
         if membership:
             self.membershipChanged.emit()
+        current = self._jobs_by_id.get(self._selected_job_id)
+        if (selected is not None and current is not None and selected.id == current.id
+                and selected.result_version == current.result_version
+                and selected.result_files_state != current.result_files_state):
+            return current.id
 
     def set_result(self, job_id: str, result: ResultPresentation | None) -> None:
         """Show a loaded result only while its job remains selected."""
@@ -713,7 +718,7 @@ class PersistentJobsWidget(QWidget):
         self.load_result_button.setVisible(can_load_result)
         self.open_result_window_button.setVisible(can_load_result)
         self.refresh_result_button.setVisible(can_load_result)
-        if selection_changed or (revision_changed and self.auto_load_results):
+        if selection_changed or (self.auto_load_results and revision_changed):
             self.jobSelected.emit(job.id)
 
     def _request_cancel(self) -> None:

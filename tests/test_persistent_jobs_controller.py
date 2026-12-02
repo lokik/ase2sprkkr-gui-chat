@@ -5,6 +5,7 @@ import os
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from ase2sprkkr import ResultLoader, TaskResult
 
 import pytest
 
@@ -98,7 +99,6 @@ class _Source:
 
 
 class _MonitorWindow(QWidget):
-    resultReady = pyqtSignal(object)
     workerSettled = pyqtSignal()
     result_pending = False
 
@@ -269,6 +269,7 @@ def _completed_record():
 
 
 def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch):
+    monkeypatch.setattr(ResultLoader, "sources_are_current", lambda *_: True)
     record = _completed_record()
     completed = PersistentJob.from_run_record(record)
     job = replace(completed, state="running", file_state="waiting")
@@ -297,11 +298,13 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     controller.bind_view(view)
     monkeypatch.setattr(controller_module, "start_future", lambda *a, **k: pytest.fail("redundant parse"))
     source.publish(completed)
-    result = SimpleNamespace(output_values={}, run_record=record)
-    monitor.resultReady.emit(result)
-    monitor.resultReady.emit(SimpleNamespace(
-        output_values={}, run_record=replace(record, return_code=139),
-    ))
+    result = TaskResult(None, None, record.execution.directory.local, task_name="SCF")._bind_run_record(record)
+    result.return_code = record.return_code
+    monkeypatch.setattr(PersistentJob, "from_run_record",
+                        lambda *_: pytest.fail("Publication must not rebuild the job"))
+    assert monitor.accept_result(result)
+    assert not monitor.accept_result(TaskResult(None, None, None, task_name="SCF")._bind_run_record(
+        replace(record, state=RunState.CANCELLED, return_code=None)))
     monitor.result_pending = False
     monitor.workerSettled.emit()
     assert controller.load_result(job.id) is result
@@ -384,12 +387,14 @@ def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeyp
 
 
 def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
+    monkeypatch.setattr(ResultLoader, "sources_are_current", lambda *_: True)
     _application = QApplication.instance() or QApplication([])
     record = _completed_record()
     completed = PersistentJob.from_run_record(record)
     job = replace(completed, file_state="failed", file_failure_phase="postprocessing")
     source = _Source((job,))
-    result = SimpleNamespace(output_values={}, run_record=record)
+    result = TaskResult(None, None, record.execution.directory.local, task_name="SCF")._bind_run_record(record)
+    result.return_code = record.return_code
     calls = []
 
     def retry(job_id):
@@ -410,11 +415,11 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
     assert calls == [job.id]
     assert adopted == [(job.id, result, False)]
     assert not view.retry_postprocessing_button.isVisible()
-    source.publish(job)
-    source.retry_postprocessing = lambda _: (source.publish(replace(completed, return_code=139)), result)[1]
-    monkeypatch.setattr(controller_module.QMessageBox, "warning", lambda *_args: None)
-    assert not controller._retry_postprocessing_requested(view, job.id)
-    assert adopted == [(job.id, result, False)]
+    source.publish(PersistentJob.from_run_record(replace(record, return_code=139)))
+    source.load_result = lambda _: result
+    with pytest.raises(RuntimeError, match="changed while loading"):
+        controller.load_result(job.id)
+    assert len(adopted) == 1
     view.close()
 
 def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
