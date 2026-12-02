@@ -35,11 +35,9 @@ def _loaded_result(task, atoms):
             task_name=task,
             produces_potential=task.lower() == "scf",
         ),
-        output_path=None,
         potential_path=Path("Fe.pot"),
         atoms=atoms,
         potential_error=None,
-        directory=None,
     )
 
 

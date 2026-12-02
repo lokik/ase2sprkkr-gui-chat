@@ -35,11 +35,9 @@ class LoadedResult:
     """
 
     result: TaskResult
-    output_path: Path | None
     potential_path: Path | None
     atoms: Any | None
     potential_error: Exception | None
-    directory: str | None
     input_parameters: Any | None = None
     input_parameters_error: Exception | None = None
     persistent_ref: str | None = None
@@ -49,9 +47,23 @@ class LoadedResult:
     source_dependencies: tuple[tuple[Path, FileVersion], ...] = ()
 
     @property
-    def output_version(self) -> FileVersion | None:
+    def stdout(self):
         files = result_file_manifest(self.result) if isinstance(self.result, TaskResult) else None
-        stdout = files.outputs.stdout if files is not None else None
+        return files.outputs.stdout if files is not None else None
+
+    @property
+    def output_path(self) -> Path | None:
+        stdout = self.stdout
+        return Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
+
+    @property
+    def directory(self) -> str | None:
+        path = self.output_path
+        return str(path.parent) if path is not None else None
+
+    @property
+    def output_version(self) -> FileVersion | None:
+        stdout = self.stdout
         return stdout.version if stdout is not None else None
 
 
@@ -125,8 +137,6 @@ def load_result(
     manifest = result_file_manifest(result)
     if manifest is None:
         raise ValueError("A native result must have a captured file manifest before loading.")
-    stdout = manifest.outputs.stdout
-    output = Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
     try:
         potential = _resolve_path(result.potential_filename, result, fallback_directory)
     except (KeyError, ValueError):
@@ -154,14 +164,11 @@ def load_result(
         and potential_version.available else None
     )
     input_parameters, input_parameters_error = _load_input_parameters(result)
-    directory = str(output.parent) if output is not None else None
     return LoadedResult(
         result=result,
-        output_path=output,
         potential_path=potential,
         atoms=atoms,
         potential_error=potential_error,
-        directory=directory,
         input_parameters=input_parameters,
         input_parameters_error=input_parameters_error,
         persistent_ref=persistent_ref,

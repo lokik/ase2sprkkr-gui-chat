@@ -123,19 +123,15 @@ def test_run_calculation_does_not_hide_result_adoption_errors(
         window.on_finished(object())
 
 
-def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch):
-    backend_result = SimpleNamespace(
-        task_name="scf",
-        produces_potential=False,
-    )
+def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch, native_output_result):
     output_path = tmp_path / "Fe.out"
+    output_path.touch()
+    backend_result = native_output_result(output_path, "DOS")
     loaded = LoadedResult(
         result=backend_result,
-        output_path=output_path,
         potential_path=None,
         atoms=None,
         potential_error=None,
-        directory=str(tmp_path),
     )
     controller = WorkspaceController(
         WorkspaceState(

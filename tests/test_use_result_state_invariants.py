@@ -39,11 +39,9 @@ def _loaded_scf(atoms, potential_path: str | Path | None = None):
             produces_potential=True,
             output_values={},
         ),
-        output_path=None,
         potential_path=(Path(potential_path) if potential_path is not None else None),
         atoms=atoms,
         potential_error=None,
-        directory=None,
         parsed_potential_version=FileVersion.capture(potential_path) if potential_path else None,
     )
 

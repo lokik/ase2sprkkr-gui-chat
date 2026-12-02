@@ -37,11 +37,9 @@ def test_non_potential_result_does_not_advance_workspace():
     adoption = controller.adopt_calculation_result(
         LoadedResult(
             result=_result(produces_potential=False),
-            output_path=None,
             potential_path=unexpected_potential,
             atoms=unexpected_atoms,
             potential_error=None,
-            directory="run",
         ),
         request=request,
     )
@@ -75,11 +73,9 @@ def test_controller_fast_forwards_potential_producing_result_with_atoms(tmp_path
     adoption = controller.adopt_calculation_result(
         LoadedResult(
             result=_result(produces_potential=True),
-            output_path=None,
             potential_path=potential,
             atoms=output_atoms,
             potential_error=None,
-            directory="run",
             source_dependencies=dependencies,
         ),
         request=request,

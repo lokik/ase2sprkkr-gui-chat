@@ -272,11 +272,9 @@ def test_load_output_registers_reusable_potential_without_activating_it(
     loaded_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
     loaded = LoadedResult(
         result=native_output_result(output),
-        output_path=output,
         potential_path=potential,
         atoms=loaded_atoms,
         potential_error=None,
-        directory=str(tmp_path),
         input_parameters=None,
     )
     monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: loaded)
@@ -304,11 +302,9 @@ def test_load_output_does_not_remember_unreadable_potential(tmp_path, monkeypatc
     output.write_text("output")
     loaded = LoadedResult(
         result=native_output_result(output),
-        output_path=output,
         potential_path=potential,
         atoms=None,
         potential_error=ValueError("invalid potential"),
-        directory=str(tmp_path),
         input_parameters=None,
     )
     monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: loaded)
@@ -343,7 +339,8 @@ def test_batch_import_keeps_successes_and_selects_last_adopted_result(
         history.remember("structure", tmp_path / "previous.cif")
     original = history.read_snapshot()
     parsed, caches, warnings, changed, selections = [], [], [], [], []
-    controller = WorkspaceController()
+    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu"), directory=str(tmp_path / "workspace")))
+    before = controller.structure_generation, controller.directory_generation
 
     def load(path, *, cache):
         parsed.append(path)
@@ -353,11 +350,9 @@ def test_batch_import_keeps_successes_and_selects_last_adopted_result(
         good = path == paths[0]
         return LoadedResult(
             result=native_output_result(path),
-            output_path=path,
             potential_path=potential if good else missing,
             atoms=Atoms("Fe") if good else None,
             potential_error=None if good else FileNotFoundError(missing),
-            directory=str(tmp_path),
         )
 
     def modal(_parent, operation, *, on_success, **kwargs):
@@ -380,6 +375,7 @@ def test_batch_import_keeps_successes_and_selects_last_adopted_result(
         assert history.paths("output") == tuple(map(str, reversed(paths[:2])))
         assert history.last_kind == "output"
     assert imported == tuple(paths[:2])
+    assert (controller.structure_generation, controller.directory_generation) == before
     assert parsed == paths and all(cache is caches[0] for cache in caches)
     assert history.paths("structure")[0] == str(potential)
     assert str(missing) not in history.paths("structure")

@@ -182,7 +182,7 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     atoms = Atoms("Fe")
     controller = WorkspaceController()
     loaded = LoadedResult(
-        _result("dos"), None, primary, None, None, str(tmp_path),
+        _result("dos"), primary, None, None,
     )
     request = SimpleNamespace(
         potential=False, structure_id=None, state_id=None,

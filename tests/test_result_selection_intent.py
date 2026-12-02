@@ -21,11 +21,9 @@ def _loaded(name: str) -> LoadedResult:
             output_file=f"{name}.out",
             output_values={},
         ),
-        output_path=None,
         potential_path=None,
         atoms=None,
         potential_error=None,
-        directory=None,
         input_parameters=None,
     )
 

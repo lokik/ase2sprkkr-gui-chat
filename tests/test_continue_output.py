@@ -18,7 +18,6 @@ from ase2sprkkr_gui.main import GuiApplication
 def _loaded_scf(path, native_output_result, *, atoms=None) -> LoadedResult:
     return LoadedResult(
         result=native_output_result(path),
-        output_path=path,
         potential_path=None,
         atoms=(
             atoms
@@ -26,7 +25,6 @@ def _loaded_scf(path, native_output_result, *, atoms=None) -> LoadedResult:
             else Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
         ),
         potential_error=None,
-        directory=str(path.parent),
         input_parameters=None,
     )
 
@@ -137,7 +135,7 @@ def test_import_distinguishes_changed_output_and_unusable_structure(tmp_path, na
     first = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
     assert first.output_state_id is not None
 
-    missing = LoadedResult(first.result, output, None, None, ValueError("no structure"), str(tmp_path))
+    missing = LoadedResult(first.result, None, None, ValueError("no structure"))
     second = controller.adopt_external_result(missing).record
     assert second.id != first.id
     assert controller.result_store.state_for_result(second) is None
@@ -155,11 +153,9 @@ def test_continue_output_reports_missing_structure_once(tmp_path, monkeypatch, n
     output.write_text("calculation", encoding="utf-8")
     loaded = LoadedResult(
         result=native_output_result(output),
-        output_path=output,
         potential_path=tmp_path / "SCF.pot" if potential_error else None,
         atoms=None,
         potential_error=potential_error,
-        directory=str(tmp_path),
     )
     monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
     warnings = []

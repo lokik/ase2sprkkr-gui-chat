@@ -16,16 +16,6 @@ from ase2sprkkr_gui.gui.application import result_loading
 from ase2sprkkr_gui.gui.flows import files as file_flows
 
 
-def _loaded(path, *, task="dos", potential=None):
-    return LoadedResult(
-        result=SimpleNamespace(
-            task_name=task, produces_potential=task == "scf", output_values={}
-        ),
-        output_path=path, potential_path=potential, atoms=None,
-        potential_error=None, directory=str(path.parent),
-    )
-
-
 def test_companion_import_uses_captured_identity_and_one_publication(
     tmp_path, monkeypatch, native_output_result,
 ):
@@ -43,8 +33,7 @@ def test_companion_import_uses_captured_identity_and_one_publication(
         assert QThread.currentThread() is not app.thread()
         loaders.append(cache)
         events.append("read")
-        return LoadedResult(native_output_result(path, "DOS"), path, potential,
-                            None, None, str(tmp_path))
+        return LoadedResult(native_output_result(path, "DOS"), potential, None, None)
 
     def companion(loaded, *, cache):
         assert QThread.currentThread() is not app.thread()
@@ -52,8 +41,7 @@ def test_companion_import_uses_captured_identity_and_one_publication(
         events.append("companion")
         if not scf_path.exists():
             raise OSError("missing SCF")
-        return LoadedResult(native_output_result(scf_path), scf_path, potential,
-                            None, None, str(tmp_path))
+        return LoadedResult(native_output_result(scf_path), potential, None, None)
 
     def check_publication(result_id):
         assert QThread.currentThread() is app.thread()
@@ -83,9 +71,8 @@ def test_companion_import_uses_captured_identity_and_one_publication(
 
 
 def test_companion_loading_delegates_to_backend_without_rereading_potential(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, native_output_result,
 ):
-    from dataclasses import replace
     from ase2sprkkr.outputs.task_result import TaskResult
 
     dos_path = tmp_path / "Fe_DOS.out"
@@ -95,8 +82,8 @@ def test_companion_loading_delegates_to_backend_without_rereading_potential(
     scf_path.touch()
     potential.write_text("reusable")
     atoms = object()
-    selected = replace(
-        _loaded(dos_path, potential=potential), atoms=atoms,
+    selected = LoadedResult(
+        native_output_result(dos_path, "DOS"), potential, atoms, None,
         parsed_potential_version=result_loading.FileVersion.capture(potential),
     )
 
