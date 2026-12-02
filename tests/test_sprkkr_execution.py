@@ -176,10 +176,12 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
 @pytest.mark.parametrize("project_id", [None, "project-17", "standalone"])
 @pytest.mark.parametrize("clear_cache", [False, True])
 def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp_path, project_id, clear_cache):
+    import warnings
     from kkrunner import MemoryRunStore, RunManager
+    from kkrunner.runs import MpiNotFoundWarning
     manager = RunManager(MemoryRunStore())
     bound_manager = object()
-    project_ids = []
+    project_ids, seen_warnings = [], []
     captured = {}
     backend_result, loaded_result = object(), object()
 
@@ -193,7 +195,7 @@ def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp
         id = "run-1"
 
         def submit(self):
-            pass
+            warnings.warn("No MPI launcher on remote host", MpiNotFoundWarning)
 
         def wait(self):
             return backend_result
@@ -224,8 +226,10 @@ def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp
         profile_name="cluster",
         execution_manager=None if standalone else Manager() if selected else manager,
         project_id=selected,
+        warning=seen_warnings.append,
     )
     assert execution.run() is loaded_result
+    assert seen_warnings == ["No MPI launcher on remote host"]
     assert captured["project"] is (None if standalone else bound_manager if selected else manager)
     assert project_ids == ([selected] if selected else [])
     assert captured["print_output"] is False

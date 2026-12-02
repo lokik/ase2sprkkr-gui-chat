@@ -307,6 +307,7 @@ def test_guided_overview_uses_site_aware_structure_formula(app, tmp_path):
     window.controller.replace_structure(atoms)
     assert 'occupancy' not in atoms.arrays
     assert 'Composition: (Fe|Co)2Ni' in window._structure_overview.details.text()
+    assert window.workflow_plan.subtitle.startswith("Current structure: (Fe|Co)2Ni  •  ")
     window.close()
 
 def _atoms_with_scf_status(status):

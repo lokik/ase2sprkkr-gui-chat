@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QTreeWidget, QTreeWidgetItem
+from PyQt6.QtWidgets import QApplication, QTreeWidget, QTreeWidgetItem, QToolButton, QWidget
 
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldPlacement
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_runtime import ExpertTreeRuntime
@@ -18,7 +18,7 @@ def application():
 
 def make_tree():
     tree = QTreeWidget()
-    tree.setColumnCount(3)
+    tree.setColumnCount(5)
     root = QTreeWidgetItem(["root"])
     child = QTreeWidgetItem(["child"])
     tree.addTopLevelItem(root)
@@ -32,9 +32,16 @@ def make_editor(tree, dependencies=()):
     return editor
 
 
-def test_runtime_tracks_option_rows_bidirectionally(application):
+def test_runtime_tracks_option_rows_bidirectionally_and_cleans_subtree(application):
     tree, root, child = make_tree()
-    runtime = ExpertTreeRuntime(tree)
+    messages = []
+    runtime = ExpertTreeRuntime(tree, errors_changed=messages.append)
+    grandchild = QTreeWidgetItem(["grandchild"])
+    child.addChild(grandchild)
+    tree.setItemWidget(child, 2, QWidget(tree))
+    tree.setItemWidget(child, 3, QToolButton(tree))
+    tree.setItemWidget(grandchild, 2, QWidget(tree))
+    runtime.register_option(("GRANDCHILD",), grandchild)
     first = ("SCF", "NITER")
     second = ("SCF", "MIX")
     first_shape = ValueShape("leaf", "integer")
@@ -53,10 +60,25 @@ def test_runtime_tracks_option_rows_bidirectionally(application):
     assert runtime.option_path_for_item(child) == second
     assert runtime.option_shape(second) == second_shape
 
+    runtime.set_error(child, "NITER", "bad value")
+    assert runtime.has_errors
+    assert runtime.error_messages == ("NITER: bad value",)
+    assert messages[-1] == ("NITER: bad value",)
+    publications = len(messages)
+
     runtime.unregister_subtree(root, include_root=False)
     assert runtime.option_item(second) is None
     assert runtime.option_path_for_item(child) is None
     assert runtime.option_shape(second) is None
+    assert runtime.option_item(("GRANDCHILD",)) is None
+    assert not runtime.has_errors
+    assert messages[-1] == ()
+    assert len(messages) == publications + 1
+    assert tree.itemWidget(child, 2) is None
+    assert tree.itemWidget(child, 3) is None
+    assert tree.itemWidget(grandchild, 2) is None
+    root.removeChild(child)
+    assert child.parent() is None
     tree.close()
 
 
@@ -95,27 +117,6 @@ def test_runtime_prunes_replaced_editor_and_its_validation_error(application):
     assert runtime.live_editors() == ()
     assert not runtime.has_errors
     assert runtime.error_messages == ()
-    assert messages[-1] == ()
-    assert len(messages) == publications + 1
-    tree.close()
-
-
-def test_runtime_aggregates_and_removes_subtree_errors(application):
-    messages = []
-    tree, root, child = make_tree()
-    runtime = ExpertTreeRuntime(tree, errors_changed=messages.append)
-
-    # Errors are allowed to arrive while a newly created editor is being
-    # refreshed, before it has been registered. Subtree cleanup must still
-    # remove them deterministically.
-    runtime.set_error(child, "NITER", "bad value")
-    assert runtime.has_errors
-    assert runtime.error_messages == ("NITER: bad value",)
-    assert messages[-1] == ("NITER: bad value",)
-
-    publications = len(messages)
-    runtime.unregister_subtree(root, include_root=False)
-    assert not runtime.has_errors
     assert messages[-1] == ()
     assert len(messages) == publications + 1
     tree.close()

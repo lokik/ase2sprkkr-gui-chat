@@ -14,7 +14,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 from ase2sprkkr_gui.gui.workspace_semantics import EmptySpheresAction
 
 
-def test_empty_sphere_search_state_allows_repeated_failed_search():
+def test_empty_sphere_search_state_allows_repeated_failed_search(monkeypatch):
     workspace = WorkspaceState(atoms=Atoms("Fe"))
     controller = WorkspaceController(workspace)
     assert controller.empty_spheres_action() is EmptySpheresAction.ADD
@@ -42,6 +42,7 @@ def test_empty_sphere_search_state_allows_repeated_failed_search():
     assert controller.structure_generation == generation.next()
 
     second_generation = controller.structure_generation
+    search_parameters = {"min_radius": 0.7, "mesh": (20, 22, 24)}
 
     def repeat_search(atoms, previous_count):
         assert previous_count == 0
@@ -50,6 +51,7 @@ def test_empty_sphere_search_state_allows_repeated_failed_search():
     change = controller.update_empty_spheres(
         repeat_search,
         expected_structure_generation=second_generation,
+        parameters=search_parameters,
     )
 
     assert change is DocumentChange.APPLIED
@@ -63,6 +65,46 @@ def test_empty_sphere_search_state_allows_repeated_failed_search():
     assert second_state.parent_id == first_output_state_id
     assert second_state.empty_spheres == controller.empty_spheres
     assert controller.structure_generation == second_generation.next()
+
+    state = controller.empty_spheres
+    assert dict(state.parameters) == search_parameters
+
+    from ase2sprkkr_gui.gui.flows import structures
+    seen = []
+    monkeypatch.setattr(structures, "select_empty_spheres_parameters",
+                        lambda *, initial, parent: seen.append(dict(initial)))
+    assert not structures.update_empty_spheres(controller, None)
+    assert seen == [search_parameters]
+
+    assert controller.structure_id is not None
+    assert controller.state_id is not None
+    request = CalculationRequest(
+        atoms=controller.atoms,
+        input_parameters=object(),
+        directory="",
+        structure_id=controller.structure_id,
+        state_id=controller.state_id,
+    )
+    controller.replace_input_parameters(object())
+    assert controller.empty_spheres is state
+
+    result = SimpleNamespace(task_name="dos", produces_potential=False)
+    controller.adopt_calculation_result(
+        LoadedResult(
+            result=result,
+            output_path=None,
+            potential_path=None,
+            atoms=None,
+            potential_error=None,
+            directory=None,
+        ),
+        request=request,
+    )
+
+    assert controller.result_store.results[0].result is result
+    assert controller.result_store.results[1].result == EmptySpheresResult(found=0)
+    assert controller.empty_spheres is state
+    assert dict(controller.empty_spheres.parameters) == search_parameters
 
 
 def test_empty_sphere_update_publishes_found_count_and_new_state():
@@ -105,77 +147,6 @@ def test_empty_sphere_update_publishes_found_count_and_new_state():
     assert published == [record.result]
     assert controller.potential_path is None
     assert controller.structure_generation == generation.next()
-
-
-def test_empty_sphere_state_keeps_search_parameters_across_later_results():
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    search_parameters = {"min_radius": 0.7, "mesh": (20, 22, 24)}
-
-    controller.update_empty_spheres(
-        lambda atoms, _previous: (atoms, 0, False),
-        expected_structure_generation=controller.structure_generation,
-        parameters=search_parameters,
-    )
-
-    state = controller.empty_spheres
-    assert state is not None
-    assert dict(state.parameters) == search_parameters
-    assert controller.result_store.results[0].result == EmptySpheresResult(found=0)
-
-    assert controller.structure_id is not None
-    assert controller.state_id is not None
-    request = CalculationRequest(
-        atoms=controller.atoms,
-        input_parameters=object(),
-        directory="",
-        structure_id=controller.structure_id,
-        state_id=controller.state_id,
-    )
-    controller.replace_input_parameters(object())
-    assert controller.empty_spheres is state
-
-    result = SimpleNamespace(task_name="dos", produces_potential=False)
-    controller.adopt_calculation_result(
-        LoadedResult(
-            result=result,
-            output_path=None,
-            potential_path=None,
-            atoms=None,
-            potential_error=None,
-            directory=None,
-        ),
-        request=request,
-    )
-
-    assert controller.result_store.results[0].result is result
-    assert controller.result_store.results[1].result == EmptySpheresResult(found=0)
-    assert controller.empty_spheres is state
-    assert dict(controller.empty_spheres.parameters) == search_parameters
-
-
-def test_empty_sphere_flow_prefills_parameters_from_workspace_state(monkeypatch):
-    from ase2sprkkr_gui.gui.flows import structures
-
-    search_parameters = {"max_radius": 1.4, "mesh": (18, 20, 22)}
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            empty_spheres=EmptySpheresState(0, search_parameters),
-        )
-    )
-    seen = []
-
-    def select_parameters(*, initial, parent):
-        seen.append(initial)
-        return None
-
-    monkeypatch.setattr(
-        structures, "select_empty_spheres_parameters", select_parameters
-    )
-
-    assert not structures.update_empty_spheres(controller, None)
-    assert len(seen) == 1
-    assert dict(seen[0]) == search_parameters
 
 
 def test_use_for_new_calculation_keeps_density_and_assigns_new_state():
