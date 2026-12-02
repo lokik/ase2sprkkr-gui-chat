@@ -898,11 +898,6 @@ class WorkspaceController(QObject):
             output_path=loaded.output_path,
             potential_path=loaded.potential_path,
             output_atoms=loaded.atoms,
-            output_potential_path=(
-                str(loaded.potential_path)
-                if loaded.potential_path is not None
-                else None
-            ),
             output_potential_version=loaded.parsed_potential_version,
             source_dependencies=loaded.source_dependencies,
         )
@@ -1085,7 +1080,6 @@ class WorkspaceController(QObject):
             input_parameters=empty_spheres.parameters,
             directory=self.directory,
             output_atoms=updated if structure_changed else None,
-            output_potential_path=(None if structure_changed else self.potential_path),
             output_empty_spheres=empty_spheres,
         )
 
