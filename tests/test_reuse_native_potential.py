@@ -43,18 +43,6 @@ def _execution(request):
     return SprkkrExecution(request, RunCancellation())
 
 
-def test_regular_task_uses_original_scf_pot_new_without_rewriting(tmp_path):
-    source, controller = _file_backed_workspace(tmp_path)
-    original = source.read_bytes()
-    request = controller.create_calculation_request()
-    assert request.reusable_potential_version is not None
-
-    execution = _execution(request)
-    assert execution._input_source("Fe2.pot") == {"potential": str(source)}
-    assert execution.file_names() == ("Fe2_%T.inp", "Fe2.pot", "Fe2_%T.out")
-    assert source.read_bytes() == original
-
-
 def test_native_input_references_original_bytes_without_generating_fe2_pot(tmp_path):
     source, controller = _file_backed_workspace(tmp_path)
     parameters = InputParameters.create("DOS")
@@ -62,6 +50,9 @@ def test_native_input_references_original_bytes_without_generating_fe2_pot(tmp_p
     request = replace(controller.create_calculation_request(), input_parameters=parameters)
     execution = _execution(request)
     content, mtime = source.read_bytes(), source.stat().st_mtime_ns
+    assert request.reusable_potential_version is not None
+    assert execution._input_source("Fe2.pot") == {"potential": str(source)}
+    assert execution.file_names() == ("Fe2_%T.inp", "Fe2.pot", "Fe2_%T.out")
 
     _written, input_name, potential_name, _output_name = execution.prepare_files()
     assert Path(potential_name) == source
@@ -70,6 +61,10 @@ def test_native_input_references_original_bytes_without_generating_fe2_pot(tmp_p
     assert source.read_bytes() == content
     assert source.stat().st_mtime_ns == mtime
     assert not (tmp_path / "Fe2.pot").exists()
+    explicit = _execution(replace(request, potential="other.pot"))
+    assert explicit._input_source("new.pot") == {
+        "potential": "other.pot", "potential_file": "new.pot"
+    }
 
 
 def test_guided_spleed_inherits_the_exact_potential_version(tmp_path):
@@ -108,14 +103,6 @@ def test_edit_or_restart_invalidates_direct_file_reuse(tmp_path, restart):
     }
 
 
-def test_modified_source_is_rejected_before_any_files_are_written(tmp_path):
-    source, controller = _file_backed_workspace(tmp_path)
-    execution = _execution(controller.create_calculation_request())
-    source.write_bytes(b"some other potential file, now a different version\n")
-    with pytest.raises(PotentialVersionChanged, match="Source potential changed"):
-        execution._input_source("Fe2.pot")
-
-
 def test_staged_manifest_must_match_original_potential_version(tmp_path):
     source, controller = _file_backed_workspace(tmp_path)
     request = controller.create_calculation_request()
@@ -131,14 +118,9 @@ def test_staged_manifest_must_match_original_potential_version(tmp_path):
 
     # Even a correctly staged manifest cannot authorize bytes changed afterwards.
     source.write_bytes(b"replaced potential after staging\n")
+    with pytest.raises(PotentialVersionChanged, match="Source potential changed"):
+        execution._input_source("Fe2.pot")
     with pytest.raises(SubmissionNotStarted, match="does not match"):
         execution._validate_file_input(good_manifest)
 
 
-def test_explicit_potential_is_not_overridden_by_workspace_file(tmp_path):
-    _source, controller = _file_backed_workspace(tmp_path)
-    request = replace(controller.create_calculation_request(), potential="other.pot")
-    execution = _execution(request)
-    assert execution._input_source("new.pot") == {
-        "potential": "other.pot", "potential_file": "new.pot"
-    }
