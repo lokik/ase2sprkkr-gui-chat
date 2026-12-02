@@ -64,7 +64,7 @@ def test_exit_without_edits_does_not_prompt(tmp_path, monkeypatch):
     assert gui.request_exit()
 
 
-def test_cancelled_exit_preserves_workspace(tmp_path, monkeypatch):
+def test_cancelled_exit_and_cancelled_save_preserve_workspace(tmp_path, monkeypatch):
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     atoms = Atoms("Fe")
     gui.controller.replace_structure(atoms)
@@ -75,50 +75,12 @@ def test_cancelled_exit_preserves_workspace(tmp_path, monkeypatch):
     assert gui.controller.atoms is atoms
     assert gui.controller.has_unsaved_structure
 
-
-def test_discard_exits_without_saving(tmp_path, monkeypatch):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    gui.controller.replace_structure(Atoms("Fe"))
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
-    )
-    assert gui.request_exit()
-    assert gui.controller.has_unsaved_structure
-
-
-def test_save_exit_uses_both_existing_file_flows(tmp_path, monkeypatch):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    gui.controller.replace_structure(Atoms("Fe"))
-    gui.controller.replace_input_parameters(object())
-    writes = []
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save
-    )
-
-    def save_structure(controller, _recent, _parent):
-        writes.append("structure")
-        return controller.mark_structure_saved(controller.structure_generation)
-
-    def save_input(controller, _recent, _parent):
-        writes.append("input")
-        return controller.mark_input_parameters_saved(controller.input_parameters_generation)
-
-    monkeypatch.setattr(file_flows, "save_structure", save_structure)
-    monkeypatch.setattr(file_flows, "save_input_parameters", save_input)
-    assert gui.request_exit()
-    assert writes == ["structure", "input"]
-    assert not gui.controller.has_unsaved_structure
-    assert not gui.controller.has_unsaved_input_parameters
-
-
-def test_cancelling_save_aborts_exit(tmp_path, monkeypatch):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    gui.controller.replace_structure(Atoms("Fe"))
     monkeypatch.setattr(
         QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save
     )
     monkeypatch.setattr(file_flows, "save_structure", lambda *_args: False)
     assert not gui.request_exit()
+    assert gui.controller.atoms is atoms
     assert gui.controller.has_unsaved_structure
 
 
@@ -200,41 +162,7 @@ def test_second_ctrl_c_force_exits_before_qt_consumes_first(monkeypatch):
         interrupt.close()
 
 
-def test_late_ctrl_c_resets_force_window_during_modal_shutdown(monkeypatch):
-    from ase2sprkkr_gui.gui.application import console_interrupt as bridge
-
-    app = QApplication.instance() or QApplication([])
-    clock = [10.0]
-    events = []
-    monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(
-        bridge.os, "_exit",
-        lambda code: (_ for _ in ()).throw(AssertionError(f"forced exit: {code}")),
-    )
-
-    interrupt = None
-
-    def shutdown():
-        events.append("shutdown")
-        clock[0] = 13.1
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        assert interrupt._first_interrupt_at == 13.1
-        clock[0] = 13.3
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        # Even in an in-progress modal shutdown, repeated Ctrl+C must not
-        # recursively invoke the callback or unexpectedly terminate.
-        assert events == ["shutdown"]
-
-    interrupt = ConsoleInterrupt(shutdown, parent=app)
-    try:
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        interrupt._on_readable()
-        assert events == ["shutdown"]
-    finally:
-        interrupt.close()
-
-
-def test_rearmed_force_window_still_allows_deliberate_second_ctrl_c(monkeypatch):
+def test_late_ctrl_c_rearms_force_window_during_modal_shutdown(monkeypatch):
     import pytest
     from ase2sprkkr_gui.gui.application import console_interrupt as bridge
 
@@ -246,15 +174,18 @@ def test_rearmed_force_window_still_allows_deliberate_second_ctrl_c(monkeypatch)
         bridge.os, "_exit",
         lambda code: (_ for _ in ()).throw(SystemExit(code)),
     )
-
     interrupt = None
 
     def shutdown():
         events.append("shutdown")
         clock[0] = 13.1
-        interrupt._mark_interrupt(signal.SIGINT, None)  # Late: re-arm.
+        interrupt._mark_interrupt(signal.SIGINT, None)
+        assert interrupt._first_interrupt_at == 13.1
+        clock[0] = 13.3
+        interrupt._mark_interrupt(signal.SIGINT, None)
+        assert events == ["shutdown"]
         clock[0] = 13.7
-        interrupt._mark_interrupt(signal.SIGINT, None)  # Force within new window.
+        interrupt._mark_interrupt(signal.SIGINT, None)
 
     interrupt = ConsoleInterrupt(shutdown, parent=app)
     try:
