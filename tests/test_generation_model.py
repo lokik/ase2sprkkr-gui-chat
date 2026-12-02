@@ -259,8 +259,8 @@ def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(t
     first = _result("DOS")
     second = _result("BSF")
 
-    controller.adopt_calculation_result(_loaded(first), request=request_a)
-    controller.adopt_calculation_result(_loaded(second), request=request_b)
+    controller.adopt_result(_loaded(first), request=request_a)
+    controller.adopt_result(_loaded(second), request=request_b)
 
     assert _generations(controller) == generations
     assert tuple(record.result for record in controller.result_store.results[:2]) == (
@@ -276,7 +276,7 @@ def test_structure_change_does_not_reject_completed_job_from_history(tmp_path):
     controller.replace_structure(Atoms("Cu"))
     result = _result("DOS")
 
-    adoption = controller.adopt_calculation_result(_loaded(result), request=request)
+    adoption = controller.adopt_result(_loaded(result), request=request)
 
     assert not adoption.workspace_updated
     assert controller.result_store.results[0].result is result
@@ -302,7 +302,7 @@ def test_file_backed_result_records_its_source_without_adopting_it(tmp_path):
     source.write_text("replaced before adoption")
     output.write_text("replaced before adoption")
 
-    adoption = controller.adopt_calculation_result(loaded, request=request)
+    adoption = controller.adopt_result(loaded, request=request)
     assert not adoption.workspace_updated
     assert controller.atoms is None
     store = controller.result_store
