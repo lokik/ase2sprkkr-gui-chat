@@ -575,6 +575,18 @@ class PersistentJobsController(QObject):
             self._show_monitor_window(window)
             return
         job = self._source.job(key) if record is None else None
+        if job is not None and job.can_retry_download and job.can_inspect_output:
+            try:
+                output = run_modal_task(
+                    parent, partial(self._source.read_partial_output, key),
+                    title="Inspecting saved output", label="Verifying the recorded output…",
+                )
+                CompletedResultWindow(
+                    None, parent, title="Saved OUT — collection incomplete", saved_output=output,
+                ).exec()
+            except Exception as exc:
+                QMessageBox.warning(parent, "Cannot Open Result Window", str(exc))
+            return
         if record is None and not _can_load_result(job):
             return
 

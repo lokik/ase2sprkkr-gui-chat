@@ -146,6 +146,7 @@ class PersistentJob:
     imported_key: str | None = None
     native_version: tuple | None = None
     can_delete_files: bool = False
+    can_inspect_output: bool = False
 
     @property
     def result_version(self) -> tuple[Any, ...]:
@@ -214,6 +215,9 @@ class PersistentJob:
             cancelable=cancelable,
             cancel_unavailable_reason=cancel_unavailable_reason,
             can_delete_files=can_delete_run_files(record),
+            can_inspect_output=bool(record.state.is_terminal and not record.is_active
+                and (stdout := record.files.outputs.stdout) is not None
+                and stdout.availability_state == "available" and stdout.version is not None),
         )
 
     @classmethod
@@ -507,6 +511,17 @@ class PersistentJobSource:
         finally:
             # The two stores are independent: publish even a partially successful move.
             self._refresh_jobs(tracked, imports=bool(imported))
+
+    def read_partial_output(self, job_id: str):
+        """Inspect recorded OUT bytes without constructing a scientific result."""
+        from .saved_output import SavedOutput, read_saved_output
+
+        record = self.record(job_id)
+        if record.is_active or not record.state.is_terminal:
+            raise RuntimeError("The calculation has not settled")
+        stdout = record.files.outputs.stdout
+        return (read_saved_output(stdout) if stdout is not None else
+                SavedOutput(warning="No saved SPR-KKR output file is recorded."))
 
     def load_result(self, job_id: str) -> Any:
         job = self.job(str(job_id))

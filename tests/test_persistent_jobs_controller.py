@@ -1010,7 +1010,7 @@ def test_completed_job_reuses_original_monitor_instead_of_reloading(monkeypatch)
     assert controller._result_windows == {}
 
 
-def test_result_window_is_not_offered_for_active_or_pending_download_results():
+def test_result_window_distinguishes_verified_partial_output(monkeypatch):
     _app = QApplication.instance() or QApplication([])
     running = _job("running")
     finished = _job("finished", state="finished")
@@ -1024,8 +1024,27 @@ def test_result_window_is_not_offered_for_active_or_pending_download_results():
     assert view.open_result_window_button.isHidden()
     view._show_job(download_failed)
     assert view.open_result_window_button.isHidden()
+    partial = replace(download_failed, can_inspect_output=True)
+    source.publish(partial)
+    view._show_job(partial)
+    assert not view.open_result_window_button.isHidden()
+    assert view.open_result_window_button.text() == "Inspect saved OUT"
+    assert view.load_result_button.isHidden()
+    from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
+    output = SavedOutput(text="verified text")
+    source.read_partial_output = lambda job_id: output
+    monkeypatch.setattr(controller_module, "run_modal_task", lambda parent, operation, **kwargs: operation())
+    opened = []
+    def raw_window(result, parent, **kwargs):
+        assert result is None and kwargs["saved_output"] is output
+        return SimpleNamespace(exec=lambda: opened.append(kwargs["title"]))
+    monkeypatch.setattr(controller_module, "CompletedResultWindow", raw_window)
+    controller.open_result_window(partial.id, view)
+    assert opened == ["Saved OUT — collection incomplete"]
+    assert not controller._result_windows
     view._show_job(finished)
     assert not view.open_result_window_button.isHidden()
+    assert view.open_result_window_button.text() == "Open result window"
 
 
 def test_closed_result_window_can_be_created_again(monkeypatch):

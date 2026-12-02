@@ -9,6 +9,7 @@ from typing import Any
 
 from ase2sprkkr import TaskResult
 from ase2sprkkr.outputs import OutputOnlyResult
+from ase2sprkkr.outputs.file_provenance import result_file_manifest
 from ase2sprkkr.outputs.result_options import OutputFileOption
 
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresCount
@@ -168,6 +169,17 @@ def present_result(
     file_warning = ("⚠ Some result files are no longer available or have unverified provenance."
                     if any(isinstance(item.value, OutputFileOption) and item.warning for item in values)
                     else None)
+
+    if isinstance(result, TaskResult) and (manifest := result_file_manifest(result)) is not None:
+        outputs = manifest.outputs
+        failures = dict.fromkeys((*outputs.failed_declarations, *(
+            entry for _, entries in outputs.result_groups() for entry in entries
+            if entry.availability_state == "failed")))
+        if failures:
+            warning = "⚠ Result collection is incomplete:\n" + "\n".join(
+                f"{entry.local_path or entry.remote_path}: {entry.availability_message or 'File collection failed'}"
+                for entry in failures)
+            file_warning = "\n\n".join(part for part in (warning, file_warning) if part)
 
     if isinstance(result, OutputOnlyResult):
         warning = (
