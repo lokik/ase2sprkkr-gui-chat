@@ -55,12 +55,7 @@ class DatasetEditor(QWidget):
         layout.addWidget(self.edit, 1)
         self.edit.editingFinished.connect(self.commit)
         self.session.parametersReplaced.connect(self._refresh)
-        self.session.valueChanged.connect(self._value_changed)
         self._refresh()
-
-    def _value_changed(self, path: object) -> None:
-        if path == DATASET_PATH:
-            self._refresh()
 
     def _refresh(self) -> None:
         option = self.session.option(DATASET_PATH)
