@@ -526,9 +526,9 @@ def continue_output(
             if change is not DocumentChange.APPLIED:
                 return ("document_change", change)
 
-        if loaded.directory is not None:
+        if record.directory is not None:
             change = controller.change_directory(
-                loaded.directory,
+                record.directory,
                 expected_directory_generation=directory_generation,
             )
             if change is not DocumentChange.APPLIED:

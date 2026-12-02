@@ -819,8 +819,10 @@ class WorkspaceController(QObject):
         """Record an imported result without implicitly replacing the workspace."""
         # Worker and GUI publication are separate phases: neither the
         # parsed stdout nor its structure dependencies may have changed.
-        if (version := loaded.output_version) is not None:
-            require_output_version_current(loaded.output_path, version)
+        stdout = loaded.stdout
+        output_path = Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
+        if stdout is not None and stdout.version is not None:
+            require_output_version_current(output_path, stdout.version)
         for path, version in (
             ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_dependencies
         ):
@@ -840,7 +842,7 @@ class WorkspaceController(QObject):
             input_state_id=None,
             output_atoms=loaded.atoms,
             input_parameters=loaded.input_parameters,
-            directory=loaded.directory,
+            directory=str(output_path.parent) if output_path is not None else None,
             potential_path=loaded.potential_path,
             persistent_ref=loaded.persistent_ref,
             source_dependencies=loaded.source_dependencies,

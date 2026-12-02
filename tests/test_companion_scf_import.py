@@ -114,7 +114,7 @@ def test_companion_loading_delegates_to_backend_without_rereading_potential(
 
     companion_loaded = load_companion_scf_result(selected, cache=cache)
     assert companion_loaded is not None
-    assert companion_loaded.output_path == scf_path.resolve()
+    assert companion_loaded.stdout.local_path == str(scf_path.resolve())
     assert companion_loaded.atoms is atoms
     assert len(parses) == 1
     assert seen == [selected.result]
