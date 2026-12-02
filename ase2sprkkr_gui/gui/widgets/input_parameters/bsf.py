@@ -80,9 +80,9 @@ class BsfMeshEditor(ParameterValueEditorWidget):
                 text="Change BSF mode / energy points",
             )
         except Exception as exc:
-            self.validationChanged.emit(str(exc))
+            self._set_error(str(exc))
             return False
-        self.validationChanged.emit("")
+        self._set_error("")
         return True
 
     def _select_mode(self) -> None:
@@ -105,6 +105,7 @@ class BsfMeshEditor(ParameterValueEditorWidget):
             self.energy_count.setEnabled(points > 1)
         finally:
             self._refreshing = False
+        self._set_error("")
 
     def focus_for_history(self, _path, _index) -> None:
         self.mode_combo.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -195,9 +196,9 @@ class BsfKPathEditor(ParameterValueEditorWidget):
                 ),
             )
         except Exception as exc:
-            self.validationChanged.emit(str(exc))
+            self._set_error(str(exc))
             return
-        self.validationChanged.emit("")
+        self._set_error("")
 
     def refresh(self) -> None:
         self._refreshing = True
@@ -217,6 +218,7 @@ class BsfKPathEditor(ParameterValueEditorWidget):
             self.path_summary.setWordWrap(True)
         finally:
             self._refreshing = False
+        self._set_error("")
 
     def _set_combo_value(self, value) -> None:
         """Display imported unavailable values without offering them as choices."""
@@ -273,7 +275,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.delegate = CoordinateDelegate(self.table)
-        self.delegate.invalid.connect(self.validationChanged)
+        self.delegate.invalid.connect(self._set_error)
         self.table.setItemDelegate(self.delegate)
         self.table.itemChanged.connect(self._cell_changed)
         self.table.copyRequested.connect(self.copy)
@@ -326,6 +328,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
         for button in (self.add_button, self.remove_button, self.up_button, self.down_button):
             button.setVisible(self._ek)
         self.clear_button.setVisible(not self._ek)
+        self._set_error("")
 
     def _show_rows(self, rows) -> None:
         """Replace the table draft without committing or emitting cell edits."""
@@ -373,12 +376,12 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
                 path=path,
                 field_index=row,
             )
-            self.validationChanged.emit("")
+            self._set_error("")
             if self.table.rowCount():
                 self.table.setCurrentCell(min(row, self.table.rowCount() - 1), column)
             return True
         except (ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
-            self.validationChanged.emit(str(exc))
+            self._set_error(str(exc))
             return False
 
     def _cell_changed(self, item) -> None:
@@ -389,7 +392,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
     def add_segment(self) -> None:
         rows = self._rows()
         if len(rows) >= 9:
-            self.validationChanged.emit("A path can contain at most 9 segments.")
+            self._set_error("A path can contain at most 9 segments.")
             return
         index = self.table.currentRow() + 1 if self.table.currentRow() >= 0 else len(rows)
         start = rows[index - 1][3:].copy() if index else [0.0, 0.0, 0.0]
@@ -397,7 +400,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
             end = [coordinate_value(value) for value in start]
             end[0] += 1.0
         except (ValueError, ZeroDivisionError, OverflowError) as exc:
-            self.validationChanged.emit(str(exc))
+            self._set_error(str(exc))
             return
         rows.insert(index, start + end)
         self._show_rows(rows)
@@ -427,7 +430,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
             None,
             text="Use default plane origin",
         )
-        self.validationChanged.emit("")
+        self._set_error("")
 
     def copy(self) -> None:
         """Copy the selection rectangle as full-precision tab-separated data."""
@@ -470,7 +473,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
             self._show_rows(rows)
             self._apply("Paste K-path coordinates", row, column)
         except (ValueError, ZeroDivisionError, OverflowError) as exc:
-            self.validationChanged.emit(str(exc))
+            self._set_error(str(exc))
 
     def commit(self) -> bool:
         # Cells commit atomically as they are edited; an invalid draft is
