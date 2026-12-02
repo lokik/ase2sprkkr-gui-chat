@@ -159,47 +159,6 @@ def test_expert_sequence_children_use_the_shared_editor_registry(application, mo
     dialog.close()
 
 
-def test_expert_repeated_structure_restores_through_undo_and_redo(application):
-    source = InputParameters.create("xas")
-    source.MODE.MDIR.set({"def": [0., 0., 1.], 2: [1., 0., 0.]})
-    dialog = InputParametersDialog(source)
-    tree = dialog.tree_editor.tree
-    item, = tree.findItems(
-        "MDIR",
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-
-    tree.itemWidget(item.child(1), 3).click()
-    application.processEvents()
-    assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
-    assert [item.child(index).text(0) for index in range(item.childCount())] == [
-        "Default items", "[1]",
-    ]
-
-    dialog.session.undo_stack.undo()
-    application.processEvents()
-    item, = tree.findItems(
-        "MDIR",
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-    assert 2 in dialog.parameters().MODE.MDIR(all_values=True)
-    assert item.child(1).text(0) == "[2]"
-    assert isinstance(tree.itemWidget(item.child(1), 2), TextEditor)
-
-    dialog.session.undo_stack.redo()
-    application.processEvents()
-    item, = tree.findItems(
-        "MDIR",
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-    assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
-    assert item.child(1).text(0) == "[1]"
-    dialog.close()
-
-
 def test_incomplete_fixed_array_is_presentation_draft_only(application, monkeypatch):
     parameters = InputParameters.create("scf")
     option = parameters.TAU.CLURAD
@@ -413,13 +372,23 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
     ] == [.25, .5, .75]
     assert tree.itemWidget(override.child(0), 2) is component_editor
 
+    count = dialog.session.undo_stack.count()
     tree.itemWidget(override.child(0), 2).setValue(.125)
     application.processEvents()
+    assert dialog.session.undo_stack.count() == count + 1
     np.testing.assert_allclose(
         dialog.parameters().MODE.MDIR(all_values=True)[2],
         [.125, .5, .75],
     )
     assert override_editor.text() == '[0.125, 0.5, 0.75]'
+    dialog.session.undo_stack.undo()
+    application.processEvents()
+    np.testing.assert_allclose(dialog.parameters().MODE.MDIR(all_values=True)[2], [.25, .5, .75])
+    dialog.session.undo_stack.redo()
+    application.processEvents()
+    np.testing.assert_allclose(dialog.parameters().MODE.MDIR(all_values=True)[2], [.125, .5, .75])
+    item = dialog.tree_editor.option_item(("MODE", "MDIR"))
+    append_editor = tree.itemWidget(item.child(2), 2)
 
     append_editor.setText('{.1,.2,.3}')
     append_editor.editingFinished.emit()
@@ -430,12 +399,28 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
     ]
     assert tree.itemWidget(item.child(3), 2).placeholderText() == 'Add value…'
 
+    override_editor = tree.itemWidget(item.child(1), 2)
+    override_editor.setText("{not valid")
+    assert not override_editor.commit()
+    assert dialog.tree_editor.has_errors
     tree.itemWidget(item.child(1), 3).click()
     application.processEvents()
     assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
+    assert not dialog.tree_editor.has_errors
+    assert not dialog.tree_editor.error_text
     assert [item.child(index).text(0) for index in range(3)] == [
         'Default items', '[3]', '[4]',
     ]
+    dialog.session.undo_stack.undo()
+    application.processEvents()
+    item = dialog.tree_editor.option_item(("MODE", "MDIR"))
+    assert item.child(1).text(0) == "[2]"
+    assert isinstance(tree.itemWidget(item.child(1), 2), TextEditor)
+    np.testing.assert_allclose(dialog.parameters().MODE.MDIR(all_values=True)[2], [.125, .5, .75])
+    dialog.session.undo_stack.redo()
+    application.processEvents()
+    assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
+    assert dialog.tree_editor.option_item(("MODE", "MDIR")).child(1).text(0) == "[3]"
     dialog.close()
 
 
