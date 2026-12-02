@@ -27,6 +27,9 @@ def _remember_secondary_ne(session: InputParametersSession, value: int = 87) -> 
 def test_replace_parameters_undo_restores_previous_dormant_state() -> None:
     session = _session()
     _remember_secondary_ne(session)
+    target = _session()
+    assert target.replace_from_session(session)
+    assert target.display_value(_NE, 1) == 87
 
     replacement = InputParameters.create("scf")
     replacement.SCF.NITER.set(replacement.SCF.NITER() + 1)
@@ -44,10 +47,3 @@ def test_replace_parameters_undo_restores_previous_dormant_state() -> None:
     assert ne[1] != 87
 
 
-def test_replace_from_session_preserves_dormant_state() -> None:
-    source = _session()
-    _remember_secondary_ne(source)
-    target = _session()
-
-    assert target.replace_from_session(source)
-    assert target.display_value(_NE, 1) == 87

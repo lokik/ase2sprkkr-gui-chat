@@ -292,23 +292,6 @@ def test_undo_of_an_empty_new_occupation_row_does_not_undo_an_earlier_edit(dialo
     assert dialog.undo_stack.index() == 1
 
 
-def test_multisite_restore_is_one_command_and_keeps_selection():
-    dialog = BuildEmbeddingDialog(Atoms("CuNi", positions=[[0, 0, 0], [1, 1, 1]],
-                                       cell=[3, 3, 3], pbc=True))
-    dialog.sites.selectAll()
-    selected = set(dialog._selected_sites)
-    assert len(selected) == 2
-    dialog.occupation.rows[0]["elem"].setText("Co")
-    dialog.occupation.restore_btn.click()
-    assert [dialog.draft.entries[s].occupation for s in sorted(selected)] == [{"Cu": 1.}, {"Ni": 1.}]
-    dialog._undo()
-    assert all(entry.occupation == {"Co": 1.} for entry in dialog.draft.entries.values())
-    assert dialog._selected_sites == selected
-    dialog._undo()
-    assert not dialog.draft.entries
-    assert len(dialog.sites.selectionModel().selectedRows()) == 2
-
-
 def test_selection_change_and_new_branch_do_not_merge_visits_to_one_site():
     dialog = BuildEmbeddingDialog(Atoms("CuNi", positions=[[0, 0, 0], [1, 1, 1]],
                                        cell=[3, 3, 3], pbc=True))

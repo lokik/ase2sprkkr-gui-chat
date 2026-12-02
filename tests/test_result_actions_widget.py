@@ -90,9 +90,16 @@ def _set_store(
     )
 
 
-def test_results_toolbar_actions_without_selection():
+@pytest.mark.parametrize("assignment_controls", [False, True])
+def test_results_toolbar_actions_without_selection(assignment_controls):
     application = QApplication.instance()
-    widget = _widget()
+    widget = _widget() if assignment_controls else ResultActionsWidget(
+        lambda _value, _action: None, show_values_without_actions=False, show_assignment_controls=False,
+    )
+    if not assignment_controls:
+        assert widget.select_all_button.isHidden()
+        assert widget.assign_project_button.isHidden()
+        assert not widget.load_result_button.isHidden()
     loaded = []
     widget.loadResultRequested.connect(lambda: loaded.append("load"))
     widget.importDirectoryRequested.connect(lambda: loaded.append("directory"))
@@ -129,18 +136,6 @@ def test_results_toolbar_actions_without_selection():
     assert widget.load_result_button.shortcut().toString() == "Ctrl+Shift+O"
     widget.import_directory_button.click()
     assert loaded == ["load", "directory"]
-    widget.close()
-
-
-def test_load_result_control_is_independent_of_assignment_controls():
-    widget = ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=False,
-        show_assignment_controls=False,
-    )
-    assert widget.select_all_button.isHidden()
-    assert widget.assign_project_button.isHidden()
-    assert not widget.load_result_button.isHidden()
     widget.close()
 
 

@@ -85,24 +85,6 @@ def test_continue_output_activates_state_and_reuses_same_result(tmp_path, monkey
     assert not controller.has_unsaved_structure
 
 
-def test_restart_after_continue_resets_effective_scf_status(tmp_path, monkeypatch):
-    output = tmp_path / "SCF.out"
-    output.write_text("calculation", encoding="utf-8")
-    loaded = _loaded_scf(output)
-    monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
-
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-    assert file_flows.continue_output(controller, recent, output, None)
-
-    controller.use_for_new_calculation(
-        expected_structure_generation=controller.structure_generation
-    )
-
-    assert controller.restarted
-    assert controller.scf_status() == "START"
-
-
 def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(
     tmp_path, monkeypatch
 ):
@@ -144,6 +126,8 @@ def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(
     )
     application.processEvents()
     assert scf_command in _commands(window)
+    assert gui.controller.restarted
+    assert gui.controller.scf_status() == "START"
     window.close()
 
 

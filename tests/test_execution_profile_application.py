@@ -124,6 +124,11 @@ def test_profile_store_keeps_existing_default_on_unrelated_edits():
 
     assert config.default_profile() == "local"
     assert config.saved
+    drafts = store.drafts()
+    del drafts["local"]
+    store.save(drafts)
+    assert config.profiles.saved == {}
+    assert config.default_profile() is None
 
 
 def test_profile_editor_stages_default_without_mutating_backend():
@@ -139,19 +144,6 @@ def test_profile_editor_stages_default_without_mutating_backend():
 
     editor.delete("local")
     assert editor.default_profile is None
-
-
-def test_profile_store_clears_default_when_that_profile_is_deleted():
-    config = _Config(default_profile="local")
-    store = ExecutionProfileStore(config)
-    drafts = store.drafts()
-    del drafts["local"]
-
-    store.save(drafts)
-
-    assert config.profiles.saved == {}
-    assert config.default_profile() is None
-    assert config.saved
 
 
 def test_profile_store_description_uses_injected_configuration(monkeypatch):

@@ -292,6 +292,18 @@ def test_invalid_modal_scaling_stays_isolated(application, monkeypatch):
 def test_text_editor_rebuilds_tree_and_rebinds_scaling(application, monkeypatch):
     dialog = InputParametersDialog(InputParameters.create('scf'))
 
+    before = dialog.parameters().to_string(validate=False)
+
+    def cancel(editor):
+        editor.editor.setPlainText("not an input file")
+        editor.reject()
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(InputFileEditor, "exec", cancel)
+    dialog.edit_input_btn.click()
+    assert dialog.parameters().to_string(validate=False) == before
+    assert isinstance(scaling(dialog)[0], RealEditor)
+
     def edit(editor):
         editor.editor.setPlainText(editor.editor.toPlainText().replace('NITER=200', 'NITER=135')
                                   + '\nMODE SOC=0.7 SOC2=0.4\n')
@@ -310,22 +322,6 @@ def test_text_editor_rebuilds_tree_and_rebinds_scaling(application, monkeypatch)
     assert child.value() == .4
     child.setValue(.3)
     assert dialog.parameters().MODE.SOC(all_values=True) == {'def': .7, 2: .3}
-    dialog.close()
-
-
-def test_cancel_text_editor_keeps_expert_values(application, monkeypatch):
-    dialog = InputParametersDialog(InputParameters.create('scf'))
-    before = dialog.parameters().to_string(validate=False)
-
-    def cancel(editor):
-        editor.editor.setPlainText('not an input file')
-        editor.reject()
-        return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(InputFileEditor, 'exec', cancel)
-    dialog.edit_input_btn.click()
-    assert dialog.parameters().to_string(validate=False) == before
-    assert isinstance(scaling(dialog)[0], RealEditor)
     dialog.close()
 
 

@@ -96,33 +96,15 @@ def test_search_fetch_and_open_use_one_provider_flow():
     assert provider.fetch_calls == [provider.summary]
     assert dialog.selected_atoms.get_chemical_formula() == "FeO"
     assert dialog.selected_atoms.info["online_database"]["entry_id"] == "test-1"
-    dialog.close()
-
-
-def test_downloaded_structure_is_cached_when_selection_changes():
-    application = QApplication.instance() or QApplication([])
-    provider = _FakeProvider()
-    second_summary = StructureSummary(
-        provider_id=provider.id,
-        entry_id="test-2",
-        formula="Cu",
-        name="second structure",
-        site_count=1,
-    )
-    dialog = OnlineStructureDialog(providers=(provider,))
-    dialog._fill_table(SearchPage((provider.summary, second_summary)))
-
-    dialog._table.selectRow(0)
-    _process_until(application, dialog._open_button.isEnabled)
     downloaded = dialog._downloaded
-    assert len(provider.fetch_calls) == 1
     assert dialog._table.item(0, 0).data(_DOWNLOADED_ROLE)
-
+    second = StructureSummary(provider_id=provider.id, entry_id="test-2", formula="Cu",
+                              name="second structure", site_count=1)
+    dialog._fill_table(SearchPage((provider.summary, second)))
     dialog._table.selectRow(1)
     _process_until(application, lambda: len(provider.fetch_calls) == 2)
     dialog._table.selectRow(0)
     application.processEvents()
-
     assert dialog._open_button.isEnabled()
     assert dialog._downloaded is downloaded
     assert len(provider.fetch_calls) == 2

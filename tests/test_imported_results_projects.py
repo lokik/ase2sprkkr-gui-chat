@@ -21,18 +21,6 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
-def test_imported_result_project_assignment_persists(tmp_path):
-    repo = ProjectRepository(tmp_path / "projects")
-    project = repo.create("Experiment")
-    path = tmp_path / "run.out"
-    path.write_text("test")
-    record = SimpleNamespace(output_path=path, output_version=None)
-    assert assign(repo, [record], project.id) == 1
-    assert list(assignments(ProjectRepository(tmp_path / "projects")).values()) == [
-        project.id
-    ]
-
-
 def test_concurrent_import_assignments_keep_both_references(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
@@ -65,7 +53,7 @@ def test_concurrent_import_assignments_keep_both_references(tmp_path, monkeypatc
         finally:
             release.set()
         assert first.result(timeout=5) == second.result(timeout=5) == 1
-    assert len(read(projects)) == 2
+    assert list(read(ProjectRepository(tmp_path / "projects")).values()) == [project.id, project.id]
 
 
 def test_stale_import_move_leaves_all_associations_unchanged(tmp_path):

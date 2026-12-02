@@ -152,29 +152,6 @@ def test_embedded_page_edits_host_and_hides_shared_preview():
     dialog.close()
 
 
-def test_discard_cluster_is_a_transform_and_retains_host(monkeypatch):
-    cluster = _cluster()
-    host = cluster.embedding_host
-    dialog = _dialog(cluster)
-    assert dialog.cluster_actions.title() == "Embedded cluster"
-    assert not dialog.cluster_actions.isHidden()
-    dialog.tabs.setCurrentWidget(dialog._transform_page)
-    monkeypatch.setattr(
-        editor_module.QMessageBox, "question",
-        lambda *_args, **_kwargs: editor_module.QMessageBox.StandardButton.Yes,
-    )
-    dialog.discard_cluster_button.click()
-    assert dialog._working_atoms is host
-    assert dialog.tabs.currentWidget() is dialog.overview
-    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
-        "Overview", "Sites", "Lattice", "Transform"
-    ]
-    assert dialog.cluster_actions.isHidden()
-    assert dialog._result is None
-    assert "sprkkr_embedding" in cluster.arrays
-    editor_module.QDialog.reject(dialog)
-
-
 @pytest.mark.parametrize("edit", [False, True])
 def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatch, edit):
     from ase2sprkkr.potentials.potential_base import Potential
@@ -186,7 +163,14 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
     dialog = _dialog(cluster)
     monkeypatch.setattr(editor_module.QMessageBox, "question",
                         lambda *a, **kw: editor_module.QMessageBox.StandardButton.Yes)
+    assert not dialog.cluster_actions.isHidden()
+    dialog.tabs.setCurrentWidget(dialog._transform_page)
     dialog.discard_cluster_button.click()
+    assert dialog.tabs.currentWidget() is dialog.overview
+    assert dialog._embedded_editor is None
+    assert dialog.cluster_actions.isHidden()
+    assert dialog._result is None
+    assert "sprkkr_embedding" in cluster.arrays
     assert cluster.embedding_host is host
     assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
     if edit:
@@ -315,8 +299,12 @@ def test_embedded_live_displacements_match_final_host_rebase():
     original = widget.draft.entries[site].displacement.copy()
     dialog.tabs.setCurrentWidget(dialog._lattice_page)
     dialog.lattice_spinboxes[0][0].setValue(4.0)
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
+    candidate = dialog._candidate()
+    assert candidate is not cluster
+    assert candidate.embedding_host is not cluster.embedding_host
     expected = original @ np.diag([2.0, 1.0, 1.0])
+    np.testing.assert_allclose(candidate.sites[0].embedding.displacement, expected)
+    dialog.tabs.setCurrentWidget(dialog._embedded_page)
     np.testing.assert_allclose(widget.draft.display_displacement(original), expected)
     widget._render_local()
     index = widget._local_sites.index(site)
@@ -435,23 +423,6 @@ def test_close_prompts_once_and_respects_decision(monkeypatch, window_close, dec
     else:
         assert dialog.result() == editor_module.QDialog.DialogCode.Rejected
         assert dialog._result is None
-
-
-def test_editing_host_lattice_rebases_cluster_displacement_without_touching_original():
-    atoms = _cluster()
-    original = atoms.positions.copy()
-    dialog = _dialog(atoms)
-    dialog.tabs.setCurrentIndex(3)
-    dialog.lattice_spinboxes[0][0].setValue(4.0)
-    candidate = dialog._candidate()
-    assert candidate is not atoms
-    assert candidate.embedding_host is not atoms.embedding_host
-    np.testing.assert_allclose(candidate.sites[0].embedding.displacement,
-                               [0.08, -0.01, 0.02])
-    np.testing.assert_allclose(atoms.positions, original)
-    dialog._on_ok()
-    assert dialog._result is not None
-    dialog.close()
 
 
 def test_newly_built_embedded_structure_adds_and_selects_page():

@@ -1,6 +1,8 @@
 """GUI-only companion integration; SCF matching is tested in ASE2SPRKKR."""
 from __future__ import annotations
 
+import pytest
+
 from types import SimpleNamespace
 
 from PyQt6.QtCore import QThread
@@ -26,51 +28,9 @@ def _loaded(path, *, task="dos", potential=None):
     )
 
 
-def test_loading_dos_also_imports_scf_but_selects_dos(tmp_path, monkeypatch):
-    dos_path = tmp_path / "Fe_DOS.out"
-    scf_path = tmp_path / "Fe_SCF.out"
-    dos_path.write_text("dos")
-    scf_path.write_text("scf")
-    potential = tmp_path / "Fe.pot_new"
-    dos = _loaded(dos_path, potential=potential)
-    scf = _loaded(scf_path, task="scf", potential=potential)
-    monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: dos)
-    monkeypatch.setattr(
-        file_flows, "load_companion_scf_result", lambda _loaded, **_kwargs: scf
-    )
-    controller = WorkspaceController()
-    selected = []
-    controller.resultSelectionRequested.connect(selected.append)
-
-    assert file_flows.load_output(
-        controller, RecentFiles(tmp_path / "recent.json"), dos_path, None
-    )
-    records = controller.result_store.results
-    assert [record.task_name for record in records] == ["dos", "scf"]
-    assert selected == [records[0].id]
-
-
-def test_companion_failure_does_not_prevent_primary_output(tmp_path, monkeypatch):
-    dos_path = tmp_path / "Fe_DOS.out"
-    dos_path.write_text("dos")
-    monkeypatch.setattr(
-        file_flows, "load_result_file", lambda *_args, **_kwargs: _loaded(dos_path)
-    )
-
-    def fail(_loaded, **_kwargs):
-        raise OSError("missing or broken SCF output")
-
-    monkeypatch.setattr(file_flows, "load_companion_scf_result", fail)
-    controller = WorkspaceController()
-
-    assert file_flows.load_output(
-        controller, RecentFiles(tmp_path / "recent.json"), dos_path, None
-    )
-    assert [record.task_name for record in controller.result_store.results] == ["dos"]
-
-
+@pytest.mark.parametrize("broken_companion", [False, True])
 def test_result_working_dialog_covers_companion_search_and_publication(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, broken_companion,
 ):
     """Parsing belongs to worker; result and history signals run under Working."""
     app = QApplication.instance() or QApplication([])
@@ -93,6 +53,8 @@ def test_result_working_dialog_covers_companion_search_and_publication(
         assert QThread.currentThread() is not app.thread()
         assert loaded is dos
         events.append("companion")
+        if broken_companion:
+            raise OSError("missing or broken SCF output")
         return scf
 
     def assert_gui_and_working(label):
@@ -104,6 +66,8 @@ def test_result_working_dialog_covers_companion_search_and_publication(
     monkeypatch.setattr(file_flows, "load_result_file", read)
     monkeypatch.setattr(file_flows, "load_companion_scf_result", companion)
     controller = WorkspaceController()
+    selected = []
+    controller.resultSelectionRequested.connect(selected.append)
     history = RecentFiles(tmp_path / "recent.json")
     controller.resultChanged.connect(
         lambda result: assert_gui_and_working(f"adopt:{result.task_name}")
@@ -111,12 +75,10 @@ def test_result_working_dialog_covers_companion_search_and_publication(
     history.changed.connect(lambda: assert_gui_and_working("history"))
 
     assert file_flows.load_output(controller, history, dos_path, parent)
-    assert events == [
-        "read", "companion", "adopt:scf", "adopt:dos", "history",
-    ]
-    assert [record.task_name for record in controller.result_store.results] == [
-        "dos", "scf",
-    ]
+    assert events == ["read", "companion"] + ([] if broken_companion else ["adopt:scf"]) + ["adopt:dos", "history"]
+    records = controller.result_store.results
+    assert [record.task_name for record in records] == (["dos"] if broken_companion else ["dos", "scf"])
+    assert selected == [records[0].id]
     parent.close()
 
 

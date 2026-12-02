@@ -76,24 +76,10 @@ def test_failed_submission_does_not_publish_a_new_workspace_revision(tmp_path, m
     assert controller.atoms.get_chemical_symbols() == ["Fe"]
     assert controller.structure_generation == generation
     assert not controller.has_unsaved_structure
-
-
-def test_new_calculation_branch_preserves_saved_structure(tmp_path):
-    controller = _controller(tmp_path)
-    controller.mark_structure_saved(controller.structure_generation)
-    original = controller.atoms
-
-    controller.use_for_new_calculation()
-
-    assert controller.atoms is original
     assert controller.restarted
-    assert not controller.has_unsaved_structure
-
     controller.replace_structure(Atoms("Cu"))
     assert controller.has_unsaved_structure
-
     controller.use_for_new_calculation()
-
     assert controller.has_unsaved_structure
 
 

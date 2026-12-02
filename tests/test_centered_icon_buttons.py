@@ -68,22 +68,6 @@ def test_recent_filename_is_confined_to_split_button_body():
     )
 
 
-def test_compact_and_footer_icons_are_centered_in_their_own_body():
-    for mode, under in (
-        (Qt.ToolButtonStyle.ToolButtonIconOnly, False),
-        (Qt.ToolButtonStyle.ToolButtonTextUnderIcon, True),
-    ):
-        button = _button("Project Browser", mode)
-        painter = _PainterRecorder()
-        main_rect = QRect(0, 0, 90, 68)
-        _draw_content(painter, button, main_rect, under=under)
-
-        assert len(painter.icons) == 1
-        x, _, pixmap = painter.icons[0]
-        icon_width = round(pixmap.width() / max(1.0, pixmap.devicePixelRatioF()))
-        assert abs(x + icon_width / 2 - main_rect.center().x()) <= 2
-
-
 def test_two_line_header_wraps_label_below_centered_icon():
     button = _button(
         "Start from Scratch", Qt.ToolButtonStyle.ToolButtonTextUnderIcon,

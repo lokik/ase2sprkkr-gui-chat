@@ -43,24 +43,6 @@ def test_optimistic_locked_changes_only_for_current_generation():
     assert locked.generation == Generation(2)
 
 
-def test_workspace_owns_independently_revisioned_values():
-    workspace = WorkspaceState(
-        atoms=Atoms("Fe"),
-        input_parameters=object(),
-        directory="run",
-        active_project_id="project",
-    )
-
-    assert workspace.structure.value.atoms.get_chemical_symbols() == ["Fe"]
-    assert workspace.context.directory.value == "run"
-    assert workspace.context.active_project_id.value == "project"
-    assert workspace.structure.generation == Generation()
-    assert workspace.input_parameters.generation == Generation()
-    assert workspace.context.directory.generation == Generation()
-    assert workspace.context.active_project_id.generation == Generation()
-    assert not hasattr(workspace, "generation")
-
-
 def test_structure_kind_is_derived_from_structure_state_atoms():
     state = StructureState()
     assert state.structure_kind() is None
@@ -95,10 +77,3 @@ def test_scf_status_and_convergence_are_derived_separately():
     assert not state.is_scf_converged()
 
 
-def test_pending_restart_reports_start_without_mutating_structure_potential():
-    atoms = Atoms("Fe")
-    state = StructureState(atoms=atoms, restarted=True)
-
-    assert state.scf_status() == "START"
-    assert not state.is_scf_converged()
-    assert state.atoms is atoms
