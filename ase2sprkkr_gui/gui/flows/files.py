@@ -9,6 +9,10 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from ase2sprkkr.outputs import ResultLoader
+from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
+from ase2sprkkr.potentials.potential_base import require_unchanged_potential
+from kkrunner.files import FileVersion
+from kkrunner.files.fingerprints import file_fingerprint
 from ase2sprkkr_gui.ase.io import read as ase_read, write as ase_write
 from ase2sprkkr import InputParameters, PeriodicPotential, Potential, SPRKKRAtoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_ARRAY, EMBEDDING_HOST, host_atoms
@@ -40,17 +44,6 @@ def _companion_host_path(cluster_path: str | Path) -> Path:
     """GUI convention; native SPR-KKR binds files through input CONTROL fields."""
     path = Path(cluster_path)
     return path.with_name(f"{path.stem}.host.pot")
-
-
-def _read_structure_file(path: Path):
-    """Read a structure, keeping a POT file's potential authoritative in atoms."""
-    if path.suffix.lower() in _POTENTIAL_SUFFIXES and path.exists():
-        # The caller has already ruled out a native CLUPOT. Avoid probing
-        # the same POTFIL a second time in load_potential_atoms().
-        return PeriodicPotential.from_file(
-            str(path), check_file_unchanged=True,
-        ).atoms
-    return ase_read(path)
 
 
 def _show_potential_warning(adoption: ResultAdoption, parent: QWidget) -> None:
@@ -94,40 +87,108 @@ def load_structure(
     recent_files: RecentFiles,
     file_path: str | Path,
     parent: QWidget,
+    *,
+    host_only: bool = False,
+    host_path: str | Path | None = None,
+    host_potential=None,
 ) -> bool:
-    structure_generation = controller.structure_generation
-    directory_generation = controller.directory_generation
-    path = Path(file_path).resolve()
-    try:
-        if path.suffix.lower() in {*_POTENTIAL_SUFFIXES, ".clu"} and Potential.is_cluster_file(path):
-            return load_embedded_cluster(controller, recent_files, path, parent)
-    except OSError as exc:
-        QMessageBox.critical(parent, "Load Error", str(exc))
-        return False
-    change = None
+    """Load one structure, dispatching native POTFIL/CLUPOT through the parser."""
+    generations = dict(expected_structure_generation=controller.structure_generation,
+                       expected_directory_generation=controller.directory_generation)
+    path = Path(file_path).expanduser().resolve()
 
-    def apply_loaded_structure(candidate):
-        nonlocal change
+    def publish_atoms(atoms, version=None):
         change = controller.replace_structure(
-            candidate.atoms,
-            potential_path=str(path) if path.suffix.lower() in _POTENTIAL_SUFFIXES else None,
-            directory=str(path.parent),
-            expected_structure_generation=structure_generation,
-            expected_directory_generation=directory_generation,
+            atoms, potential_path=str(path) if version is not None else None,
+            potential_version=version, directory=str(path.parent), **generations,
         )
-        if change is DocumentChange.APPLIED:
-            controller.mark_structure_saved(controller.structure_generation)
-            recent_files.remember("structure", file_path)
+        if not document_change_applied(parent, change):
+            return False
+        controller.mark_structure_saved(controller.structure_generation)
+        recent_files.remember("structure", path)
+        return True
 
-    candidate = load_structure_candidate(
-        path, parent, reader=_read_structure_file, on_loaded=apply_loaded_structure,
-    )
-    if candidate is None:
+    if not (host_only or host_path is not None or host_potential is not None
+            or path.suffix.lower() in {*_POTENTIAL_SUFFIXES, ".clu"}):
+        applied = False
+
+        def apply_candidate(candidate):
+            nonlocal applied
+            applied = publish_atoms(candidate.atoms)
+
+        candidate = load_structure_candidate(
+            path, parent, reader=ase_read, on_loaded=apply_candidate,
+        )
+        if applied:
+            warn_if_structure_kind_is_unknown(candidate.atoms, parent)
+        return applied
+
+    current_host = (_current_host_potential(controller)
+                    if not host_only and host_path is None and host_potential is None else None)
+
+    def read_native():
+        fingerprint = file_fingerprint(path)
+        potential = Potential.from_file(path)
+        if isinstance(potential, ClusterPotential):
+            if not host_only:
+                companion = _companion_host_path(path)
+                selected = host_path
+                if selected is None and host_potential is None and companion.is_file():
+                    selected = companion
+                host = host_potential if host_potential is not None else current_host
+                if selected is not None:
+                    host = PeriodicPotential.from_file(Path(selected).expanduser().resolve(), check_file_unchanged=True)
+                potential.host = host
+                if potential.host is not None and potential.atoms is None:
+                    raise ValueError("Cluster potential did not contain embedded atoms")
+            require_unchanged_potential(path, fingerprint)
+            return potential, None, potential.host_geometry_warning()
+        if host_path is not None or host_potential is not None:
+            raise ValueError("Expected an embedded CLUPOT")
+        return potential, FileVersion.capture(path, expected=FileVersion(fingerprint)), None
+
+    def publish_native(loaded):
+        potential, version, geometry_warning = loaded
+        embedded = isinstance(potential, ClusterPotential)
+        if embedded:
+            if host_only:
+                QMessageBox.warning(parent, "Not a Host Potential",
+                                    "This file contains an embedded cluster, not a periodic POTFIL.")
+                return False
+            if potential.host is None:
+                change = controller.load_unresolved_cluster(potential, path, **generations)
+                if not document_change_applied(parent, change):
+                    return False
+                recent_files.remember("structure", path)
+                QMessageBox.information(
+                    parent, "Embedded Potential Loaded (Read-Only)",
+                    "CLUPOT was loaded without its host POTFIL. The file is read-only "
+                    "and does not require saving on exit. Use Load Host Potential or "
+                    "Create Host Potential to complete the structure.",
+                )
+                return True
+            if geometry_warning and QMessageBox.question(
+                parent, "Host Potential May Not Match",
+                geometry_warning + "\n\nUse this host potential anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            ) != QMessageBox.StandardButton.Yes:
+                return False
+        atoms = potential.atoms
+        if embedded and EMBEDDING_ARRAY in atoms.arrays:
+            from ase2sprkkr_gui.ase.embedding import reset_cluster_center
+            reset_cluster_center(atoms)
+        applied = publish_atoms(atoms, version)
+        if applied and not embedded:
+            warn_if_structure_kind_is_unknown(atoms, parent)
+        return applied
+
+    try:
+        return run_modal_task(parent, read_native, title="Loading Potential",
+                              label="Reading native potential…", on_success=publish_native)
+    except Exception as exc:  # noqa: BLE001 - native parsers expose varied errors
+        QMessageBox.critical(parent, "Potential Load Error", str(exc))
         return False
-    if not document_change_applied(parent, change):
-        return False
-    warn_if_structure_kind_is_unknown(candidate.atoms, parent)
-    return True
 
 
 def _current_host_potential(controller: WorkspaceController):
@@ -142,116 +203,6 @@ def _current_host_potential(controller: WorkspaceController):
         potential = atoms.potential
         return potential if isinstance(potential, PeriodicPotential) else None
     return None
-
-
-def load_embedded_cluster(
-    controller: WorkspaceController,
-    recent_files: RecentFiles,
-    file_path: str | Path,
-    parent: QWidget,
-    *,
-    host_path: str | Path | None = None,
-    host_potential=None,
-) -> bool:
-    """Load native CLUPOT read-only, or attach a supplied host for editing.
-
-    Missing host is valid for an existing *file*, but not for an editable
-    structure. Only convert to SPRKKRAtoms once a host Potential is available.
-    """
-    structure_generation = controller.structure_generation
-    directory_generation = controller.directory_generation
-    path = Path(file_path).expanduser().resolve()
-    if host_path is None and host_potential is None and _companion_host_path(path).is_file():
-        host_path = _companion_host_path(path)
-    host = (host_potential if host_potential is not None
-            else None if host_path is not None else _current_host_potential(controller))
-    if host is None and host_path is None:
-        # A hostless native CLUPOT can be parsed, displayed and retained,
-        # but must never be converted into editable embedded Atoms.
-        try:
-            from ase2sprkkr import ClusterPotential
-
-            potential = run_modal_task(
-                parent, lambda: ClusterPotential.from_file(path),
-                title="Loading Embedded Potential", label="Reading CLUPOT…",
-            )
-        except Exception as exc:  # noqa: BLE001 - native file validation
-            QMessageBox.critical(parent, "Embedded Cluster Load Error", str(exc))
-            return False
-        change = controller.load_unresolved_cluster(
-            potential, path,
-            expected_structure_generation=structure_generation,
-            expected_directory_generation=directory_generation,
-        )
-        if not document_change_applied(parent, change):
-            return False
-        recent_files.remember("structure", path)
-        QMessageBox.information(
-            parent, "Embedded Potential Loaded (Read-Only)",
-            "CLUPOT was loaded without its host POTFIL. The file is read-only "
-            "and does not require saving on exit. Use Load Host Potential or "
-            "Create Host Potential to complete the structure.",
-        )
-        return True
-    if host is None:
-        try:
-            host = run_modal_task(
-                parent,
-                lambda: Potential.from_file(str(Path(host_path).expanduser().resolve())),
-                title="Loading Host Potential",
-                label="Reading host POTFIL…",
-            )
-        except Exception as exc:  # noqa: BLE001 - native file validation
-            QMessageBox.critical(parent, "Host Potential Load Error", str(exc))
-            return False
-    try:
-        from ase2sprkkr import ClusterPotential
-        def read_cluster():
-            potential = ClusterPotential.from_file(path, host=host)
-            return potential.atoms, potential.host_geometry_warning()
-
-        cluster, geometry_warning = run_modal_task(
-            parent,
-            read_cluster,
-            title="Loading Embedded Cluster",
-            label="Reading CLUPOT…",
-        )
-        if cluster is None:
-            raise ValueError("Cluster potential did not contain embedded atoms")
-    except Exception as exc:  # noqa: BLE001 - native file validation boundary
-        QMessageBox.critical(parent, "Embedded Cluster Load Error", str(exc))
-        return False
-
-    if geometry_warning:
-        # The native file does not carry complete host-cell identity, so a
-        # geometry discrepancy is an advisory check. Do not accept a potentially
-        # incorrect host *silently*, especially when the host was just created.
-        decision = QMessageBox.question(
-            parent, "Host Potential May Not Match",
-            geometry_warning + "\n\nUse this host potential anyway?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if decision != QMessageBox.StandardButton.Yes:
-            return False
-
-    # A freshly parsed CLUPOT has no GUI centre. Assign its geometrical
-    # centre on load; metadata stays on these cluster atoms, not on the host.
-    if EMBEDDING_ARRAY in cluster.arrays:
-        from ase2sprkkr_gui.ase.embedding import reset_cluster_center
-        reset_cluster_center(cluster)
-
-    change = controller.replace_structure(
-        cluster,
-        directory=str(path.parent),
-        expected_structure_generation=structure_generation,
-        expected_directory_generation=directory_generation,
-    )
-    if not document_change_applied(parent, change):
-        return False
-    controller.mark_structure_saved(controller.structure_generation)
-    recent_files.remember("structure", path)
-    return True
 
 
 def choose_and_load_input_parameters(
@@ -885,7 +836,7 @@ def ensure_embedded_host_potential(
             return False
         try:
             host_potential = run_modal_task(
-                parent, lambda: Potential.from_file(path),
+                parent, lambda: PeriodicPotential.from_file(path, check_file_unchanged=True),
                 title="Loading Host Potential", label="Reading host POTFIL…",
             )
         except Exception as exc:  # noqa: BLE001 - native user file
@@ -932,19 +883,7 @@ def load_host_potential(
     )
     if not file_path:
         return False
-    path = Path(file_path).expanduser().resolve()
-    try:
-        if Potential.is_cluster_file(path):
-            QMessageBox.warning(
-                parent, "Not a Host Potential",
-                "This file contains an embedded cluster, not a periodic "
-                "host potential. Use Load a Structure to open a CLUPOT.",
-            )
-            return False
-    except Exception as exc:  # noqa: BLE001 - native file identification
-        QMessageBox.critical(parent, "Host Potential Load Error", str(exc))
-        return False
-    return load_structure(controller, recent_files, path, parent)
+    return load_structure(controller, recent_files, file_path, parent, host_only=True)
 
 
 def attach_host_potential(
@@ -960,7 +899,7 @@ def attach_host_potential(
         parent, "Load Host POTFIL for CLUPOT", str(source.parent),
         "SPR-KKR host POTFIL (*.pot *.pot_new);;All Files (*)",
     )
-    return bool(file_path and load_embedded_cluster(
+    return bool(file_path and load_structure(
         controller, recent_files, source, parent, host_path=file_path,
     ))
 
@@ -1011,7 +950,7 @@ def create_host_potential(
         QMessageBox.warning(parent, "Cannot Create Host Potential", str(exc))
         return False
     if source is not None:
-        return load_embedded_cluster(
+        return load_structure(
             controller, recent_files, source, parent, host_potential=potential,
         )
     return ensure_embedded_host_potential(

@@ -553,6 +553,7 @@ class WorkspaceController(QObject):
         atoms: Any,
         *,
         potential_path: str | None = None,
+        potential_version: FileVersion | None = None,
         directory: Any = _KEEP_DIRECTORY,
         expected_structure_generation: Generation | None = None,
         expected_directory_generation: Generation | None = None,
@@ -582,7 +583,7 @@ class WorkspaceController(QObject):
             structure_id, state_id = self._results.new_structure_state(
                 atoms,
                 potential_path=potential_path,
-                potential_version=FileVersion.capture(potential_path) if potential_path is not None else None,
+                potential_version=potential_version,
                 empty_spheres=None,
             )
         structure = StructureState(

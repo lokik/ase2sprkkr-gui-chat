@@ -83,25 +83,6 @@ def test_exact_potential_loader_rejects_change_before_parse(tmp_path, monkeypatc
         result_loading.load_potential_version(path, version)
 
 
-def test_potential_structure_flow_reads_periodic_potential_once(
-    tmp_path, monkeypatch
-):
-    path = tmp_path / "Fe.pot_new"
-    path.touch()
-    atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
-    calls = []
-    monkeypatch.setattr(
-        file_flows.PeriodicPotential,
-        "from_file",
-        staticmethod(lambda value, *, check_file_unchanged: (
-            calls.append((value, check_file_unchanged)) or SimpleNamespace(atoms=atoms)
-        )),
-    )
-
-    assert file_flows._read_structure_file(path) is atoms
-    assert calls == [(str(path), True)]
-
-
 def test_calculation_request_uses_atoms_not_potential_path(tmp_path):
     atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
     potential = SimpleNamespace(atoms=atoms)
