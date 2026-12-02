@@ -47,6 +47,7 @@ def _job(
         message=None,
         attachable=file_state in {"waiting", "discovering", "collecting"},
         file_failure_phase=("download" if file_state == "failed" else None),
+        can_delete_files=state in {"finished", "failed", "cancelled"} and file_state in {"done", "failed", "postprocessed"},
         return_code=0 if state == "failed" else None,
     )
 
