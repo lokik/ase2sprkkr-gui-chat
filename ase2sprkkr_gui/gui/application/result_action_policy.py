@@ -6,7 +6,6 @@ from pathlib import Path
 
 from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_store import (
-    CalculationStateRecord,
     ResultRecord,
     ResultStore,
 )
@@ -119,14 +118,6 @@ def result_action_availability(
     return ResultActionAvailability(use_state=use_state, recompute=recompute)
 
 
-def _state_depth(store: ResultStore, state: CalculationStateRecord) -> int:
-    depth = 0
-    while state.parent_id is not None:
-        state = store.state(state.parent_id)
-        depth += 1
-    return depth
-
-
 def new_calculation_source(
     store: ResultStore,
     structure_id: int,
@@ -145,24 +136,14 @@ def new_calculation_source(
     if structure_id == current_structure_id and current_state_id is not None:
         return NewCalculationSource()
 
-    records = store.structure_results(structure_id)
-    states: dict[int, CalculationStateRecord] = {}
-    branches: set[int] = set()
-    for record in records:
+    target = source = None
+    for record in store.structure_results(structure_id):
         state = store.state_for_result(record)
         if state is None:
             continue
-        states[state.id] = state
-        branches.add(state.branch_id)
-
-    if not states or len(branches) != 1:
-        return None
-
-    target = max(states.values(), key=lambda item: _state_depth(store, item))
-    source = next(
-        record
-        for record in records
-        if (state := store.state_for_result(record)) is not None
-        and state.id == target.id
-    )
-    return NewCalculationSource(source.id)
+        if target is not None and state.branch_id != target.branch_id:
+            return None
+        # State IDs grow along each branch; result completion order need not.
+        if target is None or state.id > target.id:
+            target, source = state, record
+    return NewCalculationSource(source.id) if source is not None else None

@@ -402,43 +402,35 @@ class ResultStore:
         output_potential_version: FileVersion | None = None,
         output_empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
         source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
+        imported: bool = False,
     ) -> ResultRecord:
-        """Record one native operation result and its optional state transition."""
-        return self._add_result(
-            result,
-            input_state_id=input_state_id,
-            input_parameters=input_parameters,
-            directory=directory,
-            persistent_ref=persistent_ref,
-            restart_scf=restart_scf,
-            output_path=output_path,
-            potential_path=potential_path,
-            output_atoms=output_atoms,
-            output_potential_path=output_potential_path,
-            output_potential_version=output_potential_version,
-            output_empty_spheres=output_empty_spheres,
-            source_dependencies=source_dependencies,
-            imported=False,
-        )
+        """Publish a result and its state, matching captured identity for imports."""
+        if imported:
+            if input_state_id is not None:
+                raise ValueError("An imported result cannot have a captured input state.")
+            if persistent_ref is not None:
+                if (existing := self.result_for_persistent_ref(persistent_ref)) is not None:
+                    return existing
+            output_potential_path = str(potential_path) if potential_path is not None else None
+            source_dependencies = source_dependencies or ()
 
-    def _add_result(
-        self,
-        result: ResultCapabilities,
-        *,
-        input_state_id: int | None,
-        input_parameters: Any | None,
-        directory: str | None,
-        persistent_ref: str | None = None,
-        restart_scf: bool = False,
-        output_path: Path | None = None,
-        potential_path: Path | None = None,
-        output_atoms: Any | None = None,
-        output_potential_path: str | None = None,
-        output_potential_version: FileVersion | None = None,
-        output_empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
-        source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
-        imported: bool,
-    ) -> ResultRecord:
+        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
+        if imported and persistent_ref is None and output_path is not None and files is not None:
+            for record in reversed(self._results.values()):
+                if record.output_path != output_path or record.potential_path != potential_path:
+                    continue
+                state = self.state_for_result(record)
+                if (state is None) != (output_atoms is None):
+                    continue
+                if state is not None and (
+                    state.potential_version != output_potential_version
+                    or state.source_dependencies != source_dependencies
+                ):
+                    continue
+                if record.files == replace(files, outputs=replace(
+                        files.outputs, captured_at=record.files.outputs.captured_at)):
+                    return record
+
         input_state = self.state(input_state_id) if input_state_id is not None else None
         structure_id = input_state.structure_id if input_state is not None else None
 
@@ -475,7 +467,6 @@ class ResultStore:
             else:
                 input_state_id = prepared_state.state.id
 
-        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
         if files is None and (output_path is not None or
                               isinstance(result, TaskResult) and result.output_file is not None):
             raise ValueError("An output result must be assembled before publication")
@@ -510,55 +501,6 @@ class ResultStore:
         if state_id is not None:
             self._result_ids_by_state.setdefault(state_id, []).append(record.id)
         return record
-
-    def add_external_result(
-        self,
-        result: ResultCapabilities,
-        *,
-        atoms: Any | None,
-        input_parameters: Any | None,
-        directory: str | None,
-        output_path: Path | None,
-        potential_path: Path | None,
-        persistent_ref: str | None = None,
-        source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
-        parsed_potential_version: FileVersion | None = None,
-    ) -> ResultRecord:
-        if persistent_ref is not None:
-            if (existing := self.result_for_persistent_ref(persistent_ref)) is not None:
-                return existing
-        elif output_path is not None and isinstance(result, TaskResult):
-            files = result_file_manifest(result)
-            if files is not None:
-                for record in reversed(self._results.values()):
-                    if record.output_path != output_path or record.potential_path != potential_path:
-                        continue
-                    state = self.state_for_result(record)
-                    if (state is None) != (atoms is None):
-                        continue
-                    if state is not None and (
-                        state.potential_version != parsed_potential_version
-                        or state.source_dependencies != source_dependencies
-                    ):
-                        continue
-                    if record.files == replace(files, outputs=replace(
-                            files.outputs, captured_at=record.files.outputs.captured_at)):
-                        return record
-
-        return self._add_result(
-            result,
-            input_state_id=None,
-            input_parameters=input_parameters,
-            directory=directory,
-            persistent_ref=persistent_ref,
-            output_path=output_path,
-            potential_path=potential_path,
-            output_atoms=atoms,
-            output_potential_path=str(potential_path) if potential_path is not None else None,
-            output_potential_version=parsed_potential_version,
-            source_dependencies=source_dependencies,
-            imported=True,
-        )
 
     def branch_path(self, record: ResultRecord) -> tuple[int, ...]:
         if record.structure_id is None:

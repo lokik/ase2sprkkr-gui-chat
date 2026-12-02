@@ -94,13 +94,14 @@ def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_
     store = ResultStore()
     result = _result("scf" if produces_potential else "dos", produces_potential=produces_potential)
 
-    kwargs = dict(atoms=Atoms("Fe"), directory=None, output_path=None, potential_path=None)
+    kwargs = dict(imported=True, input_state_id=None, output_atoms=Atoms("Fe"),
+                  directory=None, output_path=None, potential_path=None)
     if not produces_potential:
         with pytest.raises(ValueError, match="parameter snapshot failed"):
-            store.add_external_result(result, input_parameters=failing_parameters, **kwargs)
+            store.add_result(result, input_parameters=failing_parameters, **kwargs)
         assert not store.structures and not store.results
 
-    record = store.add_external_result(result, input_parameters=None, **kwargs)
+    record = store.add_result(result, input_parameters=None, **kwargs)
     assert record.id == 1
     assert record.structure_id == 1
     state = store.state_for_result(record)
@@ -257,8 +258,8 @@ def test_import_matches_captured_membership_not_current_directory(tmp_path):
         result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
         result.files.add_file("data", auxiliary)
         ResultLoader().associate_result(result)
-        return store.add_external_result(
-            result, atoms=None, input_parameters=None, directory=str(tmp_path),
+        return store.add_result(
+            result, imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
             output_path=output, potential_path=None,
         )
 
@@ -266,8 +267,8 @@ def test_import_matches_captured_membership_not_current_directory(tmp_path):
     assert adopt() is first
     auxiliary.write_text("late data")
     # History must compare supplied evidence, not re-observe its source files.
-    assert store.add_external_result(
-        first.result, atoms=None, input_parameters=None, directory=str(tmp_path),
+    assert store.add_result(
+        first.result, imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
         output_path=output, potential_path=None,
     ) is first
     assert not first.result.files["data"].is_current()

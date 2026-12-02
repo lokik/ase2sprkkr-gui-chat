@@ -888,16 +888,18 @@ class WorkspaceController(QObject):
                 loaded = replace(loaded, atoms=None, potential_error=exc)
                 break
         previous_count = len(self._results)
-        record = self._results.add_external_result(
+        record = self._results.add_result(
             loaded.result,
-            atoms=loaded.atoms,
+            imported=True,
+            input_state_id=None,
+            output_atoms=loaded.atoms,
             input_parameters=loaded.input_parameters,
             directory=loaded.directory,
             output_path=loaded.output_path,
             potential_path=loaded.potential_path,
             persistent_ref=loaded.persistent_ref,
             source_dependencies=loaded.source_dependencies,
-            parsed_potential_version=loaded.parsed_potential_version,
+            output_potential_version=loaded.parsed_potential_version,
         )
         self._notify_external_result(
             len(self._results) != previous_count,
