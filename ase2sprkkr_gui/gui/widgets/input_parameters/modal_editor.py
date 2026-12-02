@@ -52,7 +52,6 @@ class ExpertFieldEditorDialog(QDialog):
             atoms=atoms,
             parent=self,
         )
-        self.editor.refresh()
         layout.addWidget(self.editor, 1)
 
         self.error_label = QLabel(self)
