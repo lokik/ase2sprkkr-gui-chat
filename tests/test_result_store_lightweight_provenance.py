@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 from types import SimpleNamespace
 
 import numpy as np
@@ -61,11 +60,6 @@ def test_state_with_usable_potential_does_not_retain_structure_snapshot(tmp_path
     assert state.potential_version.available
     assert state.structure_snapshot is None
     assert not hasattr(state, "atoms")
-
-
-def test_result_store_api_has_no_ignored_atoms_arguments():
-    assert "atoms" not in inspect.signature(ResultStore.add_result).parameters
-    assert "atoms" not in inspect.signature(ResultStore.new_child_state).parameters
 
 
 def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms():

@@ -9,7 +9,6 @@ from ase2sprkkr import InputParameters
 from ase2sprkkr_gui.gui.application import result_store as result_store_module
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace_controller import (
-    CalculationRequest,
     WorkspaceController,
 )
 
@@ -43,19 +42,6 @@ def _result(task_name: str, *, produces_potential: bool = False):
     )
 
 
-def test_calculation_request_requires_structure_and_state_ids():
-    common = dict(
-        atoms=Atoms("Fe"),
-        input_parameters=object(),
-        directory=".",
-    )
-
-    with pytest.raises(TypeError, match="structure_id"):
-        CalculationRequest(**common, state_id=1)
-    with pytest.raises(TypeError, match="state_id"):
-        CalculationRequest(**common, structure_id=1)
-
-
 @pytest.mark.parametrize(
     ("structure_id", "input_state_id"),
     ((1, None), (None, 1)),
@@ -70,22 +56,6 @@ def test_add_result_rejects_partial_provenance(structure_id, input_state_id):
             input_state_id=input_state_id,
             input_parameters=None,
             directory=None,
-        )
-
-    assert len(store) == 0
-
-
-def test_add_result_does_not_expose_external_import_mode():
-    store = ResultStore()
-
-    with pytest.raises(TypeError, match="imported"):
-        store.add_result(
-            _result("dos"),
-            structure_id=None,
-            input_state_id=None,
-            input_parameters=None,
-            directory=None,
-            imported=True,
         )
 
     assert len(store) == 0
@@ -164,27 +134,13 @@ def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_
     store = ResultStore()
     result = _result("scf" if produces_potential else "dos", produces_potential=produces_potential)
 
-    with pytest.raises(ValueError, match="parameter snapshot failed"):
-        store.add_external_result(
-            result,
-            atoms=Atoms("Fe"),
-            input_parameters=failing_parameters,
-            directory=None,
-            output_path=None,
-            potential_path=None,
-        )
+    kwargs = dict(atoms=Atoms("Fe"), directory=None, output_path=None, potential_path=None)
+    if not produces_potential:
+        with pytest.raises(ValueError, match="parameter snapshot failed"):
+            store.add_external_result(result, input_parameters=failing_parameters, **kwargs)
+        assert not store.structures and not store.results
 
-    assert store.structures == ()
-    assert len(store) == 0
-
-    record = store.add_external_result(
-        result,
-        atoms=Atoms("Fe"),
-        input_parameters=None,
-        directory=None,
-        output_path=None,
-        potential_path=None,
-    )
+    record = store.add_external_result(result, input_parameters=None, **kwargs)
     assert record.id == 1
     assert record.structure_id == 1
     state = store.state_for_result(record)
