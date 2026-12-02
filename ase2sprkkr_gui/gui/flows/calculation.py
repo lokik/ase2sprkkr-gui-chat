@@ -225,6 +225,13 @@ def run_calculation(
     _apply_run_identification(request.input_parameters, identification)
     request = replace(request, directory=directory, clear_cache=clear_cache)
 
+    def input_written(input_file: str | None) -> None:
+        # Only the revision written by this request becomes saved.
+        if submitted_input_generation is not None:
+            controller.mark_input_parameters_saved(submitted_input_generation)
+        if input_file is not None:
+            recent_files.remember("input", input_file)
+
     if prepare_only:
         execution = SprkkrExecution(
             request, RunCancellation(), profile_name=profile_name,
@@ -237,10 +244,7 @@ def run_calculation(
             return None
         cluster_file = written.CONTROL.POTFIL_CLU()
         additional = f"\nCluster potential: {cluster_file}" if cluster_file else ""
-        if submitted_input_generation is not None:
-            controller.mark_input_parameters_saved(submitted_input_generation)
-        if input_file is not None:
-            recent_files.remember("input", input_file)
+        input_written(input_file)
         QMessageBox.information(
             parent, "SPR-KKR Files Prepared",
             f"Input: {input_file}\nHost potential: {host_file}{additional}\n"
@@ -248,7 +252,10 @@ def run_calculation(
         )
         return None
 
-    def adoption_completed(adoption) -> None:
+    def finished(loaded) -> None:
+        adoption = (controller.adopt_calculation_result(loaded, request=request)
+                    if on_result_loaded is None else
+                    on_result_loaded(loaded, request))
         recent_files.remember_result(
             adoption.output_path,
             potential_path=(
@@ -262,20 +269,6 @@ def run_calculation(
                 "The calculation finished and was recorded, but its potential "
                 f"could not be loaded:\n{adoption.potential_error}",
             )
-
-    def finished(loaded) -> None:
-        adoption = (controller.adopt_calculation_result(loaded, request=request)
-                    if on_result_loaded is None else
-                    on_result_loaded(loaded, request))
-        adoption_completed(adoption)
-
-    def submitted(input_file: str | None) -> None:
-        if submitted_input_generation is not None:
-            # submit() returned successfully; input files are already written.
-            # Later workspace edits retain their own unsaved generation.
-            controller.mark_input_parameters_saved(submitted_input_generation)
-        if input_file is not None:
-            recent_files.remember("input", input_file)
 
     try:
         profile_fields = profile_summary_fields(profile_name)
@@ -309,7 +302,7 @@ def run_calculation(
         project_id=project_id,
         parent=None if track_launch_monitor is not None else parent,
         on_finished=finished,
-        on_submitted=submitted,
+        on_submitted=input_written,
         on_back_to_setup=back_to_run_setup if select_profile else None,
     )
     try:

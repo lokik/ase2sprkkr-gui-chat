@@ -74,42 +74,21 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
     assert events == expected
 
 
-def test_directory_is_chosen_with_execution_profile(monkeypatch, tmp_path):
+@pytest.mark.parametrize("has_directory, accepted, project", [
+    (False, False, None),
+    (False, True, None),
+    (True, True, "selected-project"),
+    (True, True, None),
+])
+def test_execution_setup_publishes_only_accepted_context(
+    monkeypatch, tmp_path, has_directory, accepted, project,
+):
     controller = _controller(tmp_path)
-    controller.change_directory(None)
+    if not has_directory:
+        controller.change_directory(None)
+    initial_directory = controller.directory
     assert controller.can_calculate()
-    events = []
-
-    class Window:
-        def __init__(self, **kwargs):
-            events.append(("launch", kwargs["request"].directory))
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    def select(_parent, **kwargs):
-        events.append(("settings", kwargs["directory"]))
-        return True, None, None, str(tmp_path), None, False, False
-
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is not None
-    assert events == [("settings", None), ("launch", str(tmp_path))]
-    assert controller.directory == str(tmp_path)
-
-
-@pytest.mark.parametrize("accepted", [False, True])
-def test_automatic_profile_or_cancel_with_unset_directory(monkeypatch, tmp_path, accepted):
-    controller = _controller(tmp_path)
-    controller.change_directory(None)
-    controller.set_active_project("existing-project")
+    controller.set_active_project("active-project")
     generation = controller.directory_generation
     captured = []
 
@@ -123,82 +102,25 @@ def test_automatic_profile_or_cancel_with_unset_directory(monkeypatch, tmp_path,
         def start(self):
             pass
 
+    def select(_parent, **kwargs):
+        assert not captured
+        assert kwargs["directory"] == initial_directory
+        assert kwargs["active_project_id"] == "active-project"
+        return accepted, None, None, str(tmp_path) if accepted else None, project, False, False
+
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-    monkeypatch.setattr(calculation_flow, "_select_profile",
-                        lambda *a, **k: (accepted, None, None, str(tmp_path) if accepted else None,
-                                         None, False, False))
+    monkeypatch.setattr(calculation_flow, "_select_profile", select)
     result = calculation_flow.run_calculation(controller, RecentFiles(tmp_path / "recent.json"), object())
     if accepted:
-        assert result is not None and captured[0]["profile_name"] is None
-        assert controller.directory == str(tmp_path)
-        assert controller.active_project_id is None
+        assert result is not None and len(captured) == 1
+        assert captured[0]["profile_name"] is None
+        assert captured[0]["project_id"] == controller.active_project_id == project
+        assert captured[0]["request"].directory == controller.directory == str(tmp_path)
     else:
         assert result is None and not captured
         assert controller.directory is None and controller.directory_generation == generation
-        assert controller.active_project_id == "existing-project"
-
-
-def test_selected_project_becomes_active_and_is_bound_to_run(
-    monkeypatch, tmp_path
-):
-    controller = _controller(tmp_path)
-    controller.set_active_project("active-project")
-    captured = {}
-
-    class Window:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    def select(_parent, **kwargs):
-        assert kwargs["active_project_id"] == "active-project"
-        return True, None, None, str(tmp_path), "selected-project", False, False
-
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is not None
-    assert captured["project_id"] == "selected-project"
-    assert controller.active_project_id == "selected-project"
-
-
-def test_unassigned_project_is_explicit_even_when_active_project_exists(
-    monkeypatch, tmp_path
-):
-    controller = _controller(tmp_path)
-    controller.set_active_project("active-project")
-    captured = {}
-
-    class Window:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(
-        calculation_flow, "_select_profile",
-        lambda _parent, **_kwargs: (True, None, None, str(tmp_path), None, False, False),
-    )
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object()
-    ) is not None
-    assert captured["project_id"] is None
-    assert controller.active_project_id is None
+        assert controller.active_project_id == "active-project"
 
 
 def test_stale_project_selection_does_not_change_directory_or_launch(
