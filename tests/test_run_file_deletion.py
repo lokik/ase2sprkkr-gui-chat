@@ -192,7 +192,7 @@ def test_shared_file_requires_explicit_override_and_matching_references(tmp_path
     from kkrunner.runs import DuplicateSubmissionError
 
     # Confirmation of sharing cannot override an active local consumer.
-    reader = store.save(replace(RunRecord.new(directory=tmp_path, files=second.files),
+    reader = store.save(replace(RunRecord.new(directory=tmp_path, files=FileManifest(input_declarations=(FileEntry(shared),))),
                                 state=RunState.RUNNING, file_state=RunFileState.WAITING))
     active_plan = source.referenced_file_deletion(first.id)
     assert _paths(active_plan, kind="file", shared=True) == (str(shared),)
