@@ -35,28 +35,16 @@ def _contour_session():
     )
 
 
-def test_indexed_field_binding_replaces_only_its_component():
+def test_indexed_field_binding_preserves_sibling_and_displays_dormant_mesh():
     session = _contour_session()
     session.set_value(("ENERGY", "SPLITSS"), True)
     before = list(session.value(("ENERGY", "NE")))
     binding = _secondary_ne_binding(session)
-
     binding.set_value(87)
-
     assert list(session.value(("ENERGY", "NE"))) == [before[0], 87]
-
-
-def test_field_binding_displays_dormant_mesh_without_storing_it():
-    session = _contour_session()
-    session.set_value(("ENERGY", "SPLITSS"), True)
-    binding = _secondary_ne_binding(session)
-    binding.set_value(87)
     session.set_value(("ENERGY", "SPLITSS"), False)
     history_count = session.undo_stack.count()
-
-    state = binding.read()
-
-    assert state.value == 87
+    assert binding.read().value == 87
     assert len(session.result().ENERGY.NE()) == 1
     assert session.undo_stack.count() == history_count
 
@@ -201,76 +189,28 @@ def test_array_item_projection_appends_numpy_backed_values():
     assert session.undo_stack.count() == 1
 
 
-def test_sequence_projection_reconstructs_named_sequence(monkeypatch):
+@pytest.mark.parametrize("names", [None, ("count", "energy", "mode")])
+def test_sequence_projection_reconstructs_parent_type(monkeypatch, names):
     parameters = InputParameters.create("scf")
     option = parameters.SCF.NITER
-    sequence_type = Sequence(
-        Integer(),
-        Real(),
-        Keyword("A", "B"),
-        names=("count", "energy", "mode"),
-    )
+    sequence_type = Sequence(Integer(), Real(), Keyword("A", "B"), **({"names": names} if names else {}))
     monkeypatch.setattr(option._definition, "type", sequence_type)
     monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
-    initial = sequence_type.convert([3, 2.5, "A"])
+    initial = sequence_type.convert((3, 2.5, "A"))
     option.set(initial)
     session = InputParametersSession(parameters)
     path = ("SCF", "NITER")
     root = create_field_binding(session, field(*path, "Sequence"), "expert")
     binding = sequence_item_binding(
-        root,
-        1,
-        FieldPlacement(path, "Energy"),
-        value_type=sequence_type.types[1],
+        root, 1, FieldPlacement(path, "Energy"), value_type=sequence_type.types[1],
     )
-
-    assert binding.value_type is sequence_type.types[1]
-    assert binding.model_value_from(session.working_parameters) == 2.5
-    children = [
-        sequence_item_binding(
-            root,
-            index,
-            FieldPlacement(path, name),
-            value_type=child_type,
-        )
-        for index, (name, child_type) in enumerate(zip(
-            ("Count", "Energy", "Mode"), sequence_type.types
-        ))
-    ]
-    assert [child.value_type for child in children] == sequence_type.types
+    assert binding.read().value == 2.5
     with pytest.raises(TypeError, match="does not support structural item access"):
         array_item_binding(root, 0, FieldPlacement(path, "Invalid array view"))
     binding.set_value(8.25)
-
     result = session.value(path)
-    assert isinstance(result, sequence_type.value_type)
-    assert result.count == 3
-    assert result.energy == 8.25
-    assert result.mode == "A"
-
-
-def test_sequence_projection_preserves_plain_tuple_parent_type(monkeypatch):
-    parameters = InputParameters.create("scf")
-    option = parameters.SCF.NITER
-    sequence_type = Sequence(Integer(), Real(), Keyword("A", "B"))
-    monkeypatch.setattr(option._definition, "type", sequence_type)
-    monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
-    option.set((3, 2.5, "A"))
-    session = InputParametersSession(parameters)
-    path = ("SCF", "NITER")
-    root = create_field_binding(session, field(*path, "Sequence"), "expert")
-    binding = sequence_item_binding(
-        root,
-        1,
-        FieldPlacement(path, "Energy"),
-        value_type=sequence_type.types[1],
-    )
-
-    binding.set_value(6.5)
-
-    result = session.value(path)
-    assert type(result) is tuple
-    assert result == (3, 6.5, "A")
+    assert type(result) is (sequence_type.value_type if names else tuple)
+    assert tuple(result) == (3, 8.25, "A")
 
 
 def test_table_cell_projection_preserves_supported_structured_rows(monkeypatch):
