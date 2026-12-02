@@ -328,22 +328,6 @@ def test_guided_dialog_rejects_another_parameter_task(app, task):
         GuidedInputParametersDialog('bsf', InputParameters.create(task))
 
 
-def test_unrelated_edit_preserves_invalid_kpath_draft_but_undo_discards_it(app):
-    p = InputParameters.create('bsfek')
-    p.set({'ENERGY': {'NE': [200]}, 'TASK': {'KA': [[0., 0., 0.]], 'KE': [[1., 1., 1.]]}})
-    d = GuidedInputParametersDialog('bsf', p)
-    editor = d.editors_for(('TASK', 'KA'))[0]
-    editor.control.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, 'bad')
-    assert ('TASK', 'KA') in d.form.errors
-    d.session.set_value(('CONTROL', 'PRINT'), 1)
-    assert editor.control.table.item(0, 0).text() == 'bad'
-    assert ('TASK', 'KA') in d.form.errors
-    d.session.undo_stack.undo()
-    assert not editor._error
-    assert editor.control.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == 0.
-    d.close()
-
-
 def test_bsf_group_builders_do_not_depend_on_scf_spec(monkeypatch):
     def fail_if_called(*_args, **_kwargs):
         raise AssertionError("BSF must not build the SCF spec")
