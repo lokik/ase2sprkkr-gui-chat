@@ -121,10 +121,11 @@ def test_project_browser_paints_loading_state_before_repository_read_finishes(tm
     class SlowProjects(ProjectRepository):
         def projects(self):
             events.append("repository read")
+            snapshot = super().projects()
             started.set()
             if not release.wait(5):
                 raise RuntimeError("Timed out waiting for the test to release loading")
-            return super().projects()
+            return snapshot
 
     class RecordingBrowser(ProjectBrowserDialog):
         def paintEvent(self, event):
@@ -155,42 +156,18 @@ def test_project_browser_paints_loading_state_before_repository_read_finishes(tm
         QTimer.singleShot(0, lambda: dispatched.append(True))
         app.processEvents()
         assert dispatched
+        repository.create("Second")
+        browser.reload_projects()
     finally:
         release.set()
 
     _await_initial_load(browser)
     assert browser.project_tree.isEnabled()
     assert not browser.project_notice.isVisible()
-    assert _find_project_item(browser, "Project").text(1) == "1"
-    assert [job.id for job in browser.jobs.visible_jobs] == ["run"]
-    browser.close()
-
-
-def test_project_browser_reloads_changes_during_initial_load(tmp_path):
-    started = Event()
-    release = Event()
-
-    class SlowProjects(ProjectRepository):
-        def projects(self):
-            snapshot = super().projects()
-            started.set()
-            if not release.wait(5):
-                raise RuntimeError("Timed out waiting for the test to release loading")
-            return snapshot
-
-    repository = SlowProjects(tmp_path / "projects")
-    repository.create("First")
-    browser = ProjectBrowserDialog(repository, PersistentJobsController(_JobSource(())))
-    browser.show()
-    try:
-        _await_background_start(started)
-        repository.create("Second")
-        browser.reload_projects()
-    finally:
-        release.set()
-    _await_initial_load(browser)
-    assert _find_project_item(browser, "First")
     assert _find_project_item(browser, "Second")
+    assert _find_project_item(browser, "Project").text(1) == "1"
+    browser.project_tree.setCurrentItem(_find_project_item(browser, "Project"))
+    assert [job.id for job in browser.jobs.visible_jobs] == ["run"]
     browser.close()
 
 
@@ -211,17 +188,27 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     root_item = _find_project_item(dialog, "Root")
     assert root_item.child(0).text(0) == "Child"
     assert [job.id for job in dialog.jobs.visible_jobs] == ["parent-run"]
+    requested = []
+    dialog.addResultRequested.connect(requested.append)
+    assert dialog.jobs.add_result_button.isEnabled()
+    dialog.jobs.add_result_button.click()
+    assert requested == [root.id]
 
     dialog.project_tree.setCurrentItem(root_item.child(0))
     assert [job.id for job in dialog.jobs.visible_jobs] == ["child-run"]
     assert dialog.jobs.detail_title.text() == "Child"
+    assert dialog.jobs.add_result_button.isEnabled()
     unassigned = _find_project_item(dialog, "Unassigned")
     assert unassigned.text(1) == "1"
     dialog.project_tree.setCurrentItem(unassigned)
     assert [job.id for job in dialog.jobs.visible_jobs] == ["free"]
+    assert not dialog.jobs.add_result_button.isEnabled()
     source.replace_jobs(source.jobs() + (_job("free-2", dataset="Second"),), "free-2")
     QApplication.instance().processEvents()
     assert _find_project_item(dialog, "Unassigned").text(1) == "2"
+    dialog.project_tree.clearSelection()
+    dialog.project_tree.setCurrentItem(None)
+    assert not dialog.jobs.add_result_button.isEnabled()
     dialog.close()
 
 
@@ -369,6 +356,20 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     assert "Group" in jobs.tree.headerItem().toolTip(6)
 
     from ase2sprkkr_gui.gui.dialogs.assign_results import AssignResultsDialog
+    from PyQt6.QtWidgets import QInputDialog
+
+    with monkeypatch.context() as m:
+        def create_and_cancel(dialog):
+            dialog._new_project()
+            return QDialog.DialogCode.Rejected
+        m.setattr(QInputDialog, "getText", lambda *args: ("New project", True))
+        m.setattr(AssignResultsDialog, "exec", create_and_cancel)
+        browser._move_selected_runs(("run-1",))
+        application.processEvents()
+        assert _find_project_item(browser, "New project")
+        assert source.job("run-1").project_id == origin.id
+        assert source.calls == []
+    browser.project_tree.setCurrentItem(_find_project_item(browser, "Origin"))
 
     def choose_target(dialog):
         assert dialog.allow_unassigned
@@ -408,30 +409,6 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     browser.close()
 
 
-def test_cancelled_move_keeps_new_project_visible(tmp_path, monkeypatch):
-    from PyQt6.QtWidgets import QInputDialog
-    from ase2sprkkr_gui.gui.dialogs.assign_results import AssignResultsDialog
-
-    application = QApplication.instance() or QApplication([])
-    projects = ProjectRepository(tmp_path / "projects")
-    origin = projects.create("Origin")
-    source = _JobSource((_job("run-1", dataset="A", project_id=origin.id),))
-    browser = _dialog(projects, source)
-
-    def create_and_cancel(dialog):
-        dialog._new_project()
-        return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("New project", True))
-    monkeypatch.setattr(AssignResultsDialog, "exec", create_and_cancel)
-    browser._move_selected_runs(("run-1",))
-    application.processEvents()
-
-    assert _find_project_item(browser, "New project")
-    assert source.job("run-1").project_id == origin.id
-    browser.close()
-
-
 def test_project_browser_displays_historical_execution_profile(tmp_path):
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Project")
@@ -450,33 +427,6 @@ def test_project_browser_displays_historical_execution_profile(tmp_path):
         for row in (group.child(i) for i in range(group.childCount()))
     }
     assert displayed == {"First": "remote-cluster", "Old": "—"}
-    browser.close()
-
-
-def test_add_result_is_disabled_for_unassigned_and_enabled_for_project(tmp_path):
-    app = QApplication.instance() or QApplication([])
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    browser = _dialog(
-        projects, _JobSource((
-            _job("external-job", dataset="Unassigned", project_id=None),
-        )),
-    )
-    browser.show()
-    app.processEvents()
-
-    requested = []
-    browser.addResultRequested.connect(requested.append)
-    assert browser.jobs.add_result_button.isEnabled()
-    browser.jobs.add_result_button.click()
-    assert requested == [project.id]
-    browser.project_tree.setCurrentItem(_find_project_item(browser, "Unassigned"))
-    assert not browser.jobs.add_result_button.isEnabled()
-    browser.project_tree.setCurrentItem(_find_project_item(browser, "Project"))
-    assert browser.jobs.add_result_button.isEnabled()
-    browser.project_tree.clearSelection()
-    browser.project_tree.setCurrentItem(None)
-    assert not browser.jobs.add_result_button.isEnabled()
     browser.close()
 
 

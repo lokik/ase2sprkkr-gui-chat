@@ -60,6 +60,25 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
         project_repository=repository, active_project_id=parent_id, directory=str(tmp_path)
     )
     directory = tmp_path / "new-project"
+    with monkeypatch.context() as m:
+        m.setattr(ProjectEditDialog, "exec", lambda self: self.DialogCode.Rejected)
+        dialog.new_project_button.click()
+        assert dialog.project_id() == parent_id
+        assert dialog.project_selector.count() == 1 + nested
+        m.setattr(ProjectEditDialog, "exec",
+                  lambda self: (self.name_edit.setText("Invalid") or self.DialogCode.Accepted))
+        def fail_create(name, *, parent_id=None, directory=None):
+            assert name == "Invalid"
+            assert parent_id == (parent.id if parent else None)
+            raise ValueError("Invalid project name")
+        m.setattr(repository, "create", fail_create)
+        warnings = []
+        m.setattr(profiles_module.QMessageBox, "warning",
+                  lambda _dialog, title, message: warnings.append((title, message)))
+        dialog.new_project_button.click()
+        assert warnings == [("Create Project Failed", "Invalid project name")]
+        assert dialog.project_id() == parent_id
+        assert dialog.result() == dialog.DialogCode.Rejected
 
     def create(project_dialog):
         project_dialog.name_edit.setText("New calculation")
@@ -87,45 +106,6 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     )
     assert again.project_selector.findData(created_id) >= 0
     again.close()
-
-
-def test_project_creation_error_does_not_close_execution_dialog(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    current = repository.create("Current")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=current.id,
-        directory=str(tmp_path),
-    )
-    monkeypatch.setattr(ProjectEditDialog, "exec", lambda self: self.DialogCode.Rejected)
-    dialog.new_project_button.click()
-    assert dialog.project_id() == current.id
-    assert dialog.project_selector.count() == 2
-    assert [project.name for project in repository.projects()] == ["Current"]
-    monkeypatch.setattr(
-        ProjectEditDialog, "exec",
-        lambda self: (self.name_edit.setText("Invalid") or self.DialogCode.Accepted),
-    )
-
-    def fail_create(name, *, parent_id=None, directory=None):
-        assert name == "Invalid"
-        assert parent_id == current.id
-        raise ValueError("Invalid project name")
-
-    monkeypatch.setattr(repository, "create", fail_create)
-    warnings = []
-    monkeypatch.setattr(
-        profiles_module.QMessageBox, "warning",
-        lambda _dialog, title, message: warnings.append((title, message)),
-    )
-    dialog.new_project_button.click()
-
-    assert warnings == [("Create Project Failed", "Invalid project name")]
-    assert dialog.project_id() == current.id
-    assert dialog.result() == dialog.DialogCode.Rejected
-    dialog.close()
 
 
 @pytest.mark.parametrize("browse", [True, False])
