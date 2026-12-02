@@ -254,22 +254,20 @@ def edit_input_parameters(
     recent_files: RecentFiles | None = None,
 ) -> InputParameters | None:
     """Open the expert editor and return its accepted isolated draft."""
-    session = create_input_parameters_session(params)
     accepted = edit_input_parameters_session(
-        session,
+        params,
         parent=parent,
         show_changed_only=show_changed_only,
         atoms=atoms,
         directory=directory,
         recent_files=recent_files,
+        allow_incomplete=True,
     )
-    if accepted is None:
-        return None
-    return accepted.result()
+    return accepted.result() if accepted is not None else None
 
 
 def edit_input_parameters_session(
-    session: InputParametersSession,
+    parameters: InputParameters | InputParametersSession,
     parent: QWidget | None = None,
     *,
     show_changed_only: bool = False,
@@ -278,9 +276,9 @@ def edit_input_parameters_session(
     recent_files: RecentFiles | None = None,
     allow_incomplete: bool = False,
 ) -> InputParametersSession | None:
-    """Run Expert over an isolated fork and return the fork only on Accept."""
+    """Let Expert create its isolated session and return it only on Accept."""
     dialog = InputParametersDialog(
-        session,
+        parameters,
         parent=parent,
         show_changed_only=show_changed_only,
         atoms=atoms,
@@ -288,10 +286,7 @@ def edit_input_parameters_session(
         recent_files=recent_files,
         allow_incomplete=allow_incomplete,
     )
-    code = dialog.exec()
-    if code == QDialog.DialogCode.Accepted:
-        return dialog.session
-    return None
+    return dialog.session if dialog.exec() == QDialog.DialogCode.Accepted else None
 
 
 def select_input_parameters(

@@ -564,7 +564,7 @@ def recompute_result(
         return None
 
     try:
-        parameters = record.input_parameters.copy(copy_values=True)
+        parameters = record.input_parameters
         task_name = parameters.task_name
     except AttributeError:
         return None

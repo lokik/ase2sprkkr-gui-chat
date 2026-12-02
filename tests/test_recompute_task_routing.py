@@ -37,7 +37,7 @@ def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, de
     parent, recent_files, project_repository, launched = object(), object(), object(), object()
 
     def edit(parameters, **kwargs):
-        assert parameters is not historical
+        assert parameters is historical
         assert parameters.definition_name.upper() == definition
         assert parameters.task_name.lower() == task
         assert kwargs == dict(parent=parent, atoms=controller.atoms, directory=directory, recent_files=recent_files)
