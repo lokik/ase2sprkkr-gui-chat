@@ -128,61 +128,29 @@ def load_result(
     if output is None and output_fallback is not None:
         output = Path(output_fallback).resolve()
 
-    # Reusing parsed Atoms is safe only if these are still the exact bytes
-    # represented by the state recorded after parsing. Capture *before* read.
-    pre_read_potential_version = None
-    if potential is not None:
-        try:
-            if manifest is not None:
-                pre_read_potential_version = manifest_file_version(manifest, potential)
-            elif potential.is_file():
-                pre_read_potential_version = FileVersion.capture(potential)
-        except OSError:
-            pass  # A missing/unreadable POTFIL is reported by the normal loader.
-
-    # TaskResult declares any additional source potentials needed to
-    # reconstruct its structure. Only the backend knows whether these are
-    # periodic hosts, embedded cluster sources, or another native dependency.
-    dependency_versions = []
-    dependency_error = None
-    if potential is not None:
-        for source in result.potential_dependencies:
-            source_path = _resolve_path(source, result, fallback_directory)
-            if manifest is not None:
-                # Historical evidence must never be replaced by a fresh
-                # filesystem snapshot.
-                version = manifest_file_version(manifest, source_path, original_input=True)
-            else:
-                try:
-                    version = FileVersion.capture(source_path, strict=True)
-                except OSError as exc:
-                    dependency_error = exc
-                    break
-            if version is not None:
-                dependency_versions.append((source_path, version))
+    if manifest is None:
+        raise ValueError("A native result must have a captured file manifest before loading.")
 
     atoms, potential_error = None, None
+    potential_version = None
+    dependency_versions = []
     if potential is not None:
-        # The native result owns scientific interpretation. Reuse its loader
-        # and verify all directly observed source versions after parsing.
         try:
+            potential_version = manifest_file_version(manifest, potential)
+            for source in result.potential_dependencies:
+                source_path = _resolve_path(source, result, fallback_directory)
+                version = manifest_file_version(manifest, source_path, original_input=True)
+                if version is not None:
+                    dependency_versions.append((source_path, version))
+            # TaskResult verifies its recorded sources before and after parsing.
             atoms = result.get_atoms(loader=import_cache if import_cache is not None else ResultLoader())
             if atoms is None:
                 raise ValueError(f"Potential contains no structure: {potential}")
-            if dependency_error is not None:
-                raise dependency_error
-            if manifest is None:
-                for path, version in (*dependency_versions, (potential, pre_read_potential_version)):
-                    if version is not None and not version.is_current(path):
-                        raise PotentialVersionChanged(
-                            f"Source potential changed while the result was loaded: {path}"
-                        )
         except Exception as exc:  # noqa: BLE001 - corrupted or changed native file
             atoms, potential_error = None, exc
     parsed_potential_version = (
-        pre_read_potential_version
-        if atoms is not None and pre_read_potential_version is not None
-        and pre_read_potential_version.available else None
+        potential_version if atoms is not None and potential_version is not None
+        and potential_version.available else None
     )
     input_parameters, input_parameters_error = _load_input_parameters(result)
     directory = str(output.parent.resolve()) if output is not None else None

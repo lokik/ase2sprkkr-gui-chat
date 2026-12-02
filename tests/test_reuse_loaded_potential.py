@@ -32,6 +32,7 @@ def _fresh_import(tmp_path, monkeypatch):
     result.__dict__["potential"] = SimpleNamespace(atoms=Atoms("Cu"))
     monkeypatch.setattr(result_loading.ResultLoader, "potential",
                         lambda self, path, **kwargs: SimpleNamespace(atoms=read(Path(path))))
+    result_loading.ResultLoader().associate_result(result)
     loaded = result_loading.load_result(result, fallback_directory=tmp_path)
     controller = WorkspaceController()
     record = controller.adopt_external_result(loaded).record
