@@ -23,7 +23,8 @@ def test_embedded_dos_selects_cluster_not_host_potential(tmp_path, monkeypatch, 
     if has_cluster:
         parameters.CONTROL.POTFIL_CLU = "cluster.clu"
         (tmp_path / "cluster.clu").write_text("cluster placeholder")
-    result = DosResult(parameters, None, tmp_path, task_name="dos")
+    result_type = DosResult if has_cluster else TaskResult
+    result = result_type(parameters, None, tmp_path, task_name="DOS")
     result.files.add_file("potential", "host.pot")
     parsed_atoms = Atoms("Fe")
     reads = []

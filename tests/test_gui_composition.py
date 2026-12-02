@@ -28,6 +28,8 @@ def test_composition_root_reuses_one_guided_window_and_shared_state(tmp_path):
     assert gui.create_workflow_window() is workflow
     assert workflow.controller is gui.controller
     assert workflow.recent_history is gui.recent_files
+    from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
+    assert gui.findChildren(PersistentJobsController) == [gui.persistent_jobs_controller]
 
     from ase2sprkkr_gui.gui.workflow.model import CustomTask, WorkflowSection
     assert CustomTask() in (

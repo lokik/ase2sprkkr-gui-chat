@@ -1,6 +1,5 @@
 """Stable architectural and component-contract checks for the GUI."""
 import ast
-import importlib
 import importlib.util
 import os
 import subprocess

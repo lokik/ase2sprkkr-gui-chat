@@ -267,8 +267,9 @@ def test_broken_actions_keep_value_visible_without_buttons(caplog):
 @pytest.mark.parametrize("same_structure", [False, True])
 def test_result_offers_reuse_of_historical_structure_or_potential(tmp_path, same_structure):
     p0, p1, p2 = (tmp_path / name for name in ("p0", "p1", "p2"))
-    for path in (p0, p1, p2):
-        path.write_text(path.name)
+    if same_structure:
+        for path in (p0, p1, p2):
+            path.write_text(path.name)
     store = ResultStore()
     structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=str(p0))
     if same_structure:
