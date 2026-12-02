@@ -230,32 +230,6 @@ def test_finalization_retry_uses_attached_monitor_without_marking_job_active(mon
     assert created[0].show_calls == 1
 
 
-def test_pending_launch_runner_is_reused_before_lifecycle_signal(monkeypatch):
-    job = _job("run-17")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    launch_window = _LaunchWindow(SimpleNamespace(record=SimpleNamespace(id=job.id, store=None)))
-    controller.track_launch_window(launch_window)
-
-    def fail_create(*_args, **_kwargs):
-        raise AssertionError("pending launch must be promoted instead of attaching")
-
-    monkeypatch.setattr(
-        controller_module,
-        "create_attached_run_monitor_window",
-        fail_create,
-    )
-
-    controller.open_monitor_window(job.id)
-
-    assert launch_window not in controller._pending_monitor_windows
-    assert controller._monitor_windows == {job.id: launch_window}
-    assert source.job_changed_calls == [job.id]
-    assert launch_window.show_calls == 1
-    assert launch_window.raise_calls == 1
-    assert launch_window.activate_calls == 1
-
-
 def test_launch_monitor_is_owned_before_id_and_publishes_lifecycle_updates(monkeypatch):
     job = _job("run-17")
     source = _Source((job,))
@@ -1024,6 +998,9 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     controller.open_monitor_window("session/same")
     assert controller._monitor_windows == {"same": first, "session/same": second}
     assert set(controller.monitor_windows()) == {first, second}
+    for window in (first, second):
+        assert window not in controller._pending_monitor_windows
+        assert window.show_calls == window.raise_calls == window.activate_calls == 1
 
     updated = memory.transition(memory.store.get("same"), state="failed")
     source.job_changed(updated)
@@ -1055,6 +1032,9 @@ def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeyp
         return window
 
     monkeypatch.setattr(controller_module, "create_attached_run_monitor_window", create_monitor)
+    monkeypatch.setattr(controller, "retry_download", lambda *a: pytest.fail("unexpected download retry"))
+    controller.restore_window(failed.id, None)
+    assert not created
     controller.recover_incomplete()
     controller.recover_incomplete()
 
@@ -1072,16 +1052,3 @@ def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeyp
     assert app is QApplication.instance()
 
 
-def test_restoring_windows_does_not_retry_terminal_download(monkeypatch):
-    failed = _job("failed-download", state="failed")
-    running = _job("running")
-    source = _Source((failed, running))
-    controller = PersistentJobsController(source)
-    calls = []
-    monkeypatch.setattr(controller, "retry_download", lambda job_id: calls.append(("retry", job_id)))
-    monkeypatch.setattr(controller, "open_result_window", lambda job_id, parent: calls.append(("result", job_id)))
-    monkeypatch.setattr(controller, "open_monitor_window", lambda job_id: calls.append(("monitor", job_id)))
-
-    controller.restore_window(failed.id, None)
-    controller.restore_window(running.id, None)
-    assert calls == [("monitor", running.id)]

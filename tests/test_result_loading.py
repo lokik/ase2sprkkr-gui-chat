@@ -624,6 +624,14 @@ def test_standalone_scf_import_assigns_current_potential_to_newest_output(
         FakeSCF, "_read_potential",
         lambda self, filename: SimpleNamespace(atoms=Atoms("Fe")),
     )
+    from ase2sprkkr_gui.gui.application.result_loading import ResultImportCache, LoadedResult, disambiguate_scf_potentials
+    cache = ResultImportCache()
+    old_result = cache.loader.load_file(first)
+    loaded = LoadedResult(result=old_result, output_path=first, potential_path=potential,
+                          atoms=Atoms("Fe"), potential_error=None, directory=str(tmp_path))
+    items, invalid = disambiguate_scf_potentials([(first, loaded)], cache=cache)
+    assert invalid == ("one.out",)
+    assert items[0][1].atoms is None
     older, newer = load_result_file(first), load_result_file(second)
     assert older.atoms is None
     assert isinstance(older.potential_error, PotentialProvenanceAmbiguous)
@@ -658,44 +666,6 @@ def test_import_cache_reuses_file_digest_until_file_changes(tmp_path, monkeypatc
     c = cache.version(potential)
     assert c != a
     assert len(called) == 2
-
-
-def test_recent_batch_checks_newer_scf_even_when_not_imported(tmp_path, monkeypatch):
-    import os
-    from ase2sprkkr.outputs.task_result import TaskResult
-    from ase2sprkkr_gui.gui.application.result_loading import (
-        ResultImportCache, LoadedResult, disambiguate_scf_potentials,
-    )
-    potential = tmp_path / "Fe.pot_new"
-    potential.write_text("current")
-    old, new = tmp_path / "old.out", tmp_path / "new.out"
-    head = " * KKRSCF VERSION 9.7 *\nTASK = SCF\npot-file: Fe.pot_new\n"
-    old.write_text(head)
-    new.write_text(head)
-    os.utime(old, ns=(1_000_000_000, 1_000_000_000))
-    os.utime(new, ns=(2_000_000_000, 2_000_000_000))
-
-    class FakeSCF(TaskResult):
-        produces_potential = True
-
-        @property
-        def potential_filename(self):
-            return str(potential)
-
-    monkeypatch.setattr(
-        TaskResult, "_parse_file",
-        staticmethod(lambda path, *, on_files_parsed=None:
-                     FakeSCF(None, None, tmp_path, output_file=path, task_name="SCF")),
-    )
-    cache = ResultImportCache()
-    old_result = cache.loader.load_file(old)
-    loaded = LoadedResult(
-        result=old_result, output_path=old, potential_path=potential,
-        atoms=Atoms("Fe"), potential_error=None, directory=str(tmp_path),
-    )
-    items, invalid = disambiguate_scf_potentials([(old, loaded)], cache=cache)
-    assert invalid == ("old.out",)
-    assert items[0][1].atoms is None
 
 
 @pytest.mark.parametrize("changed", [False, True])

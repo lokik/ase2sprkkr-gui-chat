@@ -176,6 +176,13 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
     assert scf_item.childCount() == 1
     assert scf_item.child(0).text(0).startswith("DOS")
     assert widget._find_result_item(dos.id).parent() is scf_item
+    visible_structure, visible_state = store.new_structure_state(Atoms("Fe"), potential_path=None)
+    store.add_result(_result("dos", "visible"), structure_id=visible_structure,
+                     input_state_id=visible_state, input_parameters=object(), directory="visible-run")
+    _set_store(widget, store)
+    assert widget._selector.topLevelItemCount() == 2
+    assert widget._selector.topLevelItem(0).text(0) == "Fe"
+    assert widget._selector.topLevelItem(1).text(0) == directory
     widget.close()
 
 
@@ -257,46 +264,3 @@ def test_overwritten_imported_scf_potential_is_not_dos_parent(tmp_path):
     }
 
 
-def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
-    store = ResultStore()
-    directory = str(tmp_path / "imported")
-    potential = Path(directory) / "Fe.pot"
-    potential.parent.mkdir()
-    potential.write_text("potential")
-    imported_scf = store.add_external_result(
-        _result("scf", "imported"),
-        atoms=Atoms("Fe"),
-        input_parameters=object(),
-        directory=directory,
-        output_path=Path(directory) / "scf.out",
-        potential_path=potential,
-    )
-    imported_state = imported_scf.output_state_id
-    assert imported_state is not None
-    store.add_result(
-        _result("dos", "native-from-import"),
-        structure_id=imported_scf.structure_id,
-        input_state_id=imported_state,
-        input_parameters=object(),
-        directory="new-run",
-    )
-
-    visible_structure, visible_state = store.new_structure_state(
-        Atoms("Fe"),
-        potential_path=None,
-    )
-    store.add_result(
-        _result("dos", "visible"),
-        structure_id=visible_structure,
-        input_state_id=visible_state,
-        input_parameters=object(),
-        directory="visible-run",
-    )
-
-    widget = _widget()
-    _set_store(widget, store)
-
-    assert widget._selector.topLevelItemCount() == 2
-    assert widget._selector.topLevelItem(0).text(0) == "Fe"
-    assert widget._selector.topLevelItem(1).text(0) == directory
-    widget.close()
