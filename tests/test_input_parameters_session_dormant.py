@@ -1,4 +1,5 @@
 """Regressions for transactional input-parameter session state."""
+import pytest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
@@ -24,34 +25,22 @@ def _remember_secondary_ne(session: InputParametersSession, value: int = 87) -> 
     assert session.display_value(_NE, 1) == value
 
 
-def test_replace_parameters_discards_dormant_state() -> None:
+@pytest.mark.parametrize("changed", [False, True])
+def test_replace_parameters_discards_dormant_state_and_restores_it_on_undo(changed):
     session = _session()
     _remember_secondary_ne(session)
-
     replacement = InputParameters.create("scf")
+    if changed:
+        replacement.SCF.NITER.set(replacement.SCF.NITER() + 1)
     assert session.replace_parameters(replacement)
     assert session.display_value(_NE, 1) is None
-
-    session.set_value(_SPLITSS, True)
-    ne = session.value(_NE)
-    assert ne[1] == ne[0]
-    assert ne[1] != 87
-
-
-def test_replace_parameters_undo_restores_previous_dormant_state() -> None:
-    session = _session()
-    _remember_secondary_ne(session)
-
-    replacement = InputParameters.create("scf")
-    replacement.SCF.NITER.set(replacement.SCF.NITER() + 1)
-    assert session.replace_parameters(replacement)
-    assert session.display_value(_NE, 1) is None
-
     session.undo_stack.undo()
     assert session.display_value(_NE, 1) == 87
-
     session.undo_stack.redo()
     assert session.display_value(_NE, 1) is None
+    session.set_value(_SPLITSS, True)
+    ne = session.value(_NE)
+    assert ne[1] == ne[0] != 87
 
 
 def test_replace_from_session_preserves_dormant_state() -> None:

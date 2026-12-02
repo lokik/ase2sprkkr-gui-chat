@@ -172,7 +172,6 @@ class InputParametersSession(QObject):
 
     editApplied = pyqtSignal(object, bool)  # changed paths, discard all drafts
     parametersReplaced = pyqtSignal()  # after synchronous editor refresh
-    modifiedChanged = pyqtSignal(bool)
     historyApplied = pyqtSignal(object, object, object)
 
     def __init__(
@@ -189,7 +188,6 @@ class InputParametersSession(QObject):
         # Non-serialized field values belong to editing state. Commands retain
         # them with the parameter snapshot, including across history branches.
         self._dormant: dict[DormantKey, Any] = {}
-        self._modified = False
         self.undo_stack = QUndoStack(self)
         self.undo_stack.setUndoLimit(100)
 
@@ -450,10 +448,6 @@ class InputParametersSession(QObject):
         self._dormant = snapshot.dormant
         self.editApplied.emit(tuple(changes), reset)
         self.parametersReplaced.emit()
-        modified = self.is_modified()
-        if modified != self._modified:
-            self._modified = modified
-            self.modifiedChanged.emit(modified)
 
 
 def default_input_parameter_plugins() -> tuple[SessionTransactionPlugin, ...]:
