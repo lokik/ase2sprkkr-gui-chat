@@ -124,6 +124,7 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
             self.type_index.setValue(index)
         finally:
             self._refreshing = False
+        self._set_error("")
 
     def commit(self, *_args):
         """Commit valid rows together, preserving untouched scalar/array representations."""
@@ -146,10 +147,10 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
                 if any(value != previous[min(i, len(previous) - 1)] for i, value in enumerate(cells)):
                     values[key] = cells if self.orbital_resolved else cells[0]
             self.binding.set_value(values)
-            self.validationChanged.emit("")
+            self._set_error("")
             return True
         except (ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
-            self.validationChanged.emit(str(exc))
+            self._set_error(str(exc))
             return False
 
     def add_type(self):
@@ -185,4 +186,4 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
             text=f"Remove {self.path[-1]} for type {index}",
         )
         self.refresh()
-        self.validationChanged.emit("")
+        self._set_error("")
