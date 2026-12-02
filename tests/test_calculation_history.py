@@ -1,6 +1,7 @@
 """Qt tests for reusable persistent calculation-job browsing."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 import os
 
@@ -106,7 +107,7 @@ def _view(dialog):
 
 
 def test_history_groups_jobs_and_shows_selected_metadata():
-    _application = QApplication.instance() or QApplication([])
+    application = QApplication.instance() or QApplication([])
     source = _Source(
         (
             _job(
@@ -156,31 +157,11 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     assert view.tree.topLevelItem(1).text(0) == "2026-10-12"
     header.sectionClicked.emit(4)  # Task
     assert view.tree.topLevelItem(0).text(0) == "SCF"
-    dialog.close()
-
-
-def test_finished_job_shows_stable_finished_time_and_can_load_result():
-    _application = QApplication.instance() or QApplication([])
-    job = _job(
-        "finished-dos",
-        state="finished",
-        task="DOS",
-        dataset="Fe-DOS",
-        created_at="2026-10-13T08:00:00+00:00",
-        finished_at="2026-10-13T08:37:00+00:00",
-    )
-    source = _Source((job,))
-    dialog = _dialog(source)
-    view = _view(dialog)
-
-    finished = _local_timestamp("2026-10-13T08:37:00+00:00")
-    assert view.finished_value.text() == finished
-    assert view.tree.topLevelItem(0).child(0).text(3) == finished
-    assert view.result_files_value.text() == "Current (stored, not checked)"
-    assert view.monitor_button.isHidden()
-    assert not view.load_result_button.isHidden()
-    view.load_result_button.click()
-    assert source.loaded == [job.id]
+    source.replace_job(replace(source.job("newer-running"), attachable=False))
+    application.processEvents()
+    assert not view.monitor_button.isHidden()
+    assert not view.monitor_button.isEnabled()
+    assert view.monitor_button.toolTip() == "Reattachment is not available for this calculation."
     dialog.close()
 
 
@@ -210,7 +191,14 @@ def test_source_change_rebuilds_view_without_widget_owned_recovery():
     application.processEvents()
 
     assert view.all_jobs == (finished,)
+    timestamp = _local_timestamp(finished.finished_at)
+    assert view.finished_value.text() == timestamp
+    assert view.tree.topLevelItem(0).child(0).text(3) == timestamp
+    assert view.result_files_value.text() == "Current (stored, not checked)"
+    assert view.monitor_button.isHidden()
     assert not view.load_result_button.isHidden()
+    view.load_result_button.click()
+    assert source.loaded == [finished.id]
 
     # Warning changes must be delivered even without a changed job.
     source.history_warning = "Unreadable run record"
@@ -223,28 +211,6 @@ def test_source_change_rebuilds_view_without_widget_owned_recovery():
         listener(())
     application.processEvents()
     assert view.backend_notice.isHidden()
-    dialog.close()
-
-
-def test_nonattachable_active_job_explains_why_monitor_is_unavailable():
-    _application = QApplication.instance() or QApplication([])
-    source = _Source(
-        (
-            _job(
-                "legacy-local",
-                state="running",
-                task="SCF",
-                dataset="Fe-SCF",
-                created_at="2026-10-13T08:00:00+00:00",
-                attachable=False,
-            ),
-        )
-    )
-    dialog = _dialog(source)
-    monitor = _view(dialog).monitor_button
-    assert not monitor.isHidden()
-    assert not monitor.isEnabled()
-    assert monitor.toolTip() == "Reattachment is not available for this calculation."
     dialog.close()
 
 
