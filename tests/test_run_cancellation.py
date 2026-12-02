@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
 
 
@@ -28,29 +30,14 @@ def test_cancellation_requested_before_runner_registration_is_latched():
     assert cancellation.runner is None
 
 
-def test_observation_stop_never_cancels_underlying_job():
-    detached = []
-
-    class Runner:
-        def cancel(self):
-            raise AssertionError("An attached monitor cannot cancel its job")
-
-        def stop_observation(self):
-            detached.append(True)
-
-    cancellation = RunCancellation(observation_only=True)
-    assert cancellation.register(Runner())
-    cancellation.request()()
-    assert detached == [True]
-    assert cancellation.requested
-
-
-def test_failed_observation_stop_can_be_retried():
-    import pytest
-
+@pytest.mark.parametrize("shutdown", [False, True])
+def test_observation_stop_is_retryable_and_never_cancels_native_job(shutdown):
     class Runner:
         detached = True
         attempts = 0
+
+        def cancel(self):
+            pytest.fail("An attached monitor cannot cancel its job")
 
         def stop_observation(self):
             self.attempts += 1
@@ -58,11 +45,10 @@ def test_failed_observation_stop_can_be_retried():
                 raise OSError("stop failed")
 
     runner = Runner()
-    cancellation = RunCancellation()
+    cancellation = RunCancellation(observation_only=not shutdown)
     assert cancellation.register(runner)
-    with pytest.raises(OSError):
-        cancellation.request(shutdown=True)()
+    with pytest.raises(OSError, match="stop failed"):
+        cancellation.request(shutdown=shutdown)()
     assert not cancellation.requested
     cancellation.request()()
-    assert runner.attempts == 2
-    assert cancellation.requested
+    assert runner.attempts == 2 and cancellation.requested
