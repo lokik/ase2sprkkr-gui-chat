@@ -11,7 +11,7 @@ from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 
 
-def test_saved_output_replays_native_out_then_rejects_overwritten_record_version(tmp_path):
+def test_saved_output_replays_native_out_then_rejects_overwritten_versions(tmp_path, monkeypatch):
     path = tmp_path / "Fe_SCF.out"
     path.write_text("first line\nsecond line\n", encoding="utf-8")
     version = FileVersion.capture(path)
@@ -31,13 +31,6 @@ def test_saved_output_replays_native_out_then_rejects_overwritten_record_version
     assert replay.text == ""
     assert "overwritten" in replay.warning
     assert "current overwritten contents" not in replay.text
-
-
-def test_saved_output_rejects_overwritten_manifest(tmp_path, monkeypatch):
-    path = tmp_path / "Fe_SCF.out"
-    path.write_text("current contents", encoding="utf-8")
-
-    result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
 
     def require_current_file(_path):
         raise OSError("Not the historical output version")

@@ -432,29 +432,6 @@ def test_cancelled_move_keeps_new_project_visible(tmp_path, monkeypatch):
     browser.close()
 
 
-def test_project_browser_is_an_independent_non_modal_window(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    parent = QWidget()
-    parent.show()
-    browser = ProjectBrowserDialog(
-        repository, PersistentJobsController(_JobSource(())), parent=parent
-    )
-    browser.show()
-    application.processEvents()
-
-    # The browser must not block the structure manager even with a parent.
-    assert browser.isWindow()
-    assert not isinstance(browser, QDialog)
-    assert browser.windowModality() == Qt.WindowModality.NonModal
-    assert QApplication.activeModalWidget() is None
-    assert parent.isVisible() and parent.isEnabled()
-    assert browser.isVisible()
-
-    browser.close()
-    parent.close()
-
-
 def test_project_browser_displays_historical_execution_profile(tmp_path):
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Project")
@@ -533,14 +510,22 @@ def test_imported_result_groups_by_estimated_finish_time(tmp_path):
     browser.close()
 
 
-def test_closing_browser_unbinds_its_shared_controller(tmp_path):
+def test_non_modal_browser_unbinds_its_shared_controller_on_close(tmp_path):
     repository = ProjectRepository(tmp_path / "projects")
     project = repository.create("Project")
     source = _JobSource((_job("one", dataset="One", project_id=project.id),))
     controller = PersistentJobsController(source)
-    browser = ProjectBrowserDialog(repository, controller)
+    parent = QWidget()
+    parent.show()
+    browser = ProjectBrowserDialog(repository, controller, parent=parent)
     browser.show()
     _await_initial_load(browser)
+    assert browser.isWindow()
+    assert not isinstance(browser, QDialog)
+    assert browser.windowModality() == Qt.WindowModality.NonModal
+    assert QApplication.activeModalWidget() is None
+    assert parent.isVisible() and parent.isEnabled()
+    assert browser.isVisible()
     assert any(reference() is browser.jobs for reference in controller._views)
 
     browser.close()
@@ -548,3 +533,4 @@ def test_closing_browser_unbinds_its_shared_controller(tmp_path):
     assert not any(reference() is browser.jobs for reference in controller._views)
     assert controller._preload_ids == ()
     assert controller._selected_preload_id is None
+    parent.close()
