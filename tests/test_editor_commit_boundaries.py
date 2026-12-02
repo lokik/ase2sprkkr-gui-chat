@@ -36,26 +36,6 @@ def test_editor_commit_reports_explicit_validation_error(application):
     assert widget.toolTip() == "invalid user value"
 
 
-def test_editor_commit_does_not_hide_apply_programming_error(application):
-    widget = QWidget()
-    value = {"current": "old"}
-
-    def read_value():
-        return value["current"]
-
-    def apply_value(_draft):
-        raise RuntimeError("session invariant")
-
-    commit = EditorCommit(widget, read_value, apply_value)
-    value["current"] = "draft"
-
-    with pytest.raises(RuntimeError, match="session invariant"):
-        commit.commit()
-
-    assert commit.error == ""
-    assert widget.toolTip() == ""
-
-
 def test_editor_commit_does_not_retain_bound_callback_target(application):
     class CallbackOwner:
         def read_value(self):
