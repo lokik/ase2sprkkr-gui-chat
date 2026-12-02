@@ -487,9 +487,6 @@ class ProjectBrowserDialog(QWidget):
                 if project is not None and job.project_id == project.id
             )
         self.jobs.set_visible_refs(refs)
-        self._persistent_jobs_controller.preload_results(
-            job.id for job in self.jobs.visible_jobs
-        )
         self.project_notice.hide()
 
     def _selected_project(self) -> Project | None:

@@ -778,5 +778,3 @@ def test_closing_browser_unbinds_its_shared_controller(tmp_path):
     browser.close()
     assert browser._closed
     assert not any(reference() is browser.jobs for reference in controller._views)
-    assert controller._preload_ids == ()
-    assert controller._selected_preload_id is None
