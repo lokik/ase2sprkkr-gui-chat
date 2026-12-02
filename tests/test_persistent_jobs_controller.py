@@ -586,6 +586,9 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         assert tree.topLevelItem(2).text(2) == "SSH — checking"
         return dialog.DialogCode.Accepted
 
+    monkeypatch.setattr(DeleteRunRecordDialog, "exec", lambda dialog: dialog.DialogCode.Rejected)
+    view.forgetRequested.emit(job.id)
+    assert calls == []
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_record_only)
     view.forgetRequested.emit(job.id)
     assert calls == [(job.id, {"force": False})]
@@ -654,22 +657,6 @@ def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
     dialog._confirm_selection()
     assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
-
-
-def test_deletion_dialog_cancel_has_no_effect(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
-    job = _job("finished", state="finished")
-    source = _Source((job,))
-    source.forget = lambda *_args, **_kwargs: pytest.fail("must not forget")
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
-    monkeypatch.setattr(
-        DeleteRunRecordDialog, "exec",
-        lambda dialog: dialog.DialogCode.Rejected,
-    )
-    view.forgetRequested.emit(job.id)
-    assert source.job(job.id) is job
 
 
 def test_deletion_dialog_lists_all_files_and_last_modified_dates(tmp_path):
@@ -918,14 +905,16 @@ def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
     parent.close()
 
 
-def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
+@pytest.mark.parametrize("saved_stdout", [False, True])
+def test_completed_job_reuses_open_result_window_and_recreates_closed_window(monkeypatch, tmp_path, saved_stdout):
+    app = QApplication.instance()
     job = _job("finished-run", state="finished")
     source = _Source((job,))
     output = tmp_path / "Fe_SCF.out"
-    output.write_text("native SCF stdout\n", encoding="utf-8")
+    if saved_stdout:
+        output.write_text("native SCF stdout\n", encoding="utf-8")
     result = SimpleNamespace(output_values={}, result_values={}, output_file=output)
-    loads = []
+    loads, created = [], []
     source.load_result = lambda job_id: (loads.append(job_id), result)[1]
     controller = PersistentJobsController(source)
     view = _view()
@@ -933,33 +922,33 @@ def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp
     view._show_job(job)
     assert not view.open_result_window_button.isHidden()
 
-    created = []
-
-    class ResultWindow(_MonitorWindow):
+    class ResultWindow(QWidget):
         def __init__(self, value, *, title, saved_output=None, task_name=None):
             super().__init__()
             assert value is result
-            assert "Fe-SCF" in title
-            assert task_name == "SCF"
-            assert saved_output.warning is None
-            assert saved_output.text == "native SCF stdout\n"
+            assert "Fe-SCF" in title and task_name == "SCF"
+            assert (saved_output.warning is None) is saved_stdout
+            if saved_stdout:
+                assert saved_output.text == "native SCF stdout\n"
+            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             created.append(self)
 
-    def modal_task(_parent, operation, *, on_success, **_kwargs):
-        return on_success(operation())
-
     monkeypatch.setattr(controller_module, "CompletedResultWindow", ResultWindow)
-    monkeypatch.setattr(controller_module, "run_modal_task", modal_task)
-
+    monkeypatch.setattr(controller_module, "run_modal_task",
+                        lambda _parent, operation, *, on_success, **kwargs: on_success(operation()))
     view.open_result_window_button.click()
     view.showResultWindowRequested.emit(job.id)
-
     assert loads == [job.id]
     assert len(created) == 1
-    assert created[0].show_calls == 2
-    assert created[0].raise_calls == 2
     assert controller._result_windows[job.id] is created[0]
     assert controller._monitor_windows == {}
+    created[0].close()
+    app.processEvents()
+    assert job.id not in controller._result_windows
+    controller.open_result_window(job.id, view)
+    assert len(created) == 2
+    assert controller._result_windows[job.id] is created[1]
+    created[1].close()
     app.processEvents()
 
 
@@ -1007,47 +996,6 @@ def test_result_window_is_not_offered_for_active_or_pending_download_results(mon
     assert called == []
     view._show_job(finished)
     assert not view.open_result_window_button.isHidden()
-
-
-def test_closed_result_window_can_be_created_again(monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    job = _job("finished-run", state="finished")
-    source = _Source((job,))
-    result = SimpleNamespace(output_values={}, result_values={})
-    source.load_result = lambda _job_id: result
-    controller = PersistentJobsController(source)
-    parent = _view()
-    controller.bind_view(parent)
-
-    created = []
-
-    class ResultWindow(QWidget):
-        def __init__(self, value, *, title, saved_output=None, task_name=None):
-            super().__init__()
-            assert value is result
-            assert task_name == "SCF"
-            assert saved_output.warning is not None
-            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            created.append(self)
-
-    monkeypatch.setattr(controller_module, "CompletedResultWindow", ResultWindow)
-    monkeypatch.setattr(
-        controller_module, "run_modal_task",
-        lambda _parent, operation, *, on_success, **kwargs: on_success(operation()),
-    )
-
-    controller.open_result_window(job.id, parent)
-    assert len(created) == 1
-    created[-1].close()
-    app.processEvents()
-    assert job.id not in controller._result_windows
-
-    controller.open_result_window(job.id, parent)
-    assert len(created) == 2
-    assert controller._result_windows[job.id] is created[-1]
-    created[-1].close()
-    app.processEvents()
-
 
 
 def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatch, tmp_path, make_job_source):

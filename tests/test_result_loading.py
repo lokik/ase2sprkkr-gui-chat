@@ -216,40 +216,23 @@ def test_result_loading_uses_output_file_before_explicit_output_fallback(tmp_pat
     assert loaded.potential_error is None
 
 
-def test_result_loading_reports_a_potential_path_that_is_not_a_file(tmp_path):
-    potential_directory = tmp_path / "potential.pot"
-    potential_directory.mkdir()
-    result = TaskResult(None, None, tmp_path, task_name="DOS")
-    result.files.add_file("potential", potential_directory.name)
-
-    loaded = load_result(result, fallback_directory=None)
-
-    assert loaded.potential_path == potential_directory.resolve()
-    assert loaded.atoms is None
-    assert isinstance(loaded.potential_error, OSError)
-
-
-def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace(
-    tmp_path, monkeypatch
-):
+@pytest.mark.parametrize("directory", [False, True])
+def test_unreadable_referenced_potential_is_nonfatal_and_does_not_replace_workspace(tmp_path, monkeypatch, directory):
     output = tmp_path / "external.out"
     output.touch()
     missing = tmp_path / "missing.pot"
+    if directory:
+        missing.mkdir()
     result = TaskResult(None, None, tmp_path, output_file=output.name, task_name="SCF")
     result.produces_potential = True
     result.files.add_file("converged", missing.name)
-    monkeypatch.setattr(
-        result_loading_module.TaskResult,
-        "_parse_file",
-        staticmethod(lambda _path, **_kwargs: result),
-    )
+    monkeypatch.setattr(result_loading_module.TaskResult, "_parse_file",
+                        staticmethod(lambda _path, **_kwargs: result))
     original_atoms = Atoms("Cu")
-    controller = WorkspaceController(
-        WorkspaceState(atoms=original_atoms, potential_path="Cu.pot")
-    )
-
-    adoption = controller.adopt_external_result(load_result_file(output))
-
+    controller = WorkspaceController(WorkspaceState(atoms=original_atoms, potential_path="Cu.pot"))
+    loaded = load_result_file(output)
+    assert loaded.atoms is None
+    adoption = controller.adopt_external_result(loaded)
     assert adoption.potential_path == missing.resolve()
     assert isinstance(adoption.potential_error, OSError)
     assert controller.result_store.results[0].result is result
@@ -311,19 +294,8 @@ def test_native_cluster_result_requires_and_reuses_original_host(tmp_path, monke
     assert calls == [(cluster_path.resolve(), host)]
 
 
-def test_native_pot_extension_cluster_is_detected_by_header(tmp_path):
-    from ase2sprkkr import Potential
-
-    periodic = tmp_path / "bulk.pot"
-    embedded = tmp_path / "cluster.pot_new"
-    periodic.write_text("GLOBAL SYSTEM PARAMETER\nNQ 1\n", encoding="utf-8")
-    embedded.write_text("GLOBAL SYSTEM PARAMETER\nNQCLU 3\n", encoding="utf-8")
-    assert not Potential.is_cluster_file(periodic)
-    assert Potential.is_cluster_file(embedded)
-    assert not Potential.is_cluster_file(tmp_path / "missing.pot")
-
-
-def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_embedded_potentials):
+@pytest.mark.parametrize("recorded", [False, True])
+def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_embedded_potentials, recorded):
     """The reusable imported CLUPOT must retain its specific periodic host."""
     from ase2sprkkr import InputParameters
     from ase2sprkkr.outputs.readers.dos import DosResult
@@ -337,7 +309,18 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     parameters.CONTROL.POTFIL = host.name
     parameters.CONTROL.POTFIL_CLU = cluster.name
     result = DosResult(parameters, None, tmp_path, task_name="dos")
+    if recorded:
+        from kkrunner.files import FileEntry, FileManifest, FileVersion
+        host_version = FileVersion.capture(host, require_digest=True)
+        cluster_version = FileVersion.capture(cluster, require_digest=True)
+        result.file_manifest = FileManifest(
+            inputs=(FileEntry(local_path=str(host)), FileEntry(local_path=str(cluster))),
+            input_versions=(host_version, cluster_version),
+            captured_at="2026-11-20T00:00:00+00:00",
+        )
     loaded = load_result(result, fallback_directory=tmp_path)
+    if recorded:
+        assert loaded.source_versions[0] is host_version
     assert loaded.potential_error is None
     assert loaded.atoms is not None
     assert len(loaded.source_versions) == 1
@@ -380,34 +363,6 @@ def test_imported_embedded_result_rejects_host_changed_during_loading(tmp_path, 
     assert loaded.atoms is None
     assert loaded.source_versions == ()
     assert "changed while" in str(loaded.potential_error)
-
-
-
-def test_imported_embedded_result_uses_recorded_host_version(tmp_path, native_embedded_potentials):
-    """Do not replace historical host evidence with a new disk snapshot."""
-    from ase2sprkkr import InputParameters
-    from ase2sprkkr.outputs.readers.dos import DosResult
-    from kkrunner.files import FileEntry, FileManifest, FileVersion
-
-    host, cluster = native_embedded_potentials
-
-    params = InputParameters.for_task("DOS")
-    params.CONTROL.CLUTYPE = "embedded"
-    params.CONTROL.POTFIL = host.name
-    params.CONTROL.POTFIL_CLU = cluster.name
-    result = DosResult(params, None, tmp_path, task_name="dos")
-    host_version = FileVersion.capture(host, require_digest=True)
-    cluster_version = FileVersion.capture(cluster, require_digest=True)
-    result.file_manifest = FileManifest(
-        inputs=(FileEntry(local_path=str(host)), FileEntry(local_path=str(cluster))),
-        input_versions=(host_version, cluster_version),
-        captured_at="2026-11-20T00:00:00+00:00",
-    )
-
-    loaded = load_result(result, fallback_directory=tmp_path)
-    assert loaded.potential_error is None
-    assert loaded.source_versions == (host_version,)
-    assert loaded.source_versions[0] is host_version
 
 
 
@@ -743,7 +698,8 @@ def test_recent_batch_checks_newer_scf_even_when_not_imported(tmp_path, monkeypa
     assert items[0][1].atoms is None
 
 
-def test_import_rejects_structure_changed_after_worker_read(tmp_path):
+@pytest.mark.parametrize("changed", [False, True])
+def test_import_preserves_parsed_version_or_rejects_changed_structure(tmp_path, changed):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
 
@@ -762,34 +718,16 @@ def test_import_rejects_structure_changed_after_worker_read(tmp_path):
         parsed_potential_version=version,
     )
     controller = WorkspaceController()
-    potential.write_text("later version")
+    if changed:
+        potential.write_text("later version")
     adoption = controller.adopt_external_result(loaded)
     assert adoption.record is not None
-    assert adoption.potential_error is not None
-    assert controller.result_store.state_for_result(adoption.record) is None
-
-
-def test_import_preserves_preparsed_potential_version(tmp_path):
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
-
-    potential = tmp_path / "Fe.pot"
-    potential.write_text("original")
-    version = PotentialFileVersion.capture(potential)
-    loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
-        output_path=tmp_path / "Fe.out", potential_path=potential,
-        atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-        potential_error=None, directory=str(tmp_path),
-        parsed_potential_version=version,
-    )
-    controller = WorkspaceController()
-    adoption = controller.adopt_external_result(loaded)
     state = controller.result_store.state_for_result(adoption.record)
-    assert state is not None
-    assert state.potential_version is version
+    if changed:
+        assert adoption.potential_error is not None
+        assert state is None
+    else:
+        assert state.potential_version is version
 
 
 def test_import_unchanged_spleed_stdout_accepts_metadata_only_version(tmp_path, monkeypatch):

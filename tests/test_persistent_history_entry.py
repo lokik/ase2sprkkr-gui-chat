@@ -39,21 +39,6 @@ class _JobSource:
         return ()
 
 
-def test_workflow_project_entry_is_separate_from_workspace_results(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
-        persistent_jobs=_JobSource(),
-        project_repository=ProjectRepository(tmp_path / "projects"),
-    )
-    window = gui.create_workflow_window()
-
-    assert not gui.controller.result_store.results
-    assert window._project_browser_button.text() == "Project Browser"
-    window.close()
-
-
 def test_project_browser_lifecycle_belongs_to_application(monkeypatch, tmp_path):
     _application = QApplication.instance() or QApplication([])
     events: list[tuple[str, object]] = []
@@ -116,6 +101,8 @@ def test_project_browser_lifecycle_belongs_to_application(monkeypatch, tmp_path)
         project_repository=repository,
     )
     workflow = gui.create_workflow_window()
+    assert not gui.controller.result_store.results
+    assert workflow._project_browser_button.text() == "Project Browser"
 
     workflow._project_browser_button.click()
     first_dialog = FakeProjectBrowserDialog.instances[0]

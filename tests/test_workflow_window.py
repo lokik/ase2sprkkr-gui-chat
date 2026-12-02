@@ -53,29 +53,18 @@ def _commands(window):
 
 
 
-def test_results_load_button_imports_output_in_guided(tmp_path, monkeypatch):
+@pytest.mark.parametrize("button, flow", [
+    ("load_result_button", "choose_and_load_output"),
+    ("import_directory_button", "choose_and_load_output_directory"),
+])
+def test_results_import_buttons_dispatch_existing_flows(tmp_path, monkeypatch, button, flow):
     gui, guided = _workflow(tmp_path)
     imports = []
-    monkeypatch.setattr(
-        workflow_module.file_flows, "choose_and_load_output",
-        lambda controller, history, parent: imports.append((controller, history, parent)),
-    )
-    assert guided.result_actions_widget.load_result_button.isEnabled()
-    guided.result_actions_widget.load_result_button.click()
-    assert imports == [(gui.controller, gui.recent_files, guided)]
-    guided.close()
-
-def test_result_import_directory_is_wired_in_guided(tmp_path, monkeypatch):
-    gui, guided = _workflow(tmp_path)
-    imports = []
-    monkeypatch.setattr(
-        workflow_module.file_flows,
-        "choose_and_load_output_directory",
-        lambda controller, history, parent: imports.append((controller, history, parent)),
-    )
-
-    assert guided.result_actions_widget.import_directory_button.isEnabled()
-    guided.result_actions_widget.import_directory_button.click()
+    monkeypatch.setattr(workflow_module.file_flows, flow,
+                        lambda controller, history, parent: imports.append((controller, history, parent)))
+    control = getattr(guided.result_actions_widget, button)
+    assert control.isEnabled()
+    control.click()
     assert imports == [(gui.controller, gui.recent_files, guided)]
     guided.close()
 

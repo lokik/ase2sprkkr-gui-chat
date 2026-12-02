@@ -81,9 +81,13 @@ def test_attached_worker_receives_replayed_output_before_wait():
     assert finished == [result]
 
 
-def test_generic_monitor_has_cancellation_state_before_worker_start():
+@pytest.mark.parametrize("observation_only", [False, True])
+def test_generic_monitor_has_cancellation_state_before_worker_start(observation_only):
     app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
+    window = RunMonitorWindow(lambda cancellation: object(), autostart=False, observation_only=observation_only)
+    if observation_only:
+        assert window._stop_btn.text() == "Stop monitoring"
+        assert window._cancellation._observation_only
 
     window._on_stop()
     app.processEvents()
@@ -133,14 +137,6 @@ def test_generic_monitor_wraps_and_bounds_plain_text_output():
     assert "line 0\n" not in window._output.toPlainText()
     assert f"line {MAX_OUTPUT_BLOCKS + 9}" in window._output.toPlainText()
     window.close()
-
-
-def test_attached_monitor_stop_button_describes_observation_only():
-    window = RunMonitorWindow(
-        lambda cancellation: object(), observation_only=True, autostart=False,
-    )
-    assert window._stop_btn.text() == "Stop monitoring"
-    assert window._cancellation._observation_only
 
 
 def test_attached_monitor_displays_selectable_persistent_job_id():
@@ -286,11 +282,12 @@ def test_run_monitor_save_cancel_and_error_do_not_discard_output(tmp_path, monke
 
 
 
-def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
+@pytest.mark.parametrize("total", [None, 300])
+def test_dos_info_native_energy_blocks_count_points_not_atomic_components(total):
     window = RunMonitorWindow(
         lambda cancellation: object(),
         task_name="DOS",
-        dos_total_points=300,
+        dos_total_points=total,
         autostart=False,
     )
     window._append_output("13 E= 0.4061 0.0100 IT= 1 Ti\n", "out")
@@ -299,23 +296,14 @@ def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
     assert window._info_page.progress.isHidden()
 
     window._append_output("14 E= 0.4081 0.0100 IT= 1 Ti\n", "out")
-    assert window._info_page.last_info.text() == "13/300 done."
-    assert window._info_page.progress.maximum() == 300
-    assert window._info_page.progress.value() == 13
-    assert not window._info_page.progress.isHidden()
+    assert window._info_page.last_info.text() == ("13/300 done." if total else "13 energy points done.")
+    assert window._info_page.progress.isHidden() is (total is None)
+    if total:
+        assert window._info_page.progress.maximum() == total
+        assert window._info_page.progress.value() == 13
     window._append_output("14 E= 0.4081 0.0100 IT= 2 Co\n", "out")
-    assert window._info_page.progress.value() == 13
-    window.close()
-
-
-def test_dos_info_unknown_total_does_not_show_percentage():
-    window = RunMonitorWindow(
-        lambda cancellation: object(), task_name="DOS", autostart=False
-    )
-    window._append_output("13 E= 0.4061 0.0100 IT= 1 Ti\n", "out")
-    window._append_output("14 E= 0.4081 0.0100 IT= 1 Ti\n", "out")
-    assert window._info_page.last_info.text() == "13 energy points done."
-    assert window._info_page.progress.isHidden()
+    if total:
+        assert window._info_page.progress.value() == 13
     window.close()
 
 

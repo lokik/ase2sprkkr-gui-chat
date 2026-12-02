@@ -164,6 +164,16 @@ def test_named_task_icons_are_optional_and_reject_path_traversal(
     assert not task_icon("SCF").isNull()
     assert task_icon("DOES_NOT_EXIST").isNull()
     assert resources.task_icon_path("../../anything") is None
+    (directory / "scf.svg").rename(directory / "SCF.svg")
+    assert resources.task_icon_path("SCF") is None
+    (directory / "SCF.svg").rename(directory / "scf.svg")
+    assert resources.task_icon_path("SCF") == directory / "scf.svg"
+    icon_path = directory / "bsf.svg"
+    icon_path.write_bytes((directory / "scf.svg").read_bytes())
+    for name in ("BSF", "BSFEK", "BSFKK"):
+        assert resources.task_icon_path(prefs.task_ui_name(name)) == icon_path
+        assert not task_icon(name).isNull()
+    assert resources.task_icon_path("BSFEK") is None
 
 
 @pytest.mark.parametrize(("answer", "open_settings"), (
@@ -240,21 +250,6 @@ def test_new_supported_tasks_do_not_prompt_with_default_preferences(
     gui.create_workflow_window().close()
 
 
-def test_lowercase_task_icon_name_is_required(tmp_path, monkeypatch):
-    assets = tmp_path / "assets"
-    directory = assets / "task-icons"
-    directory.mkdir(parents=True)
-    (directory / "SCF.svg").write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>'
-    )
-    monkeypatch.setattr(resources, "_ASSETS", assets)
-    assert resources.task_icon_path("SCF") is None
-    (directory / "scf.svg").write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>'
-    )
-    assert resources.task_icon_path("SCF") == directory / "scf.svg"
-
-
 def test_bsf_is_one_supported_and_selectable_gui_task():
     from ase2sprkkr_gui.gui.dialogs.task_chooser import task_choices
 
@@ -293,28 +288,6 @@ def test_legacy_bsf_variant_preferences_collapse_to_one_bsf_without_new_task_pop
     assert "BSFEK" not in saved["preferred_supported_tasks"]
     assert "BSFKK" not in saved["preferred_supported_tasks"]
     assert "BSF" in saved["preferred_supported_tasks"]
-
-
-def test_bsf_uses_one_lowercase_icon_for_both_native_modes(tmp_path, monkeypatch):
-    assets = tmp_path / "assets"
-    directory = assets / "task-icons"
-    directory.mkdir(parents=True)
-    icon_path = directory / "bsf.svg"
-    icon_path.write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">'
-        '<rect x="2" y="2" width="20" height="20"/></svg>',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(resources, "_ASSETS", assets)
-    assert all(
-        resources.task_icon_path(prefs.task_ui_name(name)) == icon_path
-        for name in ("BSF", "BSFEK", "BSFKK")
-    )
-    assert all(
-        not task_icon(name).isNull()
-        for name in ("BSF", "BSFEK", "BSFKK")
-    )
-    assert resources.task_icon_path("BSFEK") is None
 
 
 def test_task_icons_use_separate_unlabelled_columns_on_both_task_lists(

@@ -235,25 +235,6 @@ def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
     assert app is QApplication.instance()
 
 
-def test_failed_conflict_recheck_never_enables_calculate(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path)
-    window, dialog = _window(tmp_path, manager, conflict)
-    dialog.set_conflicts(DuplicateSubmissionError(conflict.record, ()))
-    assert dialog.calculate_button.isEnabled()
-
-    def unreadable(*_args, **_kwargs):
-        raise OSError("history unavailable")
-
-    monkeypatch.setattr(manager.store, "runs", unreadable)
-    dialog.refresh_button.click()
-
-    assert "history unavailable" in dialog.status_label.text()
-    assert not dialog.calculate_button.isEnabled()
-    assert not window._background_operations
-    assert app is QApplication.instance()
-
-
 def test_destructive_action_cancel_confirmation_changes_nothing(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path)
@@ -272,41 +253,31 @@ def test_destructive_action_cancel_confirmation_changes_nothing(monkeypatch, tmp
     assert app is QApplication.instance()
 
 
-def test_cancel_from_conflict_dialog_returns_to_run_setup(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
+@pytest.mark.parametrize("decision", ["cancel", "calculate", "shutdown"])
+def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(monkeypatch, tmp_path, decision):
     _manager, conflict = _conflict(tmp_path)
     window = calculation.SprkkrRunWindow(_request(tmp_path))
-    returned = []
-    monkeypatch.setattr(window, "_return_to_setup", lambda: returned.append(True))
-    monkeypatch.setattr(
-        SubmissionConflictDialog, "exec",
-        lambda dialog: (dialog.cancel_button.click() or dialog.result()),
-    )
-    window._on_conflict(conflict)
+    actions = []
+    monkeypatch.setattr(window, "_return_to_setup", lambda: actions.append("setup"))
+    monkeypatch.setattr(window, "_retry_after_conflict", lambda: actions.append("retry"))
 
-    assert returned == [True]
-    assert app is QApplication.instance()
-
-
-def test_calculate_action_launches_only_after_resolution(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    _manager, conflict = _conflict(tmp_path)
-    window = calculation.SprkkrRunWindow(_request(tmp_path))
-    started = []
-    monkeypatch.setattr(window, "_retry_after_conflict", lambda: started.append(True))
-
-    def user_resolves_and_calculates(dialog):
+    def resolve(dialog):
         assert not dialog.calculate_button.isEnabled()
-        dialog.set_conflicts(DuplicateSubmissionError(conflict.record, ()))
-        dialog.calculate_button.click()
+        if decision == "calculate":
+            dialog.set_conflicts(DuplicateSubmissionError(conflict.record, ()))
+            dialog.calculate_button.click()
+        elif decision == "cancel":
+            dialog.cancel_button.click()
+        else:
+            assert not window.shutdown_blocked
+            assert window.request_shutdown() == ()
+            assert dialog.result() == QDialog.DialogCode.Rejected
         return dialog.result()
 
-    monkeypatch.setattr(SubmissionConflictDialog, "exec", user_resolves_and_calculates)
+    monkeypatch.setattr(SubmissionConflictDialog, "exec", resolve)
     window._on_conflict(conflict)
-
-    assert started == [True]
-    assert app is QApplication.instance()
-
+    assert actions == {"cancel": ["setup"], "calculate": ["retry"], "shutdown": []}[decision]
+    window.close()
 
 
 def test_conflict_actions_use_foreign_store(tmp_path, monkeypatch):
@@ -378,26 +349,6 @@ def test_submission_thread_end_cannot_destroy_open_conflict_dialog(monkeypatch, 
     assert app is QApplication.instance()
 
 
-def test_shutdown_closes_idle_conflict_dialog_without_reopening_setup(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    _manager, conflict = _conflict(tmp_path)
-    window = calculation.SprkkrRunWindow(_request(tmp_path))
-    returned = []
-    monkeypatch.setattr(window, "_return_to_setup", lambda: returned.append(True))
-
-    def resolve(dialog):
-        assert not window.shutdown_blocked
-        assert window.request_shutdown() == ()
-        assert dialog.result() == QDialog.DialogCode.Rejected
-        return dialog.result()
-
-    monkeypatch.setattr(SubmissionConflictDialog, "exec", resolve)
-    window._on_conflict(conflict)
-    assert not returned
-    window.close()
-    assert app is QApplication.instance()
-
-
 def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatch, tmp_path):
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QWidget
@@ -450,23 +401,29 @@ def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatc
     assert app is QApplication.instance()
 
 
-def test_conflict_action_failure_releases_dialog_and_prevents_calculate(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
+@pytest.mark.parametrize("backend_error", [False, True])
+def test_conflict_recheck_failure_releases_dialog_and_prevents_calculate(monkeypatch, tmp_path, backend_error):
     manager, conflict = _conflict(tmp_path)
     window, dialog = _window(tmp_path, manager, conflict)
     dialog.set_conflicts(DuplicateSubmissionError(conflict.record, ()))
     assert dialog.calculate_button.isEnabled()
 
-    def fail(*_args):
+    def fail(*args, **kwargs):
+        if backend_error:
+            raise OSError("history unavailable")
         raise RuntimeError("unexpected worker failure")
 
-    monkeypatch.setattr(window, "_resolve_conflict_action", fail)
+    if backend_error:
+        monkeypatch.setattr(manager.store, "runs", fail)
+    else:
+        monkeypatch.setattr(window, "_resolve_conflict_action", fail)
     dialog.refresh_button.click()
-    assert "unexpected worker failure" in dialog.status_label.text()
+    assert ("history unavailable" if backend_error else "unexpected worker failure") in dialog.status_label.text()
     assert dialog.cancel_button.isEnabled()
     assert not dialog.calculate_button.isEnabled()
     assert not window._background_operations
     assert window.request_shutdown() == ()
     window._conflict_dialog = None
     window.close()
-    assert app is QApplication.instance()
+
+

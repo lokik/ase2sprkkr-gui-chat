@@ -225,24 +225,18 @@ def test_dialog_builds_cluster_and_is_cancel_safe():
     assert parent.get_chemical_symbols() == ["Cu"]
 
 
-def test_flow_cancellation_leaves_workspace_unmodified(monkeypatch):
-    parent = host()
-    controller = WorkspaceController(WorkspaceState(atoms=parent))
-    revision = controller.structure_generation
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.dialogs.structures.embedding.select_build_embedding_structure",
-        lambda candidate, _parent: None,
-    )
-    assert structure_flows.build_embedding_structure(controller, None) is None
-    assert controller.atoms is parent
-    assert controller.structure_generation == revision
-
-
 def test_flow_acceptance_creates_cluster_with_native_host(
     monkeypatch,
 ):
     parent = host()
     controller = WorkspaceController(WorkspaceState(atoms=parent, input_parameters=object()))
+    revision = controller.structure_generation
+    selector = "ase2sprkkr_gui.gui.dialogs.structures.embedding.select_build_embedding_structure"
+    monkeypatch.setattr(selector, lambda *args: None)
+    assert structure_flows.build_embedding_structure(controller, None) is None
+    assert controller.atoms is parent
+    assert controller.structure_generation == revision
+
     def accept_cluster(candidate, _parent):
         native_host, existing = embedding_source(candidate)
         generated = EmbeddingDraft(native_host, existing)
@@ -250,8 +244,7 @@ def test_flow_acceptance_creates_cluster_with_native_host(
         return generated.to_atoms()
 
     monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.dialogs.structures.embedding.select_build_embedding_structure",
-        accept_cluster,
+        selector, accept_cluster,
     )
     result = structure_flows.build_embedding_structure(controller, None)
     assert result is controller.atoms
@@ -805,26 +798,6 @@ def test_active_cluster_potential_is_not_mistaken_for_a_periodic_host():
     assert _current_host_potential(controller) is not cluster_potential
 
 
-def test_guided_cluster_scf_is_available_without_input_parameters():
-    from ase2sprkkr import Potential, SPRKKRAtoms
-
-    from ase2sprkkr_gui.gui.workflow.model import RunTask, WorkflowSection
-    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
-
-    native_host = Potential.from_atoms(host())
-    native_host.SCF_INFO.SCFSTATUS = "CONVERGED"
-    cluster = SPRKKRAtoms.from_embedding(
-        native_host, [(0, (0, 0, 0), "Fe")]
-    )
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    assert controller.can_run_embedding()
-    assert not controller.can_calculate()  # Guided setup creates parameters.
-    plan = WorkflowPlanner().for_workspace(controller)
-    calculation = plan.group(WorkflowSection.CALCULATE)
-    assert calculation is not None
-    assert RunTask("scf") in [action.command for action in calculation.actions]
-
-
 @pytest.mark.parametrize("dimension", [2, 3])
 @pytest.mark.parametrize("host_status", ["START", "CONVERGED"])
 def test_building_cluster_from_regular_potential_offers_required_scf(
@@ -856,6 +829,7 @@ def test_building_cluster_from_regular_potential_offers_required_scf(
     assert result is controller.atoms
     assert result.embedding_host is potential
     assert controller.can_run_embedding()
+    assert not controller.can_calculate()
     assert not controller.is_scf_converged()
     plan = WorkflowPlanner().for_workspace(controller)
     calculation = plan.group(WorkflowSection.CALCULATE)
@@ -914,24 +888,16 @@ def test_normalize_checkbox_scales_other_components_and_can_be_disabled():
     assert control.is_valid()
     assert sum(control.occupation().values()) == pytest.approx(1.0)
     assert all(row["occ"].value() == row["entry"].value for row in control.rows)
-
-
-def test_normalize_checkbox_handles_zero_others_and_row_removal():
-    from ase2sprkkr_gui.gui.widgets.structures.occupation import OccupationEditor
-
-    control = OccupationEditor(require_full=True)
     control.set_occupation({"Fe": 1.0})
     assert control.normalize_check.isHidden()
     control.add_row()
     assert not control.normalize_check.isHidden()
     control.rows[1]["elem"].setText("Ni")
-    control.rows[0]["occ"].setValue(0.75)
-    assert control.occupation() == {"Fe": 0.75, "Ni": 0.25}
-
+    control.rows[0]["occ"].setValue(.75)
+    assert control.occupation() == {"Fe": .75, "Ni": .25}
     control.remove_row(control.entries[0])
     assert control.normalize_check.isHidden()
     assert control.occupation() == {"Ni": 1.0}
-
     control.set_occupation({"Fe": 0.0, "Ni": 0.0, "Co": 0.0})
     control.normalize_check.setChecked(False)
     control.normalize_check.setChecked(True)
@@ -964,6 +930,11 @@ def test_bulk_normalization_checkbox_updates_the_draft():
     assert sum(entry.value for entry in dialog._draft.sites[0].occupancies) == (
         pytest.approx(1.0)
     )
+    assert not editor.restore_btn.isHidden()
+    editor.rows[0]["elem"].setText("Co")
+    assert dialog._draft.sites[0].occupancies[0].symbol == "Co"
+    editor.restore_initial()
+    assert [entry.symbol for entry in dialog._draft.sites[0].occupancies] == ["Fe", "Ni"]
 
 
 def test_global_preview_highlights_all_equivalents_not_only_selected_cell():
@@ -986,30 +957,6 @@ def test_global_preview_highlights_all_equivalents_not_only_selected_cell():
     dialog.global_scope.setCurrentIndex(0)
     dialog._render_global()
     assert set(dialog._highlighted) <= set(dialog._rendered_sites)
-
-
-def test_bulk_occupation_uses_the_same_widget_as_embedding():
-    from ase2sprkkr_gui.gui.dialogs.structures.element_assignment import (
-        ElementAssignmentDialog,
-    )
-    from ase2sprkkr_gui.gui.widgets.structures.occupation import OccupationEditor
-
-    parent = host()
-    parent.set_array("spacegroup_kinds", np.array([0]))
-    parent.info["occupancy"] = {"0": {"Cu": 1.0}}
-    editor = ElementAssignmentDialog()
-    editor.setup(parent)
-    row = editor._letter_widgets[0]
-    assert isinstance(row.occupation_editor, OccupationEditor)
-    row.occupation_editor.rows[0]["occ"].setValue(0.6)
-    assert editor._draft.sites[0].occupancies[0].value == 0.6
-    row.occupation_editor.normalize()
-    assert editor._draft.sites[0].occupancies[0].value == 1.0
-    assert not row.occupation_editor.restore_btn.isHidden()
-    row.occupation_editor.rows[0]["elem"].setText("Fe")
-    assert editor._draft.sites[0].occupancies[0].symbol == "Fe"
-    row.occupation_editor.restore_initial()
-    assert editor._draft.sites[0].occupancies[0].symbol == "Cu"
 
 
 def test_occupation_editor_rejects_unnamed_positive_fraction():
@@ -1115,6 +1062,9 @@ def test_incomplete_occupation_is_not_discarded_by_selection_or_ok(monkeypatch):
     other_row = 1 if selected == dialog._site_rows[0] else 0
     dialog.sites.selectRow(other_row)
     assert dialog._selected_site == selected
+    assert dialog.occupation.rows[0]["occ"].value() == 0.4
+    click_cell(dialog, (1, 1, 0))
+    assert dialog._selected_cell == (0, 0, 0)
     assert dialog.occupation.rows[0]["occ"].value() == 0.4
 
     warnings = []
@@ -1700,14 +1650,6 @@ def test_3d_cell_map_planes_keep_selection_and_navigate_correct_indices(plane, a
     assert dialog._selected_cell == tuple(destination)
     assert dialog._local_sites == [HostSite(0, tuple(destination))]
     assert all(site.cell_index[fixed] == destination[fixed] for site in dialog._rendered_sites)
-
-
-def test_cell_map_navigation_does_not_discard_unfinished_occupation():
-    dialog = BuildEmbeddingDialog(host())
-    dialog.occupation.rows[0]["occ"].setValue(.5)
-    click_cell(dialog, (1, 1, 0))
-    assert dialog._selected_cell == (0, 0, 0)
-    assert dialog.occupation.rows[0]["occ"].value() == .5
 
 
 def test_symmetry_preview_rings_do_not_override_cluster_membership():

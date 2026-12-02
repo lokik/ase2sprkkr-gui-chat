@@ -53,32 +53,20 @@ def test_potential_loader_delegates_stable_read_to_ase2sprkkr(tmp_path, monkeypa
     assert potential.atoms is atoms
 
 
-def test_exact_potential_loader_translates_backend_change(tmp_path, monkeypatch):
+@pytest.mark.parametrize("before", [False, True])
+def test_exact_potential_loader_rejects_change_before_or_during_parse(tmp_path, monkeypatch, before):
     path = tmp_path / "Fe.pot"
     path.write_text("stable")
     version = PotentialFileVersion.capture(path)
+    if before:
+        path.write_text("changed after approval")
 
     def changed(_path, *, embedding_host=None):
+        assert not before, "stale version must fail before parsing"
         raise PotentialFileChanged("changed")
 
     monkeypatch.setattr(result_loading, "load_potential_atoms", changed)
-
-    with pytest.raises(PotentialVersionChanged, match="while it was being read"):
-        result_loading.load_potential_version(version)
-
-
-def test_exact_potential_loader_rejects_change_before_parse(tmp_path, monkeypatch):
-    path = tmp_path / "Fe.pot"
-    path.write_text("stable")
-    version = PotentialFileVersion.capture(path)
-    path.write_text("changed after approval")
-    monkeypatch.setattr(
-        result_loading,
-        "load_potential_atoms",
-        lambda *_args, **_kwargs: pytest.fail("stale version must fail before parsing"),
-    )
-
-    with pytest.raises(PotentialVersionChanged, match="after it was presented"):
+    with pytest.raises(PotentialVersionChanged, match="after it was presented" if before else "while it was being read"):
         result_loading.load_potential_version(version)
 
 

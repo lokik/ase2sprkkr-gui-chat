@@ -49,7 +49,7 @@ def _result_store(path: Path):
 def test_result_store_remembers_file_version_after_overwrite(tmp_path):
     path = tmp_path / "Fe.dos"
     path.write_text("historical")
-    _store, record, _value = _result_store(path)
+    store, record, _value = _result_store(path)
 
     result_file = record.result_files["dos"]
     assert result_file.path == path.resolve()
@@ -60,27 +60,11 @@ def test_result_store_remembers_file_version_after_overwrite(tmp_path):
 
     path.unlink()
     assert result_file.state() is FileState.MISSING
-
-
-def test_missing_historical_result_file_disables_value_actions(tmp_path):
-    path = tmp_path / "Fe.dos"
-    path.write_text("historical")
-    store, record, _value = _result_store(path)
-    path.unlink()
-
-    presentation = present_result_record(
-        store,
-        record,
-        current_structure_id=record.structure_id,
-        current_state_id=record.input_state_id,
-    )
-
-    assert presentation.file_warning is not None
+    presentation = present_result_record(store, record, current_structure_id=record.structure_id,
+                                         current_state_id=record.input_state_id)
     assert "no longer available" in presentation.file_warning.lower()
-    assert len(presentation.values) == 1
-    value = presentation.values[0]
+    value, = presentation.values
     assert value.actions == ("open_directory",)
-    assert value.warning is not None
     assert "no longer exists" in value.warning.lower()
 
 

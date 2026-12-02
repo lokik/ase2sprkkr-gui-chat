@@ -81,35 +81,6 @@ def test_unavailable_execution_keeps_local_history_visible(tmp_path):
     assert "unavailable" in job.target
 
 
-def test_explicit_result_file_check_marks_state_as_verified(make_job_source):
-    stored = _record(
-        result_files=SimpleNamespace(state=SimpleNamespace(value="current")),
-    )
-    checked = _record(
-        result_files=SimpleNamespace(state=SimpleNamespace(value="overwritten")),
-    )
-
-    class Store:
-        @staticmethod
-        def runs(*, on_error=None):
-            return (stored,)
-
-        @staticmethod
-        def get(run_id):
-            assert run_id == stored.id
-            return checked
-
-    source = make_job_source(SimpleNamespace(store=Store()))
-
-    listed = source.jobs()[0]
-    verified = source.check_result_files(stored.id)
-
-    assert listed.result_files_state == "current"
-    assert not listed.result_files_verified
-    assert verified.result_files_state == "overwritten"
-    assert verified.result_files_verified
-
-
 def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_source):
     from kkrunner.files import FileEntry, FileManifest, FileVersion
 

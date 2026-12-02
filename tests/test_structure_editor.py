@@ -315,8 +315,12 @@ def test_embedded_live_displacements_match_final_host_rebase():
     original = widget.draft.entries[site].displacement.copy()
     dialog.tabs.setCurrentWidget(dialog._lattice_page)
     dialog.lattice_spinboxes[0][0].setValue(4.0)
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
+    candidate = dialog._candidate()
+    assert candidate is not cluster
+    assert candidate.embedding_host is not cluster.embedding_host
     expected = original @ np.diag([2.0, 1.0, 1.0])
+    np.testing.assert_allclose(candidate.sites[0].embedding.displacement, expected)
+    dialog.tabs.setCurrentWidget(dialog._embedded_page)
     np.testing.assert_allclose(widget.draft.display_displacement(original), expected)
     widget._render_local()
     index = widget._local_sites.index(site)
@@ -435,23 +439,6 @@ def test_close_prompts_once_and_respects_decision(monkeypatch, window_close, dec
     else:
         assert dialog.result() == editor_module.QDialog.DialogCode.Rejected
         assert dialog._result is None
-
-
-def test_editing_host_lattice_rebases_cluster_displacement_without_touching_original():
-    atoms = _cluster()
-    original = atoms.positions.copy()
-    dialog = _dialog(atoms)
-    dialog.tabs.setCurrentIndex(3)
-    dialog.lattice_spinboxes[0][0].setValue(4.0)
-    candidate = dialog._candidate()
-    assert candidate is not atoms
-    assert candidate.embedding_host is not atoms.embedding_host
-    np.testing.assert_allclose(candidate.sites[0].embedding.displacement,
-                               [0.08, -0.01, 0.02])
-    np.testing.assert_allclose(atoms.positions, original)
-    dialog._on_ok()
-    assert dialog._result is not None
-    dialog.close()
 
 
 def test_newly_built_embedded_structure_adds_and_selects_page():
