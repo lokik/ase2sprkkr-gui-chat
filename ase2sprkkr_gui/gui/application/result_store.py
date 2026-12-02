@@ -89,6 +89,14 @@ class CalculationStateRecord:
     # Additional potential sources; the primary version is stored separately.
     source_dependencies: tuple[tuple[Path, FileVersion], ...] = ()
 
+    def matches_potential(self, path, version, *, structure_id=None, source_dependencies=()):
+        """Compare complete source identity within a structure lineage."""
+        return (structure_id in (None, self.structure_id)
+                and self.potential_version == version
+                and self.source_dependencies == source_dependencies
+                and self.potential_path is not None
+                and Path(self.potential_path).expanduser().resolve() == path)
+
 
 @dataclass(frozen=True)
 class ResultRecord:
@@ -241,16 +249,9 @@ class ResultStore:
         source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
     ) -> CalculationStateRecord | None:
         """Find a state for this potential AND its additional input versions."""
-        for state_id in sorted(self._states, reverse=True):
-            state = self._states[state_id]
-            if structure_id is not None and state.structure_id != structure_id:
-                continue
-            if (
-                state.potential_path is not None
-                and Path(state.potential_path).expanduser().absolute() == path
-                and state.potential_version == version
-                and state.source_dependencies == source_dependencies
-            ):
+        for state in reversed(self._states.values()):
+            if state.matches_potential(path, version, structure_id=structure_id,
+                                       source_dependencies=source_dependencies):
                 return state
         return None
 

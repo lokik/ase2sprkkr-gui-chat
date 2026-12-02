@@ -74,9 +74,9 @@ def result_action_availability(
         potential_changed
         and active_state is not None
         and state is not None
-        and active_state.structure_id == state.structure_id
-        and active_state.potential_path == state.potential_path
-        and active_state.potential_version == current_potential
+        and active_state.matches_potential(Path(state.potential_path).expanduser().resolve(),
+                                           current_potential, structure_id=state.structure_id,
+                                           source_dependencies=state.source_dependencies)
     )
     can_restore = snapshot_available or exact_potential_available or potential_changed
     can_use = bool(
