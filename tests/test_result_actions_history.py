@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -94,7 +95,7 @@ def test_result_selector_does_not_expose_internal_branch_nodes():
         input_parameters=None,
         directory=None,
         output_atoms=Atoms("Fe"),
-        output_potential_path="pa",
+        potential_path=Path("pa"),
     )
     second = store.add_result(
         _ui_result("scf", "b"),
@@ -102,7 +103,7 @@ def test_result_selector_does_not_expose_internal_branch_nodes():
         input_parameters=None,
         directory=None,
         output_atoms=Atoms("Fe"),
-        output_potential_path="pb",
+        potential_path=Path("pb"),
     )
 
     assert store.branch_id_for_result(first) != store.branch_id_for_result(second)

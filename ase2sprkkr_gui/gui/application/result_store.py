@@ -335,7 +335,6 @@ class ResultStore:
         output_path: Path | None = None,
         potential_path: Path | None = None,
         output_atoms: Any | None = None,
-        output_potential_path: str | None = None,
         output_potential_version: FileVersion | None = None,
         output_empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
         source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
@@ -348,7 +347,6 @@ class ResultStore:
             if persistent_ref is not None:
                 if (existing := self.result_for_persistent_ref(persistent_ref)) is not None:
                     return existing
-            output_potential_path = str(potential_path) if potential_path is not None else None
             source_dependencies = source_dependencies or ()
 
         files = result_file_manifest(result) if isinstance(result, TaskResult) else None
@@ -380,10 +378,9 @@ class ResultStore:
             result.produces_potential and output_atoms is not None
         ) or output_empty_spheres is not _KEEP_EMPTY_SPHERES
         if produces_state or (imported and output_atoms is not None):
-            child_potential = output_potential_path
-            if (input_state is not None and output_atoms is None
-                    and output_potential_path == input_state.potential_path):
-                child_potential = _KEEP_POTENTIAL
+            # A state-only operation without new atoms inherits the parent source.
+            child_potential = (_KEEP_POTENTIAL if output_atoms is None and input_state is not None
+                               else str(potential_path) if potential_path is not None else None)
             prepared_state = self._prepare_state(
                 input_state,
                 potential_path=child_potential,
@@ -391,7 +388,7 @@ class ResultStore:
                 source_dependencies=source_dependencies,
                 atoms=output_atoms,
                 empty_spheres=output_empty_spheres,
-                potential_source_result_id=(result_id if result.produces_potential and output_potential_path is not None else None),
+                potential_source_result_id=result_id if result.produces_potential and potential_path is not None else None,
             )
             if produces_state:
                 output_state_id = prepared_state.state.id
