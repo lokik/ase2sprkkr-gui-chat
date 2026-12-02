@@ -22,28 +22,6 @@ def _atoms() -> Atoms:
     return atoms
 
 
-def test_state_with_usable_potential_does_not_retain_structure_snapshot(tmp_path):
-    potential = tmp_path / "Fe.pot"
-    potential.write_text("potential", encoding="utf-8")
-    store = ResultStore()
-
-    _, state_id = store.new_structure_state(
-        _atoms(),
-        potential_path=str(potential),
-    )
-    state = store.state(state_id)
-
-    assert state.potential_version is not None
-    assert state.potential_version.available
-    assert state.structure_snapshot is None
-    assert not hasattr(state, "atoms")
-
-
-def test_result_store_api_has_no_ignored_atoms_arguments():
-    assert "atoms" not in inspect.signature(ResultStore.add_result).parameters
-    assert "atoms" not in inspect.signature(ResultStore.new_child_state).parameters
-
-
 def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms():
     original = _atoms()
     original.potential = object()

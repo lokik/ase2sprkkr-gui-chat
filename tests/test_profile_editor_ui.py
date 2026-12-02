@@ -26,16 +26,23 @@ def test_profile_form_serializes_and_explains_each_execution_type():
         assert form.ssh_box.isHidden() == (not ssh)
         if kind != "psij":
             assert form.host.isHidden() == (not ssh)
+        assert form.supervised.isHidden() == psij
+        if not psij:
+            assert form.supervised.isChecked() == ssh
         assert form.psij_box.isHidden() == (not psij)
         assert form.psij_backend.isHidden() == (not psij)
         if ssh:
             form.host.setText("user@cluster")
+            form.ssh_options.setText("-p 2222")
+        form.mpi.set_value(8)
         if psij:
             form.psij_backend.setText("slurm")
         values = form.values()
         assert values["executor"] == ("ssh" if ssh else kind)
+        assert values["mpi"] == 8 and values["mpi_warning"] is True
         if ssh:
             assert values["host"] == "user@cluster"
+            assert values["ssh_options"] == ["-p", "2222"]
         if psij:
             assert values["psij_backend"] == "slurm"
         else:
@@ -44,6 +51,15 @@ def test_profile_form_serializes_and_explains_each_execution_type():
             assert "host" not in values
         if ssh and psij:
             assert values["backend"] == "psij"
+        else:
+            assert "backend" not in values
+    for executor, supervised in (("local", False), ("ssh", True)):
+        form.load(ProfileDraft("default", {"executor": executor}))
+        assert form.supervised.isChecked() is supervised
+        assert "backend" not in form.values()
+    form.kind.setCurrentIndex(form.kind.findData("local"))
+    assert not form.supervised.isChecked()
+    assert "backend" not in form.values()
     form.close()
 
 
@@ -176,38 +192,13 @@ def test_simple_mode_preserves_advanced_values_when_editing_common_settings():
     form.close()
 
 
-def test_supervision_is_available_for_local_and_ssh_in_simple_mode():
-    form = ProfileForm()
-    assert not form.supervised.isHidden()
-    assert not form.supervised.isChecked()
-    assert "backend" not in form.values()
-
-    form.kind.setCurrentIndex(form.kind.findData("ssh"))
-    assert not form.supervised.isHidden()
-    assert form.supervised.isChecked()
-    assert "backend" not in form.values()
-
-    form.kind.setCurrentIndex(form.kind.findData("psij"))
-    assert form.supervised.isHidden()
-    assert "backend" not in form.values()
-
-    form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
-    assert form.supervised.isHidden()
-    assert form.values()["backend"] == "psij"
-    for executor, supervised in (("local", False), ("ssh", True)):
-        form.load(ProfileDraft("default", {"executor": executor}))
-        assert form.supervised.isChecked() is supervised
-        assert "backend" not in form.values()
-    form.kind.setCurrentIndex(form.kind.findData("local"))
-    assert not form.supervised.isChecked()
-    assert "backend" not in form.values()
-    form.close()
-
-
 def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     from ase2sprkkr.sprkkr.profile import SPRKKRProfile
 
     form = ProfileForm()
+    assert form.supervised.text() == "KKRunner supervisor"
+    for phrase in ("reconnecting", "SSH connection", "KKRunner must be installed", "project is a separate setting"):
+        assert phrase in form.supervised.toolTip()
     for executor, supervised in (
         ("local", True), ("local", False),
         ("ssh", True), ("ssh", False),
@@ -225,10 +216,13 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     form.load(ProfileDraft("default", {"executor": "local"}))
     form.supervised.setChecked(True)
     assert form.values()["backend"] == "kkrunner"
+    assert form.run_target_description.text() == "Run on this computer with the KKRunner supervisor."
     form.kind.setCurrentIndex(form.kind.findData("ssh"))
     assert form.supervised.isChecked()
+    assert form.run_target_description.text() == "Run on another computer over SSH with the KKRunner supervisor."
     form.supervised.setChecked(False)
     assert form.values()["backend"] == "direct"
+    assert form.run_target_description.text() == "Run directly on another computer connected over SSH."
     form.close()
 
 
@@ -247,30 +241,6 @@ def test_explicit_kkrunner_backend_is_not_misidentified_as_ssh_psij():
     assert "psij_backend" not in form.values()
     form.close()
 
-
-
-def test_kkrunner_supervisor_text_distinguishes_execution_from_persistence():
-    form = ProfileForm()
-    assert form.supervised.text() == "KKRunner supervisor"
-    tooltip = form.supervised.toolTip()
-    assert "reconnecting" in tooltip
-    assert "SSH connection" in tooltip
-    assert "KKRunner must be installed" in tooltip
-    assert "project is a separate setting" in tooltip
-
-    form.supervised.setChecked(True)
-    assert form.run_target_description.text() == (
-        "Run on this computer with the KKRunner supervisor."
-    )
-    form.kind.setCurrentIndex(form.kind.findData("ssh"))
-    assert form.run_target_description.text() == (
-        "Run on another computer over SSH with the KKRunner supervisor."
-    )
-    form.supervised.setChecked(False)
-    assert form.run_target_description.text() == (
-        "Run directly on another computer connected over SSH."
-    )
-    form.close()
 
 
 def test_detached_is_a_direct_execution_option_for_local_and_ssh():

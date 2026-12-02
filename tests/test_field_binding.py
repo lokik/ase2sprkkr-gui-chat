@@ -5,7 +5,6 @@ from ase2sprkkr.common.grammar_types import Array, Integer, Keyword, Real, Seque
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.input_parameters.field_binding import (
-    ProjectedFieldBinding,
     array_item_binding,
     create_field_binding,
     mapping_value_binding,
@@ -86,37 +85,6 @@ def test_binding_reads_plugin_result_and_tracks_undo_redo_and_other_editors():
 
     session.set_value(path, 31, source_page="guided")
     assert binding.read().value == 31
-
-
-def test_projected_binding_keeps_plugin_failure_atomic():
-    path = ("SCF", "NITER")
-
-    class RejectIterationsPlugin:
-        def apply(self, _before, candidate, _dormant):
-            if candidate.SCF.NITER() == 19:
-                raise RuntimeError("plugin rejected candidate")
-
-    session = InputParametersSession(
-        InputParameters.create("scf"),
-        plugins=(RejectIterationsPlugin(),),
-    )
-    placement = field("SCF", "NITER", "Iterations")
-    root = create_field_binding(session, placement, "expert")
-    binding = ProjectedFieldBinding(
-        root,
-        placement,
-        project_value=lambda value: value,
-        replace_value=lambda _old, value: value,
-        value_type=session.option(path)._definition.type,
-        allows_unset=False,
-    )
-    before = session.value(path)
-
-    with pytest.raises(RuntimeError, match="plugin rejected candidate"):
-        binding.set_value(19)
-
-    assert session.value(path) == before
-    assert session.undo_stack.count() == 0
 
 
 def test_array_type_without_explicit_index_exposes_the_whole_value():

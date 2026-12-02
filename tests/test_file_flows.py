@@ -189,13 +189,23 @@ def test_loading_host_as_structure_replaces_an_existing_cluster(tmp_path, monkey
     host_atoms = Atoms("Cu", cell=(3.6, 3.6, 3.6), pbc=True)
     controller = WorkspaceController(WorkspaceState(atoms=cluster))
     old_structure_id = controller.structure_id
+    generation = controller.structure_generation
     host_file = tmp_path / "Cu.pot"
     host_file.write_text("host")
     history = RecentFiles(tmp_path / "recent.json")
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getOpenFileName",
-        lambda *_args: (str(host_file), ""),
-    )
+    selection = ""
+    monkeypatch.setattr(file_flows.QFileDialog, "getOpenFileName", lambda *_args: (selection, ""))
+    assert not file_flows.load_host_potential(controller, history, object())
+    selection = str(tmp_path / "wrong.clu.pot")
+    (tmp_path / "wrong.clu.pot").touch()
+    monkeypatch.setattr(file_flows.Potential, "is_cluster_file", staticmethod(lambda _path: True))
+    warnings = []
+    monkeypatch.setattr(file_flows.QMessageBox, "warning", lambda _p, title, _m: warnings.append(title))
+    assert not file_flows.load_host_potential(controller, history, object())
+    assert warnings == ["Not a Host Potential"]
+    assert controller.atoms is cluster
+    assert controller.structure_generation == generation
+    selection = str(host_file)
     monkeypatch.setattr(
         file_flows.Potential, "is_cluster_file", staticmethod(lambda _path: False)
     )
@@ -209,39 +219,6 @@ def test_loading_host_as_structure_replaces_an_existing_cluster(tmp_path, monkey
     assert controller.potential_path == str(host_file.resolve())
     assert not controller.has_unsaved_structure
     assert history.paths("structure") == (str(host_file.resolve()),)
-
-
-def test_host_load_cancel_or_cluster_file_preserves_current_cluster(
-    tmp_path, monkeypatch,
-):
-    cluster = Atoms("Fe", pbc=False)
-    cluster.embedding_host = object()
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    history = RecentFiles(tmp_path / "recent.json")
-    generation = controller.structure_generation
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getOpenFileName",
-        lambda *_args: ("", ""),
-    )
-    assert not file_flows.load_host_potential(controller, history, object())
-    cluster_file = tmp_path / "wrong.clu.pot"
-    cluster_file.write_text("cluster")
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getOpenFileName",
-        lambda *_args: (str(cluster_file), ""),
-    )
-    monkeypatch.setattr(
-        file_flows.Potential, "is_cluster_file", staticmethod(lambda _path: True)
-    )
-    warning = []
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "warning",
-        lambda _parent, title, message: warning.append((title, message)),
-    )
-    assert not file_flows.load_host_potential(controller, history, object())
-    assert warning and warning[0][0] == "Not a Host Potential"
-    assert controller.atoms is cluster
-    assert controller.structure_generation == generation
 
 
 def test_load_all_recent_results_reads_once_and_selects_latest(tmp_path, monkeypatch):

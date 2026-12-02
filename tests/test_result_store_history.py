@@ -239,26 +239,12 @@ def test_empty_spheres_without_structure_change_creates_restorable_state(tmp_pat
     assert controller.structure_generation != generation
     assert state.empty_spheres == controller.empty_spheres
     assert dict(state.empty_spheres.parameters) == {"method": "probe"}
-
-
-def test_use_result_state_restores_empty_sphere_provenance(tmp_path):
-    controller = _controller(tmp_path, potential_path="Fe.pot")
-
-    controller.update_empty_spheres(
-        lambda candidate, _previous: (candidate, 0, False),
-        expected_structure_generation=controller.structure_generation,
-        parameters={"radius": 1.5, "grid": 24},
-    )
-    empty_spheres_record = controller.result_store.results[0]
-    empty_spheres_state_id = controller.state_id
-
     controller.replace_structure(Atoms("Ni"), potential_path="Ni.pot")
     assert controller.empty_spheres is None
-
-    controller.use_result_state(empty_spheres_record.id)
-
-    assert controller.state_id == empty_spheres_state_id
+    controller.use_result_state(record.id)
+    assert controller.state_id == record.output_state_id
     assert controller.potential_path == "Fe.pot"
-    assert controller.empty_spheres is not None
     assert controller.empty_spheres.count == 0
-    assert dict(controller.empty_spheres.parameters) == {"radius": 1.5, "grid": 24}
+    assert dict(controller.empty_spheres.parameters) == {"method": "probe"}
+
+

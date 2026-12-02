@@ -113,20 +113,14 @@ def test_optional_keyword_with_default_selects_default_without_unset(application
         assert None not in choices(combo)
         assert combo.currentData() == default
     assert not option.is_set() and not session.is_modified()
+    if path == ("SCF", "VXC"):
+        editor.control.setCurrentIndex(editor.control.findData("PBE"))
+        session.undo_stack.undo()
+        assert editor.control.currentData() == default
+        assert not session.option(path).is_set()
+        assert not session.is_modified()
     editor.close()
     generic.close()
-
-
-def test_undo_to_keyword_default_does_not_display_unset(application):
-    session = InputParametersSession(InputParameters.create("scf"))
-    editor = ParameterEditor(session, field("SCF", "VXC", "XC", "keyword"), "physical")
-    assert editor.control.currentData() == "VWN"
-    editor.control.setCurrentIndex(editor.control.findData("PBE"))
-    session.undo_stack.undo()
-    assert editor.control.currentData() == "VWN"
-    assert not session.option(editor.path).is_set()
-    assert not session.is_modified()
-    editor.close()
 
 
 def test_generic_text_editor_uses_grammar_conversion_not_parser(application, monkeypatch):

@@ -105,9 +105,19 @@ def test_alias_energy_default_is_preserved_when_canonicalising(application):
 def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
     parameters = ek_parameters()
     dialog = GuidedInputParametersDialog("bsf", parameters)
+    dialog.show()
+    application.processEvents()
+    quick, detail = [e for e in dialog.editors_for(("ENERGY", "NE")) if e.placement.editor == "bsf_mesh"]
+    assert not dialog.editors_for(("TASK", "KPATH"))[0].isHidden()
+    assert dialog.editors_for(("TASK", "NK1"))[0].isHidden()
     with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-KK, (?:but|although) BSF-EK was requested"):
         switch(dialog, "KK")
     assert dialog.session.undo_stack.count() == 1
+    assert detail.control.mode_combo.currentData() == "KK"
+    assert not quick.control.energy_count.isEnabled()
+    assert dialog.editors_for(("TASK", "KPATH"))[0].isHidden()
+    assert not dialog.editors_for(("TASK", "NK1"))[0].isHidden()
+    assert dialog.editors_for(("ENERGY", "EMAX"))[0].isHidden()
     current = dialog.session.working_parameters
     assert bsf_mode(current) == "KK"
     assert current.ENERGY.NE()[0] == 1
@@ -117,8 +127,12 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
     for name in ("KPATH", "NK", "KE"):
         assert not current.TASK[name].is_set()
     current.validate(why="set")
-    dialog.session.undo_stack.undo()
+    dialog.select_page("output")
+    dialog.undo_button.click()
     application.processEvents()
+    assert quick.control.mode_combo.currentData() == detail.control.mode_combo.currentData() == "EK"
+    assert quick.control.mode_combo.hasFocus()
+    assert not dialog.editors_for(("ENERGY", "EMAX"))[0].isHidden()
     assert not dialog.session.is_modified()
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), parameters.TASK.KA())
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), parameters.TASK.KE())
@@ -153,29 +167,6 @@ def test_custom_path_and_plane_origin_editors(application):
     assert dialog.session.value(path.path) is None
     assert origin.control._rows()[0][:3] == [0., 0., 0.]
     assert dialog.session.value(("TASK", "KE")) is not None
-    dialog.close()
-
-
-def test_mode_controls_visibility_and_mirrors_follow_undo(application):
-    dialog = GuidedInputParametersDialog("bsf", ek_parameters())
-    dialog.show()
-    application.processEvents()
-    quick, detail = [e for e in dialog.editors_for(("ENERGY", "NE"))
-                     if e.placement.editor == "bsf_mesh"]
-    assert not dialog.editors_for(("TASK", "KPATH"))[0].isHidden()
-    assert dialog.editors_for(("TASK", "NK1"))[0].isHidden()
-    switch(dialog, "KK")
-    assert detail.control.mode_combo.currentData() == "KK"
-    assert not quick.control.energy_count.isEnabled()
-    assert dialog.editors_for(("TASK", "KPATH"))[0].isHidden()
-    assert not dialog.editors_for(("TASK", "NK1"))[0].isHidden()
-    assert dialog.editors_for(("ENERGY", "EMAX"))[0].isHidden()
-    dialog.select_page("output")
-    dialog.undo_button.click()
-    application.processEvents()
-    assert quick.control.mode_combo.currentData() == detail.control.mode_combo.currentData() == "EK"
-    assert quick.control.mode_combo.hasFocus()
-    assert not dialog.editors_for(("ENERGY", "EMAX"))[0].isHidden()
     dialog.close()
 
 

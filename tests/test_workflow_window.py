@@ -289,120 +289,50 @@ def test_python_bulk_keeps_embedding_action_reachable_in_small_window(tmp_path, 
         window.close()
 
 
-def test_typed_commands_are_dispatched_without_title_interpretation(
-    tmp_path, monkeypatch
-):
+def test_typed_commands_are_dispatched_without_title_interpretation(tmp_path, monkeypatch):
     _gui, window = _workflow(tmp_path)
-    events = []
-
-    monkeypatch.setattr(
-        window,
-        "_prepare_task",
-        lambda task: events.append(("task", task)),
+    cases = (
+        (RunTask("scf"), window, "_prepare_task", ("scf",), {}),
+        (UpdateEmptySpheres(), window, "_update_empty_spheres", (), {}),
+        (CreateStructure(CreateStructureKind.THREE_D), window, "_create_3d", (), {}),
+        (CreateStructure(CreateStructureKind.PROTOTYPE), window, "_create_from_database", (), {}),
+        (CreateStructure(CreateStructureKind.SHELL), window, "_create_shell", (), {}),
+        (CreateStructure(CreateStructureKind.SURFACE), window, "_create_surface", (), {}),
+        (CreateStructure(CreateStructureKind.TWO_D), window, "_create_transition", (), {}),
+        (Build2D(Build2DKind.SURFACE), window, "_build_2d", (), {"surface_mode": True}),
+        (Build2D(Build2DKind.STRUCTURE), window, "_build_2d", (), {"surface_mode": False}),
+        (BuildEmbedding(), workflow_module.structure_flows, "build_embedding_structure", None, None),
+        (Load(LoadKind.ONLINE_STRUCTURE), window, "_download_structure", (), {}),
+        (Load(LoadKind.STRUCTURE), window, "_load_structure", (), {}),
+        (Load(LoadKind.OUTPUT), window, "_load_output", (), {}),
+        (ContinueRecent("output", "/tmp/result.out"), window, "_continue_recent", ("output", "/tmp/result.out"), {}),
+        (VisualizeStructure(), window, "_visualize_structure", (), {}),
+        (EditStructure(), workflow_module.structure_flows, "edit_structure", None, None),
+        (SaveStructure(), window, "_save_structure", (), {}),
+        (LoadHostPotential(), workflow_module.file_flows, "load_host_potential", None, None),
+        (AttachHostPotential(), workflow_module.file_flows, "attach_host_potential", None, None),
+        (CreateHostPotential(), workflow_module.file_flows, "create_host_potential", None, None),
+        (UseForNewCalculation(), window, "_use_for_new_calculation", (), {}),
+        (StartOver(), window, "_start_over", (), {}),
     )
-    monkeypatch.setattr(window, "_update_empty_spheres", lambda: events.append("spheres"))
-    monkeypatch.setattr(window, "_create_3d", lambda: events.append("create-3d"))
-    monkeypatch.setattr(window, "_create_shell", lambda: events.append("create-shell"))
-    monkeypatch.setattr(
-        window, "_create_from_database", lambda: events.append("prototype")
-    )
-    monkeypatch.setattr(window, "_create_surface", lambda: events.append("surface"))
-    monkeypatch.setattr(
-        window, "_create_transition", lambda: events.append("transition")
-    )
-    monkeypatch.setattr(
-        window,
-        "_build_2d",
-        lambda _checked=False, *, surface_mode=False: events.append(
-            ("build-2d", surface_mode)
-        ),
-    )
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "build_embedding_structure",
-        lambda *args: events.append("build-embedding"),
-    )
-    monkeypatch.setattr(window, "_download_structure", lambda: events.append("download"))
-    monkeypatch.setattr(window, "_load_structure", lambda: events.append("load-structure"))
-    monkeypatch.setattr(window, "_load_output", lambda: events.append("load-output"))
-    monkeypatch.setattr(
-        window,
-        "_continue_recent",
-        lambda kind, path: events.append(("recent", kind, path)),
-    )
-    monkeypatch.setattr(window, "_visualize_structure", lambda: events.append("view"))
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "edit_structure",
-        lambda *_args, **_kwargs: events.append("edit"),
-    )
-    monkeypatch.setattr(window, "_save_structure", lambda: events.append("save"))
-    monkeypatch.setattr(
-        workflow_module.file_flows, "load_host_potential",
-        lambda *_args: events.append("load-host"),
-    )
-    monkeypatch.setattr(
-        workflow_module.file_flows, "attach_host_potential",
-        lambda *_args: events.append("attach-host"),
-    )
-    monkeypatch.setattr(
-        workflow_module.file_flows, "create_host_potential",
-        lambda *_args: events.append("create-host"),
-    )
-    monkeypatch.setattr(
-        window, "_use_for_new_calculation", lambda: events.append("new-calculation")
-    )
-    monkeypatch.setattr(window, "_start_over", lambda: events.append("reset"))
-
-    commands = (
-        RunTask("scf"),
-        UpdateEmptySpheres(),
-        CreateStructure(CreateStructureKind.THREE_D),
-        CreateStructure(CreateStructureKind.PROTOTYPE),
-        CreateStructure(CreateStructureKind.SHELL),
-        CreateStructure(CreateStructureKind.SURFACE),
-        CreateStructure(CreateStructureKind.TWO_D),
-        Build2D(Build2DKind.SURFACE),
-        Build2D(Build2DKind.STRUCTURE),
-        BuildEmbedding(),
-        Load(LoadKind.ONLINE_STRUCTURE),
-        Load(LoadKind.STRUCTURE),
-        Load(LoadKind.OUTPUT),
-        ContinueRecent("output", "/tmp/result.out"),
-        VisualizeStructure(),
-        EditStructure(),
-        SaveStructure(),
-        LoadHostPotential(),
-        AttachHostPotential(),
-        CreateHostPotential(),
-        UseForNewCalculation(),
-        StartOver(),
-    )
-    for command in commands:
+    from unittest.mock import Mock
+    mocks = {}
+    for command, owner, method, args, kwargs in cases:
+        key = (owner, method)
+        if key not in mocks:
+            mocks[key] = Mock(return_value=None)
+            monkeypatch.setattr(owner, method, mocks[key])
+    for command, owner, method, args, kwargs in cases:
+        key = (owner, method)
+        for mock in mocks.values():
+            mock.reset_mock()
         window.execute_workflow_command(command)
-
-    assert events == [
-        ("task", "scf"),
-        "spheres",
-        "create-3d",
-        "prototype",
-        "create-shell",
-        "surface",
-        "transition",
-        ("build-2d", True),
-        ("build-2d", False),
-        "build-embedding",
-        "download",
-        "load-structure",
-        "load-output",
-        ("recent", "output", "/tmp/result.out"),
-        "view",
-        "edit",
-        "save",
-        "load-host",
-        "attach-host",
-        "create-host",
-        "new-calculation",
-        "reset",
-    ]
+        called = mocks[key]
+        if args is None:
+            called.assert_called_once()
+        else:
+            called.assert_called_once_with(*args, **kwargs)
+        assert sum(mock.call_count for mock in mocks.values()) == 1
     window.close()
 
 

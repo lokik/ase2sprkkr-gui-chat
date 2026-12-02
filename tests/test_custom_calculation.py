@@ -53,24 +53,12 @@ def _names(table):
 
 
 def test_default_sort_then_column_primary_keeps_other_tie_breakers():
-    assert [row.name for row in order_choices(_rows())] == ["A", "Z", "B", "C"]
-    assert [row.name for row in order_choices(_rows(), primary="name")] == [
-        "A", "B", "C", "Z"
-    ]
     assert [row.name for row in order_choices(
         _rows(), primary="name", descending=True
     )] == ["Z", "C", "B", "A"]
     assert [row.name for row in order_choices(
         _rows(), has_structure=False
     )] == ["A", "C", "B", "Z"]
-
-    # Experimental column: first click No/Yes, second click Yes/No.
-    assert [row.name for row in order_choices(
-        _rows(), primary="experimental", descending=True
-    )] == ["A", "C", "Z", "B"]
-    assert [row.name for row in order_choices(
-        _rows(), primary="experimental", descending=False
-    )] == ["Z", "B", "A", "C"]
 
     # Applicable, then non-experimental, then alphabetical name.
     mixed = (

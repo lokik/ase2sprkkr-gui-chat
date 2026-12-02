@@ -38,26 +38,6 @@ def test_preset_replaces_or_merges_settings_but_preserves_dataset(tmp_path, monk
     assert str(undone.CONTROL.DATASET()) == "my_dataset"
 
 
-def test_save_preset_does_not_change_editor_history(tmp_path, monkeypatch):
-    from PyQt6.QtWidgets import QInputDialog
-    from ase2sprkkr.input_parameters.presets import PresetStore
-    from ase2sprkkr_gui.gui.flows import presets as preset_flows
-    from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
-
-    store = PresetStore(tmp_path)
-    original = InputParameters.for_task("DOS")
-    original.ENERGY.NE.set(471)
-    session = InputParametersSession(original)
-    monkeypatch.setattr(preset_flows, "PresetStore", lambda: store)
-    monkeypatch.setattr(QInputDialog, "getText",
-                        lambda *_args, **_kwargs: ("saved", True))
-
-    assert preset_flows.save_preset(session, None)
-    assert (tmp_path / "input_parameters" / "dos" / "saved.yaml").is_file()
-    assert session.undo_stack.count() == 0
-    assert not session.is_modified()
-
-
 def test_merge_and_resave_preserves_explicit_false_at_default(tmp_path, monkeypatch):
     from ase2sprkkr.input_parameters.presets import PresetStore
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
@@ -157,6 +137,7 @@ def test_preset_controls_refresh_and_dispatch_replace_and_merge(tmp_path, monkey
 
     def create():
         parameters = InputParameters.for_task("DOS")
+        parameters.ENERGY.NE.set(471)
         return GuidedInputParametersDialog("dos", parameters) if guided else InputParametersDialog(parameters)
 
     dialog = create()
@@ -172,17 +153,19 @@ def test_preset_controls_refresh_and_dispatch_replace_and_merge(tmp_path, monkey
         assert dialog.save_preset_btn.text() == "Save as preset…"
         assert not dialog.load_preset_btn.isEnabled()
         assert not dialog.merge_preset_btn.isEnabled()
-    dialog.close()
-
-    source = InputParameters.for_task("DOS")
-    source.ENERGY.NE.set([251])
-    source.save_preset("mesh", store=store)
-    dialog = create()
+    from PyQt6.QtWidgets import QInputDialog
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: ("mesh", True))
+    assert preset_flows.save_preset(dialog.session, None)
+    assert (tmp_path / "input_parameters" / "dos" / "mesh.yaml").is_file()
+    assert dialog.session.undo_stack.count() == 0
+    assert not dialog.session.is_modified()
+    dialog._refresh_preset_menus()
     selections = []
     monkeypatch.setattr(dialog, "_commit_pending", lambda: True)
     monkeypatch.setattr(preset_flows, "load_preset",
                         lambda _session, _parent, **options: selections.append(
                             (options["name"], options["clear_first"])) or True)
+    assert dialog.replace_preset_menu.actions()[0].data() == "input_parameters:dos.mesh"
     if guided:
         assert [action.text() for action in dialog.replace_preset_menu.actions()] == ["mesh"]
     else:
@@ -214,25 +197,6 @@ def test_multiple_presets_and_incompatible_merge_action(tmp_path, monkeypatch):
     assert merge[0].isEnabled()
     assert not merge[1].isEnabled()
     assert "use Replace by preset" in merge[1].toolTip()
-
-
-def test_preset_save_refreshes_choices(tmp_path, monkeypatch):
-    from ase2sprkkr.input_parameters.presets import PresetStore
-    from ase2sprkkr_gui.gui.flows import presets as preset_flows
-
-    store = PresetStore(tmp_path)
-    monkeypatch.setattr(preset_flows, "PresetStore", lambda: store)
-    dialog = InputParametersDialog(InputParameters.for_task("DOS"))
-    assert not dialog.load_preset_btn.isEnabled()
-    source = InputParameters.for_task("DOS")
-    source.ENERGY.NE.set([255])
-    source.save_preset("saved", store=store)
-    dialog._refresh_preset_menus()
-    assert dialog.load_preset_btn.isEnabled()
-    assert dialog.merge_preset_btn.isEnabled()
-    assert dialog.replace_preset_menu.actions()[0].data() == (
-        "input_parameters:dos.saved"
-    )
 
 
 def test_preset_labels_omit_redundant_arpes_scope():

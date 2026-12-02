@@ -186,18 +186,12 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
         )
     assert output.exists()
     assert "first" in store.records
-
-
-def test_run_record_only_keeps_referenced_files(tmp_path, make_job_source):
-    output = tmp_path / "one.out"
-    output.write_text("data")
-    first = _record(
-        "first", tmp_path, FileManifest(stdout=FileEntry(local_path=str(output))),
-    )
-    source, store = _source(make_job_source, first)
+    with pytest.raises(RuntimeError, match="Shared file references changed"):
+        source.forget(first.id, delete_files=True, expected_files=plan.files,
+                      expected_file_snapshots=plan.snapshots, allow_shared_files=True)
+    assert output.exists() and "first" in store.records
     source.forget(first.id)
-    assert output.exists()
-    assert "first" not in store.records
+    assert output.exists() and "first" not in store.records
 
 
 @pytest.mark.parametrize("shared", [False, True])
@@ -279,27 +273,6 @@ def test_shared_file_requires_explicit_override_and_matching_references(tmp_path
     assert not shared.exists()
     assert "first" not in store.records
     assert "second" in store.records
-
-
-def test_new_other_run_reference_after_preview_forces_review(tmp_path, make_job_source):
-    file = tmp_path / "output.dos"
-    file.write_text("original")
-    first = _record(
-        "first", tmp_path, FileManifest(stdout=FileEntry(local_path=str(file))),
-    )
-    source, store = _source(make_job_source, first)
-    plan = source.referenced_file_deletion(first.id)
-    store.records["another"] = _record(
-        "another", tmp_path,
-        FileManifest(inputs=(FileEntry(local_path=str(file)),)),
-    )
-    with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget(
-            first.id, delete_files=True, expected_files=plan.files,
-            expected_file_snapshots=plan.snapshots,
-            allow_shared_files=True,
-        )
-    assert file.exists() and "first" in store.records
 
 
 @pytest.mark.parametrize("other_host", ("cluster", "cluster-alias"))

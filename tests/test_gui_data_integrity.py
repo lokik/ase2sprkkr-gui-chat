@@ -278,6 +278,10 @@ def test_reset_workspace_clears_structure_and_guided_projection(app, tmp_path):
     window = gui.create_workflow_window()
     assert "Composition: Fe" in window._structure_overview.details.text()
 
+    window.controller.replace_structure(_atoms_with_scf_status('CONVERGED'))
+    assert 'SCF status: CONVERGED' in window._structure_overview.details.text()
+    window.controller.replace_structure(_atoms_with_scf_status('START'))
+    assert 'SCF status: CONVERGED' not in window._structure_overview.details.text()
     window.controller.reset()
     app.processEvents()
 
@@ -316,20 +320,6 @@ def _atoms_with_scf_status(status):
     )
     return atoms
 
-
-def test_guided_scf_status_updates_and_clears_on_reset(app, tmp_path):
-    gui = GuiApplication(recent_files_path=tmp_path / 'recent.json')
-    window = gui.create_workflow_window()
-    overview = window._structure_overview
-
-    window.controller.replace_structure(_atoms_with_scf_status('CONVERGED'))
-    assert 'SCF status: CONVERGED' in overview.details.text()
-
-    window.controller.replace_structure(_atoms_with_scf_status('START'))
-    assert 'SCF status: CONVERGED' not in overview.details.text()
-    window.controller.reset()
-    assert overview.details.text() == ''
-    window.close()
 
 @pytest.mark.parametrize('task', ['scf', 'dos'])
 def test_guided_dialog_rejects_another_parameter_task(app, task):

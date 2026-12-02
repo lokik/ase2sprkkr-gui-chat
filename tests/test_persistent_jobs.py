@@ -56,31 +56,6 @@ def test_record_metadata_maps_canonical_backend_contract():
     assert supervised.attachable and not supervised.is_final
 
 
-def test_persistent_job_projects_validated_run_record(tmp_path):
-    item = RunRecord(
-        id="native-run",
-        state=RunState.FAILED,
-        created_at="2026-10-19T10:00:00+00:00",
-        updated_at="2026-10-19T11:00:00+00:00",
-        execution=ExecutionMetadata(
-            SshTransport(host="cluster"),
-            WorkingDirectory(str(tmp_path), "/remote/calc"),
-            backend_id="42",
-            backend=BackendConfig(name="psij", options={"executor_name": "slurm"}),
-        ),
-        files=FileManifest(),
-        return_code=0,
-        failure_phase=FailurePhase.DOWNLOAD,
-        metadata={"ase2sprkkr": {"task": "DOS"}},
-    )
-    job = PersistentJob.from_run_record(item)
-    assert job.state == "failed"
-    assert job.result_files_state == "current"
-    assert job.failure_phase == "download"
-    assert job.target == "SSH · cluster · PSI/J slurm"
-    assert job.can_retry_download
-
-
 @pytest.mark.parametrize("state", (RunState.FINISHED, RunState.FAILED, RunState.CANCELLED))
 def test_terminal_runs_cannot_be_attached(state):
     job = PersistentJob.from_run_record(record(state))
@@ -90,6 +65,9 @@ def test_terminal_runs_cannot_be_attached(state):
 
 def test_download_retry_is_explicit_and_requires_successful_execution():
     job = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.DOWNLOAD, return_code=0))
+    assert job.state == "failed"
+    assert job.failure_phase == "download"
+    assert job.result_files_state == "current"
     assert job.is_final
     assert job.can_retry_download
     assert not job.attachable

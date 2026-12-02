@@ -325,25 +325,6 @@ def test_project_edit_changes_name_and_directory(tmp_path, monkeypatch):
     dialog.close()
 
 
-def test_project_browser_separates_bulk_actions_from_single_result_detail(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    browser = _dialog(projects, _JobSource((_job("one", dataset="One", project_id=project.id),)))
-    browser.show()
-    application.processEvents()
-
-    assert browser.jobs.result_widget.select_all_button.isHidden()
-    assert browser.jobs.result_widget.assign_project_button.isHidden()
-    assert browser.jobs.select_all_jobs_button.isVisible()
-    assert browser.jobs.move_jobs_button.isVisible()
-    assert not hasattr(browser, "imported_group")
-    assert browser.jobs.add_result_button.isVisible()
-    assert browser.jobs.load_result_button.text() == "Use result"
-    assert browser.jobs.refresh_result_button.text() == "Refresh result"
-    browser.close()
-
-
 def test_project_browser_moves_multiple_completed_records_to_another_project(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
     projects = ProjectRepository(tmp_path / "projects")
@@ -367,12 +348,25 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
                     listener(job_id)
 
     source = MovingSource((
-        _job("run-1", dataset="A", project_id=origin.id),
-        _job("run-2", dataset="B", project_id=origin.id),
+        _job("run-1", dataset="A", project_id=origin.id, profile="local"),
+        _job("run-2", dataset="B", project_id=origin.id, profile="remote"),
     ))
     browser = _dialog(projects, source)
     browser.show()
     application.processEvents()
+
+    jobs = browser.jobs
+    assert jobs.result_widget.select_all_button.isHidden()
+    assert jobs.result_widget.assign_project_button.isHidden()
+    assert jobs.select_all_jobs_button.isVisible() and jobs.move_jobs_button.isVisible()
+    assert not hasattr(browser, "imported_group")
+    assert jobs.add_result_button.isVisible()
+    assert jobs.load_result_button.text() == "Use result"
+    assert jobs.refresh_result_button.text() == "Refresh result"
+    assert jobs.tree.header().sectionsClickable()
+    assert not hasattr(jobs, "group_by")
+    assert jobs._group_column == 2
+    assert "Group" in jobs.tree.headerItem().toolTip(6)
 
     from ase2sprkkr_gui.gui.dialogs.assign_results import AssignResultsDialog
 
@@ -385,7 +379,15 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     monkeypatch.setattr(AssignResultsDialog, "exec", choose_target)
     browser.jobs.select_all_jobs_button.click()
     assert set(browser.jobs.selected_persistent_refs) == {"run-1", "run-2"}
-    browser.jobs.tree.header().sectionClicked.emit(4)  # Rebuilding grouped rows keeps multiselection.
+    jobs.tree.header().sectionClicked.emit(6)
+    assert jobs._group_column == 6
+    assert {jobs.tree.topLevelItem(i).text(0) for i in range(jobs.tree.topLevelItemCount())} == {"local", "remote"}
+    assert set(jobs.selected_persistent_refs) == {"run-1", "run-2"}
+    jobs.tree.header().sectionClicked.emit(0)
+    assert jobs._group_column == 0
+    assert jobs.tree.topLevelItemCount() == 2
+    assert all(jobs.tree.topLevelItem(i).childCount() == 0 for i in range(2))
+    assert "without grouping" in jobs.tree.headerItem().toolTip(0)
     assert set(browser.jobs.selected_persistent_refs) == {"run-1", "run-2"}
     assert browser.jobs.move_jobs_button.isEnabled()
     source.replace_jobs(tuple(replace(job, state="running") for job in source.jobs()), "run-1")
@@ -471,38 +473,6 @@ def test_project_browser_displays_historical_execution_profile(tmp_path):
         for row in (group.child(i) for i in range(group.childCount()))
     }
     assert displayed == {"First": "remote-cluster", "Old": "—"}
-    browser.close()
-
-
-def test_job_headers_group_without_losing_bulk_selection(tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Project")
-    source = _JobSource((
-        _job("one", dataset="First", project_id=project.id, profile="local"),
-        _job("two", dataset="Second", project_id=project.id, profile="remote"),
-    ))
-    browser = _dialog(repository, source)
-    jobs = browser.jobs
-    header = jobs.tree.header()
-    assert header.sectionsClickable()
-    assert not hasattr(jobs, "group_by")
-    assert jobs._group_column == 2
-    assert "Group" in jobs.tree.headerItem().toolTip(6)
-
-    jobs.select_all_jobs_button.click()
-    assert set(jobs.selected_persistent_refs) == {"one", "two"}
-    header.sectionClicked.emit(6)  # Profile
-    assert jobs._group_column == 6
-    assert {jobs.tree.topLevelItem(i).text(0)
-            for i in range(jobs.tree.topLevelItemCount())} == {"local", "remote"}
-    assert set(jobs.selected_persistent_refs) == {"one", "two"}
-
-    header.sectionClicked.emit(0)  # Job removes grouping
-    assert jobs._group_column == 0
-    assert jobs.tree.topLevelItemCount() == 2
-    assert all(jobs.tree.topLevelItem(i).childCount() == 0 for i in range(2))
-    assert set(jobs.selected_persistent_refs) == {"one", "two"}
-    assert "without grouping" in jobs.tree.headerItem().toolTip(0)
     browser.close()
 
 

@@ -320,13 +320,11 @@ def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_p
     assert dialog._confirm_button.text() == "Run"
     assert ("Profile: local" if named else "Built-in local profile") in dialog.description.text()
     dialog.close()
+    if not named:
+        dialog = ProfileSelectionDialog(store=store, require_directory=False)
+        assert dialog.profiles.count() == 1
+        assert dialog.profiles.itemText(0) == "Automatic / built-in"
+        assert not dialog.save_only_selected()
+        dialog.close()
 
 
-def test_profile_only_selector_does_not_offer_file_preparation(application):
-    dialog = ProfileSelectionDialog(
-        store=_Profiles(), require_directory=False,
-    )
-    assert dialog.profiles.count() == 1
-    assert dialog.profiles.itemText(0) == "Automatic / built-in"
-    assert not dialog.save_only_selected()
-    dialog.close()

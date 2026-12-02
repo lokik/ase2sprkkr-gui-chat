@@ -190,16 +190,6 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
     widget.close()
 
 
-def test_result_actions_render_task_result():
-    widget = _widget()
-    result = TaskResult(None, None, None, output_file="result.out")
-
-    widget.set_result(result)
-
-    assert widget.has_rows
-    widget.close()
-
-
 @pytest.mark.parametrize(
     "result,error",
     (

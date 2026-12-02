@@ -36,16 +36,7 @@ def test_execution_dialog_lists_projects_and_preselects_active(application, tmp_
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
-
-
-def test_unknown_active_project_falls_back_to_unassigned(application, tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    repository.create("Available")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id="deleted-project",
-        directory=str(tmp_path),
-    )
+    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id="deleted-project", directory=str(tmp_path))
     assert dialog.project_id() is None
     dialog.close()
 
@@ -60,16 +51,22 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     dialog = ProfileSelectionDialog(
         project_repository=repository, active_project_id=parent_id, directory=str(tmp_path)
     )
-    monkeypatch.setattr(
-        ProjectEditDialog, "exec",
-        lambda self: (self.name_edit.setText("New calculation") or self.DialogCode.Accepted),
-    )
+    directory = tmp_path / "new-project"
+
+    def create(project_dialog):
+        project_dialog.name_edit.setText("New calculation")
+        project_dialog.directory_edit.setText(str(directory))
+        return project_dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ProjectEditDialog, "exec", create)
     dialog.new_project_button.click()
 
     created_id = dialog.project_id()
     assert created_id is not None and created_id != parent_id
     assert repository.project(created_id).name == "New calculation"
     assert repository.project(created_id).parent_id == parent_id
+    assert repository.project(created_id).directory == str(directory)
+    assert dialog.directory_name() == str(directory)
     assert dialog.project_selector.currentText() == ("Materials / " if nested else "") + "New calculation"
     assert dialog.project_selector.count() == 2 + nested
     dialog.accept()
@@ -136,18 +133,30 @@ def test_project_directory_switch_and_manual_override(application, tmp_path, mon
         project_repository=repository, directory=initial
     )
     assert dialog.directory_name() == initial
+    assert not dialog.edit_project_button.isEnabled()
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    assert not dialog.assign_directory_checkbox.isChecked()
 
     # Before any explicit selection, the project's directory follows its choice.
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(first.id))
     assert dialog.directory_name() == str(first_directory)
+    assert dialog.edit_project_button.isEnabled()
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    assert not dialog.assign_directory_checkbox.isChecked()
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
     assert dialog.directory_name() == str(second_directory)
     dialog.project_selector.setCurrentIndex(
         dialog.project_selector.findData(no_directory.id)
     )
     assert dialog.directory_name() == initial
+    assert dialog.edit_project_button.isEnabled()
+    assert dialog.assign_directory_checkbox.isEnabled()
+    assert dialog.assign_directory_checkbox.isChecked()
     dialog.project_selector.setCurrentIndex(0)
     assert dialog.directory_name() == initial
+
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    assert not dialog.assign_directory_checkbox.isChecked()
 
     # An explicit directory is a per-run override, even after switching projects.
     manual = str(tmp_path / "manual")
@@ -196,51 +205,6 @@ def test_active_project_directory_is_default_on_dialog_open(application, tmp_pat
     assert dialog.directory_name() == str(project_directory)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-
-
-def test_new_project_dialog_sets_working_directory(application, monkeypatch, tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    directory = tmp_path / "new-project"
-    dialog = ProfileSelectionDialog(project_repository=repository, directory=str(tmp_path))
-
-    def create(project_dialog):
-        project_dialog.name_edit.setText("New")
-        project_dialog.directory_edit.setText(str(directory))
-        return project_dialog.DialogCode.Accepted
-
-    monkeypatch.setattr(ProjectEditDialog, "exec", create)
-    dialog.new_project_button.click()
-    project_id = dialog.project_id()
-    assert project_id is not None
-    assert repository.project(project_id).directory == str(directory)
-    assert dialog.directory_name() == str(directory)
-    dialog.close()
-
-
-def test_project_editing_controls_and_directory_defaults(application, tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    assigned = repository.create("Assigned", directory=tmp_path / "existing")
-    empty = repository.create("Empty")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, directory=str(tmp_path / "workspace")
-    )
-    assert not dialog.edit_project_button.isEnabled()
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
-
-    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(assigned.id))
-    assert dialog.edit_project_button.isEnabled()
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
-
-    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(empty.id))
-    assert dialog.edit_project_button.isEnabled()
-    assert dialog.assign_directory_checkbox.isEnabled()
-    assert dialog.assign_directory_checkbox.isChecked()
-    dialog.project_selector.setCurrentIndex(0)
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
     dialog.close()
 
 

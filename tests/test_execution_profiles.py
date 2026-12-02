@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 from dataclasses import replace
 
 from ase2sprkkr.sprkkr.profile import SPRKKRProfile
@@ -13,10 +10,6 @@ from ase2sprkkr_gui.gui.application import execution_profiles
 from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
 from ase2sprkkr_gui.gui.dialogs import profiles as profiles_dialogs
 from ase2sprkkr_gui.gui.widgets.execution_profiles import ProfileForm
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
 
 
 class _ReadOnlyStore:
@@ -36,29 +29,7 @@ class _ReadOnlyStore:
         }
 
 
-def test_profile_form_parses_mpi_and_backend_specific_values():
-    _application = _app()
-    form = ProfileForm()
-    form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
-    form.mpi.set_value(8)
-    form.host.setText("user@cluster")
-    form.ssh_options.setText("-p 2222")
-    form.psij_backend.setText("slurm")
-
-    values = form.values()
-
-    assert values["executor"] == "ssh"
-    assert values["mpi"] == 8
-    assert values["mpi_warning"] is True
-    assert values["host"] == "user@cluster"
-    assert values["ssh_options"] == ["-p", "2222"]
-    assert values["psij_backend"] == "slurm"
-    assert values["backend"] == "psij"
-    form.close()
-
-
 def test_read_only_profile_cannot_be_deleted_or_edited():
-    _application = _app()
     dialog = profiles_dialogs.ProfilesDialog(store=_ReadOnlyStore())
 
     from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
@@ -137,13 +108,7 @@ def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
         assert execution_profiles.profile_summary_fields(None)[2] == ("MPI", value)
         assert f"· {description}\n" in execution_profiles.profile_description(None)
 
-
-def test_profile_summary_detached_direct_execution(monkeypatch):
-    profile = SPRKKRProfile(backend="direct", detached=True)
-    monkeypatch.setattr(
-        execution_profiles, "resolve_sprkkr_profile",
-        lambda _name, *, configuration=None: profile,
-    )
+    profile = replace(profile, detached=True)
     for executor, host, expected in (
         ("local", None, "Local execution · direct (detached)"),
         ("ssh", "cluster", "SSH to cluster · direct (detached)"),
@@ -151,3 +116,5 @@ def test_profile_summary_detached_direct_execution(monkeypatch):
         profile = replace(profile, executor=executor, host=host)
         assert execution_profiles.profile_summary_fields(None)[0] == ("Execution", expected)
         assert execution_profiles.profile_description(None).startswith(expected + " · MPI ")
+
+

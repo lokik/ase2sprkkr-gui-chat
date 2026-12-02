@@ -123,7 +123,7 @@ class _FakeProfileStore:
         self.defaults.append(default_profile)
 
 
-def test_settings_exposes_expected_sections(tmp_path):
+def test_settings_exposes_expected_sections(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
     dialog = SettingsDialog(
@@ -140,23 +140,12 @@ def test_settings_exposes_expected_sections(tmp_path):
     assert dialog.general_page.sprkkr_group.title() == "SPR-KKR"
     assert dialog.general_page.python_shell_group.title() == "Python shell"
     assert dialog.general_page.share_python_shell_history.isChecked()
-    dialog.close()
-
-
-def test_about_is_available_from_settings_without_accepting_changes(tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
-    from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
-
     calls = []
     monkeypatch.setattr(QMessageBox, "about", lambda *args: calls.append(args))
-    dialog = SettingsDialog(
-        ApplicationSettings(tmp_path / "settings.json"),
-        profile_store=_FakeProfileStore(),
-    )
     dialog.about_button.click()
-    assert len(calls) == 1
-    assert calls[0][1] == "About Ase2sprkkr"
-    assert dialog.result() == 0  # About is informational, not Apply or Cancel.
+    assert len(calls) == 1 and calls[0][1] == "About Ase2sprkkr"
+    assert dialog.result() == 0
     dialog.reject()
 
 

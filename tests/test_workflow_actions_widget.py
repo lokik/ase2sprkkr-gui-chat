@@ -130,8 +130,8 @@ def test_renderer_continue_routes_recent_menu_commands():
     primary = ContinueRecent("output", "/tmp/SCF.out")
     structure = ContinueRecent("structure", "/tmp/Fe.cif")
     widget = WorkflowActionsWidget()
-    widget.set_plan(
-        WorkflowPlan(
+    def plan(result_group):
+        return WorkflowPlan(
             "subtitle",
             (
                 AvailableActionGroup(
@@ -146,16 +146,14 @@ def test_renderer_continue_routes_recent_menu_commands():
                                     (ActionMenuItem(structure, "Fe.cif", "/tmp/Fe.cif"),),
                                     empty_text="(No recent files)",
                                 ),
-                                ActionMenuGroup(
-                                    "Results", (), empty_text="Nothing here",
-                                ),
+                                result_group,
                             ),
                         ),
                     ),
                 ),
             ),
         )
-    )
+    widget.set_plan(plan(ActionMenuGroup("Results", (), empty_text="Nothing here")))
     emitted = []
     widget.commandRequested.connect(emitted.append)
     widget.resize(360, 220)
@@ -184,40 +182,14 @@ def test_renderer_continue_routes_recent_menu_commands():
 
     card.click()
     assert emitted == [structure, primary]
-    widget.close()
-
-
-def test_recent_results_menu_has_separated_load_all_footer():
-    app = QApplication.instance()
-    result = ContinueRecent("output", "/tmp/scf.out")
-    widget = WorkflowActionsWidget()
-    widget.set_plan(WorkflowPlan(
-        "", (AvailableActionGroup(
-            WorkflowSection.LOAD, "Load",
-            (AvailableAction(
-                result, "Continue: scf.out", "", "load", ActionIcon.CONTINUE,
-                menu=(
-                    ActionMenuGroup("Structures", (), empty_text="No structures"),
-                    ActionMenuGroup(
-                        "Results",
-                        (ActionMenuItem(result, "scf.out", "/tmp/scf.out"),),
-                        footer=ActionMenuItem(LoadAllRecentResults(), "Load all results"),
-                    ),
-                ),
-            ),),
-        ),),
-    ))
-    widget.show()
+    widget.set_plan(plan(ActionMenuGroup("Results", (ActionMenuItem(primary, "SCF.out", "/tmp/SCF.out"),), footer=ActionMenuItem(LoadAllRecentResults(), "Load all results"))))
     app.processEvents()
     results = widget.findChild(QToolButton, "continueResultsMenuButton")
-    assert results is not None
     actions = results.menu().actions()
-    assert [action.text() for action in actions] == ["scf.out", "", "Load all results"]
+    assert [action.text() for action in actions] == ["SCF.out", "", "Load all results"]
     assert actions[1].isSeparator()
-    emitted = []
-    widget.commandRequested.connect(emitted.append)
     actions[-1].trigger()
-    assert emitted == [LoadAllRecentResults()]
+    assert emitted[-1] == LoadAllRecentResults()
     widget.close()
 
 
