@@ -413,7 +413,7 @@ class GuidedInputParametersDialog(QDialog):
         parameters = self.session.working_parameters
         model_error = None
         actual_task = InputParameters.is_task_name(parameters.task_name)
-        if not actual_task or str(actual_task).strip().lower() not in self._compatible_backend_tasks:
+        if not actual_task or not guided_task_definition(self.task).accepts_backend_task(actual_task):
             expected = "/".join(name.upper() for name in self._compatible_backend_tasks)
             reason = (
                 f"This editor accepts {expected} input, not "
