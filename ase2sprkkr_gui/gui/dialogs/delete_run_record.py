@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from datetime import datetime
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -48,6 +48,8 @@ class DeleteRunRecordDialog(QDialog):
     never blocks confirmation, local-file deletion, or history removal.
     """
 
+    remote_preview_ready = pyqtSignal(object)
+
     def __init__(
         self,
         job: PersistentJob,
@@ -55,6 +57,7 @@ class DeleteRunRecordDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.remote_preview_ready.connect(self._receive_remote_preview, Qt.ConnectionType.QueuedConnection)
         imported = job.imported_path is not None
         self._action_label = "Remove reference" if imported else "Delete run record"
         self._plan = plan
@@ -277,6 +280,17 @@ class DeleteRunRecordDialog(QDialog):
             tuple(item for item in self._remote_review.snapshots if item.path in selected)
             if self._remote_review is not None else ()
         )
+
+    @pyqtSlot(object)
+    def _receive_remote_preview(self, future) -> None:
+        if not self.isVisible():
+            return  # The dialog may have been closed while SSH was pending.
+        try:
+            review = future.result()
+        except BaseException as exc:
+            self.set_remote_error(str(exc))
+        else:
+            self.set_remote_preview(review)
 
     def set_remote_preview(self, review: RemoteFileReview) -> None:
         """Update remote rows on the Qt thread after background SSH inspection."""

@@ -43,6 +43,12 @@ def _estimate_size(value: Any, limit: int) -> int:
 
 
 @dataclass(frozen=True)
+class ResultReadError:
+    """A failed parse for preview, without retaining its exception traceback."""
+    message: str
+
+
+@dataclass(frozen=True)
 class _Entry:
     version: tuple[Any, ...]
     value: Any
@@ -50,7 +56,7 @@ class _Entry:
 
 
 class ResultLRU:
-    """Cache only completed parsed results, bounded by count and estimated bytes."""
+    """Cache completed reads (including failures), bounded by count and estimated bytes."""
 
     def __init__(
         self,
@@ -65,9 +71,10 @@ class ResultLRU:
         self._entries: OrderedDict[str, _Entry] = OrderedDict()
         self._bytes = 0
 
-    def invalidate(self, key: str) -> None:
-        entry = self._entries.pop(key, None)
-        if entry is not None:
+    def invalidate(self, key: str, *, unless_version=None) -> None:
+        entry = self._entries.get(key)
+        if entry is not None and entry.version != unless_version:
+            del self._entries[key]
             self._bytes -= entry.size
 
     def clear(self) -> None:
@@ -85,6 +92,10 @@ class ResultLRU:
         return True, entry.value
 
     def store(self, key: str, version: tuple[Any, ...], result: Any) -> bool:
+        entry = self._entries.get(key)
+        if entry is not None and entry.version == version and entry.value is result:
+            self._entries.move_to_end(key)
+            return True
         size = _estimate_size(result, self.max_bytes)
         self.invalidate(key)
         if size > self.max_bytes:

@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import QMessageBox, QWidget
 from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJob, PersistentJobSource, is_session_job_id, job_id_for_record,
 )
-from ase2sprkkr_gui.gui.application.result_cache import ResultLRU
+from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadError
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 from ase2sprkkr_gui.gui.dialogs.attached_run import create_attached_run_monitor_window
 from ase2sprkkr_gui.gui.dialogs.delete_run_record import DeleteRunRecordDialog
@@ -36,10 +36,6 @@ class _SourceSignals(QObject):
 
 
 class _ResultSignals(QObject):
-    ready = pyqtSignal(str, object, object)
-
-
-class _RemoteFileSignals(QObject):
     ready = pyqtSignal(str, object, object)
 
 
@@ -90,19 +86,10 @@ class PersistentJobsController(QObject):
         self._result_windows: dict[str, CompletedResultWindow] = {}
         self._result_cache = ResultLRU()
         self._loads: dict[tuple[str, tuple[Any, ...]], Future[Any]] = {}
-        # Remember parse failures for a run revision, not just successful results.
-        # Repeated project projections must not parse the same broken output forever.
-        self._load_errors: dict[str, tuple[tuple[Any, ...], str]] = {}
         self._result_signals = _ResultSignals(self)
         self._result_signals.ready.connect(
             self._background_result_ready, Qt.ConnectionType.QueuedConnection
         )
-
-        self._remote_file_signals = _RemoteFileSignals(self)
-        self._remote_file_signals.ready.connect(
-            self._remote_file_preview_ready, Qt.ConnectionType.QueuedConnection,
-        )
-        self._deletion_dialogs: dict[str, DeleteRunRecordDialog] = {}
 
         self._source_signals = _SourceSignals(self)
         self._source_signals.changed.connect(self._source_changed)
@@ -191,7 +178,9 @@ class PersistentJobsController(QObject):
         if not refresh and (job_id, version) not in self._loads and _can_load_result(job):
             found, result = self._result_cache.lookup(job_id, version)
             if found:
-                return True, lambda: result
+                if not isinstance(result, ResultReadError):
+                    return True, lambda: result
+                self._result_cache.invalidate(job_id)  # Explicit requests retry failed reads.
         return False, self._read_operation(job_id, version)
 
     def _read_operation(self, job_id, version, *, preview=False):
@@ -227,10 +216,7 @@ class PersistentJobsController(QObject):
         if (future is not None and future.done() and future.exception() is None
                 and future.result() is result):
             self._loads.pop(key)
-        self._load_errors.pop(job_id, None)
-        found, cached = self._result_cache.lookup(job_id, version)
-        if not found or cached is not result:
-            self._result_cache.store(job_id, version, result)
+        self._result_cache.store(job_id, version, result)
 
     def _ensure_current_result(self, job_id: str, before: PersistentJob | None) -> None:
         """Never display a result loaded against an obsolete run revision."""
@@ -251,13 +237,10 @@ class PersistentJobsController(QObject):
         version = job.result_version
         found, result = self._result_cache.lookup(job_id, version)
         if found:
-            self._set_result_in_views(job_id, result)
-            return
-        previous_error = self._load_errors.get(job_id)
-        if previous_error is not None and previous_error[0] == version:
-            for view in self._live_views():
-                if view.auto_load_results:
-                    view.set_result_error(job_id, previous_error[1])
+            if isinstance(result, ResultReadError):
+                self._show_result_error(job_id, result.message)
+            else:
+                self._set_result_in_views(job_id, result)
             return
         for view in self._live_views():
             if view.auto_load_results:
@@ -277,20 +260,24 @@ class PersistentJobsController(QObject):
             self._loads.pop(key)
         job = self._source.job(job_id)
         current = _can_load_result(job) and job.result_version == version
-        if owned and preview and current:
+        if owned and current:
             try:
                 result = future.result()
             except BaseException as exc:
-                self._load_errors[job_id] = (version, str(exc))
-                for view in self._live_views():
-                    if view.auto_load_results:
-                        view.set_result_error(job_id, str(exc))
+                self._result_cache.store(job_id, version, ResultReadError(str(exc)))
+                self._show_result_error(job_id, str(exc))
             else:
-                self._store_result(job_id, version, result)
-                self._set_result_in_views(job_id, result)
+                self._result_cache.store(job_id, version, result)
+                if preview:
+                    self._set_result_in_views(job_id, result)
         for selected in self._selected_preview_ids():
             if selected != job_id or not current:
                 self._load_in_background(selected)
+
+    def _show_result_error(self, job_id, message):
+        for view in self._live_views():
+            if view.auto_load_results:
+                view.set_result_error(job_id, message)
 
     @pyqtSlot(str)
     def _source_changed(self, job_id: str) -> None:
@@ -298,14 +285,10 @@ class PersistentJobsController(QObject):
         job = self._source.job(job_id)
         if job is None:
             self._result_cache.invalidate(job_id)
-            self._load_errors.pop(job_id, None)
             if not is_session_job_id(job_id):
                 self.refresh_views()
             return
-        self._result_cache.lookup(job_id, job.result_version)
-        failed = self._load_errors.get(job_id)
-        if failed is not None and failed[0] != job.result_version:
-            self._load_errors.pop(job_id, None)
+        self._result_cache.invalidate(job_id, unless_version=job.result_version)
         if not is_session_job_id(job_id):
             for view in self._live_views():
                 view.update_job(job)
@@ -516,19 +499,6 @@ class PersistentJobsController(QObject):
         except Exception as exc:  # noqa: BLE001 - remote execution boundary
             QMessageBox.warning(view, "Cancellation Failed", str(exc))
 
-    @pyqtSlot(str, object, object)
-    def _remote_file_preview_ready(self, job_id: str, dialog_ref, future) -> None:
-        dialog = self._deletion_dialogs.get(job_id)
-        if dialog is None or dialog is not dialog_ref():
-            return  # The user closed or replaced the dialog.
-        try:
-            review = future.result()
-        except BaseException as exc:
-            logger.info("SSH deletion preview unavailable for %s: %s", job_id, exc)
-            dialog.set_remote_error(str(exc))
-        else:
-            dialog.set_remote_preview(review)
-
     def _forget_requested(self, view: PersistentJobsWidget, job_id: str) -> None:
         """Local removal is independent of the optional, background SSH cleanup."""
         job = self._source.job(job_id)
@@ -545,14 +515,13 @@ class PersistentJobsController(QObject):
 
         dialog = DeleteRunRecordDialog(job, plan, view)
         if plan is not None and plan.remote:
-            self._deletion_dialogs[job_id] = dialog
-
             future = Future()
             dialog_ref = ref(dialog)
 
             def notify(completed):
                 try:
-                    self._remote_file_signals.ready.emit(job_id, dialog_ref, completed)
+                    if (target := dialog_ref()) is not None:
+                        target.remote_preview_ready.emit(completed)
                 except RuntimeError:
                     pass  # The application may already have closed.
 
@@ -562,14 +531,16 @@ class PersistentJobsController(QObject):
         try:
             if dialog.exec() != dialog.DialogCode.Accepted:
                 return
+            selected_files = dialog.selected_files
+            selected_remote = dialog.selected_remote_files
+            shared_files = dialog.selected_shared_files
+            snapshots = dialog.selected_file_snapshots
+            remote_review = dialog.remote_review
         finally:
-            self._deletion_dialogs.pop(job_id, None)
+            dialog.deleteLater()
 
-        selected_files = dialog.selected_files
-        selected_remote = dialog.selected_remote_files
         delete_files = bool(selected_files)
         remote_record = None
-        remote_review = dialog.remote_review
         if selected_remote:
             try:
                 remote_record = self._source.capture_remote_cleanup(job_id)
@@ -577,11 +548,10 @@ class PersistentJobsController(QObject):
                 logger.warning("Cannot prepare remote cleanup for %s: %s", job_id, exc)
         kwargs = {"force": active}
         if delete_files:
-            shared_files = dialog.selected_shared_files
             kwargs.update(
                 delete_files=True,
                 expected_files=selected_files,
-                expected_file_snapshots=dialog.selected_file_snapshots,
+                expected_file_snapshots=snapshots,
                 expected_shared_files=shared_files,
                 allow_shared_files=bool(shared_files),
             )
@@ -847,7 +817,6 @@ class PersistentJobsController(QObject):
         select_result: bool,
     ) -> None:
         job = self._source.job(job_id)
-        self._load_errors.pop(job_id, None)
         if _can_load_result(job):
             self._store_result(job_id, job.result_version, result)
         if self._result_adopter is not None:
@@ -900,8 +869,6 @@ class PersistentJobsController(QObject):
         job = self._source.job(job_id)
         if not _can_load_result(job):
             return
-        revision = job.result_version
-        self._load_errors.pop(job_id, None)  # Explicit Refresh retries failed parses.
         self._result_cache.invalidate(job_id)
         _cached, reread = self._result_operation(job, job_id, refresh=True)
 
@@ -919,7 +886,6 @@ class PersistentJobsController(QObject):
                 on_success=publish,
             )
         except Exception as exc:  # noqa: BLE001 - persisted/backend data boundary
-            self._load_errors[job_id] = (revision, str(exc))
             view.set_result_error(job_id, str(exc))
             QMessageBox.warning(view, "Result Refresh Failed", str(exc))
 
