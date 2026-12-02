@@ -213,7 +213,7 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path):
 
     result = TaskResult(None, None, tmp_path, task_name="DOS")
     loaded = load_result(result, fallback_directory=tmp_path)
-    adoption = controller.adopt_calculation_result(loaded, request=request)
+    adoption = controller.adopt_result(loaded, request=request)
     assert not adoption.workspace_updated
     assert controller.atoms is replacement
     assert controller.result_store.results[0].result is result
@@ -321,7 +321,7 @@ def test_external_result_load_survives_intervening_workspace_change(monkeypatch,
     loaded_result = load_result_file(output_path)
 
     controller.replace_input_parameters(object())
-    adoption = controller.adopt_external_result(loaded_result)
+    adoption = controller.adopt_result(loaded_result)
 
     assert not adoption.workspace_updated
     assert controller.atoms is original_structure
@@ -343,7 +343,7 @@ def test_directory_change_does_not_discard_completed_calculation_result(tmp_path
     loaded = load_result(result, fallback_directory=original_directory)
 
     controller.change_directory(str(next_directory))
-    adoption = controller.adopt_calculation_result(loaded, request=request)
+    adoption = controller.adopt_result(loaded, request=request)
 
     assert not adoption.workspace_updated
     assert controller.result_store.results[0].result is result
