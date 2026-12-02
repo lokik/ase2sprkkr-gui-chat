@@ -452,31 +452,33 @@ class WorkspaceController(QObject):
             return None
         return path, version
 
-    def create_calculation_request(self) -> CalculationRequest:
+    def create_calculation_request(self, parameters=None, *, restart_scf=False) -> CalculationRequest:
+        """Capture workspace inputs; transient tasks may choose their directory later."""
         atoms = self.atoms
-        parameters = self.input_parameters
         directory = self.directory
+        if parameters is None:
+            parameters = self.input_parameters if directory else None
         state_id = self.state_id
         if (
             atoms is None
             or parameters is None
-            or not directory
             or state_id is None
         ):
             raise CalculationNotReady(
                 "Structure, input parameters, working directory and calculation state are required."
             )
-        if not self.can_calculate():
+        if self.structure_kind() == "0d" and not self.can_run_embedding():
             raise CalculationNotReady(
                 "An embedded calculation requires a host SPR-KKR Potential."
             )
+        restart_scf = self.restarted or restart_scf
         return CalculationRequest(
             atoms=atoms,
             input_parameters=parameters.copy(copy_values=True),
-            directory=directory,
+            directory=directory or "",
             state_id=state_id,
-            restart_scf=self.restarted,
-            reusable_potential_version=self.reusable_potential_version(),
+            restart_scf=restart_scf,
+            reusable_potential_version=None if restart_scf else self.reusable_potential_version(),
         )
 
     @staticmethod

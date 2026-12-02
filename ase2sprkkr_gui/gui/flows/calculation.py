@@ -370,16 +370,10 @@ def _one_off_task_request(
             "Please choose its parameters again.",
         )
         return None
-    if controller.atoms is None or controller.structure_id is None or controller.state_id is None:
+    try:
+        return controller.create_calculation_request(parameters, restart_scf=restart_scf)
+    except CalculationNotReady:
         return None
-    return CalculationRequest(
-        atoms=controller.atoms,
-        input_parameters=parameters.copy(copy_values=True),
-        directory=controller.directory or "",
-        state_id=controller.state_id,
-        restart_scf=controller.restarted or restart_scf,
-        reusable_potential_version=controller.reusable_potential_version(),
-    )
 
 
 def configure_and_run_task(

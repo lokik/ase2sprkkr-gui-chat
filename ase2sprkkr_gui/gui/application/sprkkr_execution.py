@@ -121,11 +121,11 @@ class SprkkrExecution:
             return {"potential": False, "atoms": self.request.atoms}
         if self.request.potential is not None:
             return {"potential": self.request.potential, "potential_file": potential_file}
-        source = self.request.reusable_potential_version
-        if source is not None and not self.request.restart_scf:
+        versions = self._reused_versions()
+        if versions:
             # A string without potential_file selects ASE2SPRKKR's existing
             # POTFIL path: it references the original bytes without rewriting.
-            path, version = source
+            path, version = versions[0]
             if not version.available or not version.is_current(path):
                 raise PotentialVersionChanged(
                     f"Source potential changed before calculation: {path}"
@@ -148,6 +148,7 @@ class SprkkrExecution:
             logger.exception("Persistent-job change observer failed for %s", runner.id)
 
     def _execute(self, calculator: SPRKKR):
+        validate = self._validate_file_input if self._reused_versions() else None
         runner = self._create_runner(calculator)
         register_runner(self.cancellation, runner)
 
@@ -165,14 +166,6 @@ class SprkkrExecution:
             else:
                 self._status("Running…")
 
-        validate = None
-        if (
-            self.request.potential is False
-            or (self.request.potential is None
-                and self.request.reusable_potential_version is not None
-                and not self.request.restart_scf)
-        ):
-            validate = self._validate_file_input
         try:
             # The GUI already owns the worker thread. Run must execute here.
             result = self._with_mpi_warnings(lambda: wait_for_runner(
@@ -183,20 +176,19 @@ class SprkkrExecution:
             self._notify_persistent_job_changed(runner)
         return runner, result
 
+    def _reused_versions(self):
+        request = self.request
+        if request.potential is False:
+            if request.file_source is None:
+                raise SubmissionNotStarted("File-backed calculation has no validated input source.")
+            return request.file_source.versions
+        if request.potential is None and not request.restart_scf and request.reusable_potential_version is not None:
+            return (request.reusable_potential_version,)
+        return ()
+
     def _validate_file_input(self, manifest):
         """Verify all reused source bytes against their staged manifest entries."""
-        if self.request.potential is False:
-            source = self.request.file_source
-            if source is None:
-                raise SubmissionNotStarted("File-backed calculation has no validated input source.")
-            expected_versions = source.versions
-        else:
-            version = self.request.reusable_potential_version
-            if version is None or self.request.restart_scf or self.request.potential is not None:
-                raise SubmissionNotStarted("Calculation has no reusable source potential.")
-            expected_versions = (version,)
-
-        for path, expected in expected_versions:
+        for path, expected in self._reused_versions():
             staged = next((entry.version for entry in manifest.input_members
                            if entry.local_path == str(path)), None)
             if staged is None or staged != expected or not expected.is_current(path):
