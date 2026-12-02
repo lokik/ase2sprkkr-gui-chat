@@ -141,7 +141,7 @@ def edit_custom_parameters(
             input_parameters=parameters,
             directory=str(source_directory),
             state_id=None,
-            file_source=source,
+            source_versions=source.versions,
         )
     if request is None:
         return False

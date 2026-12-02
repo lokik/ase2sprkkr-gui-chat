@@ -11,7 +11,6 @@ from typing import Any
 from ase import Atoms
 from ase2sprkkr import PeriodicPotential, SPRKKRAtoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST
-from ase2sprkkr.sprkkr.input_sources import ExistingPotentialInput
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ase2sprkkr_gui.ase.copy import copy_for_edit
@@ -89,11 +88,13 @@ class CalculationRequest:
     # An explicit host Potential can be used without rebuilding it from a copy
     # of its atoms (which would lose its native SCFSTATUS).
     potential: Any | None = None
-    # Parsed and versioned source from an input file, not part of the workspace.
-    file_source: ExistingPotentialInput | None = None
-    # Exact native POTFIL backing the unchanged workspace state. A runner can
-    # reference its bytes directly instead of serializing the live Atoms again.
-    reusable_potential_version: tuple[Path, FileVersion] | None = None
+    # Exact native sources, primary first. Without state_id they belong to
+    # the native input parameters; otherwise they back the active workspace.
+    source_versions: tuple[tuple[Path, FileVersion], ...] = ()
+
+    def __post_init__(self):
+        if self.source_versions and (self.potential is not None or self.restart_scf):
+            raise ValueError("Reused potential files cannot be combined with a replacement or restart.")
 
 
 @dataclass(frozen=True)
@@ -391,7 +392,7 @@ class WorkspaceController(QObject):
     def structure_change_requires_scf_restart(self) -> bool:
         return self.is_scf_converged() or self.scf_status() not in (None, "START")
 
-    def reusable_potential_version(self) -> tuple[Path, FileVersion] | None:
+    def _reusable_source_versions(self) -> tuple[tuple[Path, FileVersion], ...]:
         """Return an exact POTFIL source only for an unedited, file-backed state.
 
         GUI edits create a new state without a source path. A restart must
@@ -400,19 +401,18 @@ class WorkspaceController(QObject):
         """
         structure = self.structure_state
         if (
-            structure.restarted
-            or structure.state_id is None
+            structure.state_id is None
             # Embedded runs have a distinct POTFIL (host) and POTFIL_CLU.
             # Reusing one path as a periodic POTFIL would be incorrect.
             or structure.atoms.info.get(EMBEDDING_HOST) is not None
             or self.has_unsaved_structure
         ):
-            return None
+            return ()
         state = self._results.state(structure.state_id)
         version = state.potential_version
         if state.potential_path is None or version is None or not version.available:
-            return None
-        return Path(state.potential_path).expanduser().absolute(), version
+            return ()
+        return ((Path(state.potential_path).expanduser().absolute(), version),)
 
     def create_calculation_request(self, parameters=None, *, restart_scf=False) -> CalculationRequest:
         """Capture workspace inputs before choosing the execution directory."""
@@ -440,7 +440,7 @@ class WorkspaceController(QObject):
             directory=directory or "",
             state_id=state_id,
             restart_scf=restart_scf,
-            reusable_potential_version=None if restart_scf else self.reusable_potential_version(),
+            source_versions=() if restart_scf else self._reusable_source_versions(),
         )
 
     @staticmethod
@@ -839,13 +839,13 @@ class WorkspaceController(QObject):
             directory = str(output_path.parent) if output_path is not None else None
         else:
             state_id = request.state_id
-            if (source := request.file_source) is not None:
-                path, version = source.versions[0]
+            if state_id is None and request.source_versions:
+                path, version = request.source_versions[0]
                 _, state_id = self._results.new_structure_state(
-                    source.potential.atoms,
+                    request.atoms,
                     potential_path=str(path),
                     potential_version=version,
-                    source_dependencies=source.versions[1:],
+                    source_dependencies=request.source_versions[1:],
                 )
             parameters = request.input_parameters
             directory = request.directory

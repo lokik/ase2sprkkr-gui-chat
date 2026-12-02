@@ -107,8 +107,8 @@ def test_file_based_submission_uses_geometry_from_validated_launch_files(tmp_pat
     source = load_existing_potential_input(parameters, tmp_path)
     manifest = _manifest_with_input_versions(source.versions)
     request = CalculationRequest(
-        Atoms("Cu"), parameters, str(tmp_path), None,
-        file_source=source,
+        source.potential.atoms, source.parameters, str(tmp_path), None,
+        source_versions=source.versions,
     )
     execution = SprkkrExecution(request, _Cancellation())
     launched = []
@@ -145,13 +145,13 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
     parameters.CONTROL.POTFIL_CLU = "cluster.pot"
     source = load_existing_potential_input(parameters, tmp_path)
 
-    calculator = SPRKKR(profile=SPRKKRProfile(mpi=False))
-    prepared = calculator.prepare(
-        atoms=source.potential.atoms,
-        input_parameters=source.parameters, potential=False,
-        directory=tmp_path, input_file="dos.inp", output_file=False,
-        empty_spheres=False,
+    request = CalculationRequest(
+        source.potential.atoms, source.parameters, str(tmp_path),
+        None, source_versions=source.versions,
     )
+    execution = SprkkrExecution(request, _Cancellation())
+    calculator = SPRKKR(profile=SPRKKRProfile(mpi=False))
+    prepared = calculator.prepare(**execution._file_arguments(prepare_only=True))
     runner = None
     try:
         runner = prepared.create_run(
@@ -169,11 +169,6 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
                 for entry in manifest.inputs if entry.local_path is not None
             ),
         )
-        request = CalculationRequest(
-            source.potential.atoms, source.parameters, str(tmp_path),
-            None, file_source=source,
-        )
-        execution = SprkkrExecution(request, _Cancellation())
         execution._validate_file_input(staged)
         path, version = source.versions[0]
         members = staged.input_members

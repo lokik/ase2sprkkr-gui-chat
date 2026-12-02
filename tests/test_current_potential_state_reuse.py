@@ -162,7 +162,6 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     from ase2sprkkr_gui.gui.application.historical_state import (
         resolve_historical_state,
     )
-    from ase2sprkkr.sprkkr.input_sources import ExistingPotentialInput
     from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
     import pytest
 
@@ -177,8 +176,7 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     )
     request = SimpleNamespace(
         potential=False, structure_id=None, state_id=None,
-        file_source=ExistingPotentialInput(SimpleNamespace(atoms=atoms), None,
-                                           ((primary, old), (host, host_version))),
+        atoms=atoms, source_versions=((primary, old), (host, host_version)),
         input_parameters=None, directory=str(tmp_path), restart_scf=False,
     )
     record = controller.adopt_result(loaded, request=request).record
