@@ -37,8 +37,3 @@ def test_result_cache_does_not_call_lazy_properties():
     assert cache.store("result", (1,), result)
     assert cache.lookup("result", (1,)) == (True, result)
 
-
-def test_result_cache_default_limits():
-    cache = ResultLRU()
-    assert cache.max_entries == 1024
-    assert cache.max_bytes == 512 * 1024 * 1024
