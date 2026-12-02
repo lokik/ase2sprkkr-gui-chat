@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QLabel, QTreeWidget, QTreeWidgetItem
+from PyQt6.QtWidgets import QApplication, QLabel, QTreeWidget, QTreeWidgetItem, QToolButton, QWidget
 
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldPlacement
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_runtime import ExpertTreeRuntime
@@ -29,6 +29,12 @@ def make_tree():
 def test_runtime_keeps_row_and_shape_together(application):
     tree, root, child = make_tree()
     runtime = ExpertTreeRuntime(tree)
+    grandchild = QTreeWidgetItem(["grandchild"])
+    child.addChild(grandchild)
+    runtime.set_value_widget(child, QWidget(tree))
+    tree.setItemWidget(child, 3, QToolButton(tree))
+    runtime.set_value_widget(grandchild, QWidget(tree))
+    runtime.register_option(("GRANDCHILD",), grandchild, ValueShape("leaf", "integer"))
     first, second = ("SCF", "NITER"), ("SCF", "MIX")
     shape = ValueShape("leaf", "real")
     runtime.register_option(first, child, ValueShape("leaf", "integer"))
@@ -37,6 +43,12 @@ def test_runtime_keeps_row_and_shape_together(application):
     assert runtime.option_row(second) == (child, shape)
     runtime.unregister_subtree(root, include_root=False)
     assert runtime.option_row(second) is None
+    assert runtime.option_row(("GRANDCHILD",)) is None
+    assert tree.itemWidget(child, 2) is None
+    assert tree.itemWidget(child, 3) is None
+    assert tree.itemWidget(grandchild, 2) is None
+    root.removeChild(child)
+    assert child.parent() is None
     tree.close()
 
 

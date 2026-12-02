@@ -96,13 +96,25 @@ def test_workspace_generations_are_independent(tmp_path):
         project.next(),
     )
 
-    controller.replace_structure(Atoms("Cu"))
+    atoms = Atoms("Cu")
+    controller.replace_structure(atoms, potential_path="Cu.pot")
     assert _generations(controller) == (
         structure.next(),
         inputs.next(),
         directory.next(),
         project.next(),
     )
+    with pytest.raises(AttributeError):
+        controller.atoms = Atoms("Fe")
+    with pytest.raises(AttributeError):
+        controller.potential_path = "Fe.pot"
+    assert controller.atoms is atoms
+    assert controller.potential_path == "Cu.pot"
+    structure_id, state_id = controller.structure_id, controller.state_id
+    assert structure_id is not None and state_id is not None
+    assert controller.replace_structure(None) is DocumentChange.APPLIED
+    assert controller.atoms is controller.structure_id is controller.state_id is controller.potential_path is None
+    assert controller.result_store.state(state_id).structure_id == structure_id
 
 
 def test_unrelated_context_change_does_not_stale_structure_edit(tmp_path):
@@ -148,51 +160,28 @@ def test_input_edit_depends_on_structure_but_not_context(tmp_path):
     )
 
 
-def test_conflict_resolver_can_reject_without_mutating_value(tmp_path):
+@pytest.mark.parametrize("accept", [False, True])
+def test_conflict_resolver_applies_or_rejects_one_atomic_commit(tmp_path, accept):
     conflicts = []
 
-    def reject(items):
+    def resolve(items):
         conflicts.append(items)
-        return False
+        return accept
 
-    controller = _controller(tmp_path, conflict_resolver=reject)
+    controller = _controller(tmp_path, conflict_resolver=resolve)
     generation = controller.input_parameters_generation
     newer = _Parameters("newer")
     controller.replace_input_parameters(newer)
-
-    change = controller.replace_input_parameters(
-        _Parameters("stale"),
-        expected_input_parameters_generation=generation,
-    )
-
-    assert change is DocumentChange.CANCELLED
-    assert controller.input_parameters is newer
-    assert len(conflicts) == 1
-    assert [item.component for item in conflicts[0]] == ["input parameters"]
-
-
-def test_conflict_resolver_can_force_one_atomic_commit(tmp_path):
-    conflicts = []
-
-    def accept(items):
-        conflicts.append(items)
-        return True
-
-    controller = _controller(tmp_path, conflict_resolver=accept)
-    generation = controller.input_parameters_generation
-    controller.replace_input_parameters(_Parameters("newer"))
     before = controller.input_parameters_generation
     replacement = _Parameters("chosen")
-
     change = controller.replace_input_parameters(
-        replacement,
-        expected_input_parameters_generation=generation,
+        replacement, expected_input_parameters_generation=generation,
     )
-
-    assert change is DocumentChange.APPLIED
-    assert controller.input_parameters is replacement
-    assert controller.input_parameters_generation == before.next()
+    assert change is (DocumentChange.APPLIED if accept else DocumentChange.CANCELLED)
+    assert controller.input_parameters is (replacement if accept else newer)
+    assert controller.input_parameters_generation == (before.next() if accept else before)
     assert len(conflicts) == 1
+    assert [item.component for item in conflicts[0]] == ["input parameters"]
 
 
 def test_multi_value_conflict_is_resolved_once(tmp_path):

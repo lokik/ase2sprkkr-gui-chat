@@ -62,30 +62,21 @@ def test_session_undo_redo_and_content_based_modified_state():
     session.set_value(path, initial, source_page="energy")
     assert not session.is_modified()
     assert session.undo_stack.canUndo()
-    application.processEvents()
-
-
-def test_replacement_is_one_atomic_command_and_failed_edit_is_not_recorded():
-    application = QApplication.instance() or QApplication([])
-    session = InputParametersSession(InputParameters.create("dos"))
-    original_ne = int(_first(session.value(("ENERGY", "NE"))))
+    session.undo_stack.clear()
     original_nktab = session.value(("TAU", "NKTAB"))
-
     candidate = session.result()
-    candidate.ENERGY.NE.set(original_ne + 5)
+    candidate.ENERGY.NE.set(initial + 5)
     candidate.TAU.NKTAB.set(original_nktab + 50)
     assert session.replace_parameters(candidate, text="Apply expert settings", source_page="expert")
     assert session.undo_stack.count() == 1
-
     session.undo_stack.undo()
-    assert int(_first(session.value(("ENERGY", "NE")))) == original_ne
+    assert int(_first(session.value(path))) == initial
     assert session.value(("TAU", "NKTAB")) == original_nktab
-
     count = session.undo_stack.count()
     with pytest.raises(Exception):
-        session.set_value(("ENERGY", "NE"), "not-an-integer", source_page="energy")
+        session.set_value(path, "not-an-integer", source_page="energy")
     assert session.undo_stack.count() == count
-    assert int(_first(session.value(("ENERGY", "NE")))) == original_ne
+    assert int(_first(session.value(path))) == initial
     application.processEvents()
 
 
@@ -134,32 +125,16 @@ def test_every_mirror_has_one_primary_location():
             assert all(path in primary for path in mirrors)
 
 
-def test_scf_accuracy_page_does_not_treat_plain_slab_as_layered_2d():
-    application = QApplication.instance() or QApplication([])
-    atoms = Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, False))
+@pytest.mark.parametrize("layered", [False, True])
+def test_scf_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(layered):
+    atoms = (semiinfinite_system(bulk("Cu", "sc", a=2.0), (0, 0)) if layered
+             else Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, False)))
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"), atoms=atoms)
-
-    assert dialog.editors_for(("TAU", "NKTAB"))
-    assert not dialog.editors_for(("TAU", "NKTAB2D"))
-    assert not dialog.editors_for(("TAU", "NKTAB3D"))
-
+    assert bool(dialog.editors_for(("TAU", "NKTAB"))) is not layered
+    for name in ("NKTAB2D", "NKTAB3D"):
+        assert bool(dialog.editors_for(("TAU", name))) is layered
     dialog.close()
-    application.processEvents()
-
-
-def test_scf_accuracy_page_uses_2d_kpoint_controls_for_layered_structure():
-    application = QApplication.instance() or QApplication([])
-    atoms = semiinfinite_system(bulk("Cu", "sc", a=2.0), (0, 0))
-    dialog = GuidedInputParametersDialog(
-        "scf", InputParameters.create("scf"), atoms=atoms
-    )
-
-    assert dialog.editors_for(("TAU", "NKTAB2D"))
-    assert dialog.editors_for(("TAU", "NKTAB3D"))
-    assert not dialog.editors_for(("TAU", "NKTAB"))
-
-    dialog.close()
-    application.processEvents()
+    QApplication.instance().processEvents()
 
 
 def test_scf_spec_covers_xband_and_common_input_groups():

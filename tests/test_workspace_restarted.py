@@ -76,11 +76,13 @@ def test_restart_or_structure_edit_overrides_native_convergence(edit):
 def test_only_active_scf_result_with_new_potential_clears_restart_override():
     controller = _controller()
     request = controller.create_calculation_request()
+    assert request.restart_scf is True
     new_atoms = _scf_atoms()
 
     for task, atoms in (("SCF", None), ("DOS", new_atoms)):
         adoption = controller.adopt_result(_loaded_result(task, atoms), request=request)
         assert not adoption.workspace_updated
+        assert adoption.record.restart_scf is True
         assert controller.restarted
         assert not controller.is_scf_converged()
 
