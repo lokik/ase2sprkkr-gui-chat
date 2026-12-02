@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QKeySequence, QMouseEvent, QResizeEvent, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
@@ -353,6 +353,10 @@ class ResultActionsWidget(QWidget):
         return self._row_count > 0
 
     @property
+    def presented_result_id(self) -> int | None:
+        return self._current_presentation.result_id if self._current_presentation is not None else None
+
+    @property
     def selected_result_id(self) -> int | None:
         """Return the selected provenance result, if any."""
         item = self._selector.currentItem()
@@ -386,7 +390,8 @@ class ResultActionsWidget(QWidget):
         item = self._find_result_item(result_id)
         if item is None:
             return False
-        self._selector.setCurrentItem(item)
+        with QSignalBlocker(self._selector):
+            self._selector.setCurrentItem(item)
         self._update_assignment_controls()
         return True
 
@@ -507,9 +512,7 @@ class ResultActionsWidget(QWidget):
         self._use_state_button.setToolTip(use_state.label if use_state else "")
         self._recompute_button.setEnabled(recompute is not None)
         self.open_result_window_button.setEnabled(
-            self._current_presentation is not None
-            and self._current_presentation.result_id is not None
-            and not self._single_result
+            self.presented_result_id is not None and not self._single_result
         )
         self._recompute_button.setText("Recompute")
         self._recompute_button.setToolTip(recompute.label if recompute else "")
@@ -523,9 +526,8 @@ class ResultActionsWidget(QWidget):
             self.useStateRequested.emit(result_id)
 
     def _request_result_window(self) -> None:
-        presentation = self._current_presentation
-        if presentation is not None and presentation.result_id is not None:
-            self.openResultWindowRequested.emit(presentation.result_id)
+        if (result_id := self.presented_result_id) is not None:
+            self.openResultWindowRequested.emit(result_id)
 
     def _recompute_selected(self) -> None:
         result_id = self.selected_result_id

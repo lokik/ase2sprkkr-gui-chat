@@ -32,10 +32,8 @@ class ResultActionsPresenter(QObject):
         super().__init__(parent)
         self._controller = controller
         self._widget = widget
-        self._selected_result_id: int | None = None
 
-        controller.structureChanged.connect(self.refresh)
-        controller.resultChanged.connect(self.refresh)
+        controller.resultViewChanged.connect(self.refresh)
         controller.resultSelectionRequested.connect(self.select_result)
         widget.selectionRequested.connect(self.select_result)
         widget.useStateRequested.connect(self._request_use_state)
@@ -44,29 +42,22 @@ class ResultActionsPresenter(QObject):
 
         self.refresh()
 
-    @property
-    def selected_result_id(self) -> int | None:
-        return self._selected_result_id
-
-    def refresh(self, *_args) -> None:
+    def refresh(self, selected_result_id: int | None = None) -> None:
         """Rebuild the complete result projection from current application state."""
         model = present_result_tree(
             self._controller.result_store,
             current_structure_id=self._controller.structure_id,
             current_state_id=self._controller.state_id,
-            selected_result_id=self._selected_result_id,
+            selected_result_id=selected_result_id if selected_result_id is not None else self._widget.presented_result_id,
         )
-        self._selected_result_id = model.selected_result_id
         self._widget.set_model(model)
 
     def select_result(self, result_id: int) -> None:
         """Change selection without rebuilding a tree already up to date."""
-        if result_id == self._selected_result_id:
+        if result_id == self._widget.presented_result_id:
             return
-        self._selected_result_id = result_id
         if not self._widget.select_result(result_id):
-            # The request may refer to a result not yet projected.
-            self.refresh()
+            self.refresh(result_id)
             return
         record = self._controller.result_store.result(result_id)
         self._widget.set_result(present_result_record(

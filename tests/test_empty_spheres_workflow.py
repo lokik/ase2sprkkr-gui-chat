@@ -71,7 +71,7 @@ def test_empty_sphere_update_publishes_found_count_and_new_state():
         WorkspaceState(atoms=original, potential_path="Fe.pot")
     )
     published = []
-    controller.resultChanged.connect(published.append)
+    controller.resultViewChanged.connect(published.append)
     generation = controller.structure_generation
     structure_id = controller.structure_id
     input_state_id = controller.state_id
@@ -96,7 +96,7 @@ def test_empty_sphere_update_publishes_found_count_and_new_state():
     assert record.structure_id == structure_id
     assert record.input_state_id == input_state_id
     assert record.output_state_id == controller.state_id
-    assert published == [record.result]
+    assert published == [None]
     assert controller.potential_path is None
     assert controller.structure_generation == generation.next()
 
