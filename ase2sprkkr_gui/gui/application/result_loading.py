@@ -110,7 +110,7 @@ def load_result_file(
     loader = cache if cache is not None else ResultLoader()
     return load_result(
         loader.load_file(path), fallback_directory=path.parent,
-        output_fallback=path, import_cache=cache,
+        output_fallback=path, import_cache=loader,
     )
 
 
@@ -163,34 +163,27 @@ def load_result(
 
     atoms, potential_error = None, None
     if potential is not None:
-        # The native result owns scientific interpretation and provenance.
-        # ResultLoader shares raw parses without changing that interpretation.
+        # The native result owns scientific interpretation. Reuse its loader
+        # and verify all directly observed source versions after parsing.
         try:
-            atoms = result.get_atoms(loader=import_cache or ResultLoader())
+            atoms = result.get_atoms(loader=import_cache if import_cache is not None else ResultLoader())
             if atoms is None:
                 raise ValueError(f"Potential contains no structure: {potential}")
-        except Exception as exc:  # noqa: BLE001 - corrupted native file
+            if dependency_error is not None:
+                raise dependency_error
+            if manifest is None:
+                for path, version in (*dependency_versions, (potential, pre_read_potential_version)):
+                    if version is not None and not version.is_current(path):
+                        raise PotentialVersionChanged(
+                            f"Source potential changed while the result was loaded: {path}"
+                        )
+        except Exception as exc:  # noqa: BLE001 - corrupted or changed native file
             atoms, potential_error = None, exc
-    if atoms is not None and dependency_error is not None:
-        atoms, potential_error = None, dependency_error
-    if atoms is not None and manifest is None:
-        for path, version in dependency_versions:
-            if not version.is_current(path):
-                atoms, potential_error = None, PotentialVersionChanged(
-                    f"Source potential changed while the result was loaded: {path}"
-                )
-                break
-    parsed_potential_version = None
-    if atoms is not None and pre_read_potential_version is not None:
-        try:
-            if manifest is None and not pre_read_potential_version.is_current(potential):
-                atoms, potential_error = None, PotentialVersionChanged(
-                    f"Potential changed while the result was loaded: {potential}"
-                )
-            elif pre_read_potential_version.available:
-                parsed_potential_version = pre_read_potential_version
-        except OSError as exc:
-            atoms, potential_error = None, exc
+    parsed_potential_version = (
+        pre_read_potential_version
+        if atoms is not None and pre_read_potential_version is not None
+        and pre_read_potential_version.available else None
+    )
     input_parameters, input_parameters_error = _load_input_parameters(result)
     directory = str(output.parent.resolve()) if output is not None else None
     return LoadedResult(
@@ -221,7 +214,7 @@ def load_companion_scf_result(
     path = Path(result.path_to("output")).resolve()
     return load_result(
         result, fallback_directory=path.parent, output_fallback=path,
-        import_cache=cache,
+        import_cache=loader,
     )
 
 
