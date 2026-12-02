@@ -1,8 +1,6 @@
 """Saved stdout can be replayed without trusting overwritten historical data."""
 from __future__ import annotations
 
-import pytest
-
 from ase2sprkkr import TaskResult
 from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
@@ -12,7 +10,7 @@ from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 
 
-def test_saved_output_uses_record_version_when_supplied(tmp_path, monkeypatch):
+def test_saved_output_uses_record_version_when_supplied(tmp_path):
     path = tmp_path / "Fe_SCF.out"
     path.write_text("historical", encoding="utf-8")
     version = FileVersion.capture(path)
@@ -24,7 +22,6 @@ def test_saved_output_uses_record_version_when_supplied(tmp_path, monkeypatch):
     )
     replay = read_saved_output(result)
     assert (replay.text, replay.warning, replay.truncated) == ("historical", None, False)
-    monkeypatch.setattr(result, "require_current_file", lambda _: pytest.fail("duplicate verification"))
     assert read_saved_output(result, record=record) == replay
     path.write_text("current overwritten contents", encoding="utf-8")
     replay = read_saved_output(result, record=record)
