@@ -484,7 +484,7 @@ class PersistentJobsController(QObject):
                 return
 
         dialog = DeleteRunRecordDialog(job, plan, view)
-        if plan is not None and plan.remote:
+        if plan is not None and plan.host:
             future = Future()
             dialog_ref = ref(dialog)
 
@@ -501,28 +501,21 @@ class PersistentJobsController(QObject):
         try:
             if dialog.exec() != dialog.DialogCode.Accepted:
                 return
-            selected_remote = dialog.selected_remote_files
-            shared_files = dialog.selected_shared_files
-            snapshots = dialog.selected_file_snapshots
-            remote_review = dialog.remote_review
+            local = dialog.confirmed_local
+            remote = dialog.confirmed_remote
         finally:
             dialog.deleteLater()
 
-        delete_files = bool(snapshots)
+        delete_files = local is not None
         remote_record = None
-        if selected_remote:
+        if remote is not None:
             try:
                 remote_record = self._source.capture_remote_cleanup(job_id)
             except Exception as exc:  # noqa: BLE001 - optional SSH cleanup
                 logger.warning("Cannot prepare remote cleanup for %s: %s", job_id, exc)
         kwargs = {"force": active}
         if delete_files:
-            kwargs.update(
-                delete_files=True,
-                expected_file_snapshots=snapshots,
-                expected_shared_files=shared_files,
-                allow_shared_files=bool(shared_files),
-            )
+            kwargs["confirmed"] = local
         try:
             run_modal_task(
                 view,
@@ -539,11 +532,11 @@ class PersistentJobsController(QObject):
 
         # Only after local cleanup and history removal succeeded. SSH errors
         # never propagate back into this workflow, including lost connections.
-        if selected_remote and remote_record is not None and remote_review is not None:
+        if remote_record is not None:
             def cleanup() -> None:
                 try:
                     results = self._source.cleanup_remote_files(
-                        remote_record, remote_review, selected_remote,
+                        remote_record, remote,
                     )
                     for item in results:
                         logger.info(

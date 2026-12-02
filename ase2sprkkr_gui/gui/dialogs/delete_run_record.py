@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
-    FileDeletionPlan, RemoteFileReview,
+    FileDeletionPlan,
 )
 from kkrunner.files.fingerprints import FileFingerprint
 
@@ -107,59 +107,19 @@ class DeleteRunRecordDialog(QDialog):
         root.addWidget(self.file_table, 1)
 
         self._selectable_rows: dict[str, QTreeWidgetItem] = {}
-        self._remote_rows: dict[str, QTreeWidgetItem] = {}
         self._remote_selectable: dict[str, QTreeWidgetItem] = {}
-        self._remote_review: RemoteFileReview | None = None
+        self._remote_review: FileDeletionPlan | None = None
+        self._remote_pending = None
         if plan is not None:
-            groups = (
-                (plan.select(kind="file", shared=False), "Only this record", "No other saved run references this file", False, True),
-                (plan.select(kind="file", shared=True), "Shared", "Referenced by other runs or imported results", False, True),
-                (plan.select(kind="directory", shared=False), "Directory — recursive", "Delete directory and all its contents", False, True),
-                (plan.select(kind="directory", shared=True), "Shared directory — recursive", "Deleting this directory affects other saved runs", False, True),
-                (plan.select(status="skipped"), "Cannot delete", "Symlink or special file", False, False),
-                (plan.select(status="missing"), "Missing", "File does not exist", False, False),
-                (({"path": path} for path in plan.remote), "SSH — checking", "Checking remote file metadata (local cleanup is available immediately)", True, False),
-            )
-            for items, status, reason, remote, selectable in groups:
-                for snapshot in items:
-                    filename = snapshot["path"]
-                    referrers = (
-                        plan.referrers(filename) if "Shared" in status else ()
-                    )
-                    references = (
-                        f"Shared ({len(referrers)} other reference(s))"
-                        if referrers else status
-                    )
-                    tooltip = (
-                        "Also referenced by:\n" + "\n".join(referrers)
-                        if referrers else reason
-                    )
-                    row = QTreeWidgetItem([
-                        filename,
-                        _last_modified(
-                            FileFingerprint(*snapshot["fingerprint"]).mtime_ns if selectable else None,
-                            remote=remote,
-                        ),
-                        references,
-                    ])
-                    row.setToolTip(0, filename)
-                    row.setToolTip(2, tooltip)
-                    # QTreeWidgetItem is user-checkable by default in Qt:
-                    # explicitly disable every unsafe or uninspected row.
-                    row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
-                    if selectable and job.is_final:
-                        row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                        row.setCheckState(0, Qt.CheckState.Unchecked)
-                        self._selectable_rows[filename] = row
-                    if remote:
-                        self._remote_rows[filename] = row
-                    self.file_table.addTopLevelItem(row)
-                    if selectable and snapshot["kind"] == "directory":
-                        self._add_directory_contents(row, snapshot)
+            self._add_observations(plan, self._selectable_rows if job.is_final else None)
+            if plan.host:
+                self._remote_pending = QTreeWidgetItem(["SSH — checking", "—", plan.host])
+                self._remote_pending.setFlags(self._remote_pending.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+                self.file_table.addTopLevelItem(self._remote_pending)
         if not self.file_table.topLevelItemCount():
-            self.file_table.addTopLevelItem(
-                QTreeWidgetItem(["(no referenced files available)", "—", "—"])
-            )
+            row = QTreeWidgetItem(["(no referenced files available)", "—", "—"])
+            row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            self.file_table.addTopLevelItem(row)
         self.file_table.itemChanged.connect(self._update_selection_summary)
 
         selection_buttons = QHBoxLayout()
@@ -207,6 +167,33 @@ class DeleteRunRecordDialog(QDialog):
         root.addWidget(buttons)
         self._update_selection_summary()
 
+    def _add_observations(self, plan, selectable, *, remote=False):
+        for snapshot in plan.observations:
+            path, status = snapshot["path"], snapshot["status"]
+            shared = path in plan.shared_referrers
+            labels = plan.referrers(path)
+            text = snapshot.get("message", status) if status != "ok" else (
+                f"Shared ({len(labels)} other reference(s))" if shared else "Only this record"
+            )
+            if remote:
+                text = f"SSH · {plan.host} · {text}"
+            if status == "ok" and snapshot["kind"] == "directory":
+                text += " · directory (recursive)"
+            row = QTreeWidgetItem([
+                path, _last_modified(FileFingerprint(*snapshot["fingerprint"]).mtime_ns
+                                     if status == "ok" else None, remote=remote), text,
+            ])
+            row.setToolTip(0, path)
+            row.setToolTip(2, "Also referenced by:\n" + "\n".join(labels) if labels else text)
+            row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            if status == "ok" and selectable is not None:
+                row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                row.setCheckState(0, Qt.CheckState.Unchecked)
+                selectable[path] = row
+                if snapshot["kind"] == "directory":
+                    self._add_directory_contents(row, snapshot)
+            self.file_table.addTopLevelItem(row)
+
     @staticmethod
     def _add_directory_contents(
         row: QTreeWidgetItem, snapshot: dict,
@@ -246,8 +233,14 @@ class DeleteRunRecordDialog(QDialog):
         ) if self._plan is not None else ()
 
     @property
-    def remote_review(self) -> RemoteFileReview | None:
-        return self._remote_review
+    def confirmed_local(self) -> FileDeletionPlan | None:
+        paths = self.selected_files
+        return self._plan.confirmed(paths) if paths else None
+
+    @property
+    def confirmed_remote(self) -> FileDeletionPlan | None:
+        paths = self.selected_remote_files
+        return self._remote_review.confirmed(paths) if paths else None
 
     @property
     def selected_remote_files(self) -> tuple[str, ...]:
@@ -258,16 +251,13 @@ class DeleteRunRecordDialog(QDialog):
 
     @property
     def selected_remote_shared_files(self) -> tuple[str, ...]:
-        shared = () if self._remote_review is None else self._remote_review.referrers
+        shared = () if self._remote_review is None else self._remote_review.shared_referrers
         return tuple(sorted(set(self.selected_remote_files).intersection(shared)))
 
     @property
     def selected_remote_snapshots(self) -> tuple[dict, ...]:
         selected = set(self.selected_remote_files)
-        return (
-            tuple(item for item in self._remote_review.snapshots if item["path"] in selected)
-            if self._remote_review is not None else ()
-        )
+        return tuple(item for item in self._remote_review.observations if item["path"] in selected) if self._remote_review else ()
 
     @pyqtSlot(object)
     def _receive_remote_preview(self, future) -> None:
@@ -280,47 +270,26 @@ class DeleteRunRecordDialog(QDialog):
         else:
             self.set_remote_preview(review)
 
-    def set_remote_preview(self, review: RemoteFileReview) -> None:
-        """Update remote rows on the Qt thread after background SSH inspection."""
+    def set_remote_preview(self, review: FileDeletionPlan) -> None:
         self._remote_review = review
-        snapshots = {snapshot["path"]: snapshot for snapshot in review.snapshots}
-        reasons = dict(review.unavailable)
         self.file_table.blockSignals(True)
         try:
-            for path, row in self._remote_rows.items():
-                snapshot = snapshots.get(path)
-                if snapshot is None:
-                    row.setText(2, "SSH — " + reasons.get(path, "Unavailable"))
-                    row.setToolTip(2, "Not selectable for deletion")
-                    continue
-                other = review.referrers_for(path)
-                row.setText(
-                    1, _last_modified(FileFingerprint(*snapshot["fingerprint"]).mtime_ns, remote=True)
-                )
-                row.setText(
-                    2, f"SSH · shared ({len(other)} other reference(s))"
-                    if path in review.referrers else f"SSH · {review.host} · unshared",
-                )
-                row.setToolTip(
-                    2, ("Referenced by:\n" + "\n".join(other)) if other
-                    else ("Referenced by other saved records" if path in review.referrers
-                          else f"On SSH host {review.host}; no other saved references"),
-                )
-                row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                row.setCheckState(0, Qt.CheckState.Unchecked)
-                if snapshot["kind"] == "directory":
-                    self._add_directory_contents(row, snapshot)
-                    row.setText(2, row.text(2) + " · directory (recursive)")
-                self._remote_selectable[path] = row
+            if self._remote_pending is not None:
+                self.file_table.takeTopLevelItem(self.file_table.indexOfTopLevelItem(self._remote_pending))
+                self._remote_pending = None
+            self._add_observations(review, self._remote_selectable, remote=True)
+            if not self.file_table.topLevelItemCount():
+                row = QTreeWidgetItem(["(no referenced files available)", "—", "—"])
+                row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+                self.file_table.addTopLevelItem(row)
         finally:
             self.file_table.blockSignals(False)
         self._update_selection_summary()
 
     def set_remote_error(self, message: str) -> None:
-        """SSH inspection failure is informational, not a deletion blocker."""
-        for row in self._remote_rows.values():
-            row.setText(2, "SSH unavailable — kept")
-            row.setToolTip(2, message)
+        if self._remote_pending is not None:
+            self._remote_pending.setText(2, "SSH unavailable — kept")
+            self._remote_pending.setToolTip(2, message)
         self._update_selection_summary()
 
     @property
@@ -347,11 +316,8 @@ class DeleteRunRecordDialog(QDialog):
         self._select(set(), set())
 
     def select_unshared_files(self) -> None:
-        remote = (
-            set() if self._remote_review is None
-            else {item["path"] for item in self._remote_review.snapshots}
-                 - set(self._remote_review.referrers)
-        )
+        remote = set(self._remote_selectable).difference(
+            self._remote_review.shared_referrers if self._remote_review else ())
         self._select(
             set(self._selectable_rows).difference(self._plan.shared_referrers if self._plan else ()), remote,
         )
@@ -402,7 +368,7 @@ class DeleteRunRecordDialog(QDialog):
                 details.extend(
                     f"SSH: {path}\n  " +
                     "\n  ".join(
-                        self._remote_review.referrers_for(path)
+                        self._remote_review.referrers(path)
                         or ("Other saved record",)
                     )
                     for path in shared_remote
