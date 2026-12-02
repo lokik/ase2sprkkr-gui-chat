@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,13 +50,13 @@ class ResultPresentation:
     scientific_values: tuple[ResultValuePresentation, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass
 class ResultTreeNode:
     """Qt-independent node in the calculation-result selector."""
 
     label: str
     result_id: int | None = None
-    children: tuple["ResultTreeNode", ...] = ()
+    children: list["ResultTreeNode"] = field(default_factory=list)
     structure_id: int | None = None
 
 
@@ -66,22 +67,6 @@ class ResultTreeModel:
     roots: tuple[ResultTreeNode, ...] = ()
     selected_result_id: int | None = None
     selected: ResultPresentation | None = None
-
-
-@dataclass
-class _MutableTreeNode:
-    label: str
-    result_id: int | None = None
-    children: list["_MutableTreeNode"] = field(default_factory=list)
-    structure_id: int | None = None
-
-    def freeze(self) -> ResultTreeNode:
-        return ResultTreeNode(
-            self.label,
-            self.result_id,
-            tuple(child.freeze() for child in self.children),
-            self.structure_id,
-        )
 
 
 def _result_label(record: ResultRecord) -> str:
@@ -226,38 +211,39 @@ def present_result_tree(
     selected_result_id: int | None = None,
 ) -> ResultTreeModel:
     """Project exact provenance into a Qt-independent selector tree."""
-    result_nodes: dict[int, _MutableTreeNode] = {}
-    records: dict[int, ResultRecord] = {}
-    directory_nodes: list[_MutableTreeNode] = []
+    result_nodes: dict[int, ResultTreeNode] = {}
+    directory_nodes: list[ResultTreeNode] = []
 
     for directory in store.import_directories:
         imported = store.imported_results(directory)
         if not imported:
             continue
-        directory_node = _MutableTreeNode(directory or "(unknown directory)")
+        directory_node = ResultTreeNode(directory or "(unknown directory)")
         directory_nodes.append(directory_node)
         # Imported files do not establish an execution lineage. Only recorded
         # native relationships may attach a later calculation to these nodes.
         for record in imported:
-            records[record.id] = record
-            node = _MutableTreeNode(_result_label(record), result_id=record.id)
+            node = ResultTreeNode(_result_label(record), result_id=record.id)
             result_nodes[record.id] = node
             directory_node.children.append(node)
 
-    roots: list[_MutableTreeNode] = []
+    roots: list[ResultTreeNode] = []
     formula_counts: dict[str, int] = {}
+    by_structure = defaultdict(list)
+    for record in reversed(store.results):
+        if record.structure_id is not None and not record.imported:
+            by_structure[record.structure_id].append(record)
     for structure in store.structures:
-        structure_records = store.structure_results(structure.id)
+        structure_records = by_structure.get(structure.id, ())
         if not structure_records:
             continue
 
-        structure_node = _MutableTreeNode(
+        structure_node = ResultTreeNode(
             structure.formula,
             structure_id=structure.id,
         )
         for record in structure_records:
-            records[record.id] = record
-            node = _MutableTreeNode(_result_label(record), result_id=record.id)
+            node = ResultTreeNode(_result_label(record), result_id=record.id)
             result_nodes[record.id] = node
 
             if record.task_name in {"scf", "empty_spheres"}:
@@ -278,26 +264,25 @@ def present_result_tree(
     roots.extend(directory_nodes)
 
     if store.unstructured_results:
-        unknown = _MutableTreeNode("Unknown structure")
+        unknown = ResultTreeNode("Unknown structure")
         roots.append(unknown)
         for record in store.unstructured_results:
-            records[record.id] = record
-            node = _MutableTreeNode(_result_label(record), result_id=record.id)
+            node = ResultTreeNode(_result_label(record), result_id=record.id)
             unknown.children.append(node)
             result_nodes[record.id] = node
 
-    target_id = selected_result_id if selected_result_id in records else None
+    target_id = selected_result_id if selected_result_id in result_nodes else None
     if target_id is None:
         active = store.latest_result_for_state(current_state_id)
-        if active is not None and active.id in records:
+        if active is not None and active.id in result_nodes:
             target_id = active.id
-    if target_id is None and records:
-        target_id = max(records)
+    if target_id is None and result_nodes:
+        target_id = max(result_nodes)
 
     selected = (
         present_result_record(
             store,
-            records[target_id],
+            store.result(target_id),
             current_structure_id=current_structure_id,
             current_state_id=current_state_id,
         )
@@ -305,7 +290,7 @@ def present_result_tree(
         else None
     )
     return ResultTreeModel(
-        roots=tuple(root.freeze() for root in roots),
+        roots=tuple(roots),
         selected_result_id=target_id,
         selected=selected,
     )
