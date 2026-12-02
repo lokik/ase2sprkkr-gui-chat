@@ -377,6 +377,14 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(monkeypatch, t
 
 def test_embedded_global_preview_shows_distant_sites_without_allowing_picking():
     dialog = BuildEmbeddingDialog(host())
+    destination = HostSite(0, (0, -1, 0))
+    click_cell(dialog, destination.cell_index)
+    assert dialog._local_sites == [destination]
+    assert dialog._selected_cell == destination.cell_index
+    assert dialog._selected_site == destination
+    assert HostSite(0, (-1, -1, 0)) not in dialog._highlighted
+    dialog.cell_rings.setValue(3)
+    assert dialog._local_sites == [destination]
     outside = HostSite(0, (15, -3, 2))
     dialog.draft.include([outside])
     dialog._render()
@@ -449,14 +457,6 @@ def test_radial_data_reset_requires_explicit_authorization():
     changed = edit.to_atoms(allow_radial_reset=True)
     assert changed.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
     assert cluster.sites[0].occupation.to_dict(True) == {"Cu": 1.0}
-
-
-def test_cell_rings_are_wigner_seitz_rings_about_the_origin():
-    dialog = BuildEmbeddingDialog(host())
-    for rings, count in ((0, 1), (1, 5), (2, 13)):
-        dialog.cell_rings.setValue(rings)
-        assert len(dialog.cells._cells) == count
-        assert (0, 0, 0) in dialog.cells._cells
 
 
 def test_unchanged_embedding_editor_does_not_restart_workspace(monkeypatch):
@@ -1007,20 +1007,6 @@ def test_2d_multilayer_detail_contains_entire_transition_region_of_one_cell():
     assert len(dialog._rendered_sites) == 40 * n_cells
 
 
-def test_detail_follows_grid_selection_and_is_independent_of_viewport_size():
-    dialog = BuildEmbeddingDialog(host())
-    destination = HostSite(0, (0, -1, 0))
-    click_cell(dialog, destination.cell_index)
-    dialog._render_local()
-    assert dialog._local_sites == [destination]
-    assert dialog._selected_cell == destination.cell_index
-    assert dialog._selected_site == destination
-    assert HostSite(0, (-1, -1, 0)) not in dialog._highlighted
-    dialog.cell_rings.setValue(3)
-    dialog._render_local()
-    assert dialog._local_sites == [destination]
-
-
 @pytest.mark.parametrize("dimension,scope", [(2, 1), (3, 0)])
 def test_cell_ring_spin_redraws_context_without_manual_render(dimension, scope):
     from PyQt6.QtCore import Qt
@@ -1032,6 +1018,8 @@ def test_cell_ring_spin_redraws_context_without_manual_render(dimension, scope):
         parent.pbc = (True, True, False)
     dialog = BuildEmbeddingDialog(parent)
     dialog.cell_rings.setValue(0)
+    if dimension == 3:
+        assert set(dialog.cells._cells) == {(0, 0, 0)}
     dialog.global_scope.setCurrentIndex(scope)
     dialog.show()
     QApplication.processEvents()
@@ -1053,6 +1041,11 @@ def test_cell_ring_spin_redraws_context_without_manual_render(dimension, scope):
             break
     assert expected in draws
     assert not np.array_equal(before, np.asarray(preview.canvas.buffer_rgba()))
+    if dimension == 3:
+        assert len(dialog.cells._cells) == 5
+        assert (0, 0, 0) in dialog.cells._cells
+        dialog.cell_rings.setValue(2)
+        assert len(dialog.cells._cells) == 13 and (0, 0, 0) in dialog.cells._cells
     assert dialog.undo_stack.count() == 0
 
 
@@ -1140,31 +1133,6 @@ def test_cell_map_draws_symmetric_outlines_above_adjacent_cells():
     )
 
 
-def test_2d_transition_region_excludes_leads_but_whole_host_shows_them():
-    from ase2sprkkr.sprkkr.atoms_region import AtomsRegion
-
-    atoms = Atoms(
-        "Cu3", positions=[[0, 0, 0], [0, 0, 2], [0, 0, 4]],
-        cell=[2, 2, 12], pbc=(True, True, False),
-    )
-    atoms.regions = {
-        name: AtomsRegion(name, slice(i, i + 1), atoms.cell, atoms=atoms, add=False)
-        for i, name in enumerate(("left", "central", "right"))
-    }
-    dialog = BuildEmbeddingDialog(atoms)
-    assert dialog.draft.allowed == frozenset({1})
-    dialog._render()
-    cells = 13
-    assert dialog._local_sites == [HostSite(1, (0, 0))]
-    assert all(site.original_site == 1 for site in dialog._local_sites)
-    assert len(dialog._rendered_sites) == 3 * cells
-
-    dialog.global_scope.setCurrentIndex(1)
-    dialog._render_global()
-    assert len(dialog._rendered_sites) == cells
-    assert all(site.original_site == 1 for site in dialog._rendered_sites)
-
-
 @pytest.mark.parametrize("dimension,projection", [(2, 0), (3, 0), (3, 1), (3, 2), (2, 3)])
 def test_real_preview_click_selects_matching_table_site_and_edits_only_it(
     dimension, projection,
@@ -1224,7 +1192,8 @@ def test_2d_detail_fit_excludes_lead_positions_and_vacuum():
         cell=[2, 2, 300], pbc=(True, True, False),
     )
     atoms.regions = {
-        "central": AtomsRegion("central", slice(1, 3), atoms.cell, atoms=atoms, add=False)
+        name: AtomsRegion(name, region, atoms.cell, atoms=atoms, add=False)
+        for name, region in (("left", slice(0, 1)), ("central", slice(1, 3)), ("right", slice(3, 4)))
     }
     dialog = BuildEmbeddingDialog(atoms)
     dialog._render()
@@ -1233,6 +1202,11 @@ def test_2d_detail_fit_excludes_lead_positions_and_vacuum():
     assert set(corners[:, 2]) == {1, 3}
     assert np.ptp(dialog.local_preview._positions[:, 2]) == 2
     assert np.ptp(dialog.global_preview._positions[:, 2]) == 200
+    assert dialog.draft.allowed == frozenset({1, 2})
+    assert len(dialog._rendered_sites) == 4 * 13
+    dialog.global_scope.setCurrentIndex(1)
+    assert len(dialog._rendered_sites) == 2 * 13
+    assert {site.original_site for site in dialog._rendered_sites} == {1, 2}
 
 
 def test_preview_keeps_zoom_and_orientation_when_editing_occupation():
