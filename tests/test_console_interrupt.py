@@ -84,6 +84,41 @@ def test_cancelled_exit_and_cancelled_save_preserve_workspace(tmp_path, monkeypa
     assert gui.controller.has_unsaved_structure
 
 
+def test_discard_exits_without_saving(tmp_path, monkeypatch):
+    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    gui.controller.replace_structure(Atoms("Fe"))
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
+    )
+    assert gui.request_exit()
+    assert gui.controller.has_unsaved_structure
+
+
+def test_save_exit_uses_both_existing_file_flows(tmp_path, monkeypatch):
+    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    gui.controller.replace_structure(Atoms("Fe"))
+    gui.controller.replace_input_parameters(object())
+    writes = []
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save
+    )
+
+    def save_structure(controller, _recent, _parent):
+        writes.append("structure")
+        return controller.mark_structure_saved(controller.structure_generation)
+
+    def save_input(controller, _recent, _parent):
+        writes.append("input")
+        return controller.mark_input_parameters_saved(controller.input_parameters_generation)
+
+    monkeypatch.setattr(file_flows, "save_structure", save_structure)
+    monkeypatch.setattr(file_flows, "save_input_parameters", save_input)
+    assert gui.request_exit()
+    assert writes == ["structure", "input"]
+    assert not gui.controller.has_unsaved_structure
+    assert not gui.controller.has_unsaved_input_parameters
+
+
 def test_loaded_structure_exits_without_save_prompt(tmp_path, monkeypatch):
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     file_path = tmp_path / "Fe.cif"
