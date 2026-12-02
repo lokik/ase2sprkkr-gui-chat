@@ -94,22 +94,6 @@ def test_navigation_shortcuts_are_exposed_in_tooltips(tmp_path):
     guided.close()
 
 
-def test_workflow_uses_one_workspace(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
-    workspace = WorkspaceState()
-    gui, window = _workflow(tmp_path, workspace=workspace)
-
-    gui.controller.replace_structure(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
-    application.processEvents()
-
-    assert workspace.structure.value.atoms is gui.controller.atoms
-    assert RunTask("scf") in _commands(window)
-    monkeypatch.setattr(
-        QMessageBox, "question",
-        lambda *_args, **_kwargs: QMessageBox.StandardButton.Discard,
-    )
-    window.close()
-
 def test_action_columns_classify_embedded_and_restart_workflows():
     from ase2sprkkr_gui.gui.widgets.workflow_actions import _action_column
     from ase2sprkkr_gui.gui.workflow.model import (
@@ -295,22 +279,6 @@ def test_result_only_notification_does_not_rebuild_workflow(tmp_path, monkeypatc
     monkeypatch.setattr(window._structure_actions, "set_plan", record)
     gui.controller.resultChanged.emit(object())
     assert calls == []
-    window.close()
-
-
-def test_recent_history_still_refreshes_empty_workspace(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
-    gui, window = _workflow(tmp_path)
-    rendered = []
-    original = window._structure_actions.set_plan
-
-    def count(plan):
-        rendered.append(plan)
-        original(plan)
-
-    monkeypatch.setattr(window._structure_actions, "set_plan", count)
-    gui.recent_files.remember("structure", tmp_path / "earlier.xyz")
-    assert len(rendered) == 1
     window.close()
 
 

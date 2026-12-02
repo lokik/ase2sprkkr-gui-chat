@@ -199,7 +199,7 @@ def test_snapshot_restores_embedded_occupations_positions_and_host_reference():
     draft.set_occupation([site], {"Fe": 0.75, "Ni": 0.25})
     draft.set_displacement([site], [0, 0, 0.1])
     original = draft.to_atoms()
-    selected = HostSite(0, (1, 0, 0))
+    selected = HostSite(0, (2, 0, 0))
     set_cluster_center(original, selected)
     snapshot = StructureSnapshot.capture(original)
     restored = snapshot.to_atoms()
@@ -209,7 +209,7 @@ def test_snapshot_restores_embedded_occupations_positions_and_host_reference():
     assert restored.sites[0].embedding.cell_index == (1, 0, 0)
     np.testing.assert_allclose(restored.positions, original.positions)
     assert detect_structure_kind(restored) == "0d"
-    assert restored.info[GUI_CLUSTER_CENTER] == (0, 1, 0, 0, 0, 0)
+    assert restored.info[GUI_CLUSTER_CENTER] == (0, 2, 0, 0, 0, 0)
     assert EmbeddingDraft(parent, restored).center == selected
 
 

@@ -14,100 +14,43 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
-def test_profile_form_exposes_all_execution_types():
+def test_profile_form_serializes_and_explains_each_execution_type():
     _application = _app()
     form = ProfileForm()
-
-    kinds = [form.kind.itemData(index) for index in range(form.kind.count())]
-    labels = [form.kind.itemText(index) for index in range(form.kind.count())]
-
-    assert kinds == ["local", "ssh", "psij", "ssh-psij"]
-    assert labels == [
-        "Local computer",
-        "Remote computer (SSH)",
-        "Workload manager (PSI/J)",
-        "Remote workload manager (SSH + PSI/J)",
+    cases = (
+        ("local", "Local computer", "Run directly on this computer."),
+        ("ssh", "Remote computer (SSH)", "Run on another computer over SSH with the KKRunner supervisor."),
+        ("psij", "Workload manager (PSI/J)", "Submit the calculation to a workload manager accessible from this computer."),
+        ("ssh-psij", "Remote workload manager (SSH + PSI/J)", "Connect to a remote cluster over SSH and submit the calculation to its workload manager."),
+    )
+    assert [(form.kind.itemData(i), form.kind.itemText(i)) for i in range(form.kind.count())] == [
+        (kind, label) for kind, label, _ in cases
     ]
-    form.close()
-
-
-def test_profile_form_explains_selected_run_target():
-    _application = _app()
-    form = ProfileForm()
-
-    expected = {
-        "local": "Run directly on this computer.",
-        "ssh": "Run on another computer over SSH with the KKRunner supervisor.",
-        "psij": (
-            "Submit the calculation to a workload manager accessible from this computer."
-        ),
-        "ssh-psij": (
-            "Connect to a remote cluster over SSH and submit the calculation "
-            "to its workload manager."
-        ),
-    }
-    for kind, description in expected.items():
+    for kind, _, description in cases:
         form.kind.setCurrentIndex(form.kind.findData(kind))
+        ssh = "ssh" in kind
+        psij = "psij" in kind
         assert form.run_target_description.text() == description
-
-    form.close()
-
-
-def test_profile_form_serializes_all_execution_types():
-    _application = _app()
-    form = ProfileForm()
-
-    form.kind.setCurrentIndex(form.kind.findData("local"))
-    assert form.values()["executor"] == "local"
-
-    form.kind.setCurrentIndex(form.kind.findData("ssh"))
-    form.host.setText("user@cluster")
-    ssh = form.values()
-    assert ssh["executor"] == "ssh"
-    assert ssh["host"] == "user@cluster"
-    assert "psij_backend" not in ssh
-
-    form.kind.setCurrentIndex(form.kind.findData("psij"))
-    form.psij_backend.setText("slurm")
-    psij = form.values()
-    assert psij["executor"] == "psij"
-    assert psij["psij_backend"] == "slurm"
-    assert "host" not in psij
-
-    form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
-    combined = form.values()
-    assert combined["executor"] == "ssh"
-    assert combined["host"] == "user@cluster"
-    assert combined["psij_backend"] == "slurm"
-    assert combined["backend"] == "psij"
-    form.close()
-
-
-def test_profile_form_shows_only_backend_specific_sections():
-    _application = _app()
-    form = ProfileForm()
-
-    form.kind.setCurrentIndex(form.kind.findData("local"))
-    assert form.ssh_box.isHidden()
-    assert form.host.isHidden()
-    assert form.psij_box.isHidden()
-    assert form.psij_backend.isHidden()
-
-    form.kind.setCurrentIndex(form.kind.findData("ssh"))
-    assert not form.ssh_box.isHidden()
-    assert not form.host.isHidden()
-    assert form.psij_box.isHidden()
-    assert form.psij_backend.isHidden()
-
-    form.kind.setCurrentIndex(form.kind.findData("psij"))
-    assert form.ssh_box.isHidden()
-    assert not form.psij_box.isHidden()
-
-    form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
-    assert not form.ssh_box.isHidden()
-    assert not form.host.isHidden()
-    assert not form.psij_box.isHidden()
-    assert not form.psij_backend.isHidden()
+        assert form.ssh_box.isHidden() == (not ssh)
+        assert form.host.isHidden() == (not ssh)
+        assert form.psij_box.isHidden() == (not psij)
+        assert form.psij_backend.isHidden() == (not psij)
+        if ssh:
+            form.host.setText("user@cluster")
+        if psij:
+            form.psij_backend.setText("slurm")
+        values = form.values()
+        assert values["executor"] == ("ssh" if ssh else kind)
+        if ssh:
+            assert values["host"] == "user@cluster"
+        if psij:
+            assert values["psij_backend"] == "slurm"
+        else:
+            assert "psij_backend" not in values
+        if not ssh and psij:
+            assert "host" not in values
+        if ssh and psij:
+            assert values["backend"] == "psij"
     form.close()
 
 

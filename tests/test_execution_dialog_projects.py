@@ -72,12 +72,15 @@ def test_unknown_active_project_falls_back_to_unassigned(application, tmp_path):
     dialog.close()
 
 
+@pytest.mark.parametrize("nested", [False, True])
 def test_create_project_in_execution_dialog_is_selected_and_persisted(
-    application, monkeypatch, tmp_path
+    application, monkeypatch, tmp_path, nested,
 ):
     repository = ProjectRepository(tmp_path / "projects")
+    parent = repository.create("Materials") if nested else None
+    parent_id = parent.id if parent else None
     dialog = ProfileSelectionDialog(
-        project_repository=repository, directory=str(tmp_path)
+        project_repository=repository, active_project_id=parent_id, directory=str(tmp_path)
     )
     monkeypatch.setattr(
         ProjectEditDialog, "exec",
@@ -86,11 +89,11 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     dialog.new_project_button.click()
 
     created_id = dialog.project_id()
-    assert created_id is not None
+    assert created_id is not None and created_id != parent_id
     assert repository.project(created_id).name == "New calculation"
-    assert repository.project(created_id).parent_id is None
-    assert dialog.project_selector.currentText() == "New calculation"
-    assert dialog.project_selector.count() == 2
+    assert repository.project(created_id).parent_id == parent_id
+    assert dialog.project_selector.currentText() == ("Materials / " if nested else "") + "New calculation"
+    assert dialog.project_selector.count() == 2 + nested
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
@@ -101,30 +104,6 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     )
     assert again.project_selector.findData(created_id) >= 0
     again.close()
-
-
-def test_create_subproject_under_current_selection(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    parent = repository.create("Materials")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=parent.id,
-        directory=str(tmp_path),
-    )
-    monkeypatch.setattr(
-        ProjectEditDialog, "exec",
-        lambda self: (self.name_edit.setText("Fe") or self.DialogCode.Accepted),
-    )
-    dialog.new_project_button.click()
-
-    child_id = dialog.project_id()
-    assert child_id is not None and child_id != parent.id
-    assert repository.project(child_id).parent_id == parent.id
-    assert dialog.project_selector.currentText() == "Materials / Fe"
-    assert dialog.project_selector.count() == 3
-    dialog.close()
 
 
 def test_cancel_create_project_preserves_selection(
@@ -657,8 +636,9 @@ def test_editing_project_to_current_directory_disables_assignment(
     dialog.close()
 
 
+@pytest.mark.parametrize("accepted", [True, False])
 def test_run_dialog_manages_profiles_without_opening_all_settings(
-    application, monkeypatch, tmp_path
+    application, monkeypatch, tmp_path, accepted,
 ):
     from PyQt6.QtWidgets import QDialog
 
@@ -677,8 +657,8 @@ def test_run_dialog_manages_profiles_without_opening_all_settings(
             events.append("open")
 
         def exec(self):
-            events.append("accept")
-            return QDialog.DialogCode.Accepted
+            events.append("accept" if accepted else "cancel")
+            return QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(profiles_module, "ProfilesDialog", ProfileEditor)
     monkeypatch.setattr(
@@ -687,34 +667,7 @@ def test_run_dialog_manages_profiles_without_opening_all_settings(
     )
     dialog.edit_profiles_button.click()
 
-    assert events == ["open", "accept", ("reload", selected)]
-    dialog.close()
-
-
-def test_cancelled_profile_management_does_not_reload_selection(
-    application, monkeypatch, tmp_path
-):
-    from PyQt6.QtWidgets import QDialog
-
-    repository = ProjectRepository(tmp_path / "projects")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, directory=str(tmp_path)
-    )
-    events = []
-
-    class ProfileEditor:
-        def __init__(self, parent, *, store):
-            assert parent is dialog
-            assert store is dialog._store
-
-        def exec(self):
-            return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(profiles_module, "ProfilesDialog", ProfileEditor)
-    monkeypatch.setattr(dialog, "_reload_profiles", lambda *_: events.append("reload"))
-    dialog.edit_profiles_button.click()
-
-    assert events == []
+    assert events == (["open", "accept", ("reload", selected)] if accepted else ["open", "cancel"])
     dialog.close()
 
 
