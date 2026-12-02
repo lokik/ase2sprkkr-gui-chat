@@ -391,33 +391,19 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, 
     assert len(adopted) == 1
     view.close()
 
-def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
-    _application = QApplication.instance() or QApplication([])
-    job = replace(
-        _job("direct-run", state="unknown"),
-        attachable=False,
-        reattach_unavailable_reason="Direct backend cannot reattach.",
-    )
+@pytest.mark.parametrize("attachable", [True, False])
+def test_reconnect_action_explains_unknown_run_availability(attachable):
     view = _view()
-    view.set_jobs(
-        (job,),
-    )
+    job = replace(_job("unknown-run", state="unknown"), attachable=attachable,
+                  reattach_unavailable_reason=None if attachable else "Direct backend cannot reattach.")
+    view.set_jobs((job,))
     assert not view.monitor_button.isHidden()
-    assert not view.monitor_button.isEnabled()
-    assert not view.reattach_notice.isHidden()
-    assert "Direct backend" in view.reattach_notice.text()
-    assert "status unverified" in view.status_value.text()
-
-
-def test_reconnect_action_is_enabled_for_unknown_supervised_run():
-    _application = QApplication.instance() or QApplication([])
-    view = _view()
-    view.set_jobs(
-        (_job("supervised-run", state="unknown"),),
-    )
-    assert not view.monitor_button.isHidden()
-    assert view.monitor_button.isEnabled()
-    assert view.reattach_notice.isHidden()
+    assert view.monitor_button.isEnabled() is attachable
+    assert view.reattach_notice.isHidden() is attachable
+    if not attachable:
+        assert "Direct backend" in view.reattach_notice.text()
+        assert "status unverified" in view.status_value.text()
+    view.close()
 
 
 def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypatch):
@@ -965,32 +951,20 @@ def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeyp
 def test_restoring_windows_does_not_retry_terminal_download(monkeypatch):
     failed = _job("failed-download", state="failed")
     running = _job("running")
-    source = _Source((failed, running))
+    ready = _job("ready", state="finished", file_state="ready")
+    source = _Source((failed, running, ready))
     controller = PersistentJobsController(source)
     calls = []
     monkeypatch.setattr(controller, "retry_download", lambda job_id: calls.append(("retry", job_id)))
     monkeypatch.setattr(controller, "open_result_window", lambda job_id, parent: calls.append(("result", job_id)))
     monkeypatch.setattr(controller, "open_monitor_window", lambda job_id: calls.append(("monitor", job_id)))
 
+    monkeypatch.setattr(controller, "_retry_postprocessing_requested",
+                        lambda parent, job_id: calls.append(("process", job_id)) or True)
     controller.restore_window(failed.id, None)
     controller.restore_window(running.id, None)
-    assert calls == [("monitor", running.id)]
-
-
-def test_restore_ready_window_uses_local_processing(monkeypatch):
-    ready = _job("ready", state="finished", file_state="ready")
-    controller = PersistentJobsController(_Source((ready,)))
-    calls = []
-
-    def process(parent, job_id):
-        calls.append(("process", job_id))
-        return True
-
-    monkeypatch.setattr(controller, "_retry_postprocessing_requested", process)
-    monkeypatch.setattr(controller, "open_result_window", lambda job_id, parent: calls.append(("result", job_id)))
-    monkeypatch.setattr(controller, "open_monitor_window", lambda job_id: pytest.fail("No backend attachment"))
     controller.restore_window(ready.id, None)
-    assert calls == [("process", ready.id), ("result", ready.id)]
+    assert calls == [("monitor", running.id), ("process", ready.id), ("result", ready.id)]
 
 
 def test_selected_result_is_invalidated_by_result_revision_not_metadata_refresh(monkeypatch):

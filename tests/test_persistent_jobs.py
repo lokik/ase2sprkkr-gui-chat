@@ -90,7 +90,8 @@ def test_persistent_job_projects_validated_run_record(tmp_path):
     assert job.result_files_state == "pending"
     assert job.file_failure_phase == "download"
     assert job.target == "SSH · cluster · PSI/J slurm"
-    assert job.can_retry_download
+    assert job.can_retry_download and not job.attachable
+    assert not job.can_retry_postprocessing
 
 
 @pytest.mark.parametrize("state", (RunState.FINISHED, RunState.FAILED, RunState.CANCELLED))
@@ -101,10 +102,7 @@ def test_terminal_runs_cannot_be_attached(state):
     assert not job.can_retry_postprocessing
 
 
-def test_download_retry_is_explicit_and_independent_of_execution():
-    job = PersistentJob.from_run_record(record(RunState.FINISHED, file_state=RunFileState.FAILED, file_failure_phase=FailurePhase.DOWNLOAD, return_code=0))
-    assert job.can_retry_download
-    assert not job.attachable
+def test_postprocessing_retry_is_independent_of_execution():
     failed = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1))
     assert not failed.can_retry_download and not failed.can_retry_postprocessing
     ready = PersistentJob.from_run_record(record(RunState.CANCELLED, file_state=RunFileState.FAILED, file_failure_phase=FailurePhase.POSTPROCESSING, return_code=-15))
@@ -135,6 +133,7 @@ def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypa
     source = make_job_source(manager)
     assert source.jobs()[0].state == "submitting"
     assert not source.jobs()[0].attachable
+    assert "Refresh statuses" in source.jobs()[0].reattach_unavailable_reason
     source.reload()
     assert calls == []
     assert source.refresh()[0].attachable
@@ -236,23 +235,24 @@ def test_unknown_ssh_run_explains_backend_reattachment_capability(backend):
         assert "verified PID" in restored.cancel_unavailable_reason
 
 
-def test_submitting_run_explains_missing_backend_identity():
-    restored = PersistentJob.from_run_record(
-        record(RunState.SUBMITTING, backend_id=None)
-    )
-    assert not restored.attachable
-    assert "Refresh statuses" in restored.reattach_unavailable_reason
-
-
-def test_direct_run_with_saved_output_can_monitor_and_safely_cancel():
-    item = record(RunState.UNKNOWN, backend_id="direct:42:137:00000000-0000-0000-0000-000000000000")
+@pytest.mark.parametrize("identity", [
+    "direct:42:137:00000000-0000-0000-0000-000000000000",
+    "direct:0:137:00000000-0000-0000-0000-000000000000",
+    "direct:42:bad:00000000-0000-0000-0000-000000000000",
+    "direct:42:137:bad",
+    "ps:42:time:42",
+])
+def test_direct_history_requires_valid_identity_for_cancel(identity):
+    item = record(RunState.UNKNOWN if identity == "direct:42:137:00000000-0000-0000-0000-000000000000" else RunState.RUNNING, backend_id=identity)
     item.execution = replace(item.execution, backend=BackendConfig("direct"))
     item.files = FileManifest(outputs=OutputFiles((FileEntry(
         local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
     ),), stdout_index=0))
     job = PersistentJob.from_run_record(item)
     assert job.attachable
-    assert job.cancelable
+    valid = identity == "direct:42:137:00000000-0000-0000-0000-000000000000"
+    assert job.cancelable is valid
+    assert bool(job.cancel_unavailable_reason) is not valid
     assert job.reattach_unavailable_reason is None
 
 
@@ -481,21 +481,15 @@ def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, mak
 
 @pytest.mark.parametrize("file_state", [RunFileState.FINALIZING, RunFileState.READY])
 def test_finalizing_run_can_be_observed_but_not_cancelled(file_state):
-    job = PersistentJob.from_run_record(record(RunState.CANCELLED, file_state=file_state, return_code=-15))
+    item = record(RunState.CANCELLED, backend_id=None, file_state=file_state, return_code=-15)
+    item.execution = replace(item.execution, backend=BackendConfig("not-installed"))
+    job = PersistentJob.from_run_record(item)
     assert job.attachable == file_state.is_finalizing
     assert job.is_finalizing == file_state.is_finalizing
     assert job.can_retry_postprocessing == (file_state == RunFileState.READY)
     assert not job.is_final
     assert not job.cancelable
     assert "Execution has finished" in job.cancel_unavailable_reason
-
-
-def test_file_collection_does_not_require_backend_reference():
-    item = record(RunState.FINISHED, backend_id=None, file_state=RunFileState.FINALIZING)
-    item.execution = replace(item.execution, backend=BackendConfig("not-installed"))
-    job = PersistentJob.from_run_record(item)
-    assert job.attachable
-    assert not job.cancelable
 
 
 def test_finish_files_delegates_to_application_and_refreshes_record(monkeypatch, make_job_source):
@@ -514,24 +508,6 @@ def test_finish_files_delegates_to_application_and_refreshes_record(monkeypatch,
     assert source.finish_files(item.id) is result
     assert calls == [(manager, item.id)]
     assert store.calls == [item.id]
-
-@pytest.mark.parametrize("identity", [
-    "direct:0:137:00000000-0000-0000-0000-000000000000",
-    "direct:42:bad:00000000-0000-0000-0000-000000000000",
-    "direct:42:137:bad",
-    "ps:42:time:42",
-])
-def test_direct_history_disables_cancel_for_backend_rejected_identity(identity):
-    item = record(RunState.RUNNING, backend_id=identity)
-    item.execution = replace(item.execution, backend=BackendConfig("direct"))
-    item.files = FileManifest(outputs=OutputFiles((FileEntry(
-        local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
-    ),), stdout_index=0))
-    job = PersistentJob.from_run_record(item)
-    assert job.attachable
-    assert not job.cancelable
-    assert job.cancel_unavailable_reason
-
 
 def test_history_projection_uses_capture_identity_without_observing_files(tmp_path, monkeypatch):
     path = tmp_path / "run.out"

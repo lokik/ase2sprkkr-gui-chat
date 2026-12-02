@@ -159,7 +159,7 @@ def test_accepted_run_identification_overrides_only_request(application, monkeyp
     assert controller.input_parameters.CONTROL.ADSI() == "SCF"
 
 
-@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "before_submission_ack", "after_submission_ack"])
+@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "before_submission_ack", "after_submission_ack", "override"])
 def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     application, monkeypatch, tmp_path, edit_timing,
 ):
@@ -202,9 +202,11 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
 
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
     recent = RecentFiles(tmp_path / "recent.json")
+    override = controller.create_calculation_request() if edit_timing == "override" else None
     assert calculation_flow.run_calculation(
         controller, recent, object(),
-        on_result_loaded=lambda _loaded, _request: ResultAdoption(),
+        select_profile=override is None, request_override=override,
+        on_result_loaded=lambda loaded, _request: ResultAdoption(loaded, SimpleNamespace(output_path=None)),
     ) is not None
     request = launched["request"]
     assert request.atoms is original_atoms and request.state_id == original_state
@@ -232,56 +234,8 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     assert controller.has_unsaved_input_parameters is changed
 
     # Postprocessing completion does not change the saved revision again.
-    launched["on_finished"](LoadedResult(
-        result=None, output_path=None, potential_path=None, atoms=None,
-        potential_error=None, directory=str(tmp_path),
-    ))
+    launched["on_finished"](LoadedResult(None))
     assert controller.has_unsaved_input_parameters is changed
-
-
-def test_submitted_host_run_does_not_mark_unrelated_workspace_inputs_saved(
-    application, monkeypatch, tmp_path,
-):
-    """An explicit request override is not the workspace's input document."""
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from ase2sprkkr_gui.gui.application.workspace_controller import ResultAdoption
-
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(dataset="workspace"),
-            directory=str(tmp_path),
-        )
-    )
-    host_request = controller.create_calculation_request()
-    launched = {}
-
-    class Window:
-        def __init__(self, **kwargs):
-            launched.update(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object(),
-        select_profile=False, request_override=host_request,
-        on_result_loaded=lambda _loaded, _request: ResultAdoption(),
-    ) is not None
-
-    launched["on_submitted"](str(tmp_path / "host_SCF.inp"))
-    assert controller.has_unsaved_input_parameters
-    launched["on_finished"](LoadedResult(
-        result=None, output_path=None, potential_path=None, atoms=None,
-        potential_error=None, directory=str(tmp_path),
-    ))
-    assert controller.has_unsaved_input_parameters
-
 
 
 @pytest.mark.parametrize("preparation_succeeds", [True, False])

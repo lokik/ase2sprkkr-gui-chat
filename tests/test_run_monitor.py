@@ -305,12 +305,13 @@ def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypa
     window.close()
 
 
-def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
+@pytest.mark.parametrize("total", [None, 300])
+def test_dos_info_native_energy_blocks_count_points_not_atomic_components(total):
     app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(),
         task_name="DOS",
-        dos_total_points=300,
+        dos_total_points=total,
         autostart=False,
     )
     window._append_output("13 E= 0.4061 0.0100 IT= 1 Ti\n", "out")
@@ -319,24 +320,13 @@ def test_dos_info_native_energy_blocks_count_points_not_atomic_components():
     assert window._info_page.progress.isHidden()
 
     window._append_output("14 E= 0.4081 0.0100 IT= 1 Ti\n", "out")
-    assert window._info_page.last_info.text() == "13/300 done."
-    assert window._info_page.progress.maximum() == 300
-    assert window._info_page.progress.value() == 13
-    assert not window._info_page.progress.isHidden()
+    assert window._info_page.last_info.text() == ("13/300 done." if total else "13 energy points done.")
+    assert window._info_page.progress.isHidden() is (total is None)
+    if total:
+        assert window._info_page.progress.maximum() == total
+        assert window._info_page.progress.value() == 13
     window._append_output("14 E= 0.4081 0.0100 IT= 2 Co\n", "out")
-    assert window._info_page.progress.value() == 13
-    window.close()
-
-
-def test_dos_info_unknown_total_does_not_show_percentage():
-    app = QApplication.instance() or QApplication([])
-    window = RunMonitorWindow(
-        lambda cancellation: object(), task_name="DOS", autostart=False
-    )
-    window._append_output("13 E= 0.4061 0.0100 IT= 1 Ti\n", "out")
-    window._append_output("14 E= 0.4081 0.0100 IT= 1 Ti\n", "out")
-    assert window._info_page.last_info.text() == "13 energy points done."
-    assert window._info_page.progress.isHidden()
+    assert window._info_page.last_info.text() == ("13/300 done." if total else "13 energy points done.")
     window.close()
 
 
@@ -581,9 +571,9 @@ def test_saved_dos_replay_matches_live_monitor_with_mpi_energy_total(_qt_applica
         task_name="DOS", output_values={}, result_values={},
     )
     record = ResultRecord(
-        id=1, result=result, task_name="DOS", structure_id=None,
+        id=1, result=result, task_name="DOS",
         input_state_id=None, output_state_id=None, input_parameters=parameters,
-        directory=None, result_files={},
+        directory=None, files=None,
     )
     stdout = (
         "MPI calculation with NPROCS = 4\n"
@@ -743,42 +733,8 @@ def test_close_waits_for_refresh_result_before_destroying_monitor(_qt_applicatio
     assert sip.isdeleted(window)
 
 
-def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application):
-    from PyQt6.QtCore import QTimer
-    from PyQt6.QtWidgets import QWidget
-    from ase2sprkkr_gui.main import GuiApplication
-
-    class DeferredThread:
-        def __init__(self, *, target, **_kwargs):
-            self.target = target
-
-        def start(self):
-            QTimer.singleShot(0, self.target)
-
-    parent = QWidget()
-    window = RunMonitorWindow(
-        lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
-    )
-    window._cancellation.register(SimpleNamespace(
-        refresh=lambda: "finished", file_state="finalizing", detached=True,
-    ))
-    received = []
-    window.refreshed.connect(received.append)
-    window._refresh_btn.click()
-    gui = SimpleNamespace(
-        persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: (window,)),
-        _workflow_window=parent,
-    )
-    assert received == []
-    assert GuiApplication._stop_run_monitors_for_exit(gui)
-    assert received == ["Finished / Finalizing"]
-    window._on_refresh()
-    assert not window._background_operations
-    window.close()
-    parent.close()
-
-
-def test_failed_refresh_releases_monitor_and_allows_exit(_qt_application):
+@pytest.mark.parametrize("failed", [False, True])
+def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application, failed):
     from asyncio import CancelledError
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QWidget
@@ -791,17 +747,18 @@ def test_failed_refresh_releases_monitor_and_allows_exit(_qt_application):
         def start(self):
             QTimer.singleShot(0, self.target)
 
-    class Runner:
-        detached = True
-
-        def refresh(self):
-            raise CancelledError("status request cancelled")
-
     parent = QWidget()
     window = RunMonitorWindow(
         lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
     )
-    window._cancellation.register(Runner())
+    def refresh():
+        if failed:
+            raise CancelledError("status request cancelled")
+        return "finished"
+
+    window._cancellation.register(SimpleNamespace(
+        refresh=refresh, file_state="finalizing", detached=True,
+    ))
     received = []
     window.refreshed.connect(received.append)
     window._refresh_btn.click()
@@ -809,8 +766,10 @@ def test_failed_refresh_releases_monitor_and_allows_exit(_qt_application):
         persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: (window,)),
         _workflow_window=parent,
     )
+    assert received == []
     assert GuiApplication._stop_run_monitors_for_exit(gui)
-    assert received == ["Refresh failed: status request cancelled"]
+    assert received == ["Refresh failed: status request cancelled" if failed else "Finished / Finalizing"]
+    window._on_refresh()
     assert not window._background_operations
     window.close()
     parent.close()

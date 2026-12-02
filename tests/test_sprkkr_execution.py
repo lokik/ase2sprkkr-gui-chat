@@ -222,33 +222,6 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
         prepared.close()
 
 
-def test_execution_retains_request_structure_without_copying(monkeypatch, tmp_path):
-    request = _request(tmp_path)
-
-    def forbid_copy():
-        raise AssertionError("Execution must use the authoritative structure as is")
-
-    monkeypatch.setattr(request.atoms, "copy", forbid_copy)
-    execution = SprkkrExecution(request, _Cancellation())
-    assert execution.request is request
-    captured = []
-
-    class Calculator:
-        def create_run(self, **kwargs):
-            captured.append(kwargs["atoms"])
-            return object()
-
-        def save_input(self, **kwargs):
-            captured.append(kwargs["atoms"])
-            return object()
-
-    calculator = Calculator()
-    monkeypatch.setattr(execution, "_calculator", lambda: calculator)
-    execution._create_runner(calculator)
-    execution.prepare_files()
-    assert all(atoms is request.atoms for atoms in captured)
-
-
 @pytest.mark.parametrize("project, profile, clear_cache", [(None, None, False), (None, "cluster", True), ("project-17", "cluster", True)])
 def test_execution_passes_captured_request_and_manager(monkeypatch, tmp_path, project, profile, clear_cache):
     import warnings
@@ -455,8 +428,11 @@ def test_prepare_only_uses_save_input_without_creating_a_runner(monkeypatch, tmp
     manager = RunManager(RunStore(tmp_path / "history"))
     execution = SprkkrExecution(_request(tmp_path, restart_scf=True), _Cancellation(),
                                 execution_manager=manager)
+    monkeypatch.setattr(execution.request.atoms, "copy", lambda: pytest.fail("Do not copy authoritative structure"))
     monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
     assert execution.prepare_files() == ("parameters", "input.inp", "host.pot", None)
+    assert captured["atoms"] is execution.request.atoms
+    assert captured["input_parameters"] is execution.request.input_parameters
     assert captured["directory"] == str(tmp_path)
     assert captured["empty_spheres"] is False
     assert captured["restart_scf"] is True
