@@ -611,7 +611,9 @@ class ResultStore:
         """Snapshot one result record completely before anything is committed."""
         files = None
         if isinstance(result, TaskResult):
-            files = result.to_file_manifest(output_path=output_path, potential_path=potential_path)
+            files = result_file_manifest(result)
+            if files is None and (output_path is not None or result.output_file is not None):
+                raise ValueError("A native output result must be assembled before publication")
         elif output_path is not None:
             # Non-native operation results have no task file declarations.
             path = Path(output_path).expanduser().absolute()
