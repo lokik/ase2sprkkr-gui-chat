@@ -41,11 +41,6 @@ def _can_load_result(job: PersistentJob | None) -> bool:
     )
 
 
-class _ResultRead(Future):
-    """The existing read receipt retains its one publication decision."""
-    accepted = False
-
-
 class PersistentJobsController(QObject):
     """Coordinate persistent-job GUI workflows across all registered views.
 
@@ -86,7 +81,7 @@ class PersistentJobsController(QObject):
         self._monitor_windows: dict[RunMonitorWindow, str | None] = {}
         self._result_windows: dict[str | int, CompletedResultWindow] = {}
         self._result_cache = ResultLRU()
-        self._loads: dict[tuple[str, tuple[Any, ...] | None], _ResultRead] = {}
+        self._loads: dict[tuple[str, tuple[Any, ...] | None], Future] = {}
         self._readCompleted.connect(self._complete_read, Qt.ConnectionType.QueuedConnection)
 
         self._historyChanged.connect(self._source_changed)
@@ -195,18 +190,17 @@ class PersistentJobsController(QObject):
             return future
         if not refresh and _can_load_result(job):
             found, result = self._cached_result(job)
+            if found and not isinstance(result, ResultReadError):
+                self._set_result_in_views(job_id, result)
+                future = Future()
+                future.set_result(result)
+                return future
             if found:
-                if not isinstance(result, ResultReadError):
-                    self._set_result_in_views(job_id, result)
-                    future = _ResultRead()
-                    future.accepted = True
-                    future.set_result(result)
-                    return future
                 self._result_cache.invalidate(job_id)
         return self._start_read(job_id, version, synchronous=synchronous)
 
     def _start_read(self, job_id, version, *, synchronous=False):
-        future = _ResultRead()
+        future = Future()
         self._loads[(job_id, version)] = future
 
         def notify(completed):
@@ -225,10 +219,10 @@ class PersistentJobsController(QObject):
 
     def _accept_read(self, job_id, job, future):
         version = job.result_version if job is not None else None
-        if not self._complete_read(job_id, version, future):
+        if not self._complete_read(job_id, version, future, explicit=True):
             raise RuntimeError(f"Calculation {job_id} changed while loading its result")
 
-    def _load_in_background(self, job_id: str, *, resume=False) -> None:
+    def _load_in_background(self, job_id: str, *, resume=False, cached_only=False) -> None:
         job = self._source.job(job_id)
         if not _can_load_result(job):
             return
@@ -238,6 +232,8 @@ class PersistentJobsController(QObject):
             if not resume:
                 self._set_result_in_views(job_id, result)
             return
+        if cached_only:
+            return
         for view in self._live_views():
             if view.auto_load_results:
                 view.set_result_pending(job_id)
@@ -246,27 +242,29 @@ class PersistentJobsController(QObject):
             self._start_read(job_id, version)
 
     @pyqtSlot(str, object, object)
-    def _complete_read(self, job_id, version, future):
-        """Consume a completed receipt once and report whether its revision is current."""
+    def _complete_read(self, job_id, version, future, *, explicit=False):
+        """Publish a read once; explicit consumers also check their current sources."""
         key = (job_id, version)
-        job = self._source.job(job_id)
-        current = job is not None and job.result_version == version
-        if self._loads.get(key) is future and future.done():
+        pending = self._loads.get(key) is future and future.done()
+        if not pending and not explicit:
+            return
+        if pending:
             del self._loads[key]
-            if current and _can_load_result(job):
-                try:
-                    result = future.result()
-                    future.accepted = self._publish_result(job, result)
-                    if not future.accepted:
-                        raise RuntimeError("Calculation changed while loading its result")
-                except BaseException as exc:
-                    # A different producer may already have published a good
-                    # result for this revision. Do not overwrite it with an error.
-                    found, _ = self._result_cache.lookup(job.id, version)
-                    if not found:
-                        self._publish_result(job, ResultReadError(str(exc)))
+        job = self._source.job(job_id)
+        accepted = False
+        if _can_load_result(job) and job.result_version == version:
+            failure = "Calculation changed while loading its result"
+            try:
+                result = future.result()
+                accepted = (self._publish_result(job, result) if pending
+                            else self._result_current(job, result))
+            except BaseException as exc:
+                failure = str(exc)
+            if pending and not accepted and not self._result_cache.lookup(job_id, version)[0]:
+                self._publish_result(job, ResultReadError(failure))
+        if pending:
             self._resume_previews()
-        return version is None or (current and future.accepted)
+        return version is None or accepted
 
     @pyqtSlot(object)
     def _source_changed(self, job_ids: tuple[str, ...]) -> None:
@@ -287,11 +285,7 @@ class PersistentJobsController(QObject):
 
     def _refresh_cached_presentations(self, job_ids):
         for job_id in job_ids:
-            job = self._source.job(job_id)
-            if job is not None:
-                found, result = self._cached_result(job)
-                if found:
-                    self._set_result_in_views(job_id, result)
+            self._load_in_background(job_id, cached_only=True)
 
     def monitor_windows(self):
         """Own every live launch and attached monitor, including hidden ones."""

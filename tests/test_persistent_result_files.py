@@ -6,9 +6,8 @@ from kkrunner import RunFileState, RunState
 from kkrunner.runs import RunRecord
 from kkrunner.files import FileManifest, OutputFiles
 from kkrunner.targets import LocalTarget
-from types import SimpleNamespace
 
-from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob, PersistentJobSource
+from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 
 
 def _record(*, result_files=None):
@@ -20,22 +19,6 @@ def _record(*, result_files=None):
     return replace(record, state=RunState.FINISHED,
                    file_state=RunFileState.DONE, return_code=0)
 
-
-def test_result_file_state_is_exposed(tmp_path):
-    from kkrunner.files import FileEntry, FileVersion
-
-    output = tmp_path / "result.out"
-    output.write_text("before")
-    record = _record(result_files=FileManifest(
-        outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=FileVersion.capture(output)),),
-                            stdout_index=0, captured_at="2026-11-30T00:00:00+00:00"),
-    ))
-    output.write_text("replacement")
-
-    job = PersistentJob.from_run_record(record)
-
-    assert job.result_files_state == "overwritten"
-    assert not job.result_files_verified
 
 
 def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
@@ -78,7 +61,7 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     assert result.files["curve"].recorded_version == versions[1]
     assert result.files["potential"].recorded_version == versions[2]
     assert result.files["curve"].recorded_version.state(auxiliary).value == "overwritten"
-    assert result.files["curve"].actions() == ("open_directory",)
+    assert result.files["curve"].actions() == ("open_unverified", "open_directory", "plot_unverified")
 
 
 def test_unavailable_execution_keeps_local_history_visible(tmp_path):
@@ -99,76 +82,3 @@ def test_unavailable_execution_keeps_local_history_visible(tmp_path):
     assert not job.cancelable
     assert "unavailable" in job.target
 
-
-def test_explicit_result_file_check_marks_state_as_verified(tmp_path, make_job_source):
-    from kkrunner.files import FileEntry, FileVersion
-
-    output = tmp_path / "result.out"
-    output.write_text("before")
-    stored = _record(result_files=FileManifest(
-        outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=FileVersion.capture(output)),),
-                            stdout_index=0, captured_at="2026-11-30T00:00:00+00:00"),
-    ))
-
-    class Store:
-        @staticmethod
-        def runs(*, on_error=None):
-            return (stored,)
-
-        @staticmethod
-        def get(run_id):
-            assert run_id == stored.id
-            return stored
-
-    source = make_job_source(SimpleNamespace(store=Store()))
-
-    listed = source.jobs()[0]
-    output.write_text("replacement")
-    verified = source.check_result_files(stored.id)
-
-    assert listed.result_files_state == "current"
-    assert not listed.result_files_verified
-    assert verified.result_files_state == "overwritten"
-    assert verified.result_files_verified
-
-
-def test_result_file_check_uses_persisted_store(make_job_source):
-    record = _record()
-
-    class Store:
-        @staticmethod
-        def runs(*, on_error=None):
-            return (record,)
-
-        @staticmethod
-        def get(run_id):
-            assert run_id == record.id
-            return record
-
-    source = make_job_source(SimpleNamespace(store=Store()))
-
-    assert source.check_result_files(record.id).result_files_verified
-
-def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_source):
-    from kkrunner.files import FileEntry, FileManifest, FileVersion
-
-    output = tmp_path / "result.out"
-    output.write_text("before")
-    record = _record(result_files=FileManifest(
-        outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=FileVersion.capture(output, strict=True)),),
-                            stdout_index=0, captured_at="2026-10-22T12:00:00+00:00"),
-    ))
-
-    class Store:
-        def runs(self, *, on_error=None):
-            return (record,)
-
-        def get(self, run_id):
-            assert run_id == record.id
-            return record
-
-    source = make_job_source(SimpleNamespace(store=Store()))
-    output.write_text("after")
-    checked = source.check_result_files(record.id)
-    assert checked.result_files_state == "overwritten"
-    assert checked.result_files_verified

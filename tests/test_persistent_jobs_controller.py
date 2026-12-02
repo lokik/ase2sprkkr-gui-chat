@@ -320,8 +320,7 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     monitor.workerSettled.emit()
     assert controller.load_result(job.id) is result
     late.write_text("new calculation")
-    assert source.job(job.id).result_version == completed.result_version
-    controller._refresh_cached_presentations((job.id,))
+    source.publish(replace(completed, result_files_state="failed"))
     shown = next(item for item in view.result_widget._current_presentation.values if item.value is value)
     assert shown.actions == ("open_unverified", "open_directory", "plot_unverified")
     assert "separately" in shown.warning and not value.is_current()
