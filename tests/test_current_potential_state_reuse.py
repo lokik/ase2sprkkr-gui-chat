@@ -55,7 +55,7 @@ def _make_two_scf_versions(controller, potential, tmp_path):
         input_parameters=None,
         directory=str(tmp_path),
         output_atoms=Atoms("Fe"),
-        output_potential_path=str(potential),
+        potential_path=potential,
         output_potential_version=FileVersion.capture(potential),
     )
     assert scf1.output_state_id is not None
@@ -67,7 +67,7 @@ def _make_two_scf_versions(controller, potential, tmp_path):
         input_parameters=None,
         directory=str(tmp_path),
         output_atoms=Atoms("Fe"),
-        output_potential_path=str(potential),
+        potential_path=potential,
         output_potential_version=FileVersion.capture(potential),
     )
     assert scf2.output_state_id is not None
@@ -86,7 +86,7 @@ def test_potential_source_uses_result_capability_not_task_name(tmp_path):
         input_parameters=None,
         directory=str(tmp_path),
         output_atoms=Atoms("Fe"),
-        output_potential_path=str(potential),
+        potential_path=potential,
         output_potential_version=FileVersion.capture(potential),
     )
 
