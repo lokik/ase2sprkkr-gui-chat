@@ -32,7 +32,7 @@ from ase2sprkkr_gui.gui.application.run_file_cleanup import (
     referenced_file_deletion as plan_referenced_file_deletion,
     remote_file_review as inspect_remote_file_review,
     cleanup_remote_files as perform_remote_file_cleanup,
-    delete_confirmed_local_files,
+    delete_confirmed_local_files, can_delete_run_files,
 )
 
 logger = logging.getLogger(__name__)
@@ -145,6 +145,7 @@ class PersistentJob:
     imported_path: str | None = None
     imported_key: str | None = None
     captured_versions: tuple = ()
+    can_delete_files: bool = False
 
     @property
     def result_version(self) -> tuple[Any, ...]:
@@ -162,15 +163,6 @@ class PersistentJob:
     @property
     def is_final(self) -> bool:
         return self.file_state in _FINAL_FILE_STATES or self.imported_path is not None
-
-    @property
-    def can_delete_files(self) -> bool:
-        """A released file reservation does not prove that the process stopped."""
-        return self.is_final and (
-            self.imported_path is not None
-            or self.state in ("finished", "failed", "cancelled")
-            or (self.state == "new" and self.file_failure_phase == "preprocessing")
-        )
 
     @property
     def is_finalizing(self) -> bool:
@@ -222,6 +214,7 @@ class PersistentJob:
             profile=metadata.get("profile"),
             cancelable=cancelable,
             cancel_unavailable_reason=cancel_unavailable_reason,
+            can_delete_files=can_delete_run_files(record),
         )
 
     @classmethod
@@ -250,6 +243,7 @@ class PersistentJob:
             project_id=project_id,
             imported_path=str(path),
             imported_key=key,
+            can_delete_files=True,
         )
 
 

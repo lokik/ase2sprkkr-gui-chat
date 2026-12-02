@@ -112,7 +112,7 @@ class DeleteRunRecordDialog(QDialog):
         self._remote_review: FileDeletionPlan | None = None
         self._remote_pending = None
         if plan is not None:
-            self._add_observations(plan, self._selectable_rows if job.is_final else None)
+            self._add_observations(plan, self._selectable_rows)
             if plan.host:
                 self._remote_pending = QTreeWidgetItem(["SSH — checking", "—", plan.host])
                 self._remote_pending.setFlags(self._remote_pending.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
@@ -187,7 +187,7 @@ class DeleteRunRecordDialog(QDialog):
             row.setToolTip(0, path)
             row.setToolTip(2, "Also referenced by:\n" + "\n".join(labels) if labels else text)
             row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
-            if status == "ok" and selectable is not None:
+            if status == "ok":
                 row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 row.setCheckState(0, Qt.CheckState.Unchecked)
                 selectable[path] = row

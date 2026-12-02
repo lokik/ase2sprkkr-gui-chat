@@ -32,12 +32,17 @@ def _has_remote_files(record):
     return target.available and requires_file_transfer(target, shared_filesystem=record.files.shared_filesystem)
 
 
-def _require_safe_cleanup(record: RunRecord) -> None:
-    if record.is_active or not (
+def can_delete_run_files(record: RunRecord) -> bool:
+    """File ownership has ended and native execution cannot still be writing."""
+    return not record.is_active and (
         record.state.is_terminal
         or (record.state == RunState.NEW and record.execution.backend_id is None
             and record.file_failure_phase == FailurePhase.PREPROCESSING)
-    ):
+    )
+
+
+def _require_safe_cleanup(record: RunRecord) -> None:
+    if not can_delete_run_files(record):
         raise RuntimeError("Files of active or unknown calculations cannot be deleted")
 
 
@@ -51,9 +56,6 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     job_id = str(job_id)
     if job is None:
         raise KeyError(job_id)
-    if not job.is_final:
-        raise RuntimeError("Files of active or unknown calculations cannot be deleted")
-
     imported = assignments(projects)
     selected = None if reviewed is None else {item["path"]: item["kind"] for item in reviewed}
     host = None
@@ -109,7 +111,7 @@ def _run_references(runs, ignored_key, *, remote_of=None, describe=True):
 
 def remote_file_review(manager: RunManager, job_id: str, job: Any) -> FileDeletionPlan:
     """Inspect remote files; the caller runs blocking SSH work off the GUI thread."""
-    if job is None or not job.is_final or job.imported_path is not None:
+    if job is None or job.imported_path is not None:
         raise ValueError("Remote cleanup requires a finished persisted run")
     record = manager.store.get(str(job_id))
     _require_safe_cleanup(record)

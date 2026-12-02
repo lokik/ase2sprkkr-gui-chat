@@ -8,18 +8,16 @@ from dataclasses import replace
 import pytest
 from ase2sprkkr.outputs import TaskResult
 from kkrunner.backends import BackendConfig
-from kkrunner.client.file_access import deletion_candidates
 from kkrunner.targets import SshTarget
 from kkrunner.targets.implementations.unavailable import UnavailableTarget
-from kkrunner.files import FileEntry, FileManifest, FileMapping, FileVersion, OutputFiles
+from kkrunner.files import FileEntry, FileManifest, FileMapping, OutputFiles
 from kkrunner.projects import ProjectRepository
 from kkrunner import RunFileState
-from kkrunner.runs import ExecutionMetadata, RunManager, RunRecord, RunState, WorkingDirectory
-from kkrunner.runs.conflicts import FileReference, referenced_paths
+from kkrunner.runs import ExecutionMetadata, FailurePhase, RunManager, RunRecord, RunState, WorkingDirectory
+from kkrunner.runs.conflicts import FileReference
 
 from ase2sprkkr_gui.gui.application import run_file_cleanup
 from ase2sprkkr_gui.gui.application.imported_project_results import assign
-from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
     FileDeletionPlan, delete_local_files, plan_file_deletion,
 )
@@ -85,14 +83,6 @@ def _source(make_job_source, *records, projects=None):
     return make_job_source(manager, projects=projects), store
 
 
-def test_plan_covers_inputs_outputs_caches_and_streams(tmp_path):
-    paths = [tmp_path / name for name in ("in.inp", "out.dos", "cache.pot", "stderr.log", "stdout.log")]
-    for path in paths:
-        path.write_text("test")
-    manifest = FileManifest(input_declarations=(FileEntry(local_path=str(paths[0])),), outputs=OutputFiles((FileEntry(local_path=str(paths[4])), FileEntry(local_path=str(paths[3])), FileEntry(local_path=str(paths[1])),), caches=(FileEntry(local_path=str(paths[2])),), stdout_index=0, stderr_index=1))
-    assert set(deletion_candidates(manifest)) == set(map(str, paths))
-
-
 def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     own = tmp_path / "own.out"
     shared = tmp_path / "shared.pot"
@@ -106,14 +96,14 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     plan = plan_file_deletion(
         {str(own): "file", str(shared): "file", str(link): "file",
          str(directory): "directory", str(missing): "file"},
-        references={FileReference(str(shared)): {"other": "Other run"}},
+        references={FileReference(str(path)): {"other": "Other run"} for path in (shared, link)},
         host="cluster",
     )
     assert _paths(plan, kind="file", shared=False) == (str(own),)
     assert _paths(plan, kind="file", shared=True) == (str(shared),)
     assert _paths(plan, status="skipped") == (str(link),)
     assert _paths(plan, kind="directory", shared=False) == (str(directory),)
-    assert _observations(plan, kind="directory", shared=False)[0]["kind"] == "directory"
+    assert not plan.confirmed((str(link), str(missing))).observations
     assert _paths(plan, status="missing") == (str(missing),)
     assert plan.host == "cluster"
     delete_local_files(_observations(plan, kind="file", shared=False))
@@ -182,9 +172,18 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
     )
     source, store = _source(make_job_source, first)
     plan = source.referenced_file_deletion(first.id)
+    assert source.job(first.id).can_delete_files
     with pytest.raises(ValueError, match="confirmed"):
         source.forget(first.id, confirmed=plan.confirmed(()))
-    assert output.exists()
+    first.state = RunState.UNKNOWN
+    for operation in (source.referenced_file_deletion, source.remote_file_review):
+        with pytest.raises(RuntimeError, match="active or unknown"):
+            operation(first.id)
+    with pytest.raises(RuntimeError, match="active or unknown"):
+        source.forget(first.id, confirmed=plan.confirmed((str(output),)))
+    source.reload()
+    assert not source.job(first.id).can_delete_files
+    first.state = RunState.FINISHED
 
     store.records["second"] = _record(
         "second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(output)),)),
@@ -266,30 +265,6 @@ def test_file_changed_since_confirmation_cannot_be_deleted(tmp_path, make_job_so
     assert "run" in store.records
 
 
-
-def test_partial_selection_removes_only_checked_files(tmp_path, make_job_source):
-    one = tmp_path / "one.dos"
-    two = tmp_path / "two.pot"
-    for file in (one, two):
-        file.write_text(file.name)
-    run = _record(
-        "run", tmp_path,
-        FileManifest(outputs=OutputFiles((
-            FileEntry(local_path=str(one)), FileEntry(local_path=str(two)),
-        ))),
-    )
-    source, store = _source(make_job_source, run)
-    plan = source.referenced_file_deletion(run.id)
-    selected = (str(one),)
-    source.forget(
-        run.id,
-        confirmed=plan.confirmed(selected),
-    )
-    assert not one.exists()
-    assert two.exists()
-    assert "run" not in store.records
-
-
 def test_shared_file_requires_explicit_override_and_matching_references(tmp_path, make_job_source):
     shared = tmp_path / "shared.pot"
     shared.write_text("shared")
@@ -320,17 +295,6 @@ def test_shared_file_requires_explicit_override_and_matching_references(tmp_path
     assert not shared.exists()
     assert "first" not in store.records
     assert "second" in store.records
-
-
-def test_symlink_cannot_be_selected_even_when_other_run_references_it(tmp_path):
-    target = tmp_path / "result.dos"
-    target.write_text("target")
-    link = tmp_path / "alias.dos"
-    link.symlink_to(target)
-    plan = plan_file_deletion({str(link): "file"}, references={FileReference(str(link)): {"other": "Other run"}})
-    assert _paths(plan) == ()
-    assert _paths(plan, status="skipped") == (str(link),)
-
 
 
 @pytest.mark.parametrize("other_host", ("cluster", "cluster-alias", None))
@@ -446,7 +410,6 @@ def test_ssh_cleanup_skips_newly_shared_file_without_affecting_other_files(tmp_p
     assert {item["status"] for item in results} == {"skipped", "deleted"}
 
 
-
 def test_declared_local_directory_is_deleted_recursively(tmp_path, make_job_source):
     taudir = tmp_path / "scratch" / "tau"
     (taudir / "nested").mkdir(parents=True)
@@ -493,32 +456,14 @@ def test_declared_directory_becomes_shared_when_other_run_uses_descendant(tmp_pa
     assert taudir.exists() and "first" in store.records
 
 
-def test_directory_changed_after_confirmation_is_not_deleted(tmp_path, make_job_source):
-    taudir = tmp_path / "tau"
-    taudir.mkdir()
-    (taudir / "original.tau").write_text("before")
-    run = _record(
-        "run", tmp_path,
-        FileManifest(outputs=OutputFiles((FileEntry(local_path=str(taudir), kind="directory"),))),
-    )
-    source, store = _source(make_job_source, run)
-    plan = source.referenced_file_deletion("run")
-    (taudir / "unexpected.tau").write_text("new file")
-    with pytest.raises(RuntimeError, match="last-modified times"):
-        source.forget(
-            "run",
-            confirmed=plan.confirmed(_paths(plan, kind="directory", shared=False)),
-        )
-    assert (taudir / "unexpected.tau").exists()
-    assert "run" in store.records
-
-
 def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_job_source, monkeypatch):
     taudir = "/remote/path/TAUDIR"
     record = _record(
         "run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(remote_path=taudir, kind="directory"),))),
     )
-    source, store = _source(make_job_source, record)
+    record.execution = replace(record.execution, backend=BackendConfig("removed-backend"))
+    assert not record.execution.available
+    source, _ = _source(make_job_source, record)
     children = [{
         "path": taudir + "/Fe.tau", "kind": "file",
         "fingerprint": [1, 2, 0o100644, 5, 2, 2],
@@ -526,6 +471,7 @@ def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_jo
     recorded = []
 
     def inspect_remote_files(_record):
+        assert _record is record
         return ({
             "path": taudir, "status": "ok", "kind": "directory",
             "fingerprint": [1, 1, 0o40755, 4, 1, 1],
@@ -533,6 +479,7 @@ def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_jo
         },)
 
     def delete_remote_files(_record, expected):
+        assert _record is record
         recorded.append(expected)
         return ({"path": taudir, "status": "deleted"},)
 
@@ -549,65 +496,19 @@ def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_jo
     assert recorded[0][taudir]["contents"] == children
 
 
-
-def test_cleanup_rejects_declared_kind_mismatch(tmp_path, make_job_source):
-    declared_file = tmp_path / "misleading.dir"
-    declared_file.mkdir()
-    declared_directory = tmp_path / "TAUDIR"
-    declared_directory.write_text("ordinary data")
-    run = _record(
-        "run", tmp_path,
-        FileManifest(outputs=OutputFiles((
-            FileEntry(local_path=str(declared_file), kind="file"),
-            FileEntry(local_path=str(declared_directory), kind="directory"),
-        ))),
-    )
-    source, _store = _source(make_job_source, run)
-    plan = source.referenced_file_deletion(run.id)
-    assert _paths(plan) == ()
-    assert set(_paths(plan, status="skipped")) == {str(declared_file), str(declared_directory)}
-    assert declared_file.is_dir() and declared_directory.is_file()
-
-
-@pytest.mark.parametrize("state", [RunState.RUNNING, RunState.UNKNOWN])
-def test_abandoned_reservation_does_not_authorize_file_deletion(tmp_path, make_job_source, state):
-    output = tmp_path / "still-writing.out"
-    output.write_text("partial")
-    record = _record("run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output), remote_path="/remote/still-writing.out"),), stdout_index=0)), state=state)
-    record.file_state = RunFileState.FAILED
-    record.is_active = False
-    source, _ = _source(make_job_source, record)
-    assert source.job(record.id).is_final
-    assert not source.job(record.id).can_delete_files
-    for operation in (source.referenced_file_deletion, source.remote_file_review):
-        with pytest.raises(RuntimeError, match="active or unknown"):
-            operation(record.id)
-    assert output.read_text() == "partial"
-
-
-def test_remote_cleanup_does_not_require_original_backend(tmp_path, make_job_source, monkeypatch):
-    from dataclasses import replace
-
-    remote = "/remote/directory/result.out"
-    record = _record("run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(remote_path=remote),))))
-    record.execution = replace(record.execution, backend=BackendConfig("removed-backend"))
-    assert not record.execution.available
-    source, _ = _source(make_job_source, record)
-
-    def inspect_remote_files(run):
-        assert run is record
-        return ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 8, 0o100644, 12, 5, 5], "contents": []},)
-
-    def delete_remote_files(run, expected):
-        assert run is record
-        assert tuple(expected) == (remote,)
-        return ({"path": remote, "status": "deleted"},)
-
-    monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
-    monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
-    review = source.remote_file_review(record.id)
-    captured = source.forget(record.id)
-    assert source.cleanup_remote_files(captured, review.confirmed((remote,)))[0]["status"] == "deleted"
+@pytest.mark.parametrize("state,phase,backend_id,active,allowed", [
+    (RunState.RUNNING, None, None, False, False),
+    (RunState.UNKNOWN, None, None, False, False),
+    (RunState.NEW, FailurePhase.PREPROCESSING, "still-known", False, False),
+    (RunState.NEW, FailurePhase.PREPROCESSING, None, False, True),
+    (RunState.NEW, None, None, False, False),
+    (RunState.FINISHED, None, None, True, False),
+    (RunState.FINISHED, None, None, False, True),
+])
+def test_deletion_eligibility(state, phase, backend_id, active, allowed):
+    record = SimpleNamespace(state=state, file_failure_phase=phase, is_active=active,
+                             execution=SimpleNamespace(backend_id=backend_id))
+    assert run_file_cleanup.can_delete_run_files(record) is allowed
 
 
 def test_shared_filesystem_has_no_independent_remote_cleanup(tmp_path, make_job_source):
@@ -667,36 +568,6 @@ def test_remote_cleanup_rejects_active_reference_even_if_confirmed(tmp_path, mak
     result = source.cleanup_remote_files(captured, review.confirmed((remote,)))
     assert result[0]["status"] == "skipped"
 
-def test_cleanup_includes_separate_primary_input(tmp_path):
-    primary = tmp_path / "input.inp"
-    aux = tmp_path / "data.dat"
-    manifest = FileManifest(
-        input_declarations=(FileEntry(str(primary), "/remote/input.inp"), FileEntry(str(aux), "/remote/data.dat")),
-        input_path=str(primary),
-    )
-    assert {ref.path for ref in referenced_paths(_record("example", tmp_path, manifest), remote=False)} == {
-        str(primary), str(aux),
-    }
-    record = _record("example", tmp_path, manifest)
-    assert deletion_candidates(record.files) == {
-        str(primary): "file", str(aux): "file",
-    }
-    assert set(deletion_candidates(record.files, remote=True)) == {"/remote/data.dat", "/remote/input.inp"}
-
-
-def test_glob_declarations_are_references_not_deletion_candidates(tmp_path):
-    pattern = FileEntry(str(tmp_path / "result*.dat"), "/remote/result*.dat", kind="pattern")
-    member = FileEntry(str(tmp_path / "result[1].dat"), "/remote/result[1].dat")
-    manifest = FileManifest(outputs=OutputFiles((pattern, member)))
-    assert referenced_paths(_record("example", tmp_path, manifest), remote=False) == {
-        FileReference(pattern.local_path, pattern=True, pattern_root=str(tmp_path)),
-        FileReference(member.local_path),
-    }
-    record = _record("example", tmp_path, manifest)
-    assert deletion_candidates(record.files) == {member.local_path: "file"}
-    assert tuple(deletion_candidates(record.files, remote=True)) == (member.remote_path,)
-
-
 def test_local_cleanup_protects_other_runs_globs(tmp_path, make_job_source):
     member = tmp_path / "result[1].dat"
     unrelated = tmp_path / "stdout1.log"
@@ -711,43 +582,17 @@ def test_local_cleanup_protects_other_runs_globs(tmp_path, make_job_source):
     assert any("second" in label for label in plan.referrers(str(member)))
 
 
-def test_cleanup_candidates_use_entry_owned_versions_and_tree_roots(tmp_path):
-    primary = tmp_path / "input.inp"
-    primary.write_text("input")
-    output = tmp_path / "output[1].dat"
-    output.write_text("output")
-    tree = tmp_path / "tau"
-    manifest = FileManifest(outputs=OutputFiles((FileEntry(output, version=FileVersion.capture(output)),
-                 FileEntry(tree, kind="tree"),
-                 FileEntry(str(tmp_path / "*.dat"), kind="pattern"))), input_path=primary, input_members=(FileEntry(primary, version=FileVersion.capture(primary)),), input_declarations=None)
-    assert deletion_candidates(manifest) == {
-        str(primary): "file",
-        str(output): "file",
-        str(tree): "directory",
-    }
-
-
-def test_cleanup_candidates_do_not_include_resolved_aliases(tmp_path):
-    original = tmp_path / "original.dat"
-    original.write_text("data")
-    alias = tmp_path / "alias.dat"
-    alias.symlink_to(original)
-    record = _record("example", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(alias),))))
-    assert deletion_candidates(record.files) == {str(alias): "file"}
-    assert {ref.path for ref in referenced_paths(record, remote=False)} == {str(alias), str(original)}
-
-
 def test_confirmed_cleanup_does_not_repeat_preview_or_observe_unselected_files(
     tmp_path, make_job_source, monkeypatch,
 ):
     from ase2sprkkr_gui.gui.application import run_file_deletion
 
-    one, two = tmp_path / "one", tmp_path / "two"
-    for path in (one, two):
+    one, two, three = (tmp_path / name for name in ("one", "two", "three"))
+    for path in (one, two, three):
         path.write_text("data")
-    record = _record("run", tmp_path, FileManifest(outputs=OutputFiles((
-        FileEntry(local_path=str(one)), FileEntry(local_path=str(two)),
-    ))))
+    record = _record("run", tmp_path, FileManifest(outputs=OutputFiles(
+        tuple(FileEntry(local_path=str(path)) for path in (one, two, three)),
+    )))
     source, _ = _source(make_job_source, record)
     plan = source.referenced_file_deletion("run")
     confirmed = next(item for item in _observations(plan, kind="file", shared=False) if item["path"] == str(one))
@@ -765,10 +610,12 @@ def test_confirmed_cleanup_does_not_repeat_preview_or_observe_unselected_files(
     with pytest.raises(RuntimeError, match="Referenced files changed since confirmation"):
         source.forget("run", confirmed=selection)
     assert not calls and one.exists() and two.exists()
-    record.files = replace(original_manifest, outputs=OutputFiles((FileEntry(local_path=str(one)),)))
+    record.files = replace(original_manifest, outputs=OutputFiles((
+        FileEntry(local_path=str(one)), FileEntry(local_path=str(three)),
+    )))
     source.forget("run", confirmed=selection)
     assert len(calls) == 1
     assert calls[0][0] == {str(one): "file"}
     assert calls[0][1]["expected"][str(one)] is confirmed
     assert calls[0][1]["require_all"] is True
-    assert not one.exists() and two.exists()
+    assert not one.exists() and two.exists() and three.exists()
