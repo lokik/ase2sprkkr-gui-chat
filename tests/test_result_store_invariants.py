@@ -54,10 +54,24 @@ def test_add_result_uses_input_state_lineage():
         store.add_result(LoadedResult(SimpleNamespace(produces_potential=False)),
                          input_state_id=None, input_parameters=None, directory=None)
     assert not store.results
-    record = store.add_result(LoadedResult(_result("dos")), input_state_id=state, input_parameters=None, directory=None)
+    parameters = _Parameters(task_name="dos", value=7)
+    result = _result(parameters.task_name)
+    record = store.add_result(LoadedResult(result), input_state_id=state,
+                              input_parameters=parameters, directory=None)
+    assert record.task_name == record.input_parameters.task_name == "dos"
+    assert record.input_parameters is not parameters and record.input_parameters.value == 7
+    parameters.task_name, parameters.value, result.task_name = "jxc", 99, "arpes"
+    assert record.task_name == record.input_parameters.task_name == "dos"
+    assert record.input_parameters.value == 7
     assert record.id == 1
     assert store.state_for_result(record).structure_id == structure
     assert store.latest_result_for_state(state) is record
+    mapping = {"mesh": [10, 20, 30]}
+    later = store.add_result(LoadedResult(_result("empty-spheres")), input_state_id=state,
+                             input_parameters=mapping, directory=None)
+    mapping["mesh"][0] = 999
+    assert later.input_parameters == {"mesh": [10, 20, 30]}
+    assert store.latest_result_for_state(state) is later
 
 
 @pytest.mark.parametrize("imported, produces_potential", [(False, True), (True, False), (True, True)])
@@ -121,54 +135,6 @@ def test_structure_change_store_failure_keeps_workspace_unchanged(monkeypatch, r
     assert (controller.structure_id, controller.state_id) == identity
     assert (controller.structure_generation, controller.directory_generation) == generations
     assert controller.restarted
-
-
-def test_result_record_snapshots_task_name_and_input_parameters():
-    store = ResultStore()
-    _, state_id = store.new_structure_state(
-        Atoms("Fe"), potential_path=None
-    )
-    parameters = _Parameters(task_name="dos", value=7)
-    result = _result(parameters.task_name)
-
-    record = store.add_result(
-        LoadedResult(result),
-        input_state_id=state_id,
-        input_parameters=parameters,
-        directory=None,
-    )
-
-    assert record.task_name == "dos"
-    assert record.input_parameters is not parameters
-    assert record.input_parameters.task_name == "dos"
-    assert record.input_parameters.value == 7
-
-    parameters.task_name = "jxc"
-    parameters.value = 99
-    result.task_name = "arpes"
-
-    assert record.task_name == "dos"
-    assert record.input_parameters.task_name == "dos"
-    assert record.input_parameters.value == 7
-
-
-def test_result_record_deep_copies_generic_mapping_parameters():
-    store = ResultStore()
-    _, state_id = store.new_structure_state(
-        Atoms("Fe"), potential_path=None
-    )
-    parameters = {"mesh": [10, 20, 30]}
-
-    record = store.add_result(
-        LoadedResult(_result("empty-spheres")),
-        input_state_id=state_id,
-        input_parameters=parameters,
-        directory=None,
-    )
-
-    parameters["mesh"][0] = 999
-
-    assert record.input_parameters == {"mesh": [10, 20, 30]}
 
 
 def test_import_matches_captured_membership_not_current_directory(tmp_path):
