@@ -28,6 +28,8 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
     A scalar/one-element array applies to all orbitals. Array-capable option
     types expose s, p, d, f, ... columns without rewriting values on refresh.
     """
+    dependencies = (("SITES", "NL"),)
+
     def __init__(self, binding, placement, atoms=None, parent=None):
         del atoms
         super().__init__(parent)
@@ -62,6 +64,12 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.setFocusProxy(self.table)
+        self.refresh()
+
+    def focus_for_history(self, path, index) -> None:
+        if self.table.rowCount():
+            self.table.setCurrentCell(min(index or 0, self.table.rowCount() - 1), 0)
+        super().focus_for_history(path, index)
 
     def refresh(self):
         """Render defaults and broadcast short orbital arrays without expanding storage."""
@@ -133,7 +141,8 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
         try:
             # Keep untouched rows in their original representation, including
             # absent global defaults and short arrays.
-            values = dict(self.binding.read().value or {})
+            values = self.binding.read().value or {}
+            updates = {}
             for row, key in enumerate(self._keys):
                 cells = [
                     coordinate_value(
@@ -145,8 +154,9 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
                 ]
                 previous = np.atleast_1d(values.get(key, 1.0))
                 if any(value != previous[min(i, len(previous) - 1)] for i, value in enumerate(cells)):
-                    values[key] = cells if self.orbital_resolved else cells[0]
-            self.binding.set_value(values)
+                    updates[key] = cells if self.orbital_resolved else cells[0]
+            if updates:
+                self.binding.set_value({**values, **updates})
             self._set_error("")
             return True
         except (ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
@@ -155,10 +165,10 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
 
     def add_type(self):
         """Commit the draft, then add a unity override or focus an existing type."""
+        index = self.type_index.value()
         if not self.commit():
             return
         values = dict(self.binding.read().value or {})
-        index = self.type_index.value()
         if index not in values:
             values[index] = [1.0] if self.orbital_resolved else 1.0
             self.binding.set_path_value(
@@ -186,4 +196,3 @@ class RelativisticScalingEditor(ParameterValueEditorWidget):
             text=f"Remove {self.path[-1]} for type {index}",
         )
         self.refresh()
-        self._set_error("")
