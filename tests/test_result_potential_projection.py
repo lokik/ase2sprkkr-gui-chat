@@ -68,7 +68,7 @@ def test_empty_spheres_breaks_potential_source_provenance():
         input_parameters=object(),
         directory="run",
         output_atoms=Atoms("Fe"),
-        output_potential_path="Fe.pot",
+        potential_path=Path("Fe.pot"),
     )
     scf_state = scf.output_state_id
     assert scf_state is not None
@@ -81,7 +81,6 @@ def test_empty_spheres_breaks_potential_source_provenance():
         input_parameters={},
         directory="run",
         output_atoms=Atoms("FeX"),
-        output_potential_path=None,
         output_empty_spheres=empty_spheres_state,
     )
     empty_state = empty_spheres.output_state_id
@@ -121,7 +120,7 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
         input_parameters=object(),
         directory="run",
         output_atoms=Atoms("Fe"),
-        output_potential_path=str(first),
+        potential_path=first,
         output_potential_version=FileVersion.capture(first),
     )
     scf_state = scf.output_state_id
@@ -129,7 +128,7 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
     unchanged = store.add_result(
         EmptySpheresResult(found=0),
         input_state_id=scf_state, input_parameters={}, directory="run",
-        output_potential_path=str(first), output_empty_spheres=EmptySpheresState(count=0),
+        output_empty_spheres=EmptySpheresState(count=0),
     ).output_state_id
     assert store.potential_source_result(unchanged) is scf
     assert store.state(unchanged).potential_version == store.state(scf_state).potential_version
