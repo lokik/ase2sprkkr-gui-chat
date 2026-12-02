@@ -591,10 +591,11 @@ class ExpertTreeRenderer:
         spec: ExpertFieldSpec | None = None,
     ) -> ParameterValueEditor:
         editor = self.tree.itemWidget(item, 2)
-        if not isinstance(editor, ParameterValueEditor):
+        if isinstance(editor, ParameterValueEditor):
+            editor.refresh()
+        else:
             editor = create_editor(binding, placement, atoms=self.atoms, parent=self.tree)
         self.runtime.install_editor(editor, item, placement)
-        editor.refresh()
         self.apply_placement_presentation(editor, placement)
         if spec and spec.minimum_width:
             editor.setMinimumWidth(spec.minimum_width)
