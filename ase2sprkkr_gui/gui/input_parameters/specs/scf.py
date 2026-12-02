@@ -86,7 +86,7 @@ def build_spec(is_2d: bool) -> TaskDialogSpec:
             GroupSpec("Initial charge density", (
                 field("SCF", "QION", "Ionic charges by atomic type:", "literal"),
                 field("SCF", "QIONSCL", "Ionic-charge scale:", "real",
-                      minimum=0., maximum=10., step=.01, nullable=True),
+                      minimum=0., maximum=10., step=.01),
             ), note="Charges are ordered by atomic type in the potential file, not by site. Leave empty to use defaults."),
             GroupSpec("Initial magnetisation density", (
                 field("SCF", "MSPIN", "Spin moments by atomic type:", "literal", enabled_when=magnetic_enabled),
@@ -99,12 +99,12 @@ def build_spec(is_2d: bool) -> TaskDialogSpec:
                 replace(ISTBRY, enabled_when=broyden_enabled),
                 replace(ITDEPT, enabled_when=broyden_enabled),
                 field("SCF", "MIXOP", "Orbital-potential mixing:", "real",
-                      minimum=.001, maximum=1., step=.01, decimals=4, nullable=True,
+                      minimum=.001, maximum=1., step=.01, decimals=4,
                       enabled_when=beyond_dft_enabled),
             )),
             GroupSpec("Fermi energy", (
                 field("SCF", "EFGUESS", "Initial Fermi-energy guess:", "energy",
-                      minimum=-100., maximum=100., step=.01, nullable=True),
+                      minimum=-100., maximum=100., step=.01),
             )),
             cpa_group(),
         ), CONVERGENCE_COLOR),

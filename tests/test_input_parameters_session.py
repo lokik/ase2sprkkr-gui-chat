@@ -347,8 +347,8 @@ def test_history_expands_and_scrolls_to_changed_detail_without_navigating_on_edi
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     dialog.show()
     application.processEvents()
-    editor, = dialog.editors_for(("MODE", "SOC"))
-    toggle = dialog.form.view_for_editor(editor).detail_toggle
+    view, = dialog.form.views_for(("MODE", "SOC"))
+    editor, toggle = view.editor, view.detail_toggle
     assert toggle is not None
     assert not toggle.isChecked()
     dialog.session.set_value(editor.path, .5, source_page="physical")

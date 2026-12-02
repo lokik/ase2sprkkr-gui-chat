@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -125,6 +126,7 @@ class GuidedInputParametersDialog(QDialog):
         self.session = create_input_parameters_session(parameters, self)
         self._page_indexes = {page.id: index for index, page in enumerate(self.spec.pages)}
         self._navigation: dict[str, NavigationView] = {}
+        self._changed_paths: set[InputParameterPath] = set()
         self._pending_history_navigation = None
         self._history_navigation_timer = QTimer(self)
         self._history_navigation_timer.setSingleShot(True)
@@ -378,10 +380,15 @@ class GuidedInputParametersDialog(QDialog):
         self.undo_button.setToolTip(self.session.history_description(undo=True))
         self.redo_button.setToolTip(self.session.history_description(undo=False))
 
-    def _update_all_statuses(self) -> None:
-        changed = self.session.changed_paths(self.spec.all_paths())
-        self.form.update_changed(changed)
+    def _update_all_statuses(self, model_changed: bool = True) -> None:
+        if model_changed:
+            self._changed_paths = self.session.changed_paths(self.form.primary_pages)
+            self.form.update_changed(self._changed_paths)
+        changed = self._changed_paths
         errors = self.form.errors
+        primary = self.form.primary_pages
+        changed_pages = {primary[path] for path in changed}
+        error_counts = Counter(primary[path] for path in errors)
 
         for page in self.spec.pages:
             if page.quick:
@@ -389,31 +396,26 @@ class GuidedInputParametersDialog(QDialog):
                 if errors:
                     suffix += f"  ⚠ {len(errors)}"
             else:
-                page_changed = any(
-                    path in changed and self.form.primary_pages.get(path) == page.id
-                    for path in self.form.primary_pages
-                )
-                page_errors = sum(
-                    1 for path in errors if self.form.primary_pages.get(path) == page.id
-                )
-                suffix = "  •" if page_changed else ""
-                if page_errors:
-                    suffix += f"  ⚠ {page_errors}"
+                suffix = "  •" if page.id in changed_pages else ""
+                if count := error_counts[page.id]:
+                    suffix += f"  ⚠ {count}"
             text = page.title + suffix
             navigation = self._navigation[page.id]
             navigation.item.setText(text)
             navigation.label.setText(text)
-        self._update_calculation_availability()
+        self._update_calculation_availability(bool(errors))
 
-    def _update_calculation_availability(self, *_args: Any) -> InputParametersValidationError | None:
+    def _update_calculation_availability(self, has_errors: bool | None = None) -> InputParametersValidationError | None:
         """Explain why the edited input cannot currently be submitted.
 
         A standalone input-file entry point can supply additional constraints
         (e.g. executable/task compatibility or missing required calculation state)
         without teaching this editor about the workspace or run controller.
         """
+        if has_errors is None:
+            has_errors = bool(self.form.errors)
         if self._preset_scope is not None:
-            self.calculate_button.setEnabled(not self.form.errors)
+            self.calculate_button.setEnabled(not has_errors)
             self.calculate_button.setToolTip("Save the edited parameter preset")
             return None
         parameters = self.session.working_parameters
@@ -425,7 +427,7 @@ class GuidedInputParametersDialog(QDialog):
                 f"This editor accepts {expected} input, not "
                 f"{parameters.task_name or 'an unknown task'}."
             )
-        elif self.form.errors:
+        elif has_errors:
             reason = "Correct the highlighted input values before calculating."
         else:
             try:

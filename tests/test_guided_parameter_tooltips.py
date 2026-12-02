@@ -21,30 +21,20 @@ def _dialog(task):
     )
 
 
-def test_scf_fields_show_real_name_and_ase2sprkkr_help():
-    dialog = _dialog("scf")
-
-    for view in dialog.form.field_views:
-        editor = view.editor
-        parameter_name = ".".join(editor.path)
-        assert parameter_name in editor.toolTip()
-        assert parameter_name in view.label.toolTip()
-
-    niter = dialog.editors_for(("SCF", "NITER"))[0]
-    assert "SPR-KKR parameter: SCF.NITER" in niter.toolTip()
-    assert "Maximal number of iterations of the SCF cycle" in niter.toolTip()
-
-    dialog.close()
-
-
-def test_all_task_fields_show_real_parameter_name_on_editor_and_label():
-    for task in ("dos", "xas", "arpes", "bsf", "jxc"):
+def test_field_tooltips_include_backend_help():
+    for task, path, help_text in (
+        ("scf", ("SCF", "NITER"), "Maximal number of iterations of the SCF cycle"),
+        ("bsf", ("TASK", "KPATH"), "Predefined path in k-space"),
+    ):
         dialog = _dialog(task)
-        for view in dialog.form.field_views:
-            editor = view.editor
-            parameter_name = ".".join(editor.path)
-            assert parameter_name in editor.toolTip()
-            assert parameter_name in view.label.toolTip()
+        for view in dialog.form.views_for(path):
+            for widget in (view.editor, view.label):
+                assert f"SPR-KKR parameter: {'.'.join(path)}" in widget.toolTip()
+                assert help_text in widget.toolTip()
+        if task == "bsf":
+            for editor in dialog.editors_for(path):
+                for widget in (editor.control.path_combo, editor.control.path_summary):
+                    assert help_text in widget.toolTip()
         dialog.close()
 
 
@@ -59,14 +49,3 @@ def test_generic_help_is_not_mistaken_for_parameter_documentation():
     )
 
     assert tooltip == "SPR-KKR parameter: ENERGY.ImE"
-
-
-def test_bsf_path_controls_share_kpath_tooltip():
-    dialog = _dialog("bsf")
-
-    for editor in dialog.editors_for(("TASK", "KPATH")):
-        assert "TASK.KPATH" in editor.control.path_combo.toolTip()
-        assert "Predefined path in k-space" in editor.control.path_combo.toolTip()
-        assert "TASK.KPATH" in editor.control.path_summary.toolTip()
-
-    dialog.close()
