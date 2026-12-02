@@ -593,17 +593,10 @@ def continue_output(
     structure_generation = controller.structure_generation
     directory_generation = controller.directory_generation
 
-    def publish(loaded: LoadedResult, companion: LoadedResult | None):
-        _adopt_companion_scf(controller, companion)
-        adoption = controller.adopt_external_result(loaded, select_result=True)
-        record = adoption.record
-        if record is None:
-            return adoption, False, ("missing_record", None)
-
+    def restore(loaded, record):
         state = controller.result_store.state_for_result(record)
         if state is None:
-            _remember_output_load(adoption, recent_files, file_path)
-            return adoption, False, ("missing_state", None)
+            return ("missing_state", None)
 
         if controller.state_id != state.id:
             try:
@@ -613,11 +606,9 @@ def continue_output(
                     reusable_loaded=loaded,
                 )
             except (ValueError, PotentialVersionChanged) as exc:
-                _remember_output_load(adoption, recent_files, file_path)
-                return adoption, False, ("restore_error", str(exc))
+                return ("restore_error", str(exc))
             if change is not DocumentChange.APPLIED:
-                _remember_output_load(adoption, recent_files, file_path)
-                return adoption, False, ("document_change", change)
+                return ("document_change", change)
 
         if loaded.directory is not None:
             change = controller.change_directory(
@@ -625,13 +616,20 @@ def continue_output(
                 expected_directory_generation=directory_generation,
             )
             if change is not DocumentChange.APPLIED:
-                _remember_output_load(adoption, recent_files, file_path)
-                return adoption, False, ("document_change", change)
+                return ("document_change", change)
 
         # A restored file-backed structure is a saved baseline, not an edit.
         controller.mark_structure_saved(controller.structure_generation)
+        return None
+
+    def publish(loaded: LoadedResult, companion: LoadedResult | None):
+        _adopt_companion_scf(controller, companion)
+        adoption = controller.adopt_external_result(loaded, select_result=True)
+        if adoption.record is None:
+            return adoption, ("missing_record", None)
+        problem = restore(loaded, adoption.record)
         _remember_output_load(adoption, recent_files, file_path)
-        return adoption, True, None
+        return adoption, problem
 
     outcome = _read_output(
         file_path, parent,
@@ -640,37 +638,27 @@ def continue_output(
     )
     if outcome is None:
         return False
-    adoption, succeeded, problem = outcome
-    if problem is not None:
-        kind, detail = problem
-        if kind == "missing_state":
-            if adoption.potential_error is not None:
-                message = (
-                    "Cannot continue calculation because the potential could not be loaded:\n"
-                    f"{adoption.potential_error}\n\n"
-                    "The result was imported into history, but no reusable "
-                    "calculation state could be reconstructed."
-                )
-            else:
-                message = (
-                    "The result was imported into history, but no reusable "
-                    "calculation state could be reconstructed from it."
-                )
-            QMessageBox.warning(parent, "Cannot Continue Calculation", message)
-            _show_output_warnings(adoption, parent, show_potential_warning=False)
-            return False
-        if kind == "restore_error":
-            QMessageBox.warning(
-                parent, "Cannot Continue Calculation",
-                f"The selected result cannot be restored:\n{detail}",
+    adoption, problem = outcome
+    kind, detail = problem or (None, None)
+    if kind == "missing_state":
+        message = "The result was imported into history, but no reusable calculation state could be reconstructed."
+        if adoption.potential_error is not None:
+            message = (
+                "Cannot continue calculation because the potential could not be loaded:\n"
+                f"{adoption.potential_error}\n\n" + message
             )
-        elif kind == "document_change":
-            document_change_applied(parent, detail)
-        _show_output_warnings(adoption, parent)
-        return False
-
-    _show_output_warnings(adoption, parent)
-    return succeeded
+        else:
+            message = message.removesuffix(".") + " from it."
+        QMessageBox.warning(parent, "Cannot Continue Calculation", message)
+    elif kind == "restore_error":
+        QMessageBox.warning(
+            parent, "Cannot Continue Calculation",
+            f"The selected result cannot be restored:\n{detail}",
+        )
+    elif kind == "document_change":
+        document_change_applied(parent, detail)
+    _show_output_warnings(adoption, parent, show_potential_warning=kind != "missing_state")
+    return problem is None
 
 
 def save_structure(
