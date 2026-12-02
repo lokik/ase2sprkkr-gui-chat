@@ -39,14 +39,16 @@ def _fresh_import(tmp_path, monkeypatch):
     return controller, record, loaded, potential, reads
 
 
-def test_fresh_import_reuses_verified_atoms(tmp_path, monkeypatch):
+@pytest.mark.parametrize("explicit_approval", [False, True])
+def test_fresh_import_reuses_verified_atoms(tmp_path, monkeypatch, explicit_approval):
     controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
     state = controller.result_store.state_for_result(record)
     assert loaded.parsed_potential_version == state.potential_version
     assert reads == [potential.resolve()]
     assert loaded.atoms.get_chemical_formula() == "Fe"
 
-    controller.use_result_state(record.id, reusable_loaded=loaded)
+    approved = (potential.resolve(), state.potential_version) if explicit_approval else None
+    controller.use_result_state(record.id, expected_potential=approved, reusable_loaded=loaded)
     assert controller.atoms is loaded.atoms
     assert reads == [potential.resolve()]  # no second potential parse
 
