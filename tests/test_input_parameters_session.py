@@ -237,15 +237,39 @@ def test_krmt_zero_is_not_automatic_and_repeated_values_remain_visible():
     application.processEvents()
 
 
-def test_incomplete_imported_split_contour_is_reported_without_rewriting_input():
+def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
     application = QApplication.instance() or QApplication([])
     parameters = InputParameters.create("scf")
     parameters.CONTROL.FSOHFF.set(True)
+    parameters.ENERGY.GRID.set([5])
+    parameters.ENERGY.NE.set([32])
     dialog = GuidedInputParametersDialog("scf", parameters)
     dialog.show()
     application.processEvents()
-    assert not dialog._commit_pending()
-    assert not dialog.session.is_modified()
+
+    from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
+
+    messages = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda _parent, _title, text: messages.append(text))
+
+    def edit(expert):
+        expert.session.set_value(("SCF", "NITER"), 201)
+        expert._on_ok()
+        return expert.result()
+
+    monkeypatch.setattr(InputParametersDialog, "exec", edit)
+    dialog._open_expert_settings()
+    assert dialog.session.value(("SCF", "NITER")) == 201
+    assert list(dialog.session.value(("ENERGY", "GRID"))) == ["5"]
+    assert list(dialog.session.value(("ENERGY", "NE"))) == [32]
+    dialog.session.undo_stack.undo()
+    assert not dialog.calculate_button.isEnabled()
+
+    dialog._accept()
+    assert len(messages) == 1 and "separate single-site contour" in messages[0]
+    assert dialog.result() == 0 and not dialog.session.is_modified()
     assert dialog.navigation.currentRow() == dialog._page_indexes["energy"]
     assert dialog.editors_for(("ENERGY", "GRID"))[-1].control.hasFocus()
     for name in ("GRID", "NE"):
@@ -255,7 +279,9 @@ def test_incomplete_imported_split_contour_is_reported_without_rewriting_input()
         else:
             editor.control.setValue(60)
             editor.control.editingFinished.emit()
-    assert dialog._commit_pending()
+    assert dialog.calculate_button.isEnabled()
+    dialog._accept()
+    assert len(messages) == 1 and dialog.result() == 1
     dialog.close()
     application.processEvents()
 
@@ -523,22 +549,6 @@ def test_requested_task_provenance_does_not_force_single_site_contour(monkeypatc
     session.set_value(("ENERGY", "SPLITSS"), False)
 
     assert not session.working_parameters.uses_separate_single_site_contour()
-    assert list(session.value(("ENERGY", "GRID"))) == ["5"]
-    assert list(session.value(("ENERGY", "NE"))) == [32]
-
-
-def test_unrelated_edit_does_not_repair_incomplete_imported_split_contour():
-    parameters = InputParameters.create("scf")
-    parameters.ENERGY.SPLITSS.set(True)
-    parameters.ENERGY.GRID.set([5])
-    parameters.ENERGY.NE.set([32])
-    session = InputParametersSession(
-        parameters,
-        plugins=(SingleSiteContourPlugin(),),
-    )
-
-    session.set_value(("SCF", "NITER"), 201)
-
     assert list(session.value(("ENERGY", "GRID"))) == ["5"]
     assert list(session.value(("ENERGY", "NE"))) == [32]
 

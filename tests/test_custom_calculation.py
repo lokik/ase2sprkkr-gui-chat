@@ -415,7 +415,12 @@ def test_expert_input_supports_independent_save_and_calculation_reason(monkeypat
     assert "No structure loaded" in dialog.ok_btn.toolTip()
     assert dialog.save_btn.isEnabled()
     validated = []
-    monkeypatch.setattr(expert_input, "validate_setup", validated.append)
+    validate = InputParameters.validate
+    def observe(parameters, why="save", **kwargs):
+        if why == "setup":
+            validated.append(parameters)
+        return validate(parameters, why, **kwargs)
+    monkeypatch.setattr(InputParameters, "validate", observe)
     original = dialog.dataset_editor.edit.text()
     dialog.session.set_value(("CONTROL", "DATASET"), "new-dataset")
     assert dialog.dataset_editor.edit.text() == "new-dataset"
@@ -437,6 +442,11 @@ def test_expert_input_supports_independent_save_and_calculation_reason(monkeypat
     assert saved[0][1] is dialog
     assert saved[0][0] is not dialog.session.working_parameters
     assert dialog.result() == 0
+    incomplete = dialog.session.result()
+    incomplete.ENERGY.SPLITSS.set(True)
+    dialog.session.replace_parameters(incomplete)
+    reason = dialog.ok_btn.toolTip()
+    assert "ENERGY.GRID" in reason and "ENERGY.NE" in reason
     dialog.close()
 
 def test_expert_schema_load_accepts_task_switch_but_guided_restricts_it(
