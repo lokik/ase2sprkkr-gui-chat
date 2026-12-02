@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from PyQt6.QtCore import QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QMessageBox
 from kkrunner.backends.contracts import SubmissionNotStarted
-from kkrunner.runs import CorruptRunRecord, DuplicateSubmissionError, RunRecord
+from kkrunner.runs import DuplicateSubmissionError, RunRecord
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     ExecutionCancelled,
@@ -31,7 +31,6 @@ class _SprkkrRunWorker(RunMonitorWorker):
     persistentJobChanged = pyqtSignal(object)
     submitted = pyqtSignal(object)
     conflict = pyqtSignal(object)
-    corruptHistory = pyqtSignal(object)
     submissionRejected = pyqtSignal(str)
 
     def __init__(
@@ -76,9 +75,6 @@ class _SprkkrRunWorker(RunMonitorWorker):
             else:
                 self.conflict.emit(exc)
                 self.cancelled.emit()
-        except CorruptRunRecord as exc:
-            self.corruptHistory.emit(exc)
-            self.error.emit(str(exc))
         except SubmissionNotStarted as exc:
             if self._cancellation.requested:
                 self._emit_cancelled()
@@ -138,7 +134,6 @@ class SprkkrRunWindow(RunMonitorWindow):
             worker.persistentJobChanged.connect(self._persistent_job_changed_received)
             worker.submitted.connect(self._on_submitted)
             worker.conflict.connect(self._on_conflict)
-            worker.corruptHistory.connect(self._on_corrupt_history)
             worker.submissionRejected.connect(self._on_submission_rejected)
             return worker
 
@@ -264,68 +259,27 @@ class SprkkrRunWindow(RunMonitorWindow):
 
         return project_run_manager(default_project_repository())
 
-    @pyqtSlot(object)
-    def _on_corrupt_history(self, error: CorruptRunRecord) -> None:
-        """Offer explicit removal of the damaged entry; never restart a run here."""
-        if self._shutting_down or error.path.suffix != ".json":
-            return
-        dialog = self._conflict_dialog
-        response = QMessageBox.warning(
-            dialog or self, "Unreadable run history",
-            f"{error}\n\nForce forget this history file? Its process or file operation "
-            "may still be active. This does not stop it or remove its result files.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if response != QMessageBox.StandardButton.Yes:
-            return
-        if dialog is not None:
-            if self._conflict_dialog is dialog:
-                dialog.set_busy(True, local=True, force=True)
-                self._start_conflict_action(dialog, "delete", (error,))
-            return
-
-        def finished(_result, failure):
-            if failure is not None:
-                QMessageBox.critical(self, "Could not forget record", str(failure))
-            else:
-                self._set_status("Corrupt record removed — return to run setup to retry")
-
-        self._start_background_operation(
-            "forget-corrupt-history",
-            lambda: self._conflict_manager().forget(error, force=True), finished,
-        )
-
     @pyqtSlot(str, object)
     def _on_conflict_action(self, action: str, selected: object) -> None:
-        dialog = self._conflict_dialog
-        if self._shutting_down or dialog is None:
+        if self._shutting_down or self._conflict_dialog is None:
             return
-        selected = set(selected)
-        self._start_conflict_action(
-            dialog, action, tuple(record for record in dialog.conflicting_records
-                                  if record.key in selected),
-        )
-
-    def _start_conflict_action(self, dialog, action, selected) -> None:
-        local = action in ("delete", "abandon")
-        proposed, revision = dialog.proposed_record, dialog.revision
+        dialog = self._conflict_dialog
+        operation = dialog.operation
+        proposed = dialog.proposed_record
+        records = dialog.conflicting_records
 
         def finished(outcome, error):
-            # A local recovery may supersede a slow remote query. Its obsolete
-            # result must not overwrite the new conflict list or enable launch.
-            if self._conflict_dialog is not dialog:
-                return
-            self._on_conflict_action_finished(outcome, error, local=local, revision=revision)
+            if self._conflict_dialog is dialog and dialog.operation is operation:
+                self._on_conflict_action_finished(outcome, error)
 
         self._start_background_operation(
-            f"resolve-conflicting-runs/{id(dialog)}/{local}",
-            lambda: self._resolve_conflict_action(action, selected, proposed),
+            f"resolve-conflicting-runs/{action}/{id(operation)}",
+            lambda: self._resolve_conflict_action(action, tuple(selected), proposed, records),
             finished,
         )
 
     def _resolve_conflict_action(
-        self, action: str, selected: tuple, proposed
+        self, action: str, selected: tuple, proposed, records
     ) -> tuple:
         """Resolve only selected records, then recheck the global reservations.
 
@@ -346,56 +300,47 @@ class SprkkrRunWindow(RunMonitorWindow):
                 except Exception as exc:  # noqa: BLE001 - backend status query
                     logger.exception("Failed to refresh conflicting job statuses")
                     errors["Refresh"] = str(exc)
-            elif action in ("stop", "delete", "abandon"):
-                for record in selected:
-                    key = str(record.path) if isinstance(record, CorruptRunRecord) else record.key
+            elif action in ("stop", "delete"):
+                by_key = {record.key: record for record in records}
+                for key in selected:
+                    record = by_key.get(key)
+                    if record is None:
+                        continue
                     try:
-                        if action == "delete":
+                        if action == "stop":
+                            manager.cancel(record)
+                        else:
                             manager.forget(record, force=True)
-                        elif isinstance(record, RunRecord):
-                            if action == "abandon":
-                                record = manager.abandon_file_processing(record)
-                            else:
-                                manager.cancel(record)
-                        if isinstance(record, RunRecord):
-                            self.conflictJobChanged.emit(record)
                     except FileNotFoundError:
-                        # Verify the complete active set below.
-                        if isinstance(record, RunRecord):
-                            self.conflictJobChanged.emit(record)
+                        pass
                     except Exception as exc:  # noqa: BLE001 - backend/store boundary
                         logger.exception(
                             "Could not %s conflicting reservation %s", action, key
                         )
                         errors[key] = str(exc)
+                    finally:
+                        if isinstance(record, RunRecord):
+                            self.conflictJobChanged.emit(record)
             else:
                 errors["Action"] = f"Unsupported conflict action: {action}"
 
             # Use the same collision predicate and global store as reserve().
             # Do not assume that the initial conflict list remains complete.
             conflicts = DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
-        except CorruptRunRecord:
-            raise
         except Exception as exc:  # noqa: BLE001 - manager/storage boundary
             logger.exception("Could not check run reservation conflicts")
             errors["Reservation check"] = str(exc)
         return conflicts, errors
 
-    def _on_conflict_action_finished(self, outcome: object, error: BaseException | None,
-                                     *, local=False, revision=None) -> None:
+    def _on_conflict_action_finished(self, outcome: object, error: BaseException | None) -> None:
         dialog = self._conflict_dialog
         if dialog is None:
             return
         try:
-            if self._shutting_down or (revision is not None and revision != dialog.revision):
+            if self._shutting_down:
                 return
             if error is not None:
                 dialog.set_verification_error({"Conflict resolution": str(error)})
-                if isinstance(error, CorruptRunRecord):
-                    # Release the completed operation before opening another
-                    # modal confirmation or starting a local recovery.
-                    QTimer.singleShot(0, lambda: self._on_corrupt_history(error)
-                                      if self._conflict_dialog is dialog else None)
                 return
             conflicts, errors = outcome
             if conflicts is not None:
@@ -404,7 +349,7 @@ class SprkkrRunWindow(RunMonitorWindow):
                 # A failed store check cannot justify enabling Calculate.
                 dialog.set_verification_error(errors)
         finally:
-            dialog.set_busy(False, local=local)
+            dialog.set_busy()
             if self._shutting_down:
                 dialog.reject()
 

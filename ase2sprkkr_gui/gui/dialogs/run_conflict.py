@@ -30,9 +30,7 @@ class SubmissionConflictDialog(QDialog):
         self.setWindowTitle("Files in use")
         self.resize(860, 520)
         self._conflict = conflict
-        self._busy = False
-        self._local_busy = False
-        self.revision = 0
+        self.operation = None
         self._verified = True
         self._manual_override = False
         self._errors: dict[tuple | str, str] = {}
@@ -40,7 +38,7 @@ class SubmissionConflictDialog(QDialog):
         layout = QVBoxLayout(self)
         introduction = QLabel(
             "Other calculations or active file operations reserve files needed by this run. "
-            "Select jobs to stop, abandon completed file processing, or force clear reservations. "
+            "Select jobs to stop or force forget any blocking reservation. "
             "The window stays open until you choose Cancel or Calculate.",
             self,
         )
@@ -60,8 +58,8 @@ class SubmissionConflictDialog(QDialog):
         layout.addWidget(self.status_label)
 
         caution = QLabel(
-            "Force forget removes history or a temporary reservation, not the "
-            "process or file operation. It may still be writing to these files. "
+            "Force forget removes history or file reservations, not their owners. "
+            "Processes and file operations may still be writing to these files. "
             "Calculate will require confirmation if "
             "you manually clear any reservation.",
             self,
@@ -72,9 +70,6 @@ class SubmissionConflictDialog(QDialog):
         actions = QDialogButtonBox(self)
         self.stop_button = actions.addButton(
             "Stop selected jobs", QDialogButtonBox.ButtonRole.DestructiveRole
-        )
-        self.abandon_button = actions.addButton(
-            "Abandon file processing", QDialogButtonBox.ButtonRole.ActionRole
         )
         self.delete_button = actions.addButton(
             "Force forget…", QDialogButtonBox.ButtonRole.DestructiveRole
@@ -90,7 +85,6 @@ class SubmissionConflictDialog(QDialog):
         )
         self.cancel_button.setDefault(True)
         self.stop_button.clicked.connect(lambda: self._request("stop"))
-        self.abandon_button.clicked.connect(lambda: self._request("abandon"))
         self.delete_button.clicked.connect(lambda: self._request("delete"))
         self.refresh_button.clicked.connect(lambda: self._request("refresh"))
         self.cancel_button.clicked.connect(self.reject)
@@ -130,8 +124,8 @@ class SubmissionConflictDialog(QDialog):
                 parent_item = QTreeWidgetItem(
                     self.details, ("Active file operation", "Wait for completion")
                 )
-                parent_item.setToolTip(0, "Force forget removes protection but does not stop the operation.")
-            else:
+                parent_item.setToolTip(0, "Force forget removes protection, not the operation.")
+            elif isinstance(record, RunRecord):
                 metadata = record.metadata.get("ase2sprkkr", {})
                 dataset = metadata.get("dataset") or record.id[:12]
                 task = metadata.get("task")
@@ -142,6 +136,9 @@ class SubmissionConflictDialog(QDialog):
                 parent_item.setToolTip(
                     0, f"Run ID: {record.id}\nProject: {record.project_id or 'Unassigned'}"
                 )
+            else:
+                parent_item = QTreeWidgetItem(self.details, (str(record.path), "Unreadable history"))
+                parent_item.setToolTip(0, str(record))
             parent_item.setData(0, Qt.ItemDataRole.UserRole, record)
             parent_item.setCheckState(
                 0, Qt.CheckState.Checked if record.key in selected else Qt.CheckState.Unchecked
@@ -193,42 +190,38 @@ class SubmissionConflictDialog(QDialog):
         )
         self._update_buttons()
 
-    def set_busy(self, busy: bool, *, local=False, force=False) -> None:
-        self._manual_override |= force
-        if local:
-            self._local_busy = busy
-            if busy:
-                self.revision += 1
-        else:
-            self._busy = busy
-        if busy:
+    @property
+    def deleting(self):
+        return self.operation is not None and self.operation[0] == "delete"
+
+    def set_busy(self, action=None) -> None:
+        self.operation = (action, object()) if action else None
+        if action:
             self._verified = False
             self.status_label.setText("Checking or updating existing jobs…")
         self._update_buttons()
 
     def _update_buttons(self, *_args) -> None:
-        runs = bool(self.selected_keys(runs_only=True))
-        self.stop_button.setEnabled(not self._busy and not self._local_busy and runs)
-        self.refresh_button.setEnabled(not self._busy and not self._local_busy)
-        self.abandon_button.setEnabled(not self._local_busy and runs)
-        self.delete_button.setEnabled(not self._local_busy and bool(self.selected_keys()))
+        idle = self.operation is None
+        self.stop_button.setEnabled(idle and bool(self.selected_keys(runs_only=True)))
+        self.delete_button.setEnabled(not self.deleting and bool(self.selected_keys()))
+        self.refresh_button.setEnabled(idle)
         self.calculate_button.setEnabled(
-            not self._local_busy and self._verified and not self._conflict.conflicts
+            idle and self._verified and not self._conflict.conflicts
         )
-        self.cancel_button.setEnabled(not self._local_busy)
+        self.cancel_button.setEnabled(not self.deleting)
 
     def _request(self, action: str) -> None:
-        local = action in ("delete", "abandon")
-        if self._local_busy or (self._busy and not local):
+        if self.deleting or (self.operation is not None and action != "delete"):
             return
-        selected = () if action == "refresh" else self.selected_keys(runs_only=action != "delete")
+        selected = () if action == "refresh" else self.selected_keys(runs_only=action == "stop")
         if action != "refresh" and not selected:
             return
         if action == "delete":
             response = QMessageBox.warning(
                 self,
                 "Manually clear run reservations?",
-                f"Really force forget {len(selected)} selected records or reservations?\n\n"
+                f"Really forget {len(selected)} selected records or reservations?\n\n"
                 "THIS DOES NOT STOP THEIR PROCESSES OR FILE OPERATIONS. They "
                 "might still be writing to the same files.\n\n"
                 "Manually clearing their reservations may allow new calculations "
@@ -238,12 +231,12 @@ class SubmissionConflictDialog(QDialog):
             )
             if response != QMessageBox.StandardButton.Yes:
                 return
-        # Remember acknowledged risk even if the local recheck must be repeated.
-        self.set_busy(True, local=local, force=action == "delete")
+            self._manual_override = True
+        self.set_busy(action)
         self.actionRequested.emit(action, selected)
 
     def _calculate(self) -> None:
-        if self._local_busy or not self._verified or self._conflict.conflicts:
+        if self.operation is not None or not self._verified or self._conflict.conflicts:
             return
         if self._manual_override:
             response = QMessageBox.warning(
@@ -261,11 +254,11 @@ class SubmissionConflictDialog(QDialog):
         self.accept()
 
     def reject(self) -> None:
-        if not self._local_busy:
+        if not self.deleting:
             super().reject()
 
     def closeEvent(self, event) -> None:
-        if self._local_busy:
+        if self.deleting:
             event.ignore()
             return
         super().closeEvent(event)

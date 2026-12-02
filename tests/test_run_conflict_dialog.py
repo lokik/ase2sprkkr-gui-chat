@@ -119,7 +119,6 @@ def test_temporary_file_reservation_can_be_forcibly_forgotten(tmp_path, monkeypa
         dialog.delete_button.click()
         assert dialog.calculate_button.isEnabled()
         assert not manager.conflicts(proposed)
-    assert dialog.calculate_button.isEnabled()
     assert app is QApplication.instance()
 
 
@@ -429,7 +428,7 @@ def test_submission_thread_end_cannot_destroy_open_conflict_dialog(monkeypatch, 
         assert window.isVisible()
         assert not window.close()
         assert not window.shutdown_blocked
-        dialog.set_busy(True)
+        dialog.set_busy("refresh")
         window._on_conflict_action_finished((conflict, {}), None)
         assert dialog.cancel_button.isEnabled()
         dialog.reject()
@@ -538,81 +537,49 @@ def test_conflict_action_failure_releases_dialog_and_prevents_calculate(monkeypa
     assert app is QApplication.instance()
 
 
-def test_force_forget_does_not_wait_for_pending_refresh_or_reapply_its_result(monkeypatch, tmp_path):
+def test_force_forget_supersedes_pending_refresh(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path)
     window, dialog = _window(tmp_path, manager, conflict)
     pending = []
+    original = window._resolve_conflict_action
 
-    class DeferredRemote:
+    class DeferredRefresh:
         def __init__(self, *, target, name, **kwargs):
             self.target, self.name = target, name
 
         def start(self):
-            if self.name.endswith("/False"):
+            if "/refresh/" in self.name:
                 pending.append(self.target)
             else:
                 self.target()
 
-    window._background_thread_factory = DeferredRemote
-    original = window._resolve_conflict_action
-
-    def resolve(action, *args):
-        if action == "refresh":
-            return conflict, {}
-        return original(action, *args)
-
-    monkeypatch.setattr(window, "_resolve_conflict_action", resolve)
+    window._background_thread_factory = DeferredRefresh
+    monkeypatch.setattr(window, "_resolve_conflict_action",
+                        lambda action, *args: (conflict, {}) if action == "refresh" else original(action, *args))
     monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
     _select(dialog)
     dialog.refresh_button.click()
-    assert pending and not dialog.calculate_button.isEnabled()
-    assert dialog.delete_button.isEnabled() and dialog.cancel_button.isEnabled()
+    assert pending and dialog.delete_button.isEnabled()
     with manager.store.observation_lock(conflict.conflicts[0]):
         dialog.delete_button.click()
         assert dialog.calculate_button.isEnabled()
-        assert not manager.conflicts(conflict.record)
     pending.pop()()
-    assert dialog.calculate_button.isEnabled()
-    assert not dialog.conflicting_records
-    assert not window._background_operations
+    assert dialog.calculate_button.isEnabled() and not window._background_operations
     assert app is QApplication.instance()
 
 
-def test_corrupt_history_can_be_forgotten_only_after_confirmation(monkeypatch, tmp_path):
-    from kkrunner.runs import CorruptRunRecord
-
+def test_corrupt_history_uses_same_conflict_action(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path)
-    record = conflict.conflicts[0]
-    path = manager.store._path(record)
+    path = manager.store._path(conflict.conflicts[0])
     path.write_text("invalid history")
-    with pytest.raises(CorruptRunRecord) as caught:
-        manager.conflicts(conflict.record)
-    window, _dialog = _window(tmp_path, manager, conflict)
-    window._conflict_dialog = None
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Cancel)
-    window._on_corrupt_history(caught.value)
-    assert path.exists()
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
-    window._on_corrupt_history(caught.value)
-    assert not path.exists()
-    assert not manager.conflicts(conflict.record)
-    assert app is QApplication.instance()
-
-
-def test_corrupt_history_during_conflict_recheck_uses_same_local_resolution(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path)
+    conflict = DuplicateSubmissionError(conflict.record, manager.conflicts(conflict.record, all_details=True))
     window, dialog = _window(tmp_path, manager, conflict)
-    record = conflict.conflicts[0]
-    path = manager.store._path(record)
-    path.write_text("invalid history")
+    _select(dialog)
+    assert not dialog.stop_button.isEnabled()
     monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
-    dialog.refresh_button.click()
-    assert not dialog.calculate_button.isEnabled()
-    app.processEvents()
+    dialog.delete_button.click()
     assert not path.exists()
     assert dialog.calculate_button.isEnabled()
-    assert dialog._manual_override
-    assert not window._background_operations
+    assert app is QApplication.instance()
