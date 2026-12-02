@@ -717,7 +717,9 @@ class PersistentJobsWidget(QWidget):
             and not job.can_retry_download
         )
         self.load_result_button.setVisible(can_load_result)
-        self.open_result_window_button.setVisible(can_load_result)
+        inspect_only = job.can_retry_download and job.can_inspect_output
+        self.open_result_window_button.setText("Inspect saved OUT" if inspect_only else "Open result window")
+        self.open_result_window_button.setVisible(can_load_result or inspect_only)
         self.refresh_result_button.setVisible(can_load_result)
         if selection_changed or (self.auto_load_results and revision_changed):
             self.jobSelected.emit(job.id)

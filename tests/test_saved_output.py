@@ -23,11 +23,15 @@ def test_saved_output_uses_record_version_when_supplied(tmp_path):
     replay = read_saved_output(result)
     assert (replay.text, replay.warning, replay.truncated) == ("historical", None, False)
     assert read_saved_output(result, record=record) == replay
+    entry = FileEntry(path, version=version, availability_state="available")
+    assert read_saved_output(entry) == replay
+    assert not read_saved_output(FileEntry(path, version=version, availability_state="failed")).text
     path.write_text("current overwritten contents", encoding="utf-8")
     replay = read_saved_output(result, record=record)
 
     assert replay.text == ""
     assert "changed" in replay.warning
+    assert read_saved_output(entry) == replay
 
 
 def test_saved_output_rejects_replacement_after_verification(tmp_path, monkeypatch):

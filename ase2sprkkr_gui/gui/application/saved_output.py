@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 
-from kkrunner.files import FileFingerprint, FileVersion
+from kkrunner.files import FileEntry, FileFingerprint, FileVersion
 from kkrunner.files.fingerprints import file_fingerprint
 from ase2sprkkr import TaskResult
 from .result_store import ResultRecord
@@ -26,7 +26,7 @@ class SavedOutput:
 
 
 def read_saved_output(
-    result: TaskResult | EmptySpheresResult, *, record: ResultRecord | None = None,
+    result: TaskResult | EmptySpheresResult | FileEntry, *, record: ResultRecord | None = None,
     max_bytes: int = MAX_SAVED_OUTPUT_BYTES,
 ) -> SavedOutput:
     """Replay the recorded OUT, never silently substituting overwritten bytes.
@@ -39,13 +39,18 @@ def read_saved_output(
         raise ValueError("max_bytes must be positive")
     if isinstance(result, EmptySpheresResult):
         return SavedOutput(warning="No saved SPR-KKR output file is recorded.")
-    path = record.output_path if record is not None else None
-    if path is None:
-        path = result.path_to("output") if "output" in result.files else result.output_file
+    if isinstance(result, FileEntry):
+        path, version = result.local_path, result.version
+        if result.availability_state != "available" or version is None:
+            return SavedOutput(warning="No verified saved SPR-KKR output is available.")
+    else:
+        path = record.output_path if record is not None else None
+        if path is None:
+            path = result.path_to("output") if "output" in result.files else result.output_file
+        version = record.output_version if record is not None else None
     if path is None:
         return SavedOutput(warning="No saved SPR-KKR output file is recorded.")
     path = Path(path).expanduser().absolute()
-    version = record.output_version if record is not None else None
 
     try:
         before = (result.require_current_file(path) if version is None else

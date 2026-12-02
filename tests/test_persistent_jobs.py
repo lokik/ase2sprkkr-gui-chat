@@ -93,10 +93,19 @@ def test_submitting_run_without_backend_identity_cannot_be_attached():
     assert not PersistentJob.from_run_record(record(RunState.SUBMITTING, backend_id=None)).attachable
 
 
-def test_download_retry_is_explicit_and_independent_of_execution():
-    job = PersistentJob.from_run_record(record(RunState.FINISHED, file_state=RunFileState.FAILED, file_failure_phase=FailurePhase.DOWNLOAD, return_code=0))
-    assert job.can_retry_download
+def test_download_retry_is_explicit_and_independent_of_execution(tmp_path, make_job_source):
+    item = record(RunState.FINISHED, file_state=RunFileState.FAILED, file_failure_phase=FailurePhase.DOWNLOAD, return_code=0)
+    path = tmp_path / "output"
+    path.write_text("verified output")
+    item.files = FileManifest(outputs=OutputFiles(declarations=None, stdout_index=0,
+        members=(FileEntry(path, availability_state="available", version=FileVersion.capture(path)),)))
+    source = make_job_source(SimpleNamespace(store=Store(item)))
+    job = PersistentJob.from_run_record(item)
+    assert job.can_retry_download and job.can_inspect_output
     assert not job.attachable
+    assert source.read_partial_output(job.id).text == "verified output"
+    path.write_text("overwritten")
+    assert not source.read_partial_output(job.id).text
     assert not PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1)).can_retry_download
 
 
