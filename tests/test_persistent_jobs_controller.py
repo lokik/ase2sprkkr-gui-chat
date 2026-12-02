@@ -192,7 +192,7 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
     second.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert len(controller._views) == 1
-    assert controller._views[0]() is first
+    assert {view_ref() for view_ref in controller._views} == {first}
 
 
 def test_finalization_retry_uses_attached_monitor_without_marking_job_active(monkeypatch):
