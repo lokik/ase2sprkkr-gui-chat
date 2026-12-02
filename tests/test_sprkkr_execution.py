@@ -202,7 +202,7 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
 
         staged = replace(
             manifest, input_declarations=None, input_members=tuple(
-                replace(entry, version=FileVersion.capture(entry.local_path, require_digest=True))
+                replace(entry, version=FileVersion.capture(entry.local_path, strict=True))
                 for entry in manifest.inputs if entry.local_path is not None
             ),
         )
@@ -417,7 +417,7 @@ def test_execution_notifies_persistent_job_id_after_submit_and_completion(
                                                      file_state=RunFileState.WAITING))
 
         def wait(self):
-            self.record = manager.store.update(
+            self.record = manager.store._update(
                 self.record, lambda current: replace(
                     current, state=RunState.FINISHED, file_state=RunFileState.DONE,
                 ),
@@ -462,7 +462,7 @@ def test_persistent_job_observer_failure_does_not_fail_calculation(
                                                      file_state=RunFileState.WAITING))
 
         def wait(self):
-            self.record = manager.store.update(
+            self.record = manager.store._update(
                 self.record, lambda current: replace(
                     current, state=RunState.FINISHED, file_state=RunFileState.DONE,
                 ),

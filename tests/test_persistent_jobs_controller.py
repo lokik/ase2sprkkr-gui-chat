@@ -1097,7 +1097,7 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     controller.open_monitor_window(f"session/{same}")
     assert set(controller.monitor_windows()) == {first, second}
 
-    updated = memory.store.update(memory.store.get(same), lambda current: replace(
+    updated = memory.store._update(memory.store.get(same), lambda current: replace(
         current, state=RunState.FAILED, updated_at=datetime.now(timezone.utc).isoformat(),
     ))
     source.job_changed(updated)

@@ -31,7 +31,7 @@ def test_session_output_reference_retains_original_version(tmp_path):
     path = tmp_path / "session.json"
     out = tmp_path / "out"
     out.write_text("original")
-    ref = WindowReference.output(out, FileVersion.capture(out, require_digest=True))
+    ref = WindowReference.output(out, FileVersion.capture(out, strict=True))
     save_session(path, (), (ref,))
     out.write_text("overwritten")
     restored, = take_session(path, MemoryRunStore())
@@ -120,7 +120,7 @@ def test_save_visible_monitor_while_terminal_execution_still_collects_files(tmp_
         files=FileManifest.from_declarations(output_file=output),
     )
     record = store.save(replace(
-        record, state=RunState.FINISHED, file_state=RunFileState.COLLECTING,
+        record, state=RunState.FINISHED, file_state=RunFileState.FINALIZING,
         execution=record.execution.submitted("native-42"), return_code=0,
     ))
     gui = SimpleNamespace(
@@ -136,7 +136,7 @@ def test_save_visible_monitor_while_terminal_execution_still_collects_files(tmp_
     restored = MemoryRunStore()
     assert take_session(path, restored) == (WindowReference("memory", record.id),)
     assert restored.get(record.id) == record
-    assert restored.get(record.id).file_state == RunFileState.COLLECTING
+    assert restored.get(record.id).file_state == RunFileState.FINALIZING
 
 
 def test_output_reference_uses_only_current_captured_stdout(tmp_path):
@@ -144,7 +144,7 @@ def test_output_reference_uses_only_current_captured_stdout(tmp_path):
 
     output = tmp_path / "run.out"
     output.write_text("original")
-    version = FileVersion.capture(output, require_digest=True)
+    version = FileVersion.capture(output, strict=True)
     manager = RunManager(MemoryRunStore())
     record = RunRecord.new(
         directory=tmp_path,

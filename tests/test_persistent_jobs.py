@@ -377,7 +377,7 @@ def test_one_source_routes_equal_run_ids_to_their_own_store(tmp_path, monkeypatc
     changes = []
     source.subscribe(changes.append)
     record = session.store.get(same)
-    record = session.store.update(record, lambda current: replace(current, state=RunState.RUNNING,
+    record = session.store._update(record, lambda current: replace(current, state=RunState.RUNNING,
                                     updated_at=datetime.now(timezone.utc).isoformat()))
     assert source.job_changed(record).id == f"session/{same}"
     assert changes == [(f"session/{same}",)]
@@ -428,7 +428,7 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
         reload_future = pool.submit(source.reload)
         try:
             assert entered.wait(5)
-            manager.store.update(initial, lambda current: replace(current, state=RunState.FAILED,
+            manager.store._update(initial, lambda current: replace(current, state=RunState.FAILED,
                                  updated_at=datetime.now(timezone.utc).isoformat()))
             monkeypatch.setattr(store, "get", read)
             notify_future = pool.submit(notify)
@@ -453,7 +453,7 @@ def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, mak
     result = SimpleNamespace(run_record=initial)
 
     def load(*args, **kwargs):
-        manager.store.update(initial, lambda current: replace(current, state=RunState.FAILED,
+        manager.store._update(initial, lambda current: replace(current, state=RunState.FAILED,
                                  updated_at=datetime.now(timezone.utc).isoformat()))
         source.job_changed(initial.id)
         return result
@@ -463,7 +463,7 @@ def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, mak
     assert source.job(initial.id).state == "failed"
 
 
-@pytest.mark.parametrize("file_state", [RunFileState.DISCOVERING, RunFileState.COLLECTING, RunFileState.READY])
+@pytest.mark.parametrize("file_state", [RunFileState.FINALIZING, RunFileState.READY])
 def test_finalizing_run_can_be_observed_but_not_cancelled(file_state):
     job = PersistentJob.from_run_record(record(RunState.CANCELLED, file_state=file_state, return_code=-15))
     assert job.attachable == file_state.is_finalizing
@@ -474,9 +474,8 @@ def test_finalizing_run_can_be_observed_but_not_cancelled(file_state):
     assert "Execution has finished" in job.cancel_unavailable_reason
 
 
-@pytest.mark.parametrize("file_state", [RunFileState.DISCOVERING, RunFileState.COLLECTING])
-def test_file_collection_does_not_require_backend_reference(file_state):
-    item = record(RunState.FINISHED, backend_id=None, file_state=file_state)
+def test_file_collection_does_not_require_backend_reference():
+    item = record(RunState.FINISHED, backend_id=None, file_state=RunFileState.FINALIZING)
     item.execution = replace(item.execution, backend=BackendConfig("not-installed"))
     job = PersistentJob.from_run_record(item)
     assert job.attachable
@@ -484,7 +483,7 @@ def test_file_collection_does_not_require_backend_reference(file_state):
 
 
 def test_finish_files_delegates_to_application_and_refreshes_record(monkeypatch, make_job_source):
-    item = record(RunState.FINISHED, file_state=RunFileState.COLLECTING)
+    item = record(RunState.FINISHED, file_state=RunFileState.FINALIZING)
     store = Store(item)
     manager = SimpleNamespace(store=store)
     result = object()

@@ -878,7 +878,7 @@ def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application)
         lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
     )
     window._cancellation.register(SimpleNamespace(
-        refresh=lambda: "finished", file_state="collecting", detached=True,
+        refresh=lambda: "finished", file_state="finalizing", detached=True,
     ))
     received = []
     window.refreshed.connect(received.append)
@@ -889,7 +889,7 @@ def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application)
     )
     assert received == []
     assert GuiApplication._stop_run_monitors_for_exit(gui)
-    assert received == ["Finished / Collecting"]
+    assert received == ["Finished / Finalizing"]
     window._on_refresh()
     assert not window._background_operations
     window.close()
