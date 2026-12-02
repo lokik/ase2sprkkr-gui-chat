@@ -5,6 +5,7 @@ from ase2sprkkr.sprkkr.projects import default_project_repository
 
 import sys
 import logging
+from os import _exit
 from threading import Event
 from time import monotonic
 from pathlib import Path
@@ -668,12 +669,16 @@ class GuiApplication(QObject):
                 modality=Qt.WindowModality.ApplicationModal,
             )
             if not completed:
-                QMessageBox.warning(
-                    parent, "Calculations Still Active",
-                    "Shutdown timed out while waiting for calculation monitors or pending operations. "
-                    "Some jobs may already have stopped or detached. The GUI remains open; "
-                    "you can retry closing it after the remaining operations settle.",
+                answer = QMessageBox.question(
+                    parent, "Force quit?",
+                    "Shutdown timed out. Force quit the GUI without waiting for its workers? "
+                    "Running calculations may continue, and pending file operations or "
+                    "session saving may be interrupted.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
                 )
+                if answer == QMessageBox.StandardButton.Yes:
+                    _exit(1)
             if completed and not monitor_dialog_open():
                 return True
             for monitor in self.persistent_jobs_controller.monitor_windows():

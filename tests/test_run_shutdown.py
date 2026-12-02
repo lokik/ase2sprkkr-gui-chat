@@ -5,6 +5,8 @@ import os
 from threading import Event
 from types import SimpleNamespace
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QThread, QTimer
@@ -97,8 +99,16 @@ def test_aborted_exit_restores_monitor_refresh(monkeypatch):
     request_shutdown = idle.request_shutdown
     monkeypatch.setattr(idle, "request_shutdown", lambda: (*request_shutdown(), pending))
     monkeypatch.setattr("ase2sprkkr_gui.main._SHUTDOWN_TIMEOUT", 0.1)
-    warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    prompts = []
+    def answer(*args):
+        prompts.append(args)
+        return (QMessageBox.StandardButton.Cancel if len(prompts) == 1
+                else QMessageBox.StandardButton.Yes)
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    def force_exit(code):
+        raise SystemExit(code)
+    monkeypatch.setattr("ase2sprkkr_gui.main._exit", force_exit)
     # Let even a regressed unbounded wait finish, then fail the assertion.
     watchdog = QTimer()
     watchdog.setSingleShot(True)
@@ -109,10 +119,14 @@ def test_aborted_exit_restores_monitor_refresh(monkeypatch):
             _application([idle, active], parent)
         )
         assert not pending.is_set()
-        assert warnings
+        assert len(prompts) == 1
         assert idle._refresh_btn.isEnabled()
         assert active._refresh_btn.isEnabled()
         assert active._cancellation.requested
+        with pytest.raises(SystemExit) as exc:
+            GuiApplication._stop_run_monitors_for_exit(_application([idle, active], parent))
+        assert exc.value.code == 1
+        assert len(prompts) == 2 and not pending.is_set()
     finally:
         watchdog.stop()
         thread.quit()
