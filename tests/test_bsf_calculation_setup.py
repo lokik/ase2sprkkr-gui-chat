@@ -84,7 +84,7 @@ def test_kpath_editor_parent_and_atomic_history(application, monkeypatch, select
 def switch(dialog, mode):
     editor = dialog.editors_for(("ENERGY", "NE"))[0]
     editor.control.mode_combo.setCurrentIndex(editor.control.mode_combo.findData(mode))
-    assert not editor._error
+    assert not editor.error
     return editor
 
 
@@ -213,7 +213,16 @@ def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, fac
 def test_relative_fixed_energy_and_missing_geometry_validation(application):
     dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfkk"))
     assert not dialog._commit_pending()
+    assert {("TASK", name) for name in ("K1", "K2", "NK1", "NK2")} <= dialog.form.errors.keys()
+    emin = dialog.editors_for(("ENERGY", "EMIN"))
+    assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
+    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-EK, although BSF-KK was requested"):
+        switch(dialog, "EK")
+    assert not dialog.form.errors
+    assert {editor.accessibleName() for editor in emin} == {"Minimum energy"}
+    dialog.session.undo_stack.undo()
     assert ("TASK", "K1") in dialog.form.errors
+    assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
     dialog.session.replace_parameters(kk_parameters())
     assert dialog._commit_pending()
     energy = dialog.editors_for(("ENERGY", "EMINEV"))[-1]
