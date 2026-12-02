@@ -29,8 +29,8 @@ def test_native_dos_result_selects_control_potfil_clu(tmp_path, monkeypatch):
     result.files.add_file("potential", "host.pot")
     parsed_atoms = Atoms("Fe")
     monkeypatch.setattr(
-        result, "_read_potential",
-        lambda path: SimpleNamespace(atoms=parsed_atoms),
+        result_loading_module.ResultLoader, "potential",
+        lambda self, path, **kwargs: SimpleNamespace(atoms=parsed_atoms),
     )
 
     loaded = load_result(result, fallback_directory=tmp_path)
@@ -84,7 +84,8 @@ def test_imported_embedded_dos_restores_cluster_and_offers_edit_not_build(
     parameters.CONTROL.POTFIL_CLU = cluster_file.name
     result = TaskResult(parameters, None, tmp_path, task_name="DOS")
     result.files.add_file("potential", host_file.name)
-    monkeypatch.setattr(result, "_read_potential", lambda path: SimpleNamespace(atoms=embedded_atoms))
+    monkeypatch.setattr(result_loading_module.ResultLoader, "potential",
+                        lambda self, path, **kwargs: SimpleNamespace(atoms=embedded_atoms))
 
     loaded = load_result(result, fallback_directory=tmp_path)
     controller = WorkspaceController(WorkspaceState())
@@ -131,7 +132,8 @@ def test_scf_output_without_converged_registration_overrides_input(tmp_path, mon
         assert path == str(produced.resolve())
         return SimpleNamespace(atoms=output_atoms)
 
-    monkeypatch.setattr(result, "_read_potential", read)
+    monkeypatch.setattr(result_loading_module.ResultLoader, "potential",
+                        lambda self, path, **kwargs: read(path))
     loaded = load_result(result, fallback_directory=tmp_path)
 
     assert loaded.potential_path == produced.resolve()
@@ -160,7 +162,8 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
         potential_reads.append(path)
         return SimpleNamespace(atoms=atoms)
 
-    monkeypatch.setattr(result, "_read_potential", read_potential)
+    monkeypatch.setattr(result_loading_module.ResultLoader, "potential",
+                        lambda self, path, **kwargs: read_potential(path))
 
     loaded = load_result(result, fallback_directory=tmp_path / "unused-fallback")
 
@@ -207,7 +210,8 @@ def test_result_loading_uses_native_potential_path(
     for key, path in files.items():
         result.files.add_file(key, path)
 
-    monkeypatch.setattr(result, "_read_potential", lambda path: SimpleNamespace(atoms=atoms))
+    monkeypatch.setattr(result_loading_module.ResultLoader, "potential",
+                        lambda self, path, **kwargs: SimpleNamespace(atoms=atoms))
 
     loaded = load_result(result, fallback_directory=tmp_path)
 
@@ -313,26 +317,16 @@ def test_result_parse_failure_has_no_workspace_side_effects(tmp_path, monkeypatc
     assert controller.result_store.results == ()
 
 
-def test_native_cluster_result_requires_and_reuses_original_host(tmp_path, monkeypatch):
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
+def test_native_cluster_result_requires_and_reuses_original_host(native_embedded_potentials):
+    from ase2sprkkr import PeriodicPotential
 
-    cluster_path = tmp_path / "after_scf.clu"
-    cluster_path.write_text("GLOBAL SYSTEM PARAMETER\nNQCLU 1\n", encoding="utf-8")
-    host = object()
-    expected = Atoms("Fe")
-    calls = []
-
-    def parse(path, *, host):
-        calls.append((path, host))
-        return SimpleNamespace(atoms=expected)
-
-    monkeypatch.setattr(ClusterPotential, "from_file", staticmethod(parse))
+    host_path, cluster_path = native_embedded_potentials
+    host = PeriodicPotential.from_file(host_path)
     with pytest.raises(ValueError, match="requires a host"):
         result_loading_module.load_potential_atoms(cluster_path)
 
     loaded = result_loading_module.load_potential_atoms(cluster_path, embedding_host=host)
-    assert loaded is expected
-    assert calls == [(cluster_path.resolve(), host)]
+    assert loaded.embedding_host is host
 
 
 def test_native_pot_extension_cluster_is_detected_by_header(tmp_path):
@@ -399,7 +393,8 @@ def test_imported_embedded_result_rejects_host_changed_during_loading(tmp_path, 
             host.write_text("changed during import")
             return Atoms("Fe")
 
-    monkeypatch.setattr(result, "_read_potential", lambda _: ChangingPotential())
+    monkeypatch.setattr(result_loading_module.ResultLoader, "potential",
+                        lambda self, path, **kwargs: ChangingPotential())
     loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.atoms is None
     assert loaded.source_dependencies == ()
@@ -484,7 +479,7 @@ def test_batch_result_import_reuses_versioned_potential_and_invalidates(
         result.files.add_file("potential", pot.name)
         return result
 
-    def fake_potential(_cls, path, *, atoms, host=None):
+    def fake_potential(_cls, path, *, atoms, host=None, check_file_unchanged=False):
         assert atoms is False
         seen.append(Path(path).resolve())
         return SimpleNamespace(atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True))
@@ -636,8 +631,8 @@ def test_standalone_scf_import_assigns_current_potential_to_newest_output(
 
     monkeypatch.setattr(result_loading_module.TaskResult, "_parse_file", staticmethod(parsed))
     monkeypatch.setattr(
-        FakeSCF, "_read_potential",
-        lambda self, filename: SimpleNamespace(atoms=Atoms("Fe")),
+        result_loading_module.ResultLoader, "potential",
+        lambda self, filename, **kwargs: SimpleNamespace(atoms=Atoms("Fe")),
     )
     older, newer = load_result_file(first), load_result_file(second)
     assert older.atoms is None
