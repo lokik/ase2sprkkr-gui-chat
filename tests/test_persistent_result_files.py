@@ -75,9 +75,9 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     )
     assert record.output_version == versions[0]
     assert record.files is result.run_record.files
-    assert record.file_version(result.files["curve"]) == versions[1]
-    assert record.file_version(result.files["potential"]) == versions[2]
-    assert record.file_version(result.files["curve"]).state(auxiliary).value == "overwritten"
+    assert result.files["curve"].recorded_version == versions[1]
+    assert result.files["potential"].recorded_version == versions[2]
+    assert result.files["curve"].recorded_version.state(auxiliary).value == "overwritten"
     assert result.files["curve"].actions() == ("open_directory",)
 
 

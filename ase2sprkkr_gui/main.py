@@ -254,7 +254,6 @@ class GuiApplication(QObject):
             record.result,
             title=f"Results — {record.task_name.upper()}",
             record=record,
-            store=self.controller.result_store,
             saved_output=saved_output,
             task_name=record.task_name,
         )

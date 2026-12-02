@@ -12,8 +12,6 @@ from kkrunner.files import FileManifest, FileVersion
 from kkrunner.files.availability import capture_local_manifest
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
 from ase2sprkkr.outputs import ResultLoader, TaskResult
-from ase2sprkkr.outputs.file_provenance import manifest_file_version
-from ase2sprkkr.outputs.result_options import OutputFileOption
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
 from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 from ase2sprkkr_gui.physics.composition import structure_formula
@@ -139,12 +137,6 @@ class ResultRecord:
         stdout = self.files.outputs.stdout if self.files is not None else None
         return stdout.version if stdout is not None else None
 
-    def file_version(self, value) -> FileVersion | None:
-        if isinstance(value, OutputFileOption):
-            return manifest_file_version(self.files, value.path(),
-                                         original_input=value.name.casefold() == "input")
-        return None
-
 
 @dataclass(frozen=True)
 class _PreparedState:
@@ -263,24 +255,6 @@ class ResultStore:
                     and not ResultLoader().sources_are_current(record.result)):
                 continue
             return record
-        return None
-
-    def current_value_for_result_file(self, path: str | Path) -> Any | None:
-        """Find a recorded scientific value that owns the current bytes at path."""
-        path = Path(path).absolute()
-        for record in self.results:
-            if not isinstance(record.result, TaskResult) or manifest_file_version(record.files, path) is None:
-                continue
-            try:
-                values = record.result.output_values
-            except Exception:  # noqa: BLE001 - optional presentation metadata
-                continue
-            for value in values.values():
-                if not isinstance(value, OutputFileOption) or Path(value.path()).absolute() != path:
-                    continue
-                version = record.file_version(value)
-                if version is not None and version.is_current(path) and value.is_current():
-                    return value
         return None
 
     def state_for_result(self, record: ResultRecord) -> CalculationStateRecord | None:
