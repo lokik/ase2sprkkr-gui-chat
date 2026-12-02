@@ -132,17 +132,17 @@ def test_import_distinguishes_changed_output_and_unusable_structure(tmp_path, na
     output = tmp_path / "SCF.out"
     output.write_text("first calculation")
     controller = WorkspaceController()
-    first = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
+    first = controller.adopt_result(_loaded_scf(output, native_output_result)).record
     assert first.output_state_id is not None
 
     missing = LoadedResult(first.result, None, None, ValueError("no structure"))
-    second = controller.adopt_external_result(missing).record
+    second = controller.adopt_result(missing).record
     assert second.id != first.id
     assert controller.result_store.state_for_result(second) is None
     assert controller.result_store.state_for_result(first) is not None
 
     output.write_text("different second calculation")
-    third = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
+    third = controller.adopt_result(_loaded_scf(output, native_output_result)).record
     assert third.output_state_id is not None
     assert controller.result_store.results == (third, second, first)
 
