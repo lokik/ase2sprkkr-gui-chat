@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 from dataclasses import replace
@@ -13,10 +12,6 @@ from ase2sprkkr_gui.gui.application import execution_profiles
 from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
 from ase2sprkkr_gui.gui.dialogs import profiles as profiles_dialogs
 from ase2sprkkr_gui.gui.widgets.execution_profiles import ProfileForm
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
 
 
 class _ReadOnlyStore:
@@ -37,7 +32,6 @@ class _ReadOnlyStore:
 
 
 def test_read_only_profile_cannot_be_deleted_or_edited():
-    _application = _app()
     dialog = profiles_dialogs.ProfilesDialog(store=_ReadOnlyStore())
 
     from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage

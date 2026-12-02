@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from PyQt6.QtCore import Qt
@@ -16,10 +15,6 @@ from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
 from ase2sprkkr_gui.gui.dialogs import settings as settings_dialog
 from ase2sprkkr_gui.gui.flows import visualization
 from ase2sprkkr_gui.gui.widgets.settings import general as general_settings
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
 
 
 def _controller():
@@ -54,7 +49,6 @@ def test_unknown_and_builtin_viewer_availability():
 def test_settings_show_unavailable_viewers_in_red_and_warn_on_selection(
     monkeypatch, tmp_path
 ):
-    app = _app()
     monkeypatch.setattr(
         general_settings, "available_viewers", lambda: ("ase", "missing_test")
     )
@@ -90,7 +84,6 @@ def test_settings_show_unavailable_viewers_in_red_and_warn_on_selection(
 
 
 def test_visualize_missing_executable_offers_ase_fallback(monkeypatch):
-    app = _app()
     settings = ApplicationSettings()
     settings.viewer = "vmd"
     monkeypatch.setattr(
@@ -120,7 +113,6 @@ def test_visualize_missing_executable_offers_ase_fallback(monkeypatch):
 
 
 def test_visualize_fallback_declined_does_not_launch(monkeypatch):
-    app = _app()
     settings = ApplicationSettings()
     settings.viewer = "vmd"
     monkeypatch.setattr(
@@ -141,7 +133,6 @@ def test_visualize_fallback_declined_does_not_launch(monkeypatch):
 
 
 def test_visualize_launch_exception_is_visible_and_can_fallback(monkeypatch):
-    app = _app()
     settings = ApplicationSettings()
     settings.viewer = "vmd"
     monkeypatch.setattr(visualization, "viewer_unavailability", lambda name: None)
@@ -170,7 +161,6 @@ def test_visualize_launch_exception_is_visible_and_can_fallback(monkeypatch):
 
 
 def test_visualize_fallback_failure_is_reported(monkeypatch):
-    app = _app()
     settings = ApplicationSettings()
     settings.viewer = "vmd"
     monkeypatch.setattr(

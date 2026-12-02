@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget
@@ -134,7 +133,6 @@ def _view() -> PersistentJobsWidget:
 
 
 def test_two_views_share_one_attached_monitor_window(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     job = _job("run-17")
     source = _Source((job,))
     controller = PersistentJobsController(source)
@@ -184,7 +182,6 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
 
 
 def test_finalization_retry_uses_attached_monitor_without_marking_job_active(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     job = _job("run-17", state="failed")
     source = _Source((job,))
     controller = PersistentJobsController(source)
@@ -365,7 +362,6 @@ def test_destroyed_view_is_removed_from_controller_registry():
 def test_modal_result_loading_publishes_only_on_gui_thread(monkeypatch):
     from threading import get_ident
 
-    _application = QApplication.instance() or QApplication([])
     gui_thread = get_ident()
     source = _Source((_job("completed", state="finished"),))
     result = object()
@@ -396,7 +392,6 @@ def test_modal_result_loading_publishes_only_on_gui_thread(monkeypatch):
 
 
 def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     job = _job("project-run")
     controller = PersistentJobsController(_Source((job,)))
     untracked = _LaunchWindow(SimpleNamespace(record=None))
@@ -420,7 +415,6 @@ def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeyp
 
 def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
     from dataclasses import replace
-    _application = QApplication.instance() or QApplication([])
     job = replace(_job('retry', state='failed'), failure_phase='postprocessing')
     source = _Source((job,))
     result = object()
@@ -447,7 +441,6 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
     view.close()
 
 def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
-    _application = QApplication.instance() or QApplication([])
     job = replace(
         _job("direct-run", state="unknown"),
         attachable=False,
@@ -469,7 +462,6 @@ def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
 
 
 def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
     job = _job("unresolved", state="unknown")
     source = _Source((job,))
     calls = []
@@ -501,7 +493,6 @@ def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypa
 
 
 def test_cancel_uses_native_backend_and_keeps_history(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
     job = replace(_job("active"), cancelable=True)
     source = _Source((job,))
     calls = []
@@ -518,7 +509,6 @@ def test_cancel_uses_native_backend_and_keeps_history(monkeypatch):
 
 
 def test_delete_file_selection_is_explicit_and_displays_shared_references(monkeypatch, tmp_path):
-    _app = QApplication.instance() or QApplication([])
     from datetime import datetime
     from PyQt6.QtCore import Qt
     import os
@@ -602,7 +592,6 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
 
 
 def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
-    _app = QApplication.instance() or QApplication([])
     from PyQt6.QtWidgets import QMessageBox
 
     path = tmp_path / "shared.out"
@@ -634,7 +623,6 @@ def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
 
 
 def test_deletion_dialog_lists_all_files_and_last_modified_dates(tmp_path):
-    _app = QApplication.instance() or QApplication([])
     from datetime import datetime
     from PyQt6.QtCore import Qt
     import os
@@ -676,7 +664,6 @@ def test_deletion_dialog_lists_all_files_and_last_modified_dates(tmp_path):
 
 
 def test_ssh_preview_does_not_disable_local_selection(tmp_path):
-    _app = QApplication.instance() or QApplication([])
     from PyQt6.QtCore import Qt
 
     local = tmp_path / "local.out"
@@ -720,7 +707,6 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
 
 
 def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_path):
-    _app = QApplication.instance() or QApplication([])
     job = _job("finished", state="finished")
     source = _Source((job,))
     own = tmp_path / "output.out"
@@ -782,7 +768,6 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
 def test_local_directory_shows_children_and_requires_recursive_confirmation(
     monkeypatch, tmp_path,
 ):
-    _app = QApplication.instance() or QApplication([])
     from PyQt6.QtWidgets import QMessageBox
     from ase2sprkkr_gui.gui.application.run_file_deletion import plan_file_deletion
 
@@ -816,7 +801,6 @@ def test_local_directory_shows_children_and_requires_recursive_confirmation(
 
 
 def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path):
-    _app = QApplication.instance() or QApplication([])
     from PyQt6.QtCore import Qt
 
     path = "/scratch/TAUDIR"
@@ -844,7 +828,6 @@ def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path)
 
 
 def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     job = _job("run-17")
     source = _Source((job,))
     controller = PersistentJobsController(source)
@@ -927,7 +910,6 @@ def test_completed_job_reuses_open_result_window_and_recreates_closed_window(mon
 
 
 def test_completed_job_reuses_original_monitor_instead_of_reloading(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
     job = _job("finished-run", state="finished")
     source = _Source((job,))
     controller = PersistentJobsController(source)
@@ -948,7 +930,6 @@ def test_completed_job_reuses_original_monitor_instead_of_reloading(monkeypatch)
 
 
 def test_result_window_is_not_offered_for_active_or_pending_download_results(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
     running = _job("running")
     finished = _job("finished", state="finished")
     download_failed = _job("download-failed", state="failed")

@@ -16,10 +16,6 @@ from ase2sprkkr_gui.gui.widgets.settings.ase2sprkkr import (
 )
 
 
-def _app():
-    return QApplication.instance() or QApplication([])
-
-
 def _configuration():
     configuration = definition.create_object()
     configuration.profiles.add("local").executor.set("local")
@@ -125,7 +121,6 @@ def test_unrepresentable_output_filter_is_detected():
 
 
 def test_default_output_filter_is_reflected_without_changes():
-    _application = _app()
     configuration = _configuration()
     page = Ase2sprkkrSettingsPage(configuration=configuration)
 
@@ -142,7 +137,6 @@ def test_default_output_filter_is_reflected_without_changes():
 
 
 def test_shared_settings_page_stages_changes_until_save(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set("info")
     saved = _capture_saves(monkeypatch, configuration)
@@ -172,7 +166,6 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
 
 
 def test_existing_nomad_token_is_masked_and_preserved(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     configuration.nomad.token.set("already-configured")
     saved = _capture_saves(monkeypatch, configuration)
@@ -194,7 +187,6 @@ def test_existing_nomad_token_is_masked_and_preserved(monkeypatch):
 
 
 def test_io_failure_rolls_back_staged_configuration(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     original = configuration.as_dict(only_changed="explicit", generated=False)
 
@@ -214,7 +206,6 @@ def test_cancelling_settings_dialog_never_saves_shared_values(tmp_path, monkeypa
     from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
-    _application = _app()
     configuration = _configuration()
     saved = _capture_saves(monkeypatch, configuration)
     dialog = SettingsDialog(
@@ -233,7 +224,6 @@ def test_cancelling_settings_dialog_never_saves_shared_values(tmp_path, monkeypa
 
 
 def test_output_checkboxes_and_regex_field_enablement():
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set("info")
     page = Ase2sprkkrSettingsPage(configuration=configuration)
@@ -299,7 +289,6 @@ def test_output_checkboxes_and_regex_field_enablement():
 def test_output_checkboxes_roundtrip_existing_values(
     stored, all_output, info, matching, regex
 ):
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set(stored)
     page = Ase2sprkkrSettingsPage(configuration=configuration)
@@ -318,7 +307,6 @@ def test_settings_dialog_accept_saves_shared_configuration(tmp_path, monkeypatch
     from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
-    _application = _app()
     configuration = _configuration()
     saved = _capture_saves(monkeypatch, configuration)
     dialog = SettingsDialog(
@@ -344,7 +332,6 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
     from ase2sprkkr_gui.gui.application.execution_profiles import ExecutionProfileStore
     from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
 
-    _application = _app()
     configuration = _configuration()
     saved = _capture_saves(monkeypatch, configuration)
     page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
@@ -389,7 +376,6 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
 
 
 def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     original = ("info", "ERROR", "WARNING")
     configuration.running.print_output.set(original)
@@ -425,7 +411,6 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
 
 
 def test_all_combination_maps_to_all_and_preserves_existing_until_changed(monkeypatch):
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set(("info", "ERROR", "WARNING"))
     page = Ase2sprkkrSettingsPage(configuration=configuration)
@@ -446,7 +431,6 @@ def test_all_combination_maps_to_all_and_preserves_existing_until_changed(monkey
     '("info",)',
 ])
 def test_info_is_a_checkbox_not_a_regex(stored, monkeypatch):
-    _application = _app()
     configuration = _configuration()
     configuration.running.print_output.set(stored)
     saved = _capture_saves(monkeypatch, configuration)

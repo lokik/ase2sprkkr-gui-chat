@@ -5,7 +5,6 @@ import os
 from threading import Event, get_ident
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from PyQt6.QtCore import QTimer

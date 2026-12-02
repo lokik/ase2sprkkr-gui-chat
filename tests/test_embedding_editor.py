@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 import numpy as np
@@ -445,7 +444,6 @@ def test_read_only_clupot_does_not_prompt_to_save_on_quit(monkeypatch, tmp_path)
 
     from PyQt6.QtWidgets import QApplication
 
-    app = QApplication.instance() or QApplication([])
     gui = GuiApplication(recent_files_path=tmp_path / "recents.json")
     path = tmp_path / "read_only.clu"
     path.write_text("CLUPOT")

@@ -4,8 +4,6 @@ from __future__ import annotations
 import pytest
 
 import os
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import numpy as np
 from ase import Atoms
@@ -443,7 +441,6 @@ def test_0d_transform_rejects_unknown_site_mapping():
 
 
 def test_guided_edit_commits_accepted_result_once(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
     controller = WorkspaceController()
     source = _atoms()
     controller.replace_structure(source)
