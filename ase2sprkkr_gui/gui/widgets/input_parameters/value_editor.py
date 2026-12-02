@@ -33,7 +33,7 @@ class ParameterValueEditor:
         atoms: Any = None,
         parent: QWidget | None = None,
     ) -> "ParameterValueEditor":
-        """Construct an editor from the common model adapter."""
+        """Construct an editor with its initial model value already displayed."""
         return cls(binding, placement, atoms=atoms, parent=parent)
 
     def refresh(self) -> None:

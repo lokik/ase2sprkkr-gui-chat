@@ -107,5 +107,4 @@ class EnergyEditor(ParameterValueEditorWidget):
         except Exception as error:
             self._set_error(str(error))
             return False
-        self._set_error('')
         return True

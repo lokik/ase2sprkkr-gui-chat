@@ -70,6 +70,7 @@ class BsfMeshEditor(ParameterValueEditorWidget):
 
         self.mode_combo.currentIndexChanged.connect(self._select_mode)
         self.energy_count.editingFinished.connect(self.commit)
+        self.refresh()
 
     def _set_points(self, points: int) -> bool:
         try:
@@ -166,6 +167,7 @@ class BsfKPathEditor(ParameterValueEditorWidget):
 
         self.path_combo.currentIndexChanged.connect(self._select_predefined_path)
         self.path_edit.clicked.connect(self._edit_custom_path)
+        self.refresh()
 
     def _edit_custom_path(self) -> None:
         parent = self.window()
@@ -302,6 +304,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.setFocusProxy(self.table)
+        self.refresh()
 
     def _button(self, layout, text, callback):
         button = QPushButton(text, self)

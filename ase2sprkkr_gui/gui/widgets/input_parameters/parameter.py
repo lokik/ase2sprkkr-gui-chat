@@ -69,7 +69,6 @@ class ParameterEditor(QWidget):
         self._update_tooltip()
         self.control.validationChanged.connect(self._validation_changed)
         self.session.editApplied.connect(self._session_changed)
-        self.refresh()
 
     def _session_changed(self, paths, reset):
         """Preserve unrelated drafts; replacements and history explicitly discard them."""
