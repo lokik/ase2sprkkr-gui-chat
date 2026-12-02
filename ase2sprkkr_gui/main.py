@@ -311,9 +311,7 @@ class GuiApplication(QObject):
         """Bridge any tracked execution result into normal workspace history."""
         persistent_ref = None if is_session_job_id(job_id) else job_id
         existing = (None if persistent_ref is None else
-                    self.controller.result_store.result_for_external_source(
-                        None, persistent_ref=persistent_ref,
-                    ))
+                    self.controller.result_store.result_for_persistent_ref(persistent_ref))
         if existing is not None:
             if select_result:
                 self.controller.resultSelectionRequested.emit(existing.id)
@@ -581,8 +579,7 @@ class GuiApplication(QObject):
                             raise ValueError("Saved output changed during session restore")
                         return loaded
                     loaded = run_modal_task(parent, load, title="Restoring Results")
-                    self.controller.adopt_external_result(loaded, select_result=False)
-                    record = self.controller.result_store.result_for_external_source(path)
+                    record = self.controller.adopt_external_result(loaded, select_result=False).record
                     if record is not None:
                         self._show_result_window(record.id)
             except Exception:

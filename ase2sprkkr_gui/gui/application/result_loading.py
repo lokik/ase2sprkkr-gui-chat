@@ -1,12 +1,12 @@
 """Interpret calculation results and result files without changing a workspace."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ase2sprkkr import FileAttribution, Potential, ResultLoader, TaskResult
-from ase2sprkkr.outputs.file_provenance import manifest_file_version, result_file_manifest, result_file_version
+from ase2sprkkr import Potential, ResultLoader, TaskResult
+from ase2sprkkr.outputs.file_provenance import manifest_file_version, result_file_manifest
 from ase2sprkkr.potentials.potentials import PotentialFileChanged
 
 from kkrunner.files import FileVersion
@@ -18,10 +18,6 @@ class PotentialVersionChanged(RuntimeError):
 
 class OutputVersionChanged(RuntimeError):
     """The output file changed between reading and publishing its result."""
-
-
-class PotentialProvenanceAmbiguous(ValueError):
-    """Several imported SCFs claim one overwritten output potential path."""
 
 
 @dataclass(frozen=True)
@@ -69,70 +65,12 @@ class LoadedResult:
     # Captured before parsing and verified afterwards, for one-shot reuse.
     parsed_potential_version: FileVersion | None = None
     source_versions: tuple[tuple[Path, FileVersion], ...] = ()
-    # Cheap, pre-parser stdout fingerprint used to reject concurrent rewrites.
-    parsed_output_version: FileVersion | None = None
-    # The GUI's existing result record, when atoms were deliberately omitted
-    # because its captured structure state can be reused without re-parsing.
-    cached_record_id: int | None = None
 
-
-class ResultImportCache:
-    """Short-lived backend loader and GUI-side file-version checkpoints.
-
-    Scientific structures, SCF interpretation and parsed native potentials
-    belong to TaskResult and ResultLoader, not this GUI adapter.
-    """
-
-    def __init__(self):
-        self.loader = ResultLoader()
-        self.inputs = self.loader.inputs
-        self._versions: dict[Path, FileVersion] = {}
-
-    def version(
-        self, path: Path, *, require_digest: bool = False,
-    ) -> FileVersion:
-        """Avoid rehashing identical files for every result in the same batch."""
-        path = path.resolve()
-        previous = self._versions.get(path)
-        # Capture through the same observation owner as ResultLoader. A fresh
-        # version must invalidate any inconsistent cached stat, otherwise the
-        # loader could reuse atoms from a different version of this path.
-        version = self.loader.file_operations.capture_version(
-            path, previous=previous, require_digest=require_digest, refresh=True,
-        )
-        self._versions[path] = version
-        return version
-
-    def scf_claims(self, directory: Path, potential_path: Path) -> tuple[Path, ...]:
-        """Use the backend's cached directory/SCF index."""
-        return self.loader.scf_claims(directory, potential_path)
-
-
-def disambiguate_scf_potentials(
-    loaded: list[tuple[Path, LoadedResult]],
-    *,
-    cache: ResultImportCache | None = None,
-) -> tuple[list[tuple[Path, LoadedResult]], tuple[str, ...]]:
-    """Adapt backend per-file attribution decisions to GUI structure state."""
-    updated, ambiguous = [], []
-    for path, item in loaded:
-        files = item.result.files
-        if "converged" in files:
-            option = files["converged"]
-            attribution, evidence = option.attribution_details()
-            if (attribution is FileAttribution.NOT_THIS_RESULT
-                    or (attribution is FileAttribution.UNKNOWN
-                        and evidence == "scf_mtime_tie_or_unreadable")):
-                ambiguous.append(path.name)
-                item = replace(
-                    item, atoms=None,
-                    potential_error=PotentialProvenanceAmbiguous(
-                        f"Current potential {option.path()} cannot be attributed "
-                        f"to the SCF output {path.name}: {evidence}"
-                    ),
-                )
-        updated.append((path, item))
-    return updated, tuple(ambiguous)
+    @property
+    def output_version(self) -> FileVersion | None:
+        files = result_file_manifest(self.result) if isinstance(self.result, TaskResult) else None
+        stdout = files.outputs.stdout if files is not None else None
+        return stdout.version if stdout is not None else None
 
 
 def load_potential_atoms(file_path: str | Path, *, embedding_host=None) -> Any:
@@ -194,29 +132,15 @@ def load_potential_version(
 
 
 def load_result_file(
-    file_path: str | Path, *, cache: ResultImportCache | None = None,
+    file_path: str | Path, *, cache: ResultLoader | None = None,
 ) -> LoadedResult:
     """Parse an external result, optionally reusing one batch's inputs and POTFILs."""
     path = Path(file_path).resolve()
-    output_version = (
-        FileVersion.capture(path, digest=False) if path.is_file() else None
+    loader = cache if cache is not None else ResultLoader()
+    return load_result(
+        loader.load_file(path), fallback_directory=path.parent,
+        output_fallback=path, import_cache=cache,
     )
-    loader = cache.loader if cache is not None else ResultLoader()
-    result = loader.load_file(path)
-    loaded = load_result(
-        result,
-        fallback_directory=path.parent,
-        output_fallback=path,
-        import_cache=cache,
-    )
-    if output_version is not None:
-        require_output_version_current(path, output_version)
-    loaded = replace(loaded, parsed_output_version=output_version)
-    # A stand-alone load must honor tied SCF ownership as well as batch loads.
-    if result.produces_potential:
-        updated, _ambiguous = disambiguate_scf_potentials([(path, loaded)])
-        loaded = updated[0][1]
-    return loaded
 
 
 def load_result(
@@ -225,7 +149,7 @@ def load_result(
     fallback_directory: str | Path | None,
     output_fallback: str | Path | None = None,
     persistent_ref: str | None = None,
-    import_cache: ResultImportCache | None = None,
+    import_cache: ResultLoader | None = None,
 ) -> LoadedResult:
     """Resolve result files for an already constructed calculation result."""
     output, potential = _result_files(result, fallback_directory)
@@ -242,8 +166,8 @@ def load_result(
                 pre_read_potential_version = manifest_file_version(manifest, potential)
             elif potential.is_file():
                 pre_read_potential_version = (
-                    import_cache.version(potential) if import_cache is not None
-                    else FileVersion.capture(potential)
+                    import_cache.file_operations.capture_version(potential, refresh=True)
+                    if import_cache is not None else FileVersion.capture(potential)
                 )
         except OSError:
             pass  # A missing/unreadable POTFIL is reported by the normal loader.
@@ -263,8 +187,9 @@ def load_result(
             else:
                 try:
                     version = (
-                        import_cache.version(source_path, require_digest=True)
-                        if import_cache is not None
+                        import_cache.file_operations.capture_version(
+                            source_path, require_digest=True, refresh=True,
+                        ) if import_cache is not None
                         else FileVersion.capture(
                             source_path, require_digest=True,
                         )
@@ -281,7 +206,7 @@ def load_result(
         # ResultLoader shares raw parses without changing that interpretation.
         try:
             atoms = result.get_atoms(
-                loader=import_cache.loader if import_cache is not None else None
+                loader=import_cache
             )
             if atoms is None:
                 raise ValueError(f"Potential contains no structure: {potential}")
@@ -322,22 +247,19 @@ def load_result(
         input_parameters=input_parameters,
         input_parameters_error=input_parameters_error,
         persistent_ref=persistent_ref,
-        output_potential_version=(
-            result_file_version(result, potential)
-            if potential is not None and manifest is not None else None
-        ),
+        output_potential_version=pre_read_potential_version if manifest is not None else None,
         source_versions=source_versions,
         parsed_potential_version=parsed_potential_version,
     )
 
 
 def load_companion_scf_result(
-    loaded: LoadedResult, *, cache: ResultImportCache | None = None,
+    loaded: LoadedResult, *, cache: ResultLoader | None = None,
 ) -> LoadedResult | None:
     """Find the companion SCF through the canonical backend ResultLoader."""
     if loaded.output_path is None or loaded.potential_path is None:
         return None
-    loader = cache.loader if cache is not None else ResultLoader()
+    loader = cache if cache is not None else ResultLoader()
     result = loader.companion_scf(loaded.result)
     if result is None:
         return None
