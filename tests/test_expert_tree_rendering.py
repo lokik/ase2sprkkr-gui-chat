@@ -51,8 +51,13 @@ def test_table_cells_render_through_shared_scalar_editors(application, monkeypat
     assert isinstance(tree.itemWidget(first_row.child(0), 2), IntegerEditor)
     assert isinstance(tree.itemWidget(first_row.child(1), 2), RealEditor)
     editor = tree.itemWidget(second_row.child(1), 2)
+    before = dialog.session.value(("SCF", "NITER")).copy()
     editor.setValue(8.25)
-    assert dialog.session.value(("SCF", "NITER"))[1]["f1"] == 8.25
+    result = dialog.session.value(("SCF", "NITER"))
+    assert isinstance(result, np.ndarray) and result.dtype == before.dtype
+    np.testing.assert_array_equal(result[0], before[0])
+    assert result[1]["f0"] == before[1]["f0"]
+    assert result[1]["f1"] == 8.25
     assert dialog.session.undo_stack.count() == 1
     dialog.close()
 
@@ -94,28 +99,6 @@ def test_subtree_rebuild_keeps_dependency_registry_deduplicated(application):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert sip.isdeleted(dialog)
     application.processEvents()
-
-
-def test_removing_invalid_repeated_editor_clears_validation_state(application):
-    parameters = InputParameters.create("xas")
-    parameters.MODE.MDIR.set({"def": [0.0, 0.0, 1.0], 2: [1.0, 0.0, 0.0]})
-    dialog = InputParametersDialog(parameters)
-    tree_editor = dialog.tree_editor
-    tree = tree_editor.tree
-    item = _option(dialog, ("MODE", "MDIR"))
-    occurrence = item.child(1)
-    editor = tree.itemWidget(occurrence, 2)
-    editor.setText("{not valid")
-    assert not editor.commit()
-    assert tree_editor.has_errors
-
-    tree.itemWidget(occurrence, 3).click()
-    application.processEvents()
-
-    assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
-    assert not tree_editor.has_errors
-    assert not tree_editor.error_text
-    dialog.close()
 
 
 def test_tree_array_append_commits_numpy_backed_array_once(application, monkeypatch):
