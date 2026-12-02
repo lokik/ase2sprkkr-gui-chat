@@ -92,7 +92,7 @@ def assign_results_to_project(
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return False
     destination = dialog.project.currentData()
-    tracked_ids = set()
+    tracked = {}
     external = []
     for record in records:
         ref_id = record.persistent_ref
@@ -101,7 +101,7 @@ def assign_results_to_project(
             if ref_id is not None and run_source is not None else None
         )
         if job is not None and job.imported_path is None:
-            tracked_ids.add(ref_id)
+            tracked[ref_id] = job.project_id
         else:
             external.append(record)
     if any(record.output_path is None for record in external):
@@ -113,23 +113,19 @@ def assign_results_to_project(
         return False
 
     try:
-        if tracked_ids:
-            run_source.reassign_runs(
-                projects, tuple(sorted(tracked_ids)), destination,
-                expected_project_ids={
-                    ref_id: run_source.job(ref_id).project_id
-                    for ref_id in tracked_ids
-                },
-            )
+        if tracked:
+            run_source.reassign_runs(destination, expected_project_ids=tracked)
         assigned = assign(projects, external, destination) if external else 0
+        if assigned and run_source is not None:
+            run_source.reload_imports()
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         QMessageBox.warning(parent, "Cannot assign results", str(exc))
         return False
-    if not assigned and not tracked_ids:
+    if not assigned and not tracked:
         QMessageBox.warning(parent, "Cannot assign results", "No file-backed results selected.")
         return False
     QMessageBox.information(
         parent, "Project assignment",
-        f"Assigned {assigned + len(tracked_ids)} result(s) to {dialog.project.currentText()}.",
+        f"Assigned {assigned + len(tracked)} result(s) to {dialog.project.currentText()}.",
     )
     return True
