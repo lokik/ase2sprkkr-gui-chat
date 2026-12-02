@@ -3,6 +3,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PyQt6.QtWidgets import QApplication
 from ase2sprkkr import InputParameters
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
@@ -39,7 +40,8 @@ def test_guided_has_preset_menu(tmp_path, monkeypatch):
     assert dialog.presets_menu.actions()[-1].isEnabled()
 
 
-def test_replace_preset_resets_settings_but_preserves_dataset(tmp_path, monkeypatch):
+@pytest.mark.parametrize("clear_first", [False, True])
+def test_load_preset_resets_only_when_replacing_and_preserves_dataset(tmp_path, monkeypatch, clear_first):
     from ase2sprkkr.input_parameters.presets import PresetStore
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
     from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
@@ -49,48 +51,26 @@ def test_replace_preset_resets_settings_but_preserves_dataset(tmp_path, monkeypa
     source = InputParameters.for_task("DOS")
     source.ENERGY.NE.set(402)
     source.CONTROL.DATASET.set("from_preset")
-    source.save_preset("preset_1", store=store)
-
+    source.save_preset("mesh", store=store)
     original = InputParameters.for_task("DOS")
     original.ENERGY.NE.set(422)
     original.TAU.NKTAB.set(777)
     original.CONTROL.DATASET.set("my_dataset")
     session = InputParametersSession(original)
     monkeypatch.setattr(preset_flows, "PresetStore", lambda: store)
-    assert preset_flows.load_preset(session, None, name="preset_1")
+    assert preset_flows.load_preset(session, None, name="mesh", clear_first=clear_first)
     result = session.result()
     assert int(result.ENERGY.NE()[0]) == 402
-    assert result.TAU.NKTAB() != 777
-    assert str(result.CONTROL.DATASET()) == "my_dataset"
+    assert bool(result.TAU.NKTAB() != 777) == clear_first
+    assert result.CONTROL.DATASET() == "my_dataset"
     assert session.undo_stack.count() == 1
+    assert session.is_modified()
     session.undo_stack.undo()
+    assert not session.is_modified()
     undone = session.result()
     assert int(undone.ENERGY.NE()[0]) == 422
     assert undone.TAU.NKTAB() == 777
-    assert str(undone.CONTROL.DATASET()) == "my_dataset"
-
-
-def test_merge_preset_keeps_unmentioned_settings(tmp_path, monkeypatch):
-    from ase2sprkkr.input_parameters.presets import PresetStore
-    from ase2sprkkr_gui.gui.flows import presets as preset_flows
-    from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
-
-    app = QApplication.instance() or QApplication([])
-    store = PresetStore(tmp_path)
-    source = InputParameters.for_task("DOS")
-    source.ENERGY.NE.set(451)
-    source.save_preset("mesh", store=store)
-    original = InputParameters.for_task("DOS")
-    original.TAU.NKTAB.set(711)
-    session = InputParametersSession(original)
-    monkeypatch.setattr(preset_flows, "PresetStore", lambda: store)
-    assert preset_flows.load_preset(session, None, name="mesh", clear_first=False)
-    assert int(session.result().ENERGY.NE()[0]) == 451
-    assert session.result().TAU.NKTAB() == 711
-    assert session.undo_stack.count() == 1
-    session.undo_stack.undo()
-    assert session.result().TAU.NKTAB() == 711
-    assert int(session.result().ENERGY.NE()[0]) != 451
+    assert undone.CONTROL.DATASET() == "my_dataset"
 
 
 def test_save_preset_does_not_change_editor_history(tmp_path, monkeypatch):
@@ -126,8 +106,11 @@ def test_merge_and_resave_preserves_explicit_false_at_default(tmp_path, monkeypa
     source.save_preset("with_symmetry", store=store)
     session = InputParametersSession(InputParameters.for_task("DOS"))
     monkeypatch.setattr(preset_flows, "PresetStore", lambda: store)
+    assert not session.set_value(("CONTROL", "NOSYM"), False)
     assert preset_flows.load_preset(session, None, name="with_symmetry", clear_first=False)
     assert session.result().CONTROL.NOSYM.is_set()
+    assert not session.is_modified()
+    assert session.undo_stack.count() == 1
     session.undo_stack.undo()
     assert not session.result().CONTROL.NOSYM.is_set()
     session.undo_stack.redo()

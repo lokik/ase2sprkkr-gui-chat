@@ -40,18 +40,6 @@ class _SessionSnapshot:
     dormant: dict[DormantKey, Any]
 
 
-def _parameters_equal(left: InputParameters, right: InputParameters) -> bool:
-    """Compare effective editable values, excluding derived/generated options."""
-    if left.task_name != right.task_name:
-        return False
-    # Generated getters are deliberately excluded.  The non-generated effective
-    # values are the editable state; generated values are reconstructed by
-    # ase2sprkkr from that state.
-    left_values = left.as_dict(only_changed=False, generated=False, copy=True)
-    right_values = right.as_dict(only_changed=False, generated=False, copy=True)
-    return values_equal(left_values, right_values)
-
-
 def _option_values_equal(value_type: Any, left: Any, right: Any) -> bool:
     """Compare complete option values without feeding occurrence maps to a type.
 
@@ -75,19 +63,16 @@ def _option_values_equal(value_type: Any, left: Any, right: Any) -> bool:
     return bool(result)
 
 
-def _changed_values(before: InputParameters, after: InputParameters) -> dict:
-    """Describe effective edits and changes to explicitly assigned defaults."""
-    changes = {}
-    for mode in (False, "explicit"):
-        left = before.as_dict(only_changed=mode, copy=True) or {}
-        right = after.as_dict(only_changed=mode, copy=True) or {}
-        for section in dict.fromkeys((*left, *right)):
-            old, new = left.get(section, {}), right.get(section, {})
-            for name in dict.fromkeys((*old, *new)):
-                a, b = old.get(name), new.get(name)
-                if not values_equal(a, b):
-                    changes.setdefault((section, name), (a, b))
-    return changes
+def _changed_values(before: InputParameters, after: InputParameters, mode=False):
+    """Yield differences in one projection of the non-generated parameters."""
+    left = before.as_dict(only_changed=mode, copy=True) or {}
+    right = after.as_dict(only_changed=mode, copy=True) or {}
+    for section in dict.fromkeys((*left, *right)):
+        old, new = left.get(section, {}), right.get(section, {})
+        for name in dict.fromkeys((*old, *new)):
+            a, b = old.get(name), new.get(name)
+            if not values_equal(a, b):
+                yield (section, name), (a, b)
 
 
 def _history_value(value: Any) -> str:
@@ -105,6 +90,7 @@ class _ReplaceParametersCommand(QUndoCommand):
         session: "InputParametersSession",
         before: _SessionSnapshot,
         after: _SessionSnapshot,
+        changes: dict,
         *,
         text: str,
         source_page: str | None,
@@ -118,7 +104,7 @@ class _ReplaceParametersCommand(QUndoCommand):
         self.source_page = source_page
         self.path = path
         self.field_index = field_index
-        self.changes = _changed_values(before.parameters, after.parameters)
+        self.changes = changes
         self._first_redo = True
 
     def description(self, *, undo: bool) -> str:
@@ -260,7 +246,10 @@ class InputParametersSession(QObject):
         return {path for path in paths if self.is_changed(path)}
 
     def is_modified(self) -> bool:
-        return not _parameters_equal(self._initial, self._working)
+        return self._initial.task_name != self.task_name or not values_equal(
+            self._initial.as_dict(only_changed=False),
+            self._working.as_dict(only_changed=False),
+        )
 
     def set_value(
         self,
@@ -408,17 +397,15 @@ class InputParametersSession(QObject):
         field_index: int | None = None,
         preserve_explicit: bool = False,
     ) -> bool:
-        if (
-            _parameters_equal(candidate, self._working)
-            and values_equal(dormant, self._dormant)
-            # A default assigned explicitly still changes a sparse preset.
-            and (
-                not preserve_explicit or values_equal(
-                    candidate.as_dict(only_changed="explicit"),
-                    self._working.as_dict(only_changed="explicit"),
-                )
-            )
-        ):
+        changes = dict(_changed_values(self._working, candidate))
+        unchanged = (not changes and candidate.task_name == self.task_name
+                     and values_equal(dormant, self._dormant))
+        if unchanged and not preserve_explicit:
+            return False
+        # A default assigned explicitly still changes a sparse preset.
+        for key, values in _changed_values(self._working, candidate, "explicit"):
+            changes.setdefault(key, values)
+        if unchanged and not changes:
             return False
         before = _SessionSnapshot(self._working, deepcopy(self._dormant))
         after = _SessionSnapshot(candidate, deepcopy(dormant))
@@ -426,6 +413,7 @@ class InputParametersSession(QObject):
             self,
             before,
             after,
+            changes,
             text=text,
             source_page=source_page,
             path=path,
