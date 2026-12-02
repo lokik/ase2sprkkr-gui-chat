@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from ase2sprkkr import PeriodicPotential
+from ase2sprkkr import InputParameters, PeriodicPotential
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST
 from PyQt6.QtWidgets import QFileDialog, QMessageBox, QWidget
 from kkrunner.projects import ProjectRepository
@@ -26,11 +26,10 @@ from ase2sprkkr_gui.gui.dialogs.guided_input import (
     GuidedTaskUnavailable,
     select_guided_input_parameters,
 )
-from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog, RunIdentification
+from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog
 from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
 from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
 from ase2sprkkr_gui.gui.application.sprkkr_execution import SprkkrExecution
-from ase2sprkkr_gui.gui.input_parameters.dataset import dataset_value
 from ase2sprkkr_gui.gui.input_parameters.tasks import is_guided_task
 from ase2sprkkr_gui.gui.misc.structure_wait import document_change_applied
 
@@ -83,10 +82,9 @@ def _select_profile(
     active_project_id: str | None = None,
     position_like_window: str | None = None,
     selected_profile_name: str | None = None,
-    initial_identification: RunIdentification | None = None,
     initial_clear_cache: bool = False,
     directory_is_explicit: bool = False,
-) -> tuple[bool, str | None, RunIdentification | None, str | None, str | None, bool, bool]:
+) -> tuple[bool, str | None, InputParameters | None, str | None, str | None, bool, bool]:
     """Choose a run or preparation-only operation with the same identifiers."""
     dialog = ProfileSelectionDialog(
         parent,
@@ -95,7 +93,6 @@ def _select_profile(
         project_repository=project_repository,
         active_project_id=active_project_id,
         selected_profile_name=selected_profile_name,
-        initial_identification=initial_identification,
         initial_clear_cache=initial_clear_cache,
         directory_is_explicit=directory_is_explicit,
     )
@@ -103,21 +100,10 @@ def _select_profile(
     if dialog.exec() != dialog.DialogCode.Accepted:
         return False, None, None, None, None, False, False
     return (
-        True, dialog.profile_name(), dialog.identification(),
+        True, dialog.profile_name(), dialog.input_parameters,
         dialog.directory_name(), dialog.project_id(), dialog.save_only_selected(),
         dialog.clear_cache_selected(),
     )
-
-
-def _apply_run_identification(parameters, identification: RunIdentification | None) -> None:
-    """Apply run-only overrides to the request's isolated parameter snapshot."""
-    if identification is None:
-        return
-    if dataset_value(parameters) != identification.dataset:
-        parameters.CONTROL.DATASET.set(identification.dataset)
-    current_adsi = parameters.CONTROL.ADSI()
-    if ("" if current_adsi is None else str(current_adsi)) != identification.adsi:
-        parameters.CONTROL.ADSI.set(identification.adsi)
 
 
 def run_calculation(
@@ -128,7 +114,6 @@ def run_calculation(
     select_profile: bool = True,
     profile_name: str | None = None,
     position_like_window: str | None = None,
-    initial_identification: RunIdentification | None = None,
     initial_clear_cache: bool = False,
     restore_run_directory: bool = False,
     track_launch_monitor: LaunchMonitorTracker | None = None,
@@ -189,15 +174,16 @@ def run_calculation(
         if input_file is not None:
             recent_files.remember("input", input_file)
 
-    def launch(request, profile_name, identification, directory, project_id,
+    def launch(request, profile_name, directory, project_id,
                clear_cache, restore_run_directory):
         prepare_only = False
+        parameters = request.input_parameters
         if select_profile:
             # Resolve the directory only after input-parameter editing. Cancelling
             # execution setup must not change the workspace.
             directory_generation = controller.directory_generation
             project_generation = controller.active_project_generation
-            accepted, profile_name, identification, directory, project_id, prepare_only, clear_cache = _select_profile(
+            accepted, profile_name, parameters, directory, project_id, prepare_only, clear_cache = _select_profile(
                 parent,
                 input_parameters=request.input_parameters,
                 directory=directory,
@@ -205,7 +191,6 @@ def run_calculation(
                 active_project_id=project_id,
                 position_like_window=position_like_window,
                 selected_profile_name=profile_name,
-                initial_identification=identification,
                 initial_clear_cache=clear_cache,
                 directory_is_explicit=restore_run_directory,
             )
@@ -226,8 +211,7 @@ def run_calculation(
 
         if not directory:
             return None
-        _apply_run_identification(request.input_parameters, identification)
-        request = replace(request, directory=directory, clear_cache=clear_cache)
+        request = replace(request, input_parameters=parameters, directory=directory, clear_cache=clear_cache)
 
         if prepare_only:
             execution = SprkkrExecution(
@@ -274,8 +258,7 @@ def run_calculation(
             profile_fields = None
 
         def back_to_run_setup() -> None:
-            retry = replace(request, input_parameters=request.input_parameters.copy(copy_values=True))
-            launch(retry, profile_name, identification, directory, project_id, clear_cache, True)
+            launch(request, profile_name, directory, project_id, clear_cache, True)
 
         window = SprkkrRunWindow(
             request=request,
@@ -299,7 +282,7 @@ def run_calculation(
         return window
 
     return launch(
-        request, profile_name, initial_identification,
+        request, profile_name,
         (request.directory or controller.directory) if select_profile and not restore_run_directory
         else (controller.directory or request.directory),
         controller.active_project_id,

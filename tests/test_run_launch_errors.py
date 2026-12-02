@@ -19,7 +19,6 @@ from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.dialogs import run_calculation as run_dialog
-from ase2sprkkr_gui.gui.dialogs.profiles import RunIdentification
 from ase2sprkkr_gui.gui.flows import calculation
 
 
@@ -32,17 +31,20 @@ def test_missing_executable_shows_error_then_reopens_same_run_setup(monkeypatch,
     ))
     missing = tmp_path / ("embscfMPI" if use_mpi else "embscf")
     selected, errors, launched = [], [], []
-    identification = RunIdentification("Fe_missing", "test-launch")
     parent = QWidget()
     loop = QEventLoop()
 
     def select_profile(_parent, **kwargs):
         selected.append(kwargs)
         if len(selected) == 1:
-            return True, "broken-profile", identification, str(tmp_path), None, False, False
+            draft = kwargs["input_parameters"].copy(copy_values=True)
+            draft.CONTROL.DATASET = "Fe_missing"
+            draft.CONTROL.ADSI = "test-launch"
+            return True, "broken-profile", draft, str(tmp_path), None, False, False
         assert errors, "Show the concrete error before reopening setup"
         assert kwargs["selected_profile_name"] == "broken-profile"
-        assert kwargs["initial_identification"] == identification
+        assert kwargs["input_parameters"].CONTROL.DATASET() == "Fe_missing"
+        assert kwargs["input_parameters"].CONTROL.ADSI() == "test-launch"
         assert kwargs["directory"] == str(tmp_path)
         assert kwargs["directory_is_explicit"] is True
         loop.quit()

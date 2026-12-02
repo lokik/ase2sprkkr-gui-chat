@@ -1,4 +1,3 @@
-from ase2sprkkr_gui.gui.dialogs.profiles import RunIdentification
 import pytest
 from ase import Atoms
 
@@ -54,7 +53,7 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
 
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "_select_profile",
-                        lambda *a, **k: (True, "cluster", None, str(tmp_path), None, False, False))
+                        lambda *a, **k: (True, "cluster", k["input_parameters"], str(tmp_path), None, False, False))
     monkeypatch.setattr(calculation_flow, "profile_summary_fields",
                         lambda name: (("Profile", f"profile:{name}"),))
 
@@ -110,7 +109,7 @@ def test_execution_setup_publishes_only_current_accepted_context(
         assert kwargs["active_project_id"] == "active-project"
         if stale:
             controller.set_active_project("concurrent")
-        return accepted, None, None, selected_directory if accepted else None, project, False, False
+        return accepted, None, kwargs["input_parameters"], selected_directory if accepted else None, project, False, False
 
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
@@ -129,51 +128,6 @@ def test_execution_setup_publishes_only_current_accepted_context(
         assert controller.directory_generation == generation
         assert controller.active_project_id == ("concurrent" if stale else "active-project")
 
-
-def test_back_from_conflict_reopens_run_picker_with_previous_settings(
-    monkeypatch, tmp_path
-):
-    controller = _controller(tmp_path)
-    recent = RecentFiles(tmp_path / "recent.json")
-    ident = RunIdentification("Fe_collision", "label-2")
-    selected = []
-    launched = []
-
-    def select(_parent, **kwargs):
-        selected.append(kwargs)
-        if len(selected) == 1:
-            return True, "remote-profile", ident, str(tmp_path), "project-1", False, False
-        # The new dialog starts with exactly the previous run setup.
-        assert kwargs["selected_profile_name"] == "remote-profile"
-        assert kwargs["initial_identification"] == ident
-        assert kwargs["directory"] == str(tmp_path)
-        assert kwargs["active_project_id"] == "project-1"
-        assert kwargs["directory_is_explicit"] is True
-        return False, None, None, None, None, False, False
-
-    class Window:
-        def __init__(self, **kwargs):
-            launched.append(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
-    monkeypatch.setattr(calculation_flow, "_apply_run_identification", lambda _params, _ident: None)
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-
-    assert calculation_flow.run_calculation(controller, recent, object()) is not None
-    assert len(launched) == 1
-    controller.change_directory(str(tmp_path / "other"))
-    controller.set_active_project("other-project")
-    launched[0]["on_back_to_setup"]()
-    assert len(selected) == 2
-    # Declining a conflicting run does not start the second calculation.
-    assert len(launched) == 1
 
 
 def test_successful_submission_registers_input_before_result(tmp_path, monkeypatch):

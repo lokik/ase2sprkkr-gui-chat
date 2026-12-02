@@ -244,9 +244,9 @@ def test_file_input_prepares_without_workspace_structure(tmp_path, monkeypatch, 
         assert saved.CONTROL.ADSI() == ""
         return files
 
-    def select_profile(_parent, *, directory, **_options):
+    def select_profile(_parent, *, directory, input_parameters, **_options):
         assert directory == str(tmp_path)
-        return True, None, None, str(run_path), None, True, False
+        return True, None, input_parameters, str(run_path), None, True, False
 
     monkeypatch.setattr(dialog_type, "exec", configure)
     monkeypatch.setattr(custom_flow.calculation_flow, "_select_profile", select_profile)

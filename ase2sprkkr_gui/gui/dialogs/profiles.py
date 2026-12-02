@@ -107,7 +107,7 @@ class ProfileSelectionDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._require_directory = require_directory
-        self._input_parameters = input_parameters
+        self.input_parameters = input_parameters
         # The workspace directory is a fallback, not an explicit choice in
         # this dialog. Project directories take precedence until the user
         # types a directory or chooses one with Browse.
@@ -479,18 +479,19 @@ class ProfileSelectionDialog(QDialog):
             )
             self.directory_edit.setFocus()
             return
+        draft = self.input_parameters
         if self.dataset_edit is not None and self.adsi_edit is not None:
-            # Explicit editing draft: validation must not mutate workspace input.
-            draft = self._input_parameters.copy(copy_values=True)
+            draft = draft.copy(copy_values=True)
             draft.directory = self.directory_name()
             identification = self.identification()
-            for name, value, editor in (
-                ("DATASET", identification.dataset, self.dataset_edit),
-                ("ADSI", identification.adsi, self.adsi_edit),
+            for name, value, current, editor in (
+                ("DATASET", identification.dataset, dataset_value(draft), self.dataset_edit),
+                ("ADSI", identification.adsi, str(draft.CONTROL.ADSI() or ""), self.adsi_edit),
             ):
                 option = getattr(draft.CONTROL, name)
                 try:
-                    option.set(value, retain_invalid="all", report_invalid="ignore")
+                    if value != current:
+                        option.set(value, retain_invalid="all", report_invalid="ignore")
                     option.validate()
                 except (DataValidityError, ValueError, TypeError) as exc:
                     QMessageBox.warning(self, f"Invalid CONTROL.{name}", str(exc))
@@ -515,6 +516,7 @@ class ProfileSelectionDialog(QDialog):
                             self, "Assign Project Directory Failed", str(exc)
                         )
                         return
+        self.input_parameters = draft
         super().accept()
 
     def identification(self) -> RunIdentification | None:
