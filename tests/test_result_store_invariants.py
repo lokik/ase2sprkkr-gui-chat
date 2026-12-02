@@ -55,59 +55,31 @@ def test_add_result_uses_input_state_lineage():
     assert store.results_for_state(state) == (record,)
 
 
-def test_add_result_snapshot_failure_does_not_commit_state_or_result(failing_parameters):
+@pytest.mark.parametrize("imported, produces_potential", [(False, True), (True, False), (True, True)])
+def test_result_publication_is_atomic(failing_parameters, imported, produces_potential):
     store = ResultStore()
-    _, state_id = store.new_structure_state(
-        Atoms("Fe"), potential_path=None
-    )
-    result = _result("scf", produces_potential=True)
-
-    with pytest.raises(ValueError, match="parameter snapshot failed"):
-        store.add_result(
-            result,
-            input_state_id=state_id,
-            input_parameters=failing_parameters,
-            directory=None,
-            output_atoms=Atoms("Fe"),
-        )
-
-    assert len(store) == 0
-    assert store.results_for_state(state_id) == ()
-
-    record = store.add_result(
-        result,
-        input_state_id=state_id,
-        input_parameters=None,
-        directory=None,
-        output_atoms=Atoms("Fe"),
-    )
-
-    assert record.id == 1
-    assert record.output_state_id == state_id + 1
-    assert store.state(record.output_state_id).parent_id == state_id
-    assert store.result(record.id) is record
-
-
-@pytest.mark.parametrize("produces_potential", (False, True))
-def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_parameters, produces_potential):
-    store = ResultStore()
+    parent_id = None if imported else store.new_structure_state(Atoms("Fe"), potential_path=None)[1]
     result = _result("scf" if produces_potential else "dos", produces_potential=produces_potential)
-
-    kwargs = dict(imported=True, input_state_id=None, output_atoms=Atoms("Fe"),
-                  directory=None, output_path=None, potential_path=None)
-    if not produces_potential:
-        with pytest.raises(ValueError, match="parameter snapshot failed"):
-            store.add_result(result, input_parameters=failing_parameters, **kwargs)
-        assert not store.structures and not store.results
+    kwargs = dict(imported=imported, input_state_id=parent_id, directory=None, output_atoms=Atoms("Fe"))
+    structures = store.structures
+    with pytest.raises(ValueError, match="parameter snapshot failed"):
+        store.add_result(result, input_parameters=failing_parameters, **kwargs)
+    assert not store.results
+    assert store.structures == structures
+    if parent_id is not None:
+        assert store.results_for_state(parent_id) == ()
 
     record = store.add_result(result, input_parameters=None, **kwargs)
-    assert record.id == 1
     state = store.state_for_result(record)
-    assert state.id == state.structure_id == 1
+    assert record.id == 1
+    assert record.imported == imported
+    assert state.id == (parent_id or 0) + 1
+    assert state.parent_id == parent_id
+    assert state.structure_id == 1
     assert (record.input_state_id, record.output_state_id) == (
-        (None, 1) if produces_potential else (1, None)
+        (parent_id, state.id) if produces_potential else (state.id, None)
     )
-    assert record.imported
+    assert store.result(record.id) is record
 
 
 def test_new_structure_state_snapshot_failure_does_not_mutate_store(monkeypatch):
