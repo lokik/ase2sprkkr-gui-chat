@@ -296,45 +296,27 @@ def test_launch_monitor_is_owned_before_id_and_publishes_lifecycle_updates(monke
     assert launch_window.activate_calls == 1
 
 
-def test_two_launch_monitors_cannot_claim_same_persistent_job():
+@pytest.mark.parametrize("attached", [False, True])
+def test_launch_cannot_claim_job_owned_by_another_monitor(monkeypatch, attached):
     job = _job("run-17")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    first = _LaunchWindow()
+    controller = PersistentJobsController(_Source((job,)))
+    if attached:
+        first = _MonitorWindow()
+        monkeypatch.setattr(controller_module, "create_attached_run_monitor_window", lambda *a, **kw: first)
+        controller.open_monitor_window(job.id)
+    else:
+        first = _LaunchWindow()
+        controller.track_launch_window(first)
+        first.persistentJobChanged.emit(job.id)
+
     second = _LaunchWindow()
-    controller.track_launch_window(first)
     controller.track_launch_window(second)
-
-    first.persistentJobChanged.emit(job.id)
-
     with pytest.raises(ValueError, match="another monitor window"):
         controller.register_launch_job(job.id, second)
 
     assert controller._monitor_windows == {job.id: first}
     assert second in controller._pending_monitor_windows
-    assert second.close_calls == 0
-
-
-def test_launch_cannot_replace_existing_attached_monitor(monkeypatch):
-    job = _job("run-17")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    attached_window = _MonitorWindow()
-    monkeypatch.setattr(
-        controller_module,
-        "create_attached_run_monitor_window",
-        lambda *_args, **_kwargs: attached_window,
-    )
-    controller.open_monitor_window(job.id)
-
-    launch_window = _LaunchWindow()
-    controller.track_launch_window(launch_window)
-    with pytest.raises(ValueError, match="another monitor window"):
-        controller.register_launch_job(job.id, launch_window)
-
-    assert controller._monitor_windows == {job.id: attached_window}
-    assert launch_window in controller._pending_monitor_windows
-    assert attached_window.close_calls == 0
+    assert first.close_calls == second.close_calls == 0
 
 
 def test_failed_first_reload_publishes_later_successful_lifecycle_updates():

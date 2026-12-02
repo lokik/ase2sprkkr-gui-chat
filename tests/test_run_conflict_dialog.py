@@ -122,55 +122,31 @@ def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, t
     assert ended == [True]
 
 
-def test_mark_failed_updates_only_history_and_keeps_dialog_open(monkeypatch, tmp_path):
+@pytest.mark.parametrize("delete", [False, True])
+def test_resolving_selected_job_preserves_other_conflicts(monkeypatch, tmp_path, delete):
     app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path, count=2)
     window, dialog = _window(tmp_path, manager, conflict)
-    ids = [record.id for record in conflict.conflicts]
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
-
-    _select(dialog)
-    dialog.failed_button.click()
-
-    failed = manager.store.get(ids[0])
-    assert failed.state == RunState.FAILED
-    assert "Manually marked failed" in failed.message
-    assert failed.return_code is None
-    assert manager.store.get(ids[1]).state == RunState.RUNNING
-    assert dialog.details.topLevelItemCount() == 1
-    assert not dialog.calculate_button.isEnabled()
-    assert dialog.result() == QDialog.DialogCode.Rejected
-    assert not window._background_operations
-    assert app is QApplication.instance()
-
-
-def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    manager, conflict = _conflict(tmp_path, count=2)
-    _window_obj, dialog = _window(tmp_path, manager, conflict)
     first, second = (r.id for r in conflict.conflicts)
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
 
     _select(dialog, 0)
-    dialog.delete_button.click()
-
-    try:
-        manager.store.get(first)
-    except FileNotFoundError:
-        pass
+    if delete:
+        dialog.delete_button.click()
+        with pytest.raises(FileNotFoundError):
+            manager.store.get(first)
     else:
-        raise AssertionError("selected record must be removed")
+        dialog.failed_button.click()
+        failed = manager.store.get(first)
+        assert failed.state == RunState.FAILED
+        assert "Manually marked failed" in failed.message
+        assert failed.return_code is None
+
     assert manager.store.get(second).state == RunState.RUNNING
     assert dialog.details.topLevelItemCount() == 1
     assert not dialog.calculate_button.isEnabled()
     assert dialog.result() == QDialog.DialogCode.Rejected
-
+    assert not window._background_operations
     _select(dialog)
     dialog.failed_button.click()
     assert not dialog._conflict.conflicts

@@ -1,5 +1,6 @@
 
 
+import pytest
 from ase import Atoms
 from types import SimpleNamespace
 from PyQt6.QtCore import Qt, QPoint, QRect
@@ -450,93 +451,48 @@ def test_typed_commands_are_dispatched_without_title_interpretation(
     window.close()
 
 
-def test_cancelled_first_stage_preserves_existing_structure(tmp_path, monkeypatch):
-    _gui, window = _workflow(tmp_path)
-    existing = Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True)
-    window.controller.replace_structure(existing)
-    calls = []
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "create_structure_candidate",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "select_build_2d_structure",
-        lambda *args, **kwargs: calls.append(True),
-    )
-
-    window._create_surface()
-
-    assert calls == []
-    assert window.controller.atoms is existing
-    window.close()
-
-
-def test_new_2d_flow_only_publishes_final_structure(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.flows.structure_candidates import StructureCandidate
-
-    _gui, window = _workflow(tmp_path)
-    bulk = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    layer = Atoms("Ni", cell=(3, 3, 9), pbc=(True, True, False))
-    original_generation = window.controller.structure_generation
-    original_atoms = window.controller.atoms
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "create_structure_candidate",
-        lambda *args, **kwargs: StructureCandidate(bulk),
-    )
-
-    def select(candidate, **kwargs):
-        assert candidate is bulk  # Newly created, detached candidate; no copy needed.
-        assert window.controller.atoms is original_atoms
-        assert window.controller.structure_generation == original_generation
-        assert kwargs["surface_mode"] is True
-        return layer
-
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "select_build_2d_structure", select,
-    )
-    window._create_surface()
-
-    assert window.controller.atoms is layer
-    assert window.controller.structure_generation == original_generation.next()
-    window.close()
-
-
-import pytest
-
-
-@pytest.mark.parametrize("keep_bulk", [False, True])
-def test_cancel_new_2d_prompts_to_keep_or_discard_3d(tmp_path, monkeypatch, keep_bulk):
+@pytest.mark.parametrize("outcome", ["cancel-create", "layer", "keep-bulk", "discard-bulk"])
+def test_create_2d_workflow_publishes_only_accepted_structure(tmp_path, monkeypatch, outcome):
     from PyQt6.QtWidgets import QMessageBox
     from ase2sprkkr_gui.gui.flows.structure_candidates import StructureCandidate
 
     _gui, window = _workflow(tmp_path)
-    original = Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True)
-    window.controller.replace_structure(original)
-    original_generation = window.controller.structure_generation
+    if outcome != "layer":
+        window.controller.replace_structure(Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True))
+    original = window.controller.atoms
+    generation = window.controller.structure_generation
     bulk = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    prompts = []
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "create_structure_candidate",
-        lambda *args, **kwargs: StructureCandidate(bulk),
-    )
-    monkeypatch.setattr(
-        workflow_module.structure_flows, "select_build_2d_structure",
-        lambda *args, **kwargs: None,
-    )
+    layer = Atoms("Ni", cell=(3, 3, 9), pbc=(True, True, False))
+    calls, prompts = [], []
+    flows = workflow_module.structure_flows
+    monkeypatch.setattr(flows, "create_structure_candidate", lambda *a, **kw:
+                        None if outcome == "cancel-create" else StructureCandidate(bulk))
+
+    def select(candidate, **kwargs):
+        calls.append(candidate)
+        assert candidate is bulk
+        assert window.controller.atoms is original
+        assert window.controller.structure_generation == generation
+        assert kwargs["surface_mode"] is (outcome == "layer")
+        return layer if outcome == "layer" else None
 
     def ask(*args, **kwargs):
         prompts.append(args)
         assert window.controller.atoms is original
-        return QMessageBox.StandardButton.Yes if keep_bulk else QMessageBox.StandardButton.No
+        return QMessageBox.StandardButton.Yes if outcome == "keep-bulk" else QMessageBox.StandardButton.No
 
-    monkeypatch.setattr(workflow_module.structure_flows.QMessageBox, "question", ask)
-    window._create_transition()
+    monkeypatch.setattr(flows, "select_build_2d_structure", select)
+    monkeypatch.setattr(flows.QMessageBox, "question", ask)
+    if outcome in ("cancel-create", "layer"):
+        window._create_surface()
+    else:
+        window._create_transition()
 
-    assert len(prompts) == 1
-    assert window.controller.atoms is (bulk if keep_bulk else original)
-    assert window.controller.structure_generation == (
-        original_generation.next() if keep_bulk else original_generation
-    )
+    assert len(calls) == (outcome != "cancel-create")
+    assert len(prompts) == (outcome in ("keep-bulk", "discard-bulk"))
+    expected = {"layer": layer, "keep-bulk": bulk}.get(outcome, original)
+    assert window.controller.atoms is expected
+    assert window.controller.structure_generation == (generation.next() if expected is not original else generation)
     window.close()
 
 
