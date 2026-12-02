@@ -117,7 +117,7 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     view.close()
 
 
-def test_background_errors_are_not_cached_and_manual_loading_can_retry(monkeypatch):
+def test_background_errors_are_cached_but_manual_loading_can_retry(monkeypatch):
     app = QApplication.instance() or QApplication([])
     source = _Source()
     source.release.set()

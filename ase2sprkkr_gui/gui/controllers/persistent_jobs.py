@@ -85,10 +85,10 @@ class PersistentJobsController(QObject):
         self._monitor_windows: dict[str, RunMonitorWindow] = {}
         self._result_windows: dict[str, CompletedResultWindow] = {}
         self._result_cache = ResultLRU()
-        self._loads: dict[tuple[str, tuple[Any, ...]], Future[Any]] = {}
+        self._loads: dict[tuple[str, tuple[Any, ...] | None], Future[Any]] = {}
         self._result_signals = _ResultSignals(self)
         self._result_signals.ready.connect(
-            self._background_result_ready, Qt.ConnectionType.QueuedConnection
+            self._complete_read, Qt.ConnectionType.QueuedConnection
         )
 
         self._source_signals = _SourceSignals(self)
@@ -177,22 +177,26 @@ class PersistentJobsController(QObject):
         """Return the single read receipt for this revision, starting only if needed."""
         version = job.result_version if job is not None else None
         key = (job_id, version)
+        if refresh:
+            self._result_cache.invalidate(job_id)
         future = self._loads.get(key)
         if future is not None and (not future.done() or future.exception() is None):
             return future
-        if refresh:
-            self._result_cache.invalidate(job_id)
-        elif _can_load_result(job):
+        if not refresh and _can_load_result(job):
             found, result = self._result_cache.lookup(job_id, version)
             if found and not isinstance(result, ResultReadError):
+                self._set_result_in_views(job_id, result)
                 future = Future()
                 future.set_result(result)
                 return future
             if found:
                 self._result_cache.invalidate(job_id)
 
+        return self._start_read(job_id, version, synchronous=synchronous)
+
+    def _start_read(self, job_id, version, *, synchronous=False):
         future = Future()
-        self._loads[key] = future
+        self._loads[(job_id, version)] = future
 
         def notify(completed):
             try:
@@ -239,8 +243,9 @@ class PersistentJobsController(QObject):
         # actual selection again; intermediate selections need no parsing.
         if self._loads:
             return
-        self._result_future(job_id, job)
+        self._start_read(job_id, version)
 
+    @pyqtSlot(str, object, object)
     def _complete_read(self, job_id, version, future):
         """Consume the read exactly once on the GUI thread."""
         key = (job_id, version)
@@ -262,10 +267,6 @@ class PersistentJobsController(QObject):
         for selected in self._selected_preview_ids():
             if selected != job_id or not current:
                 self._load_in_background(selected)
-
-    @pyqtSlot(str, object, object)
-    def _background_result_ready(self, job_id, version, future) -> None:
-        self._complete_read(job_id, version, future)
 
     def _show_result_error(self, job_id, message):
         for view in self._live_views():
@@ -690,12 +691,20 @@ class PersistentJobsController(QObject):
         try:
             future = self._result_future(job_id, job)
 
-            def load_with_output():
-                result = future.result()
-                return result, read_saved_output(result)
+            output = Future()
 
+            def load_output(completed):
+                try:
+                    result = completed.result()
+                except BaseException as exc:
+                    output.set_exception(exc)
+                else:
+                    start_future(output, lambda: (result, read_saved_output(result)),
+                                 name="ase2sprkkr_gui-saved-output")
+
+            future.add_done_callback(load_output)
             run_modal_task(
-                parent, load_with_output,
+                parent, output,
                 title="Loading Calculation Results",
                 label="Loading result files and output…",
                 on_success=display,
@@ -862,7 +871,6 @@ class PersistentJobsController(QObject):
         job = self._source.job(job_id)
         if not _can_load_result(job):
             return
-        self._result_cache.invalidate(job_id)
         future = self._result_future(job_id, job, refresh=True)
 
         def publish(result: Any) -> Any:

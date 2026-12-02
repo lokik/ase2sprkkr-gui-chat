@@ -1032,7 +1032,7 @@ def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp
             created.append(self)
 
     def modal_task(_parent, operation, *, on_success, **_kwargs):
-        return on_success(operation())
+        return on_success(operation.result())
 
     monkeypatch.setattr(controller_module, "CompletedResultWindow", ResultWindow)
     monkeypatch.setattr(controller_module, "run_modal_task", modal_task)
@@ -1112,7 +1112,7 @@ def test_closed_result_window_can_be_created_again(monkeypatch):
     monkeypatch.setattr(controller_module, "CompletedResultWindow", ResultWindow)
     monkeypatch.setattr(
         controller_module, "run_modal_task",
-        lambda _parent, operation, *, on_success, **kwargs: on_success(operation()),
+        lambda _parent, operation, *, on_success, **kwargs: on_success(operation.result()),
     )
 
     controller.open_result_window(job.id, parent)
