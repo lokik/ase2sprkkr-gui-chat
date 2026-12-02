@@ -135,7 +135,7 @@ def test_companion_loading_delegates_to_backend_without_rereading_potential(
     atoms = object()
     selected = replace(
         _loaded(dos_path, potential=potential), atoms=atoms,
-        parsed_potential_version=result_loading.PotentialFileVersion.capture(potential),
+        parsed_potential_version=result_loading.FileVersion.capture(potential),
     )
 
     scf = TaskResult(None, None, tmp_path, output_file=scf_path, task_name="SCF")
@@ -148,7 +148,7 @@ def test_companion_loading_delegates_to_backend_without_rereading_potential(
         return scf
 
     monkeypatch.setattr(result_loading.ResultLoader, "companion_scf", companion)
-    cache = result_loading.ResultImportCache()
+    cache = result_loading.ResultLoader()
     parses = []
 
     def raw_potential(_cls, path, *, atoms, check_file_unchanged, host=None):
@@ -160,7 +160,7 @@ def test_companion_loading_delegates_to_backend_without_rereading_potential(
         result_loading.Potential, "from_file", classmethod(raw_potential)
     )
     # An earlier result loaded this same POTFIL into the batch cache.
-    assert cache.loader.potential(potential).atoms is atoms
+    assert cache.potential(potential).atoms is atoms
 
     companion_loaded = load_companion_scf_result(selected, cache=cache)
     assert companion_loaded is not None
@@ -181,12 +181,12 @@ def test_explicit_load_shares_one_loader_but_next_load_starts_fresh(
 
     def read(_path, *, cache):
         assert _path == path
-        seen.append(("main", cache.loader))
+        seen.append(("main", cache))
         return main
 
     def companion(loaded, *, cache):
         assert loaded is main
-        seen.append(("companion", cache.loader))
+        seen.append(("companion", cache))
         return None
 
     # Native directory and parsed-potential caching is covered in ASE2SPRKKR.

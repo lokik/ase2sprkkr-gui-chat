@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -11,7 +11,8 @@ from ase2sprkkr import InputParameters
 from kkrunner.files import FileManifest, FileVersion
 from kkrunner.files.availability import capture_local_manifest
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
-from ase2sprkkr.outputs import ResultLoader, TaskResult
+from ase2sprkkr.outputs import TaskResult
+from ase2sprkkr.outputs.file_provenance import result_file_manifest
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
 from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 from ase2sprkkr_gui.physics.composition import structure_formula
@@ -224,37 +225,27 @@ class ResultStore:
     def result(self, result_id: int) -> ResultRecord:
         return self._results[result_id]
 
-    def result_for_external_source(
-        self,
-        output_path: str | Path | None,
-        *,
-        persistent_ref: str | None = None,
-    ) -> ResultRecord | None:
-        """Return an already recorded result for the same persistent/source version.
+    def result_for_persistent_ref(self, persistent_ref):
+        return next((record for record in self.results
+                     if record.persistent_ref == persistent_ref), None)
 
-        A persistent run id is the strongest identity. Otherwise reuse requires
-        the captured scientific sources, not just stdout, to remain current.
-        """
+    def _existing_import(self, result, output_path, persistent_ref):
+        """Compare a newly imported snapshot, not the current directory."""
         if persistent_ref is not None:
-            for record in self.results:
-                if record.persistent_ref == persistent_ref:
-                    return record
-
+            return self.result_for_persistent_ref(persistent_ref)
         if output_path is None:
             return None
-        path = Path(output_path).expanduser().resolve()
+        path = Path(output_path).resolve()
+        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
         for record in self.results:
-            version = record.output_version
-            if version is None or record.output_path is None or record.output_path.resolve() != path:
+            if record.output_path != path:
                 continue
-            if any(entry.version is not None and not entry.version.is_current(entry.local_path)
-                   for entry in (*record.files.inputs, *record.files.outputs.entries)):
-                continue
-            if (isinstance(record.result, TaskResult)
-                    and record.result._source_snapshot is not None
-                    and not ResultLoader().sources_are_current(record.result)):
-                continue
-            return record
+            if files is not None:
+                if record.files == replace(files, outputs=replace(
+                        files.outputs, captured_at=record.files.outputs.captured_at)):
+                    return record
+            elif not isinstance(result, TaskResult) and record.output_version is not None and record.output_version.is_current(path):
+                return record
         return None
 
     def state_for_result(self, record: ResultRecord) -> CalculationStateRecord | None:
@@ -793,35 +784,15 @@ class ResultStore:
         persistent_ref: str | None = None,
         source_versions: tuple[tuple[Path, FileVersion], ...] = (),
         parsed_potential_version: FileVersion | None = None,
-        cached_record_id: int | None = None,
     ) -> ResultRecord:
-        existing = self.result_for_external_source(
-            output_path,
-            persistent_ref=persistent_ref,
-        )
-        if cached_record_id is not None and (
-            existing is None or existing.id != cached_record_id or existing.result is not result
-        ):
-            from .result_loading import OutputVersionChanged
-            raise OutputVersionChanged("Cached result sources changed before adoption")
+        existing = self._existing_import(result, output_path, persistent_ref)
         if existing is not None:
             if persistent_ref is not None:
                 # A persistent run has an authoritative stable identity.
                 return existing
             state = self.state_for_result(existing)
             same_potential = existing.potential_path == potential_path
-            # A lightweight cache hit intentionally omits atoms because the
-            # original structure belongs to this exact recorded result.
-            # Identity alone is insufficient: a *new* parse without atoms must
-            # not inherit a previously reconstructed structure.
-            cached_structure = (
-                cached_record_id == existing.id
-                and result is existing.result
-                and atoms is None
-            )
-            same_structure_availability = (
-                (state is None) == (atoms is None) or cached_structure
-            )
+            same_structure_availability = (state is None) == (atoms is None)
             still_current = (
                 state is None or (
                     (state.potential_version is None
@@ -834,9 +805,6 @@ class ResultStore:
             )
             if same_potential and same_structure_availability and still_current:
                 return existing
-            if cached_record_id is not None:
-                from .result_loading import OutputVersionChanged
-                raise OutputVersionChanged("Cached result structure changed before adoption")
             # The stdout might be unchanged even though its POTFIL was
             # overwritten or a previous ambiguous import lacked structure.
             # Retain the historical record and create the new current state.

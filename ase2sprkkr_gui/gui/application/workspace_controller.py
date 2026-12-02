@@ -876,8 +876,8 @@ class WorkspaceController(QObject):
         """Record an imported result without implicitly replacing the workspace."""
         # Worker and GUI publication are separate phases: neither the
         # parsed stdout nor its structure dependencies may have changed.
-        if loaded.parsed_output_version is not None:
-            require_output_version_current(loaded.output_path, loaded.parsed_output_version)
+        if (version := loaded.output_version) is not None:
+            require_output_version_current(loaded.output_path, version)
         for path, version in (
             ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_versions
         ):
@@ -901,7 +901,6 @@ class WorkspaceController(QObject):
             persistent_ref=loaded.persistent_ref,
             source_versions=loaded.source_versions,
             parsed_potential_version=loaded.parsed_potential_version,
-            cached_record_id=loaded.cached_record_id,
         )
         self._notify_external_result(
             loaded.result if len(self._results) != previous_count else None,

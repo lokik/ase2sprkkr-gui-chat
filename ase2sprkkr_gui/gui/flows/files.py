@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from ase2sprkkr.outputs import ResultLoader
 from ase2sprkkr_gui.ase.io import read as ase_read, write as ase_write
 from ase2sprkkr import InputParameters, PeriodicPotential, Potential, SPRKKRAtoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_ARRAY, EMBEDDING_HOST, host_atoms
@@ -17,8 +18,6 @@ from ase2sprkkr_gui.ase.copy import copy_for_edit
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles, RecentKind
 from ase2sprkkr_gui.gui.application.result_loading import (
     LoadedResult,
-    ResultImportCache,
-    disambiguate_scf_potentials,
     PotentialVersionChanged,
     load_potential_atoms,
     load_result_file,
@@ -335,19 +334,19 @@ def choose_and_load_output(
 
 
 def _read_output_batch(
-    paths: tuple[Path, ...] | list[Path], *, cache: ResultImportCache | None = None,
+    paths: tuple[Path, ...] | list[Path], *, cache: ResultLoader | None = None,
 ):
     """One parse/cache/SCF-association pipeline for recent and directory imports."""
     if cache is None:
-        cache = ResultImportCache()
+        cache = ResultLoader()
     loaded, failures = [], []
     for path in paths:
         try:
             loaded.append((path, load_result_file(path, cache=cache)))
         except Exception as exc:  # independent outputs need not block the batch
             failures.append((path.name, str(exc)))
-    loaded, ambiguous = disambiguate_scf_potentials(loaded, cache=cache)
-    return loaded, failures, ambiguous
+    return loaded, failures, [(path.name, str(item.potential_error))
+                              for path, item in loaded if item.potential_error is not None]
 
 
 def load_all_recent_outputs(
@@ -408,11 +407,8 @@ def load_all_recent_outputs(
             messages.append(f"Skipped {len(failures)} file(s):\n{summary}")
         if ambiguous:
             messages.append(
-                "Multiple SCF outputs reference the same potential. "
-                "Only the uniquely newest .out (by modification time) "
-                "keeps the potential; older or tied outputs have no reusable "
-                "structure:\n"
-                + "\n".join(ambiguous[:8])
+                "Results without a reusable structure:\n"
+                + "\n".join(f"{name}: {reason}" for name, reason in ambiguous[:8])
             )
         QMessageBox.warning(parent, "Loading Recent Results", "\n\n".join(messages))
     return tuple(imported)
@@ -430,8 +426,8 @@ def load_output_directory(
         raise NotADirectoryError(folder)
     # Use the backend's directory index for both discovery and parsing.
     # The cache is handed to the worker only after this GUI-side selection.
-    cache = ResultImportCache()
-    candidates = cache.loader.find_outputs(folder)
+    cache = ResultLoader()
+    candidates = cache.find_outputs(folder)
     if not candidates:
         QMessageBox.information(
             parent, "No Output Files", f"No output files found in:\n{folder}"
@@ -481,10 +477,8 @@ def load_output_directory(
             messages.append(f"Skipped {len(failures)} file(s):\n{summary}")
         if ambiguous:
             messages.append(
-                "Multiple SCF outputs reference the same potential. "
-                "Only the uniquely newest .out (by modification time) "
-                "keeps it. Older or tied outputs were imported without "
-                "a reusable structure:\n" + "\n".join(ambiguous[:8])
+                "Results without a reusable structure:\n"
+                + "\n".join(f"{name}: {reason}" for name, reason in ambiguous[:8])
             )
         QMessageBox.warning(parent, "Output Directory", "\n\n".join(messages))
     elif imported:
@@ -521,37 +515,6 @@ def choose_and_load_output_directory(
     )
 
 
-def _cached_output(
-    controller: WorkspaceController, file_path: str | Path,
-) -> LoadedResult | None:
-    """Reuse an imported file only if its output and structural source remain current."""
-    record = controller.result_store.result_for_external_source(file_path)
-    if record is None:
-        return None
-    if record.potential_path is not None:
-        state = controller.result_store.state_for_result(record)
-        if (
-            state is None or state.potential_version is None
-            or not state.potential_version.is_current(state.potential_path)
-            or any(not version.is_current(path) for path, version in state.source_dependencies)
-        ):
-            return None
-    return LoadedResult(
-        result=record.result,
-        output_path=record.output_path,
-        potential_path=record.potential_path,
-        atoms=None,  # The already-recorded structure state is authoritative.
-        potential_error=None,
-        directory=record.directory,
-        input_parameters=record.input_parameters,
-        persistent_ref=record.persistent_ref,
-        # Revalidate the same stdout version at publication time: a cache hit
-        # must never adopt new bytes written between lookup and GUI signals.
-        parsed_output_version=record.output_version,
-        cached_record_id=record.id,
-    )
-
-
 def _existing_scf_potentials(controller: WorkspaceController) -> frozenset[Path]:
     """Snapshot GUI history before starting a worker; never read the store from it."""
     return frozenset(
@@ -566,16 +529,13 @@ def _read_output(
     *,
     known_scf_potentials: frozenset[Path],
     on_success,
-    cached_loaded: LoadedResult | None = None,
 ):
     """Read result and optional SCF off-thread, then publish before Working closes."""
     def read():
-        if cached_loaded is not None:
-            return cached_loaded, None
         # One short-lived loader for the selected result and its companion.
         # Parsed native potentials are reused without storing a batch cache in
         # either TaskResult or the GUI's persistent result history.
-        cache = ResultImportCache()
+        cache = ResultLoader()
         loaded = load_result_file(file_path, cache=cache)
         companion = None
         if loaded.potential_path not in known_scf_potentials:
@@ -666,7 +626,6 @@ def load_output(
         file_path, parent,
         known_scf_potentials=_existing_scf_potentials(controller),
         on_success=publish,
-        cached_loaded=_cached_output(controller, file_path),
     )
     if adoption is None:
         return False
@@ -728,7 +687,6 @@ def continue_output(
         file_path, parent,
         known_scf_potentials=_existing_scf_potentials(controller),
         on_success=publish,
-        cached_loaded=_cached_output(controller, file_path),
     )
     if outcome is None:
         return False

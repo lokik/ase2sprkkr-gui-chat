@@ -323,3 +323,32 @@ def test_result_record_deep_copies_generic_mapping_parameters():
     parameters["mesh"][0] = 999
 
     assert record.input_parameters == {"mesh": [10, 20, 30]}
+
+
+def test_import_matches_captured_membership_not_current_directory(tmp_path):
+    from ase2sprkkr.outputs import ResultLoader, TaskResult
+
+    output, auxiliary = tmp_path / "run.out", tmp_path / "data.dat"
+    output.write_text("unchanged stdout")
+    store = ResultStore()
+
+    def adopt():
+        result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
+        result.files.add_file("data", auxiliary)
+        ResultLoader().associate_result(result)
+        return store.add_external_result(
+            result, atoms=None, input_parameters=None, directory=str(tmp_path),
+            output_path=output, potential_path=None,
+        )
+
+    first = adopt()
+    assert adopt() is first
+    auxiliary.write_text("late data")
+    assert not first.result.files["data"].is_current()
+    second = adopt()
+    assert second.id != first.id
+    assert second.result.files["data"].is_current()
+    assert adopt() is second
+    auxiliary.unlink()
+    assert not second.result.files["data"].is_current()
+    assert second.result.files["output"].is_current()

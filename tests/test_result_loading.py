@@ -473,7 +473,7 @@ def test_batch_result_import_reuses_versioned_potential_and_invalidates(
     for output in (first, second, third):
         output.touch()
 
-    cache = result_loading.ResultImportCache()
+    cache = result_loading.ResultLoader()
     seen = []
 
     def fake_result(path, *, on_files_parsed=None):
@@ -506,7 +506,7 @@ def test_batch_result_import_reuses_versioned_potential_and_invalidates(
 
     pot.write_text("changed version, not the same bytes")
     # A new filesystem observation scope is required after an external edit.
-    cache.loader.file_operations.invalidate()
+    cache.file_operations.invalidate()
     c = result_loading.load_result_file(third, cache=cache)
     assert c.potential_error is None
     assert c.atoms is not None and c.atoms is not b.atoms
@@ -517,11 +517,9 @@ def test_batch_embedded_cache_parses_host_and_clupot_once_without_atoms(
     tmp_path, native_embedded_potentials, monkeypatch,
 ):
     """Native file parsing and cluster-geometry construction have one batch owner."""
-    import os
-
     from ase2sprkkr import InputParameters
     from ase2sprkkr.outputs.readers.dos import DosResult
-    from ase2sprkkr_gui.gui.application.result_loading import ResultImportCache
+    from ase2sprkkr.outputs import ResultLoader
 
     host, cluster = native_embedded_potentials
     params = InputParameters.for_task("DOS")
@@ -541,7 +539,7 @@ def test_batch_embedded_cache_parses_host_and_clupot_once_without_atoms(
         result_loading_module.Potential, "from_file", classmethod(track),
     )
 
-    cache = ResultImportCache()
+    cache = ResultLoader()
 
     def read():
         result = DosResult(params, None, tmp_path, task_name="dos")
@@ -554,27 +552,14 @@ def test_batch_embedded_cache_parses_host_and_clupot_once_without_atoms(
     assert len(parsed) == 2  # host and CLUPOT, each parsed without Atoms
     assert set(path for path, _ in parsed) == {str(host), str(cluster)}
 
-    # Touching a file without changing its bytes preserves its identity.
-    stat = host.stat()
-    os.utime(host, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
-    touched = read()
-    assert touched.potential_error is None
-    assert touched.atoms is second.atoms
-    assert len(parsed) == 2
-
-    # A real byte change invalidates the host and the derived cluster.
-    # Trailing whitespace changes the version without changing the geometry.
+    # A new observation scope is explicit; the earlier parsed result stays
+    # unchanged even if the original host is replaced.
     host.write_bytes(host.read_bytes() + b"\n")
+    cache.file_operations.invalidate()
     third = read()
     assert third.potential_error is None
     assert third.atoms is not second.atoms
     assert len(parsed) == 4
-
-    cluster.write_bytes(cluster.read_bytes() + b"\n")
-    fourth = read()
-    assert fourth.potential_error is None
-    assert fourth.atoms is not third.atoms
-    assert len(parsed) == 5  # host reused, only changed CLUPOT is parsed
 
 
 def test_embedded_scf_convergence_does_not_change_shared_clupot(
@@ -586,7 +571,7 @@ def test_embedded_scf_convergence_does_not_change_shared_clupot(
     from ase2sprkkr import InputParameters
     from ase2sprkkr.outputs.readers.dos import DosResult
     from ase2sprkkr.outputs.readers.scf import ScfResult
-    from ase2sprkkr_gui.gui.application.result_loading import ResultImportCache
+    from ase2sprkkr.outputs import ResultLoader
     import ase2sprkkr
 
     host, cluster = native_embedded_potentials
@@ -598,7 +583,7 @@ def test_embedded_scf_convergence_does_not_change_shared_clupot(
     params.CONTROL.CLUTYPE = "embedded"
     params.CONTROL.POTFIL = host.name
     params.CONTROL.POTFIL_CLU = produced.name
-    cache = ResultImportCache()
+    cache = ResultLoader()
     dos_result = DosResult(params, None, tmp_path, task_name="dos")
     dos = load_result(dos_result, fallback_directory=tmp_path, import_cache=cache)
     assert dos.potential_error is None
@@ -618,45 +603,7 @@ def test_embedded_scf_convergence_does_not_change_shared_clupot(
     assert scf.atoms.potential.SCF_INFO.SCFSTATUS() == "CONVERGED"
     assert scf.atoms.info["sprkkr_embedding_scf_status"] == "CONVERGED"
     assert dos.atoms.potential.SCF_INFO.SCFSTATUS() == "ITERATING"
-    assert cache.loader.potential(produced, host=host).atoms is dos.atoms
-
-
-def test_gui_disambiguation_consumes_per_file_attribution(tmp_path):
-    from ase2sprkkr.outputs import FileAttribution
-    from ase2sprkkr.outputs.task_result import TaskResult
-    from ase2sprkkr_gui.gui.application.result_loading import (
-        LoadedResult, PotentialProvenanceAmbiguous, disambiguate_scf_potentials,
-    )
-
-    potential = tmp_path / "Fe.pot_new"
-    older, newer = tmp_path / "old.out", tmp_path / "new.out"
-    result_old = TaskResult(None, None, tmp_path, output_file=older, task_name="SCF")
-    result_old.produces_potential = True
-    result_old.files.add_file("converged", potential)
-    result_old.files["converged"].set_attribution(
-        FileAttribution.NOT_THIS_RESULT, evidence="newer_scf_stdout",
-        attributed_to=newer,
-    )
-    result_new = TaskResult(None, None, tmp_path, output_file=newer, task_name="SCF")
-    result_new.produces_potential = True
-    result_new.files.add_file("converged", potential)
-    result_new.files["converged"].set_attribution(
-        FileAttribution.LIKELY, evidence="newest_scf_stdout"
-    )
-
-    def loaded(result, path):
-        return LoadedResult(
-            result=result, output_path=path, potential_path=potential,
-            atoms=Atoms("Fe"), potential_error=None, directory=str(tmp_path),
-        )
-
-    entries = [(older, loaded(result_old, older)),
-               (newer, loaded(result_new, newer))]
-    resolved, ambiguous = disambiguate_scf_potentials(entries)
-    assert ambiguous == ("old.out",)
-    assert resolved[0][1].atoms is None
-    assert isinstance(resolved[0][1].potential_error, PotentialProvenanceAmbiguous)
-    assert resolved[1][1].atoms is entries[1][1].atoms
+    assert cache.potential(produced, host=host).atoms is dos.atoms
 
 
 def test_standalone_scf_import_assigns_current_potential_to_newest_output(
@@ -664,7 +611,6 @@ def test_standalone_scf_import_assigns_current_potential_to_newest_output(
 ):
     import os
     from ase2sprkkr.outputs.task_result import TaskResult
-    from ase2sprkkr_gui.gui.application.result_loading import PotentialProvenanceAmbiguous
 
     potential = tmp_path / "Fe.pot_new"
     potential.write_text("current")
@@ -696,75 +642,8 @@ def test_standalone_scf_import_assigns_current_potential_to_newest_output(
     )
     older, newer = load_result_file(first), load_result_file(second)
     assert older.atoms is None
-    assert isinstance(older.potential_error, PotentialProvenanceAmbiguous)
+    assert isinstance(older.potential_error, OSError)
     assert newer.atoms is not None and newer.potential_error is None
-
-
-def test_import_cache_reuses_file_digest_until_file_changes(tmp_path, monkeypatch):
-    import os
-    from ase2sprkkr_gui.gui.application.result_loading import ResultImportCache
-
-    potential = tmp_path / "huge.pot"
-    potential.write_text("first version")
-    original = os.open
-    called = []
-
-    def opened(path, *args, **kwargs):
-        if Path(path) == potential:
-            called.append(path)
-        return original(path, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", opened)
-    cache = ResultImportCache()
-    a = cache.version(potential)
-    b = cache.version(potential)
-    assert a is b
-    assert len(called) == 1
-
-    stat = potential.stat()
-    potential.write_text("changed content")
-    os.utime(potential, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000))
-    c = cache.version(potential)
-    assert c != a
-    assert len(called) == 2
-
-
-def test_recent_batch_checks_newer_scf_even_when_not_imported(tmp_path, monkeypatch):
-    import os
-    from ase2sprkkr.outputs.task_result import TaskResult
-    from ase2sprkkr_gui.gui.application.result_loading import (
-        ResultImportCache, LoadedResult, disambiguate_scf_potentials,
-    )
-    potential = tmp_path / "Fe.pot_new"
-    potential.write_text("current")
-    old, new = tmp_path / "old.out", tmp_path / "new.out"
-    head = " * KKRSCF VERSION 9.7 *\nTASK = SCF\npot-file: Fe.pot_new\n"
-    old.write_text(head)
-    new.write_text(head)
-    os.utime(old, ns=(1_000_000_000, 1_000_000_000))
-    os.utime(new, ns=(2_000_000_000, 2_000_000_000))
-
-    class FakeSCF(TaskResult):
-        produces_potential = True
-
-        @property
-        def potential_filename(self):
-            return str(potential)
-
-    monkeypatch.setattr(
-        TaskResult, "_parse_file",
-        staticmethod(lambda path, *, on_files_parsed=None:
-                     FakeSCF(None, None, tmp_path, output_file=path, task_name="SCF")),
-    )
-    cache = ResultImportCache()
-    old_result = cache.loader.load_file(old)
-    loaded = LoadedResult(
-        result=old_result, output_path=old, potential_path=potential,
-        atoms=Atoms("Fe"), potential_error=None, directory=str(tmp_path),
-    )
-    items, invalid = disambiguate_scf_potentials([(old, loaded)], cache=cache)
-    assert invalid == ("old.out",)
-    assert items[0][1].atoms is None
 
 
 def test_import_rejects_structure_changed_after_worker_read(tmp_path):
@@ -816,70 +695,19 @@ def test_import_preserves_preparsed_potential_version(tmp_path):
     assert state.potential_version is version
 
 
-def test_import_unchanged_spleed_stdout_accepts_metadata_only_version(tmp_path, monkeypatch):
-    """A metadata-only OUT snapshot is valid if its fingerprint still matches."""
-    from ase2sprkkr_gui.gui.application.result_loading import OutputVersionChanged
+def test_import_uses_manifest_stdout_at_publication(tmp_path, monkeypatch):
+    from ase2sprkkr.outputs import ResultLoader, TaskResult
 
-    output = tmp_path / "Fe2_SPLEED.out"
-    output.write_text("SPR-KKR SPLEED output", encoding="utf-8")
-    result = TaskResult(None, None, tmp_path, output_file=output, task_name="SPLEED")
-    monkeypatch.setattr(
-        result_loading_module.ResultLoader, "load_file",
-        lambda _self, _path: result,
-    )
+    output = tmp_path / "Fe.out"
+    output.write_text("original stdout")
+    result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
+    result.to_file_manifest()
+    monkeypatch.setattr(ResultLoader, "load_file", lambda self, path: result)
     loaded = load_result_file(output)
-
-    assert loaded.parsed_output_version is not None
-    assert loaded.parsed_output_version.fingerprint is not None
-    assert loaded.parsed_output_version.digest is None
-    assert loaded.parsed_output_version.is_current(output)
+    assert loaded.output_version is result.file_manifest.outputs.stdout.version
+    output.write_text("replacement")
     controller = WorkspaceController()
-    adoption = controller.adopt_external_result(loaded, select_result=True)
-    assert adoption.record is not None
-    assert adoption.record.result is result
-    assert adoption.record.output_path == output
-    assert not isinstance(adoption.potential_error, OutputVersionChanged)
-
-
-def test_import_detects_stdout_changed_during_parsing(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.application.result_loading import OutputVersionChanged
-
-    output = tmp_path / "Fe2_SPLEED.out"
-    output.write_text("original output", encoding="utf-8")
-    result = TaskResult(None, None, tmp_path, output_file=output, task_name="SPLEED")
-
-    def load_and_change(_self, path):
-        path.write_text("new longer output after parsing", encoding="utf-8")
-        return result
-
-    monkeypatch.setattr(
-        result_loading_module.ResultLoader, "load_file", load_and_change,
-    )
-    with pytest.raises(OutputVersionChanged, match="Output file changed"):
-        load_result_file(output)
-
-
-def test_import_rejects_stdout_modified_after_worker_read(tmp_path):
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from kkrunner.files import FileVersion
-
-    path = tmp_path / "Fe.out"
-    path.write_text("old stdout")
-    preparse = FileVersion.capture(path, digest=False)
-    loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
-        output_path=path, potential_path=None, atoms=None,
-        potential_error=None, directory=str(tmp_path),
-        parsed_output_version=preparse,
-    )
-    path.write_text("modified stdout content")
-    controller = WorkspaceController()
-    with pytest.raises(
-        result_loading_module.OutputVersionChanged,
-        match="Output file changed after it was read",
-    ):
+    with pytest.raises(result_loading_module.OutputVersionChanged):
         controller.adopt_external_result(loaded)
     assert not controller.result_store.results
 
@@ -920,36 +748,3 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
     assert adopt().id == latest.id
 
 
-def test_disambiguation_assesses_attribution_only_once(tmp_path, monkeypatch):
-    from ase2sprkkr.outputs import FileAttribution, TaskResult
-    from kkrunner.files import FileVersion
-    from ase2sprkkr_gui.gui.application.result_loading import (
-        LoadedResult, disambiguate_scf_potentials,
-    )
-
-    potential = tmp_path / "Fe.pot_new"
-    potential.write_text("original")
-    output = tmp_path / "scf.out"
-    result = TaskResult(None, None, tmp_path, output_file=output, task_name="SCF")
-    result.produces_potential = True
-    option = result.files.add_file("converged", potential)
-    observed = FileVersion.capture(potential, digest=False)
-    option.set_attribution(FileAttribution.LIKELY, observed_version=observed)
-
-    checks = []
-    actual_state = FileVersion.state
-
-    def counted(self, path):
-        if self is observed:
-            checks.append(self)
-        return actual_state(self, path)
-
-    monkeypatch.setattr(FileVersion, "state", counted)
-    loaded = LoadedResult(
-        result=result, output_path=output, potential_path=potential,
-        atoms=Atoms("Fe"), potential_error=None, directory=str(tmp_path),
-    )
-    resolved, ambiguous = disambiguate_scf_potentials([(output, loaded)])
-    assert not ambiguous
-    assert resolved[0][1] is loaded
-    assert len(checks) == 1
