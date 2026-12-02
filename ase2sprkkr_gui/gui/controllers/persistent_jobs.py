@@ -286,8 +286,6 @@ class PersistentJobsController(QObject):
         if not is_session_job_id(job_id):
             for view in self._live_views():
                 view.update_job(job)
-        if job_id in self._selected_preview_ids():
-            self._load_in_background(job_id)
 
     def monitor_windows(self):
         """Own every live launch and attached monitor, including hidden ones."""
