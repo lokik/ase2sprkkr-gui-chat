@@ -432,14 +432,7 @@ class ResultStore:
         if reuses_potential:
             source_versions = parent.source_versions
         elif _is_embedded_snapshot(proposed_snapshot):
-            previous = (
-                Path(parent.potential_path).expanduser().absolute()
-                if parent.potential_path is not None else None
-            )
-            source_versions = tuple(
-                source for source in parent.source_versions
-                if source[0] != previous
-            )
+            source_versions = parent.source_dependencies
         else:
             source_versions = ()
 

@@ -115,7 +115,7 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
 
     structures_before = store.structures
     generation_before = controller.structure_generation
-    controller.use_result_state(scf1.id, version2)
+    controller.use_result_state(scf1.id, (potential.resolve(), version2))
 
     assert controller.state_id == scf2.output_state_id
     assert controller.structure_id == scf2_state.structure_id
@@ -125,7 +125,7 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     assert store.potential_source_result(controller.state_id) is scf2
 
     generation_after = controller.structure_generation
-    controller.use_result_state(scf1.id, version2)
+    controller.use_result_state(scf1.id, (potential.resolve(), version2))
     assert controller.state_id == scf2.output_state_id
     assert controller.structure_generation == generation_after
     assert store.structures == structures_before
@@ -205,3 +205,38 @@ def test_current_version_policy_approves_version_and_widget_emits_only_intent(tm
 
     assert captured == [scf1.id]
     widget.close()
+
+
+def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_path, monkeypatch):
+    from ase2sprkkr_gui.gui.application.historical_state import (
+        NewHistoricalPotential, resolve_historical_state,
+    )
+    from ase2sprkkr_gui.gui.application.result_store import ResultStore
+    from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
+    import pytest
+
+    primary, host = tmp_path / "cluster.pot", tmp_path / "host.pot"
+    primary.write_text("original")
+    host.write_text("host")
+    old, host_version = FileVersion.capture(primary), FileVersion.capture(host)
+    store = ResultStore()
+    atoms = Atoms("Fe")
+    structure_id, state_id = store.new_structure_state(
+        atoms, potential_path=str(primary), potential_version=old,
+        source_versions=((host, host_version), (primary, old)),
+    )
+    record = store.add_result(
+        _result("dos"), structure_id=structure_id, input_state_id=state_id,
+        input_parameters=None, directory=str(tmp_path),
+    )
+    primary.write_text("approved replacement")
+    approved = (primary, FileVersion.capture(primary))
+    monkeypatch.setattr(result_loading, "load_potential_atoms", lambda path, **kwargs: atoms)
+
+    resolution = resolve_historical_state(store, record.id, expected_potential=approved)
+    assert isinstance(resolution, NewHistoricalPotential)
+    assert resolution.potential_version == approved[1]
+
+    host.write_text("unapproved replacement host")
+    with pytest.raises(PotentialVersionChanged, match="host.pot"):
+        resolve_historical_state(store, record.id, expected_potential=approved)
