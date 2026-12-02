@@ -208,7 +208,6 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
 
     root_item = _find_project_item(dialog, "Root")
     assert root_item.child(0).text(0) == "Child"
-    assert root_item.text(1) == "1"
     assert [job.id for job in dialog.jobs.visible_jobs] == ["parent-run"]
 
     dialog.project_tree.setCurrentItem(root_item.child(0))

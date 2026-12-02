@@ -163,31 +163,6 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     dialog.close()
 
 
-def test_finished_job_shows_stable_finished_time_and_can_load_result():
-    _application = QApplication.instance() or QApplication([])
-    job = _job(
-        "finished-dos",
-        state="finished",
-        task="DOS",
-        dataset="Fe-DOS",
-        created_at="2026-10-13T08:00:00+00:00",
-        finished_at="2026-10-13T08:37:00+00:00",
-    )
-    source = _Source((job,))
-    dialog = _dialog(source)
-    view = _view(dialog)
-
-    finished = _local_timestamp("2026-10-13T08:37:00+00:00")
-    assert view.finished_value.text() == finished
-    assert view.tree.topLevelItem(0).child(0).text(3) == finished
-    assert view.result_files_value.text() == "Current (stored, not checked)"
-    assert view.monitor_button.isHidden()
-    assert not view.load_result_button.isHidden()
-    view.load_result_button.click()
-    assert source.loaded == [job.id]
-    dialog.close()
-
-
 def test_selected_final_job_verifies_result_files():
     _application = QApplication.instance() or QApplication([])
     job = _job(
@@ -254,8 +229,15 @@ def test_source_change_rebuilds_view_without_widget_owned_recovery():
     application.processEvents()
 
     assert view._jobs_by_id[finished.id].state == "finished"
+    timestamp = _local_timestamp(finished.finished_at)
+    assert view.finished_value.text() == timestamp
+    assert view.tree.topLevelItem(0).child(0).text(3) == timestamp
+    assert view.result_files_value.text() == "Current (stored, not checked)"
+    assert view.monitor_button.isHidden()
     assert not view.load_result_button.isHidden()
     assert not hasattr(view, "_recovery")
+    view.load_result_button.click()
+    assert source.loaded == [finished.id]
     dialog.close()
 
 

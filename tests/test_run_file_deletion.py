@@ -97,6 +97,7 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     delete_local_files(plan.files, snapshots=plan.snapshots)
     assert not own.exists()
     assert shared.exists() and link.is_symlink() and directory.exists()
+    own.write_text("data")  # Check a live symlink, not only a dangling one.
     plan = plan_file_deletion((str(link),), other_references=(str(link),))
     assert plan.selectable_files == ()
     assert plan.unsafe == (str(link),)

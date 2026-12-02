@@ -238,7 +238,7 @@ def test_execution_passes_profile_and_launch_context_to_backend(monkeypatch, tmp
     def load_result(result, *, fallback_directory, persistent_ref):
         assert result is backend_result
         assert fallback_directory == str(tmp_path)
-        assert persistent_ref is None
+        assert persistent_ref == ("run-1" if selected else None)
         return loaded_result
 
     monkeypatch.setattr(execution_module, "SPRKKR", make_calculator)

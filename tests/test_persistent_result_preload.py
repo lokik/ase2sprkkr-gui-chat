@@ -131,6 +131,13 @@ def test_background_errors_are_not_cached_and_manual_loading_can_retry(monkeypat
     controller.bind_view(view)
     controller.preload_results(("first",))
     _spin_until(app, lambda: "Result unavailable:" in view.result_widget._empty_label.text())
+    from dataclasses import replace
+    source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00")
+    for _ in range(5):
+        controller._source_changed("first")
+        controller.preload_results(("first",))
+        app.processEvents()
+    assert attempts.count("first") == 1
     monkeypatch.setattr(
         "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
         lambda _view, operation, **kwargs: (
