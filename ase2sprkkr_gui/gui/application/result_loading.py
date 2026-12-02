@@ -154,7 +154,7 @@ def load_result(
                 version = manifest_file_version(manifest, source_path, original_input=True)
             else:
                 try:
-                    version = FileVersion.capture(source_path, require_digest=True)
+                    version = FileVersion.capture(source_path, strict=True)
                 except OSError as exc:
                     dependency_error = exc
                     break
