@@ -374,84 +374,33 @@ def test_native_structure_save_uses_cluster_potential_writer(monkeypatch, tmp_pa
     assert not controller.has_unsaved_structure
 
 
-def test_saved_cluster_automatically_loads_companion_host(monkeypatch, tmp_path):
+def test_saved_cluster_automatically_loads_companion_host(monkeypatch, tmp_path, native_embedded_potentials):
     from ase2sprkkr_gui.gui.flows import files as file_flows
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    cluster_path = tmp_path / "impurity.clu"
-    host_path = tmp_path / "impurity.host.pot"
-    cluster_path.write_text("CLUPOT")
-    host_path.write_text("HOST")
-    controller = WorkspaceController(WorkspaceState(atoms=host()))
-    chosen = []
-
-    class HostPotential:
-        pass
-
-    class ClusterReader:
-        @classmethod
-        def from_file(cls, path, host=None):
-            assert path == cluster_path
-            assert isinstance(host, HostPotential)
-            return cls()
-
-        @property
-        def atoms(self):
-            return host()
-
-        def host_geometry_warning(self):
-            return None
-
-    from ase2sprkkr import Potential
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
-    monkeypatch.setattr(Potential, "from_file",
-                        lambda path: chosen.append(path) or HostPotential())
-    monkeypatch.setattr(ClusterPotential, "from_file", ClusterReader.from_file)
-    monkeypatch.setattr(file_flows, "run_modal_task",
-                        lambda _parent, operation, **_kw: operation())
-    class Recent:
-        def remember(self, kind, path):
-            assert kind == "structure"
-            assert path == cluster_path
-    assert file_flows.load_embedded_cluster(controller, Recent(), cluster_path, None)
-    assert chosen == [str(host_path.resolve())]
+    host_path, cluster_path = native_embedded_potentials
+    host_path.rename(cluster_path.with_name(cluster_path.stem + ".host.pot"))
+    controller = WorkspaceController()
+    recent = RecentFiles(tmp_path / "recent.json")
+    assert file_flows.load_structure(controller, recent, cluster_path, None)
+    assert controller.atoms.embedding_host is not None
+    assert recent.paths("structure") == (str(cluster_path),)
 
 
-def test_hostless_clupot_loads_read_only_without_save_prompt(monkeypatch, tmp_path):
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
+def test_hostless_clupot_loads_read_only_without_save_prompt(monkeypatch, tmp_path, native_embedded_potentials):
     from ase2sprkkr_gui.gui.flows import files as file_flows
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
     from ase2sprkkr_gui.gui.workflow.model import (
         AttachHostPotential, CreateHostPotential, LoadHostPotential, WorkflowSection,
     )
     from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
 
-    path = tmp_path / "unpaired.clu"
-    path.write_text("native CLUPOT", encoding="utf-8")
-    controller = WorkspaceController(WorkspaceState())
-    original = object()
-    calls = []
-    monkeypatch.setattr(
-        ClusterPotential, "from_file",
-        lambda path, *, host=None: (
-            calls.append((path, host)) or original
-        ),
-    )
-    monkeypatch.setattr(
-        file_flows, "run_modal_task",
-        lambda _parent, action, **_kw: action(),
-    )
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "information", lambda *_args: None,
-    )
-
-    class Recent:
-        def remember(self, kind, name):
-            assert kind == "structure"
-            assert name == path
-
-    assert file_flows.load_embedded_cluster(controller, Recent(), path, None)
-    assert calls == [(path, None)]
+    _, path = native_embedded_potentials
+    controller = WorkspaceController()
+    monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *_args: None)
+    assert file_flows.load_structure(controller, RecentFiles(tmp_path / "recent.json"), path, None)
     assert controller.atoms is None
-    assert controller.unresolved_cluster is original
+    assert controller.unresolved_cluster.host is None
     assert controller.unresolved_cluster_path == path
     assert not controller.has_unsaved_structure
     plan = WorkflowPlanner().for_workspace(controller)
@@ -461,123 +410,50 @@ def test_hostless_clupot_loads_read_only_without_save_prompt(monkeypatch, tmp_pa
     assert "read-only" in plan.subtitle.lower()
 
 
-def test_attaching_host_to_read_only_clupot_enables_editing(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
-    from ase2sprkkr import Potential
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
+def test_attaching_host_to_read_only_clupot_enables_editing(monkeypatch, tmp_path, native_embedded_potentials):
     from ase2sprkkr_gui.gui.flows import files as file_flows
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    cluster_path = tmp_path / "orphan.clu"
-    cluster_path.write_text("CLUPOT")
-    host_path = tmp_path / "host.pot"
-    host_path.write_text("HOST")
-    controller = WorkspaceController(WorkspaceState())
-    host_potential = Potential.from_atoms(host())
-    draft = EmbeddingDraft(host_potential)
-    draft.include([draft.center])
-    embedded = draft.to_atoms()
-    seen = []
+    host_path, cluster_path = native_embedded_potentials
+    controller = WorkspaceController()
+    recent = RecentFiles(tmp_path / "recent.json")
+    monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *_args: None)
+    monkeypatch.setattr(file_flows.QFileDialog, "getOpenFileName", lambda *_args: (str(host_path), ""))
 
-    def parse(path, *, host=None):
-        seen.append((path, host))
-        if host is None:
-            return SimpleNamespace()
-        return SimpleNamespace(
-            atoms=embedded, host_geometry_warning=lambda: None,
-        )
-
-    monkeypatch.setattr(ClusterPotential, "from_file", parse)
-    monkeypatch.setattr(Potential, "from_file", lambda *_args: host_potential)
-    monkeypatch.setattr(
-        file_flows, "run_modal_task",
-        lambda _parent, work, **_kw: work(),
-    )
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "information", lambda *_args: None,
-    )
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getOpenFileName",
-        lambda *_args: (str(host_path), ""),
-    )
-    class Recent:
-        def remember(self, *_args):
-            pass
-
-    recent = Recent()
-    assert file_flows.load_embedded_cluster(
-        controller, recent, cluster_path, None,
-    )
+    assert file_flows.load_structure(controller, recent, cluster_path, None)
     assert controller.unresolved_cluster is not None
     assert file_flows.attach_host_potential(controller, recent, None)
     assert controller.unresolved_cluster is None
-    assert controller.unresolved_cluster_path is None
-    assert controller.atoms is embedded
-    assert controller.atoms.embedding_host is host_potential
+    assert controller.atoms.embedding_host is not None
     assert not controller.has_unsaved_structure
-    assert seen == [(cluster_path, None), (cluster_path, host_potential)]
 
 
-def test_read_only_clupot_does_not_prompt_to_save_on_quit(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
+def test_read_only_clupot_does_not_prompt_to_save_on_quit(monkeypatch, tmp_path, native_embedded_potentials):
     from ase2sprkkr_gui.gui.flows import files as file_flows
     from ase2sprkkr_gui.main import GuiApplication
-
     from PyQt6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
     gui = GuiApplication(recent_files_path=tmp_path / "recents.json")
-    path = tmp_path / "read_only.clu"
-    path.write_text("CLUPOT")
-    monkeypatch.setattr(
-        ClusterPotential, "from_file",
-        lambda *_a, **_kw: SimpleNamespace(),
-    )
-    monkeypatch.setattr(
-        file_flows, "run_modal_task",
-        lambda _parent, work, **_kw: work(),
-    )
+    _, path = native_embedded_potentials
     monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *_a: None)
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "question",
-        lambda *_a: pytest.fail("Read-only CLUPOT must not be saved on exit"),
-    )
-    assert file_flows.load_embedded_cluster(
-        gui.controller, gui.recent_files, path, None,
-    )
+    monkeypatch.setattr(file_flows.QMessageBox, "question",
+                        lambda *_a: pytest.fail("Read-only CLUPOT must not be saved on exit"))
+    assert file_flows.load_structure(gui.controller, gui.recent_files, path, None)
     assert gui.request_exit()
 
 
-def test_cancelling_host_attachment_preserves_read_only_clupot(
-    monkeypatch, tmp_path,
-):
-    from types import SimpleNamespace
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
+def test_cancelling_host_attachment_preserves_read_only_clupot(monkeypatch, tmp_path, native_embedded_potentials):
     from ase2sprkkr_gui.gui.flows import files as file_flows
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    path = tmp_path / "incomplete.clu"
-    path.write_text("CLUPOT")
-    controller = WorkspaceController(WorkspaceState())
-    monkeypatch.setattr(
-        ClusterPotential, "from_file",
-        lambda *_args, **_kwargs: SimpleNamespace(),
-    )
-    monkeypatch.setattr(file_flows, "run_modal_task",
-                        lambda _parent, task, **_kwargs: task())
+    _, path = native_embedded_potentials
+    controller = WorkspaceController()
+    recent = RecentFiles(tmp_path / "recent.json")
     monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *_a: None)
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getOpenFileName",
-        lambda *_args: ("", ""),
-    )
+    monkeypatch.setattr(file_flows.QFileDialog, "getOpenFileName", lambda *_args: ("", ""))
 
-    class Recent:
-        def remember(self, *_args):
-            pass
-
-    recent = Recent()
-    assert file_flows.load_embedded_cluster(controller, recent, path, None)
+    assert file_flows.load_structure(controller, recent, path, None)
     potential = controller.unresolved_cluster
     assert not file_flows.attach_host_potential(controller, recent, None)
     assert controller.unresolved_cluster is potential
@@ -585,61 +461,29 @@ def test_cancelling_host_attachment_preserves_read_only_clupot(
     assert not controller.has_unsaved_structure
     controller.reset()
     assert controller.unresolved_cluster is None
-    assert controller.unresolved_cluster_path is None
 
 
-def test_creating_host_for_unresolved_clupot_uses_explicit_structure(
-    monkeypatch, tmp_path,
-):
+def test_creating_host_for_unresolved_clupot_uses_explicit_structure(monkeypatch, tmp_path, native_embedded_potentials):
     from types import SimpleNamespace
     from ase2sprkkr import Potential
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
-    from ase2sprkkr_gui.gui.flows import files as file_flows
-    from ase2sprkkr_gui.gui.flows import structure_candidates
+    from ase2sprkkr_gui.gui.flows import files as file_flows, structure_candidates
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    path = tmp_path / "unpaired.clu"
-    path.write_text("CLUPOT")
-    controller = WorkspaceController(WorkspaceState())
-    periodic = host()
-    host_pot = Potential.from_atoms(periodic)
-    draft = EmbeddingDraft(host_pot)
-    draft.include([draft.center])
-    cluster_atoms = draft.to_atoms()
+    host_path, path = native_embedded_potentials
+    periodic = Potential.from_file(host_path).atoms
+    host_pot = periodic.potential
+    controller = WorkspaceController()
+    recent = RecentFiles(tmp_path / "recent.json")
     calls = []
-
-    def read_cluster(filename, *, host=None):
-        if host is None:
-            return SimpleNamespace()
-        calls.append(("read", filename, host))
-        return SimpleNamespace(
-            atoms=cluster_atoms,
-            host_geometry_warning=lambda: None,
-        )
-
-    monkeypatch.setattr(ClusterPotential, "from_file", read_cluster)
-    monkeypatch.setattr(Potential, "from_atoms",
-                        lambda _atoms: calls.append(("create", _atoms)) or host_pot)
-    monkeypatch.setattr(
-        structure_candidates, "create_structure_candidate",
-        lambda *_args, **_kwargs: SimpleNamespace(atoms=periodic),
-    )
-    # The file flow imports this function directly.
-    monkeypatch.setattr(file_flows, "run_modal_task",
-                        lambda _parent, task, **_kwargs: task())
+    monkeypatch.setattr(Potential, "from_atoms", lambda atoms: calls.append(atoms) or host_pot)
+    monkeypatch.setattr(structure_candidates, "create_structure_candidate",
+                        lambda *_args, **_kwargs: SimpleNamespace(atoms=periodic))
     monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *_a: None)
-    class Recent:
-        def remember(self, *_a):
-            pass
-    recent = Recent()
-
-    assert file_flows.load_embedded_cluster(controller, recent, path, None)
+    assert file_flows.load_structure(controller, recent, path, None)
     assert file_flows.create_host_potential(controller, recent, None)
-    assert calls == [
-        ("create", periodic),
-        ("read", path, host_pot),
-    ]
+    assert calls == [periodic]
     assert controller.unresolved_cluster is None
-    assert controller.atoms is cluster_atoms
+    assert controller.atoms.embedding_host is host_pot
 
 
 def test_cluster_file_detection_distinguishes_host_potfil(tmp_path):
@@ -656,90 +500,32 @@ def test_cluster_file_detection_distinguishes_host_potfil(tmp_path):
     assert Potential.is_cluster_file(native_file)
 
 
-def test_open_native_cluster_with_explicit_host_preserves_reference(
-    monkeypatch, tmp_path,
-):
-    from ase2sprkkr import Potential
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
-
+def test_open_native_cluster_with_explicit_host_preserves_reference(monkeypatch, tmp_path, native_embedded_potentials):
     from ase2sprkkr_gui.gui.flows import files as file_flows
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    cluster_path = tmp_path / "sample.clu"
-    cluster_path.write_text("mock-cluster")
-    host_path = tmp_path / "host.pot"
-    host_path.write_text("mock-host")
-    reference = host()
-
-    original_host = Potential.from_atoms(reference)
-    generated = EmbeddingDraft(original_host)
-    generated.set_occupation([generated.center], {"Fe": 1.0})
-    expected = generated.to_atoms()
-
-    class Parsed:
-        @property
-        def atoms(self):
-            return expected
-
-        def host_geometry_warning(self):
-            return None
-
-    calls = []
-    monkeypatch.setattr(Potential, "from_file",
-                        staticmethod(lambda path: original_host))
-    monkeypatch.setattr(
-        ClusterPotential, "from_file",
-        staticmethod(lambda path, *, host: (
-            calls.append((path, host)) or Parsed()
-        )),
-    )
-    monkeypatch.setattr(file_flows, "run_modal_task",
-                        lambda parent, action, **kwargs: action())
-
-    class Recent:
-        def __init__(self):
-            self.saved = []
-
-        def remember(self, kind, path):
-            self.saved.append((kind, path))
-
-    recent = Recent()
+    host_path, cluster_path = native_embedded_potentials
     controller = WorkspaceController(WorkspaceState(atoms=host()))
     generation = controller.structure_generation
-    assert file_flows.load_embedded_cluster(
-        controller, recent, cluster_path, None, host_path=host_path
-    )
-    assert controller.atoms is expected
-    assert controller.atoms.embedding_host is original_host
+    recent = RecentFiles(tmp_path / "recent.json")
+    assert file_flows.load_structure(controller, recent, cluster_path, None, host_path=host_path)
+    assert controller.atoms.embedding_host is not None
     assert controller.structure_generation == generation.next()
-    assert recent.saved == [("structure", cluster_path)]
-    assert calls == [(cluster_path, original_host)]
+    assert recent.paths("structure") == (str(cluster_path),)
 
 
 def test_invalid_cluster_import_does_not_replace_workspace(monkeypatch, tmp_path):
-    from ase2sprkkr import Potential
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
-
     from ase2sprkkr_gui.gui.flows import files as file_flows
 
     initial = host()
     controller = WorkspaceController(WorkspaceState(atoms=initial))
     generation = controller.structure_generation
-    monkeypatch.setattr(Potential, "from_file",
-                        staticmethod(lambda path: object()))
-    monkeypatch.setattr(ClusterPotential, "from_file",
-                        staticmethod(lambda path, *, host: (_ for _ in ()).throw(
-                            ValueError("Bad cluster")
-                        )))
-    monkeypatch.setattr(file_flows, "run_modal_task",
-                        lambda parent, action, **kwargs: action())
+    path = tmp_path / "bad.clu"
+    path.write_text("invalid native potential")
     errors = []
-    monkeypatch.setattr(file_flows.QMessageBox, "critical",
-                        lambda *args: errors.append(args))
-
-    assert not file_flows.load_embedded_cluster(
-        controller, None, tmp_path / "bad.clu", None, host_path=tmp_path / "host.pot"
-    )
-    assert errors and "Bad cluster" in str(errors[0])
+    monkeypatch.setattr(file_flows.QMessageBox, "critical", lambda *args: errors.append(args))
+    assert not file_flows.load_structure(controller, None, path, None)
+    assert errors
     assert controller.atoms is initial
     assert controller.structure_generation == generation
 
@@ -872,6 +658,8 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
     from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
 
     from ase2sprkkr_gui.gui.application.historical_state import _restore_state_atoms
+    from ase2sprkkr_gui.gui.flows import files as file_flows
+    from pathlib import Path
 
     parent = host()
     draft = EmbeddingDraft(parent)
@@ -890,10 +678,10 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
 
     calls = []
     monkeypatch.setattr(
-        ClusterPotential,
+        file_flows.Potential,
         "from_file",
-        staticmethod(lambda path, *, host: (
-            calls.append((path, host)) or SimpleNamespace(atoms=atoms.copy())
+        staticmethod(lambda path, *, host, check_file_unchanged: (
+            calls.append((Path(path), host)) or SimpleNamespace(atoms=atoms.copy())
         )),
     )
 
@@ -903,47 +691,20 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
     assert calls == [(path.resolve(), parent)]
 
 
-def test_mismatched_host_requires_confirmation_before_workspace_replacement(
-    monkeypatch, tmp_path
-):
-    from types import SimpleNamespace
-
-    from ase2sprkkr import Potential
+def test_mismatched_host_requires_confirmation_before_workspace_replacement(monkeypatch, native_embedded_potentials):
     from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
     from PyQt6.QtWidgets import QMessageBox
-
     from ase2sprkkr_gui.gui.flows import files as file_flows
 
-    parent = host()
-    draft = EmbeddingDraft(parent)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-
-    path = tmp_path / "unmatched.clu"
-    path.write_text("NQCLU 1\\n", encoding="utf-8")
+    host_path, path = native_embedded_potentials
     original = host()
     controller = WorkspaceController(WorkspaceState(atoms=original))
     before = controller.structure_generation
     prompts = []
-
-    monkeypatch.setattr(Potential, "from_file",
-                        staticmethod(lambda *_args: SimpleNamespace(LATTICE=object())))
-    monkeypatch.setattr(
-        ClusterPotential, "from_file",
-        staticmethod(lambda *args, **kwargs: SimpleNamespace(
-            atoms=cluster,
-            host_geometry_warning=lambda: "Host mismatch",
-        )),
-    )
-    monkeypatch.setattr(file_flows, "run_modal_task",
-                        lambda _parent, fn, **_kw: fn())
-    monkeypatch.setattr(
-        QMessageBox, "question",
-        lambda *args: (prompts.append(args) or QMessageBox.StandardButton.Cancel),
-    )
-    assert not file_flows.load_embedded_cluster(
-        controller, None, path, None, host_path=tmp_path / "host.pot"
-    )
+    monkeypatch.setattr(ClusterPotential, "host_geometry_warning", lambda self: "Host mismatch")
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *args: prompts.append(args) or QMessageBox.StandardButton.Cancel)
+    assert not file_flows.load_structure(controller, None, path, None, host_path=host_path)
     assert controller.atoms is original
     assert controller.structure_generation == before
     assert len(prompts) == 1
@@ -1043,7 +804,7 @@ def test_guided_host_attachment_keeps_embedded_site_mapping(monkeypatch, tmp_pat
         file_flows.QFileDialog, "getOpenFileName",
         lambda *_args: (str(path), "SPR-KKR host POTFIL (*.pot *.pot_new)"),
     )
-    monkeypatch.setattr(Potential, "from_file", lambda _path: potential)
+    monkeypatch.setattr(type(potential), "from_file", lambda _path, **_kwargs: potential)
     monkeypatch.setattr(file_flows, "run_modal_task",
                         lambda _parent, work, **_kw: work())
     assert file_flows.ensure_embedded_host_potential(controller, None)

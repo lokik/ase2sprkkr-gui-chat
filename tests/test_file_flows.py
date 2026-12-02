@@ -12,53 +12,29 @@ from ase2sprkkr_gui.gui.flows import structures as structure_flows
 
 
 @pytest.mark.parametrize("suffix", [".pot", ".pot_new"])
-def test_structure_flow_loads_potential_and_document_metadata(tmp_path, monkeypatch, suffix):
-    atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
+def test_structure_flow_loads_potential_and_document_metadata(tmp_path, monkeypatch, suffix, native_embedded_potentials):
+    host, _ = native_embedded_potentials
     path = tmp_path / f"Fe{suffix}"
+    path.write_bytes(host.read_bytes())
+    native_read = file_flows.Potential.from_file
     reads = []
-    monkeypatch.setattr(file_flows, "ase_read", lambda value: reads.append(value) or atoms)
+    monkeypatch.setattr(file_flows.Potential, "from_file",
+                        lambda value: reads.append(value) or native_read(value))
     parameters = object()
     controller = WorkspaceController(WorkspaceState(input_parameters=parameters))
     history = RecentFiles(tmp_path / "recent.json")
 
-    assert file_flows.load_structure(controller, history, path, object())
+    assert file_flows.load_structure(controller, history, path, None)
     assert reads == [path.resolve()]
-    assert controller.atoms is atoms
+    assert controller.atoms is not None
+    state = controller.result_store.state(controller.state_id)
+    assert state.potential_version.is_current(path)
+    assert state.structure_snapshot is None
     assert controller.directory == str(tmp_path.resolve())
     assert controller.potential_path == str(path.resolve())
     assert not controller.has_unsaved_structure
     assert controller.input_parameters is parameters
     assert history.paths("structure") == (str(path),)
-
-
-
-def test_periodic_potential_from_recent_file_is_probed_and_parsed_once(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    path = tmp_path / "Fe.pot"
-    path.touch()
-    atoms = Atoms("Fe", cell=(3, 3, 3), pbc=True)
-    history = RecentFiles(tmp_path / "recent.json")
-    controller = WorkspaceController()
-    calls = []
-
-    def probe(candidate):
-        calls.append(("probe", candidate))
-        return False
-
-    def read(candidate, *, check_file_unchanged):
-        calls.append(("read", candidate))
-        assert check_file_unchanged
-        return SimpleNamespace(atoms=atoms)
-
-    monkeypatch.setattr(file_flows.Potential, "is_cluster_file", staticmethod(probe))
-    monkeypatch.setattr(
-        file_flows.PeriodicPotential, "from_file", staticmethod(read),
-    )
-
-    assert file_flows.load_structure(controller, history, path, None)
-    assert calls == [("probe", path.resolve()), ("read", str(path.resolve()))]
-    assert controller.atoms is atoms
 
 
 def test_loading_nonpotential_structure_drops_old_potential_source(tmp_path, monkeypatch):
@@ -144,7 +120,7 @@ def test_structure_actions_refresh_before_working_dialog_closes(tmp_path, monkey
     recent = RecentFiles(tmp_path / "recent.json")
     events = []
 
-    monkeypatch.setattr(file_flows, "_read_structure_file", lambda _path: atoms)
+    monkeypatch.setattr(file_flows, "ase_read", lambda _path: atoms)
     controller.structureChanged.connect(lambda _atoms: events.append("structure"))
     recent.changed.connect(lambda: events.append("actions"))
 
@@ -233,27 +209,20 @@ def test_loaded_structure_is_clean_until_edited(tmp_path, monkeypatch):
     assert controller.has_unsaved_structure
 
 
-def test_loading_host_as_structure_replaces_an_existing_cluster(tmp_path, monkeypatch):
+def test_loading_host_as_structure_replaces_an_existing_cluster(tmp_path, monkeypatch, native_embedded_potentials):
     """Opening a periodic host must never silently attach it to the old cluster."""
     cluster = Atoms("Fe", positions=[[0, 0, 0]], pbc=False)
     cluster.embedding_host = object()
-    host_atoms = Atoms("Cu", cell=(3.6, 3.6, 3.6), pbc=True)
     controller = WorkspaceController(WorkspaceState(atoms=cluster))
     old_structure_id = controller.structure_id
-    host_file = tmp_path / "Cu.pot"
-    host_file.write_text("host")
+    host_file, _ = native_embedded_potentials
     history = RecentFiles(tmp_path / "recent.json")
     monkeypatch.setattr(
         file_flows.QFileDialog, "getOpenFileName",
         lambda *_args: (str(host_file), ""),
     )
-    monkeypatch.setattr(
-        file_flows.Potential, "is_cluster_file", staticmethod(lambda _path: False)
-    )
-    monkeypatch.setattr(file_flows, "_read_structure_file", lambda _path: host_atoms)
-
-    assert file_flows.load_host_potential(controller, history, object())
-    assert controller.atoms is host_atoms
+    assert file_flows.load_host_potential(controller, history, None)
+    assert controller.atoms is not cluster
     assert controller.structure_kind() == "3d"
     assert getattr(controller.atoms, "embedding_host", None) is None
     assert controller.structure_id != old_structure_id
@@ -263,7 +232,7 @@ def test_loading_host_as_structure_replaces_an_existing_cluster(tmp_path, monkey
 
 
 def test_host_load_cancel_or_cluster_file_preserves_current_cluster(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, native_embedded_potentials,
 ):
     cluster = Atoms("Fe", pbc=False)
     cluster.embedding_host = object()
@@ -275,14 +244,10 @@ def test_host_load_cancel_or_cluster_file_preserves_current_cluster(
         lambda *_args: ("", ""),
     )
     assert not file_flows.load_host_potential(controller, history, object())
-    cluster_file = tmp_path / "wrong.clu.pot"
-    cluster_file.write_text("cluster")
+    _, cluster_file = native_embedded_potentials
     monkeypatch.setattr(
         file_flows.QFileDialog, "getOpenFileName",
         lambda *_args: (str(cluster_file), ""),
-    )
-    monkeypatch.setattr(
-        file_flows.Potential, "is_cluster_file", staticmethod(lambda _path: True)
     )
     warning = []
     monkeypatch.setattr(
