@@ -7,9 +7,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtCore import QThread
-from PyQt6.QtWidgets import QApplication, QDialog, QWidget
+from PyQt6.QtCore import QThread, QTimer
+from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from ase2sprkkr_gui.gui.misc import modal_task
 from ase2sprkkr_gui.gui.misc.modal_task import _ModalTaskDialog
@@ -19,23 +18,38 @@ def _app() -> QApplication:
     return QApplication.instance() or QApplication([])
 
 
-def test_modal_task_dialog_cannot_close_while_running():
-    _app()
+@pytest.mark.parametrize("force", [False, True])
+def test_modal_task_close_offers_force_quit_but_never_abandons_operation(monkeypatch, force):
+    app = _app()
     parent = QWidget()
-    dialog = _ModalTaskDialog(parent)
-    dialog.show()
+    release = Event()
+    exits = []
+    visible = []
 
-    dialog.reject()
-    assert dialog.result() == 0
-    assert dialog.isVisible()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: (
+        QMessageBox.StandardButton.Yes if force else QMessageBox.StandardButton.Cancel
+    ))
+    monkeypatch.setattr(modal_task, "_exit", exits.append)
 
-    event = QCloseEvent()
-    dialog.closeEvent(event)
-    assert not event.isAccepted()
-    assert dialog.isVisible()
+    def close_dialog():
+        dialog = parent.findChild(_ModalTaskDialog)
+        assert modal_task.active_modal_task() is dialog
+        from ase2sprkkr_gui.main import GuiApplication
+        from types import SimpleNamespace
+        assert not GuiApplication.request_exit(SimpleNamespace(_exit_in_progress=False))
+        dialog.close()
+        visible.append(dialog.isVisible())
+        release.set()
 
-    dialog.finish_successfully()
-    assert dialog.result() == QDialog.DialogCode.Accepted
+    def operation():
+        assert release.wait(5)
+        return 42
+
+    QTimer.singleShot(0, close_dialog)
+    assert modal_task.run_modal_task(parent, operation) == 42
+    assert visible == [True]
+    assert exits == ([1] if force else [])
+    assert modal_task.active_modal_task() is None
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -90,44 +104,6 @@ def test_modal_task_preparation_error_is_reported_to_caller():
     with pytest.raises(ValueError) as caught:
         modal_task.run_modal_task(parent, lambda: 21, on_success=prepare)
     assert caught.value is error
-
-
-@pytest.mark.parametrize("fail", [False, True])
-def test_modal_task_shutdown_does_not_require_another_gui_event(fail, monkeypatch):
-    app = _app()
-    parent = QWidget()
-    completed = Event()
-
-    class CheckedThread(QThread):
-        def wait(self):
-            stopped = super().wait(2000)
-            if not stopped:
-                # Clean up before failing, instead of hanging/crashing pytest.
-                self.quit()
-                super().wait()
-            # Deliver the queued result/error after checking that shutdown did
-            # not depend on the GUI dispatching a queued thread.quit() call.
-            app.processEvents()
-            assert stopped, "Worker shutdown waited for the blocked GUI thread"
-
-    def finish_dialog_without_dispatching_more_events(_dialog):
-        # Model the modal loop ending before pending GUI calls are delivered.
-        assert completed.wait(2)
-        return QDialog.DialogCode.Accepted
-
-    def operation():
-        completed.set()
-        if fail:
-            raise ValueError("loading failed")
-        return 42
-
-    monkeypatch.setattr(modal_task, "QThread", CheckedThread)
-    monkeypatch.setattr(_ModalTaskDialog, "exec", finish_dialog_without_dispatching_more_events)
-    if fail:
-        with pytest.raises(ValueError, match="loading failed"):
-            modal_task.run_modal_task(parent, operation)
-    else:
-        assert modal_task.run_modal_task(parent, operation) == 42
 
 
 def test_modal_task_delivers_cancelled_error():
