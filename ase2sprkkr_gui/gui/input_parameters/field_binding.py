@@ -305,6 +305,18 @@ def _project_index(value: Any, index: int) -> Any:
         return None
 
 
+def _replace_sequence_item(result, index, child, *, append=False, remove=False):
+    """Edit an already owned sequence, without changing its representation."""
+    if remove and child is None:
+        if index < len(result):
+            result.pop(index)
+    elif append and index == len(result):
+        result.append(child)
+    else:
+        result[index] = child
+    return result
+
+
 def array_item_binding(
     parent: Any,
     index: int,
@@ -320,28 +332,15 @@ def array_item_binding(
     if not isinstance(parent_type, (Array, SetOf)):
         raise TypeError(f"{parent_type} does not support structural item access")
 
-    def project(value: Any) -> Any:
-        return _project_index(value, index)
-
     def replace(value: Any, child: Any) -> Any:
-        if append:
-            result = [] if value is None else _copied_sequence(value)
-        elif isinstance(value, np.ndarray):
-            result = value.copy()
-        else:
-            result = [] if value is None else _copied_sequence(value)
-        if index < len(result):
-            result[index] = child
-        elif append and index == len(result):
-            result.append(child)
-        else:
-            raise IndexError(index)
-        return parent_type.convert(result)
+        result = (value.copy() if isinstance(value, np.ndarray) and not append
+                  else [] if value is None else _copied_sequence(value))
+        return parent_type.convert(_replace_sequence_item(result, index, child, append=append))
 
     return ProjectedFieldBinding(
         parent,
         placement,
-        project_value=project,
+        project_value=lambda value: _project_index(value, index),
         replace_value=replace,
         value_type=parent_type.type,
         allows_unset=allows_unset,
@@ -365,16 +364,7 @@ def sequence_value_binding(
     """Project one occurrence from an outer repeated-value sequence."""
     def replace(value: Any, child: Any) -> Any:
         result = [] if value is None else _copied_sequence(value)
-        if remove_on_none and child is None:
-            if index < len(result):
-                result.pop(index)
-        elif index < len(result):
-            result[index] = child
-        elif append and index == len(result):
-            result.append(child)
-        else:
-            raise IndexError(index)
-        return result or None
+        return _replace_sequence_item(result, index, child, append=append, remove=remove_on_none) or None
 
     return ProjectedFieldBinding(
         parent,
@@ -404,8 +394,7 @@ def sequence_item_binding(
     parent_type = parent.value_type
 
     def replace(value: Any, child: Any) -> Any:
-        result = _copied_sequence(value)
-        result[index] = child
+        result = _replace_sequence_item(_copied_sequence(value), index, child)
         source = tuple(result) if isinstance(value, tuple) else result
         return parent_type.convert(source)
 
