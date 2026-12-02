@@ -433,6 +433,41 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     assert not window._recent_structures_button.isEnabled()
     assert not window._recent_results_button.isEnabled()
     assert not window._repeat_button.isEnabled()
+    window.showNormal()
+    window.resize(2140, 900)
+    application.processEvents()
+
+    structure_column = window.findChild(QWidget, "workflowStructureColumn")
+    calculate_column = window.findChild(QWidget, "workflowCalculateColumn")
+    results_column = window.findChild(QWidget, "workflowResultsColumn")
+    controls = (
+        (structure_column, window._recent_structures_button),
+        (calculate_column, window._repeat_button),
+        (calculate_column, window._load_input_button),
+        (calculate_column, window._custom_button),
+        (results_column, window._recent_results_button),
+        (results_column, window._result_actions_widget.load_result_button),
+        (results_column, window._result_actions_widget.import_directory_button),
+        (results_column, window._project_browser_button),
+        (results_column, window._settings_button),
+        (results_column, window._close_button),
+    )
+
+    for width in (2140, 1600, 1100, 2140):
+        window.resize(width, 850)
+        application.processEvents()
+        if width == 1100:
+            assert window.width() < 1350  # Controls must not force a wide window.
+        for column in (structure_column, calculate_column, results_column):
+            rectangles = []
+            for owner, button in controls:
+                if owner is not column:
+                    continue
+                assert button.isVisible()
+                rect = QRect(button.mapTo(column, QPoint()), button.size())
+                assert column.rect().contains(rect)
+                assert not any(rect.intersects(other) for other in rectangles)
+                rectangles.append(rect)
 
     actions = []
     monkeypatch.setattr(
@@ -475,47 +510,6 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     application.processEvents()
     assert not window.isVisible()
     assert gui._project_browser is None or not gui._project_browser.isVisible()
-
-
-def test_header_controls_remain_reachable_on_resize(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    _gui, window = _workflow(tmp_path)
-    window.showNormal()
-    window.resize(2140, 900)
-    application.processEvents()
-
-    structure_column = window.findChild(QWidget, "workflowStructureColumn")
-    calculate_column = window.findChild(QWidget, "workflowCalculateColumn")
-    results_column = window.findChild(QWidget, "workflowResultsColumn")
-    controls = (
-        (structure_column, window._recent_structures_button),
-        (calculate_column, window._repeat_button),
-        (calculate_column, window._load_input_button),
-        (calculate_column, window._custom_button),
-        (results_column, window._recent_results_button),
-        (results_column, window._result_actions_widget.load_result_button),
-        (results_column, window._result_actions_widget.import_directory_button),
-        (results_column, window._project_browser_button),
-        (results_column, window._settings_button),
-        (results_column, window._close_button),
-    )
-
-    for width in (2140, 1600, 1100, 2140):
-        window.resize(width, 850)
-        application.processEvents()
-        if width == 1100:
-            assert window.width() < 1350  # Controls must not force a wide window.
-        for column in (structure_column, calculate_column, results_column):
-            rectangles = []
-            for owner, button in controls:
-                if owner is not column:
-                    continue
-                assert button.isVisible()
-                rect = QRect(button.mapTo(column, QPoint()), button.size())
-                assert column.rect().contains(rect)
-                assert not any(rect.intersects(other) for other in rectangles)
-                rectangles.append(rect)
-    window.close()
 
 
 def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatch):

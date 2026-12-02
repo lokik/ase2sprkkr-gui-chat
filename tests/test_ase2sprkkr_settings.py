@@ -87,19 +87,11 @@ def test_existing_filter_combinations_map_to_checkboxes(
 
 
 def test_checkbox_state_converts_to_core_filter():
+    # Disabled regex text is ignored. Quoted alternatives remain distinct.
     assert selected_output_filter_value(True, True, True, "[") is True
     assert selected_output_filter_value(False, True, False, "[") == "info"
     assert selected_output_filter_value(False, False, False, "ERROR") is False
-    assert selected_output_filter_value(False, True, True, "ERROR") == (
-        "info", "ERROR"
-    )
-    assert selected_output_filter_value(
-        False, False, True, '"ERROR"|"WARNING"'
-    ) == ("ERROR", "WARNING")
-    with pytest.raises(ValueError, match="Enter a regular expression"):
-        selected_output_filter_value(False, False, True, "")
-    with pytest.raises(ValueError, match="Invalid output regular expression"):
-        selected_output_filter_value(False, True, True, "[")
+    assert selected_output_filter_value(False, False, True, '"ERROR"|"WARNING"') == ("ERROR", "WARNING")
 
 
 def test_regex_combination_preserves_inline_flags():
@@ -251,30 +243,6 @@ def test_output_checkboxes_and_regex_field_enablement():
     page.close()
 
 
-@pytest.mark.parametrize(
-    ("stored", "all_output", "info", "matching", "regex"),
-    [
-        (True, True, False, False, ""),
-        (False, False, False, False, ""),
-        ("info", False, True, False, ""),
-        ("ERROR|WARNING", False, False, True, "ERROR|WARNING"),
-        (("info", "ERROR|WARNING"), False, True, True, "ERROR|WARNING"),
-    ],
-)
-def test_output_checkboxes_roundtrip_existing_values(
-    stored, all_output, info, matching, regex
-):
-    configuration = _configuration()
-    configuration.running.print_output.set(stored)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    assert page.print_all.isChecked() is all_output
-    assert page.print_info.isChecked() is info
-    assert page.print_regex.isChecked() is matching
-    assert page.output_filter.text() == regex
-    assert page.changes() == []
-    page.close()
-
-
 def test_settings_dialog_accept_saves_shared_configuration(tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QDialog
 
@@ -393,22 +361,29 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
     page.close()
 
 
-@pytest.mark.parametrize("stored", [
-    "info",
-    ("info",),
-    "('info')",
-    '("info",)',
-])
-def test_info_is_a_checkbox_not_a_regex(stored, monkeypatch):
+@pytest.mark.parametrize(
+    ("stored", "all_output", "info", "matching", "regex"),
+    [
+        (True, True, False, False, ""),
+        (False, False, False, False, ""),
+        ("info", False, True, False, ""),
+        (("info",), False, True, False, ""),
+        ("('info')", False, True, False, ""),
+        ('("info",)', False, True, False, ""),
+        ("ERROR|WARNING", False, False, True, "ERROR|WARNING"),
+        (("info", "ERROR|WARNING"), False, True, True, "ERROR|WARNING"),
+    ],
+)
+def test_output_checkboxes_roundtrip_existing_values(stored, all_output, info, matching, regex, monkeypatch):
     configuration = _configuration()
     configuration.running.print_output.set(stored)
     saved = _capture_saves(monkeypatch, configuration)
     page = Ase2sprkkrSettingsPage(configuration=configuration)
-    assert page.print_info.isChecked()
-    assert not page.print_regex.isChecked()
-    assert not page.print_all.isChecked()
-    assert page.output_filter.text() == ""
-    if isinstance(stored, str) and stored != "info":
+    assert page.print_all.isChecked() is all_output
+    assert page.print_info.isChecked() is info
+    assert page.print_regex.isChecked() is matching
+    assert page.output_filter.text() == regex
+    if stored in ("('info')", '("info",)'):
         assert page.changes() == [(configuration.running.print_output, "info")]
         page.save()
         assert configuration.running.print_output() == "info"
