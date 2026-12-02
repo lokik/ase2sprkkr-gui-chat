@@ -82,9 +82,7 @@ class PersistentJobsController(QObject):
         self._source = source
         self._result_adopter = result_adopter
         self._views: set[ReferenceType[PersistentJobsWidget]] = set()
-        self._launch_monitor_windows: set[SprkkrRunWindow] = set()
-        self._pending_monitor_windows: set[SprkkrRunWindow] = set()
-        self._monitor_windows: dict[str, RunMonitorWindow] = {}
+        self._monitor_windows: dict[RunMonitorWindow, str | None] = {}
         self._result_windows: dict[str | int, CompletedResultWindow] = {}
         self._result_cache = ResultLRU()
         self._loads: dict[tuple[str, tuple[Any, ...] | None], Future[Any]] = {}
@@ -175,28 +173,39 @@ class PersistentJobsController(QObject):
         self._adopt_result(job_id, result, select_result=select_result)
         return result
 
-    def _result_future(self, job_id, job, *, refresh=False, synchronous=False):
+    def _result_future(self, job_id, job, *, refresh=False, synchronous=False, preview=False):
         """Return the single read receipt for this revision, starting only if needed."""
         version = job.result_version if job is not None else None
         key = (job_id, version)
         if refresh:
             self._result_cache.invalidate(job_id)
         future = self._loads.get(key)
+        if not refresh and _can_load_result(job) and (preview or future is None):
+            found, result = self._result_cache.lookup(job_id, version)
+            if found:
+                if isinstance(result, ResultReadError):
+                    if preview:
+                        self._show_result_error(job_id, result.message)
+                        return
+                    self._result_cache.invalidate(job_id)
+                else:
+                    self._set_result_in_views(job_id, result)
+                    if preview:
+                        return
+                    future = Future()
+                    future.set_result(result)
+                    return future
+
+        if preview:
+            for view in self._live_views():
+                if view.auto_load_results:
+                    view.set_result_pending(job_id)
+            monitor = self._monitor_for_job(job_id)
+            if self._loads or (monitor is not None and monitor.result_pending):
+                return
         if future is not None and (not future.done() or future.exception() is None):
             return future
-        if not refresh and _can_load_result(job):
-            found, result = self._result_cache.lookup(job_id, version)
-            if found and not isinstance(result, ResultReadError):
-                self._set_result_in_views(job_id, result)
-                future = Future()
-                future.set_result(result)
-                return future
-            if found:
-                self._result_cache.invalidate(job_id)
 
-        return self._start_read(job_id, version, synchronous=synchronous)
-
-    def _start_read(self, job_id, version, *, synchronous=False):
         future = Future()
         self._loads[(job_id, version)] = future
 
@@ -228,24 +237,8 @@ class PersistentJobsController(QObject):
 
     def _load_in_background(self, job_id: str) -> None:
         job = self._source.job(job_id)
-        if not _can_load_result(job):
-            return
-        version = job.result_version
-        found, result = self._result_cache.lookup(job_id, version)
-        if found:
-            if isinstance(result, ResultReadError):
-                self._show_result_error(job_id, result.message)
-            else:
-                self._set_result_in_views(job_id, result)
-            return
-        for view in self._live_views():
-            if view.auto_load_results:
-                view.set_result_pending(job_id)
-        # No speculative queue. When the current read ends, inspect the
-        # actual selection again; intermediate selections need no parsing.
-        if self._loads:
-            return
-        self._start_read(job_id, version)
+        if _can_load_result(job):
+            self._result_future(job_id, job, preview=True)
 
     @pyqtSlot(str, object, object)
     def _complete_read(self, job_id, version, future):
@@ -290,7 +283,7 @@ class PersistentJobsController(QObject):
 
     def monitor_windows(self):
         """Own every live launch and attached monitor, including hidden ones."""
-        return tuple(set(self._monitor_windows.values()) | self._launch_monitor_windows)
+        return tuple(self._monitor_windows)
 
     @staticmethod
     def _runner_job_id(runner):
@@ -300,13 +293,10 @@ class PersistentJobsController(QObject):
 
     def visible_window_ids(self):
         """Return the identities of visible monitors and result windows."""
-        visible = {
-            job_id for windows in (self._result_windows, self._monitor_windows)
-            for job_id, window in windows.items() if window.isVisible()
-        }
-        for window in self._pending_monitor_windows:
-            job_id = self._runner_job_id(window.runner)
-            if window.isVisible() and job_id is not None:
+        visible = {key for key, window in self._result_windows.items() if window.isVisible()}
+        for window, job_id in self._monitor_windows.items():
+            job_id = job_id or self._runner_job_id(window.runner)
+            if job_id is not None and window.isVisible():
                 visible.add(job_id)
         return tuple(visible)
 
@@ -333,77 +323,33 @@ class PersistentJobsController(QObject):
 
     def track_launch_window(self, monitor_window: SprkkrRunWindow) -> None:
         """Own and observe a launch monitor before its worker is started."""
-        if monitor_window in self._launch_monitor_windows:
+        if monitor_window in self._monitor_windows:
             raise ValueError("launch monitor window is already tracked")
-        if monitor_window in self._monitor_windows.values():
-            raise ValueError("launch monitor window is already registered")
-
         monitor_ref = ref(monitor_window)
         self._watch_monitor_window(monitor_window)
+        self._monitor_windows[monitor_window] = None
         monitor_window.persistentJobChanged.connect(
-            lambda job_id, window_ref=monitor_ref: self._launch_job_changed(
-                job_id,
-                window_ref,
-            )
+            lambda job_id: self.register_launch_job(job_id, monitor_ref())
         )
-        self._launch_monitor_windows.add(monitor_window)
-        self._pending_monitor_windows.add(monitor_window)
 
-    def _launch_job_changed(
-        self,
-        job_id: str,
-        monitor_ref: ReferenceType[SprkkrRunWindow],
-    ) -> None:
-        monitor_window = monitor_ref()
-        if monitor_window is not None:
-            self.register_launch_job(job_id, monitor_window)
+    def _monitor_for_job(self, job_id: str):
+        return next((window for window, key in self._monitor_windows.items()
+                     if key == job_id or (key is None and self._runner_job_id(window.runner) == job_id)), None)
 
-    def _pending_launch_for_job(self, job_id: str) -> SprkkrRunWindow | None:
-        """Find a pending launch whose already-created runner owns ``job_id``."""
-        for monitor_window in tuple(self._pending_monitor_windows):
-            runner = monitor_window.runner
-            if self._runner_job_id(runner) == job_id:
-                return monitor_window
-        return None
-
-    def register_launch_job(
-        self,
-        job_id: str,
-        monitor_window: SprkkrRunWindow,
-    ) -> None:
-        """Promote a pending launch monitor to its stable persistent run id."""
-        job_id = str(job_id)
-        registered = self._monitor_windows.get(job_id)
-
-        if registered is monitor_window:
-            self._reload_and_publish_launch(job_id, monitor_window)
-            return
-        if registered is not None:
-            raise ValueError(
-                f"persistent job {job_id!r} already has another monitor window"
-            )
-        if monitor_window not in self._pending_monitor_windows:
+    def register_launch_job(self, job_id: str, monitor_window: SprkkrRunWindow) -> None:
+        """Associate the already owned launch with its recorded run."""
+        if monitor_window not in self._monitor_windows:
             raise ValueError("launch monitor window was not registered before start")
-        for other_job_id, other_window in self._monitor_windows.items():
-            if other_window is monitor_window and other_job_id != job_id:
-                raise ValueError(
-                    "launch monitor window is already bound to another persistent job"
-                )
-
-        self._pending_monitor_windows.remove(monitor_window)
-        self._monitor_windows[job_id] = monitor_window
-        self._reload_and_publish_launch(job_id, monitor_window)
-
-    def _reload_and_publish_launch(
-        self,
-        job_id: str,
-        monitor_window: SprkkrRunWindow,
-    ) -> PersistentJob | None:
-        """Reload launch metadata and publish every successful lifecycle update."""
-        job = self._reload_job(job_id)
-        if job is not None:
+        job_id = str(job_id)
+        key = self._monitor_windows[monitor_window]
+        if key is not None and key != job_id:
+            raise ValueError("launch monitor window is already bound to another persistent job")
+        if any(window is not monitor_window and key == job_id
+               for window, key in self._monitor_windows.items()):
+            raise ValueError(f"persistent job {job_id!r} already has another monitor window")
+        self._monitor_windows[monitor_window] = job_id
+        if self._reload_job(job_id) is not None:
             self.launchUpdated.emit(job_id, monitor_window)
-        return job
 
     def _reload_job(self, job_id: str) -> PersistentJob | None:
         try:
@@ -413,18 +359,21 @@ class PersistentJobsController(QObject):
             return None
 
     def _watch_monitor_window(self, monitor_window: RunMonitorWindow) -> None:
-        monitor_window.destroyed.connect(
-            lambda *_args, window=monitor_window: self._monitor_window_destroyed(
-                window
-            )
-        )
+        monitor_window.destroyed.connect(lambda: self._monitor_windows.pop(monitor_window, None))
+        monitor_window.resultReady.connect(lambda result: self._monitor_result(monitor_window, result))
+        monitor_window.workerSettled.connect(self._resume_previews)
 
-    def _monitor_window_destroyed(self, monitor_window: RunMonitorWindow) -> None:
-        self._launch_monitor_windows.discard(monitor_window)
-        self._pending_monitor_windows.discard(monitor_window)
-        for job_id, registered in tuple(self._monitor_windows.items()):
-            if registered is monitor_window:
-                self._monitor_windows.pop(job_id, None)
+    def _monitor_result(self, window, result):
+        job_id = self._monitor_windows.get(window) or self._runner_job_id(window.runner)
+        job = self._source.job(job_id) if job_id is not None else None
+        if _can_load_result(job):
+            self._publish_result(job, result)
+
+    def _resume_previews(self):
+        for job_id in self._selected_preview_ids():
+            job = self._source.job(job_id)
+            if _can_load_result(job) and not self._result_cache.lookup(job_id, job.result_version)[0]:
+                self._result_future(job_id, job, preview=True)
 
     def _job_selected(
         self, job_id: object, view: PersistentJobsWidget | None = None
@@ -559,7 +508,7 @@ class PersistentJobsController(QObject):
         for job in self._source.jobs():
             if not job.is_finalizing or not job.attachable:
                 continue
-            if job.id in self._monitor_windows or self._pending_launch_for_job(job.id) is not None:
+            if self._monitor_for_job(job.id) is not None:
                 continue
             try:
                 self._create_attached_monitor(job, visible=False)
@@ -571,11 +520,7 @@ class PersistentJobsController(QObject):
         job_id = job.id
 
         def finished(result: Any) -> None:
-            # Automatic recovery updates history without adopting an unseen
-            # result into the workspace. An opened monitor behaves normally.
-            current = self._source.job(job_id)
-            if _can_load_result(current):
-                self._publish_result(current, result)
+            # Unseen recovery must not adopt a result into the workspace.
             if visible or monitor_window.isVisible():
                 self._adopt_result(job_id, result, select_result=False)
 
@@ -588,15 +533,14 @@ class PersistentJobsController(QObject):
         )
         try:
             self._watch_monitor_window(monitor_window)
-            self._monitor_windows[job_id] = monitor_window
+            self._monitor_windows[monitor_window] = job_id
             if visible:
                 monitor_window.show()
                 monitor_window.start()
             else:
                 monitor_window.start(hidden=True)
         except BaseException:
-            if self._monitor_windows.get(job_id) is monitor_window:
-                self._monitor_windows.pop(job_id, None)
+            self._monitor_windows.pop(monitor_window, None)
             monitor_window.close()
             raise
 
@@ -604,12 +548,9 @@ class PersistentJobsController(QObject):
     def open_monitor_window(self, job_id: str) -> None:
         """Show the single active monitor window for ``job_id``."""
         job_id = str(job_id)
-        monitor_window = self._monitor_windows.get(job_id)
-        if monitor_window is None:
-            pending_launch = self._pending_launch_for_job(job_id)
-            if pending_launch is not None:
-                self.register_launch_job(job_id, pending_launch)
-                monitor_window = pending_launch
+        monitor_window = self._monitor_for_job(job_id)
+        if monitor_window is not None and self._monitor_windows[monitor_window] is None:
+            self.register_launch_job(job_id, monitor_window)
         if monitor_window is not None:
             self._show_monitor_window(monitor_window)
             return
@@ -621,7 +562,7 @@ class PersistentJobsController(QObject):
 
     def open_result_window(self, key: str | int, parent: QWidget, *, record: ResultRecord | None = None) -> None:
         """Show one window for a recorded run or an already loaded workspace result."""
-        window = self._monitor_windows.get(key) or self._result_windows.get(key)
+        window = self._monitor_for_job(key) or self._result_windows.get(key)
         if window is not None:
             self._show_monitor_window(window)
             return
@@ -742,7 +683,7 @@ class PersistentJobsController(QObject):
     def retry_download(self, job_id: str) -> None:
         """Explicitly retry a terminal download failure through file collection."""
         job_id = str(job_id)
-        monitor_window = self._monitor_windows.get(job_id)
+        monitor_window = self._monitor_for_job(job_id)
         if monitor_window is not None:
             self._show_monitor_window(monitor_window)
             return
@@ -765,7 +706,6 @@ class PersistentJobsController(QObject):
                 title="Retrying Postprocessing", label="Reading preserved calculation results…",
             )
         except Exception as exc:  # noqa: BLE001 - application result boundary
-            self._reload_job(job.id)
             QMessageBox.warning(view, "Postprocessing Failed", str(exc))
             return False
         current = self._source.job(job.id)
@@ -776,6 +716,7 @@ class PersistentJobsController(QObject):
 
     def _publish_result(self, job: PersistentJob, result: Any) -> None:
         """Publish an already obtained result, independent of how it was produced."""
+        self._loads.pop((job.id, job.result_version), None)
         self._result_cache.store(job.id, job.result_version, result)
         self._set_result_in_views(job.id, result)
 

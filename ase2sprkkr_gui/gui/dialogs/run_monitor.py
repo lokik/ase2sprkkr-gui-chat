@@ -70,6 +70,8 @@ class RunMonitorWindow(QDialog):
     """
 
     refreshed = pyqtSignal(str)
+    resultReady = pyqtSignal(object)
+    workerSettled = pyqtSignal()
     _background_finished = pyqtSignal(str, object, object)
 
     def __init__(
@@ -306,6 +308,10 @@ class RunMonitorWindow(QDialog):
         return thread if thread is not None and thread.isRunning() else None
 
     @property
+    def result_pending(self) -> bool:
+        return self._worker_done is not None and not self._worker_done.is_set()
+
+    @property
     def shutdown_blocked(self) -> bool:
         """Whether a modal operation must be resolved before application exit."""
         return self._confirming_close
@@ -408,6 +414,7 @@ class RunMonitorWindow(QDialog):
     def _thread_finished(self) -> None:
         if self._worker_done is not None:
             self._worker_done.set()
+        self.workerSettled.emit()
         if self.active_thread is None:
             self._stop_btn.setEnabled(False)
         if self._close_requested:
@@ -551,11 +558,12 @@ class RunMonitorWindow(QDialog):
     @pyqtSlot(object)
     def _on_finished(self, result: LoadedResult | TaskResult) -> None:
         try:
+            native_result = result.result if isinstance(result, LoadedResult) else result
+            self.resultReady.emit(native_result)
             if self._finished_callback is not None:
                 self._finished_callback(result)
             # Adoption has completed, so output files and provenance are ready.
             if not self._close_requested:
-                native_result = result.result if isinstance(result, LoadedResult) else result
                 try:
                     self._completed_pages = CompletedRunPages(self._tabs, self)
                     self._completed_pages.show_result(native_result)
