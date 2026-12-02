@@ -110,30 +110,26 @@ def _run_references(runs, ignored_key, *, remote_of=None):
 
 def remote_file_review(manager: RunManager, job_id: str, job: Any) -> FileDeletionPlan:
     """Inspect remote files; the caller runs blocking SSH work off the GUI thread."""
-    record = capture_remote_cleanup(manager, job_id, job)
-    return classify_deletion(
-        inspect_remote_files(record),
-        _run_references(manager.file_reference_records(), record.key, remote_of=record),
-        host=record.execution.target.host,
-    )
-
-def capture_remote_cleanup(manager: RunManager, job_id: str, job: Any) -> Any:
-    """Keep the run's connection and manifest after its history is removed."""
     if job is None or not job.is_final or job.imported_path is not None:
         raise ValueError("Remote cleanup requires a finished persisted run")
     record = manager.store.get(str(job_id))
     _require_safe_cleanup(record)
     if not _has_remote_files(record):
         raise ValueError("This run has no separate remote filesystem")
-    return record
+    return classify_deletion(
+        inspect_remote_files(record),
+        _run_references(manager.file_reference_records(), record.key, remote_of=record),
+        host=record.execution.target.host,
+    )
 
 
 def cleanup_remote_files(manager, record, confirmed: FileDeletionPlan) -> tuple[dict, ...]:
     """Best-effort post-forget cleanup under the existing file reservation."""
-    entries = tuple(FileEntry(remote_path=item["path"], kind=item["kind"])
-                    for item in confirmed.observations)
     approved, skipped = {}, []
     try:
+        _require_safe_cleanup(record)
+        entries = tuple(FileEntry(remote_path=item["path"], kind=item["kind"])
+                        for item in confirmed.observations)
         with manager.file_mutation(entries, remote_of=record):
             current = classify_deletion(
                 confirmed.observations,

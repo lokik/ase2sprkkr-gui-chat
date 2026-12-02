@@ -408,8 +408,7 @@ def test_ssh_cleanup_failure_does_not_prevent_local_or_history_deletion(tmp_path
     monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(run.id)
     plan = source.referenced_file_deletion(run.id)
-    record = source.capture_remote_cleanup(run.id)
-    source.forget(
+    record = source.forget(
         run.id,
         confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
     )
@@ -449,12 +448,11 @@ def test_ssh_cleanup_skips_newly_shared_file_without_affecting_other_files(tmp_p
     monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
     monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(run.id)
-    record = source.capture_remote_cleanup(run.id)
     store.records["later"] = _record(
         "later", tmp_path,
         FileManifest(input_declarations=(FileEntry(remote_path=first_path),)),
     )
-    source.forget(run.id)
+    record = source.forget(run.id)
     results = source.cleanup_remote_files(
         record, review.confirmed((first_path, second_path)),
     )
@@ -557,8 +555,7 @@ def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_jo
     review = source.remote_file_review("run")
     assert review.observations[0]["kind"] == "directory"
     assert len(review.observations[0]["contents"]) == 1
-    captured = source.capture_remote_cleanup("run")
-    source.forget("run")
+    captured = source.forget("run")
     response = source.cleanup_remote_files(captured, review.confirmed((taudir,)))
     assert response[0]["status"] == "deleted"
     assert recorded[0][taudir] is review.observations[0]
@@ -596,8 +593,7 @@ def test_abandoned_reservation_does_not_authorize_file_deletion(tmp_path, make_j
     source, _ = _source(make_job_source, record)
     assert source.job(record.id).is_final
     assert not source.job(record.id).can_delete_files
-    for operation in (source.referenced_file_deletion, source.remote_file_review,
-                      source.capture_remote_cleanup):
+    for operation in (source.referenced_file_deletion, source.remote_file_review):
         with pytest.raises(RuntimeError, match="active or unknown"):
             operation(record.id)
     assert output.read_text() == "partial"
@@ -624,8 +620,7 @@ def test_remote_cleanup_does_not_require_original_backend(tmp_path, make_job_sou
     monkeypatch.setattr(run_file_cleanup, "inspect_remote_files", inspect_remote_files)
     monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(record.id)
-    captured = source.capture_remote_cleanup(record.id)
-    source.forget(record.id)
+    captured = source.forget(record.id)
     assert source.cleanup_remote_files(captured, review.confirmed((remote,)))[0]["status"] == "deleted"
 
 
@@ -639,9 +634,8 @@ def test_shared_filesystem_has_no_independent_remote_cleanup(tmp_path, make_job_
     plan = source.referenced_file_deletion(record.id)
     assert _paths(plan, kind="file", shared=False) == (str(local),)
     assert plan.host is None
-    for operation in (source.remote_file_review, source.capture_remote_cleanup):
-        with pytest.raises(ValueError, match="no separate remote filesystem"):
-            operation(record.id)
+    with pytest.raises(ValueError, match="no separate remote filesystem"):
+        source.remote_file_review(record.id)
 
 
 def test_confirmed_shared_file_cannot_be_deleted_during_active_run(tmp_path, make_job_source):
@@ -683,8 +677,7 @@ def test_remote_cleanup_rejects_active_reference_even_if_confirmed(tmp_path, mak
     monkeypatch.setattr(run_file_cleanup, "delete_remote_files", delete_remote_files)
     review = source.remote_file_review(old.id)
     assert tuple(sorted(review.shared_referrers)) == (remote,)
-    captured = source.capture_remote_cleanup(old.id)
-    source.forget(old.id)
+    captured = source.forget(old.id)
     result = source.cleanup_remote_files(captured, review.confirmed((remote,)))
     assert result[0]["status"] == "skipped"
 
