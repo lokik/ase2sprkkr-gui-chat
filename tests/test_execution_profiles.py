@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 
-
 from dataclasses import replace
 
 from ase2sprkkr.sprkkr.profile import SPRKKRProfile
@@ -118,37 +117,25 @@ def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
         assert execution_profiles.profile_description(None).startswith(expected + " · MPI ")
 
 
-def test_profile_form_parses_mpi_and_backend_specific_values():
-    form = ProfileForm()
-    form.kind.setCurrentIndex(form.kind.findData("ssh-psij"))
-    form.mpi.set_value(8)
-    form.host.setText("user@cluster")
-    form.ssh_options.setText("-p 2222")
-    form.psij_backend.setText("slurm")
-
-    values = form.values()
-
-    assert values["executor"] == "ssh"
-    assert values["mpi"] == 8
-    assert values["mpi_warning"] is True
-    assert values["host"] == "user@cluster"
-    assert values["ssh_options"] == ["-p", "2222"]
-    assert values["psij_backend"] == "slurm"
-    assert values["backend"] == "psij"
-    form.close()
-
-
-def test_shared_filesystem_profile_disables_transfer_controls_and_round_trips():
+def test_ssh_profile_roundtrip_and_shared_filesystem_controls():
     form = ProfileForm()
     form.load(ProfileDraft("cluster", {
-        "executor": "ssh", "host": "cluster",
+        "executor": "ssh", "host": "cluster", "backend": "psij", "psij_backend": "slurm",
         "shared_filesystem": True, "input_sync": "always", "output_sync": "missing",
         "local_root": "/mnt/work", "remote_root": "/scratch/work",
     }))
+    assert form.kind.currentData() == "ssh-psij"
+    form.mpi.set_value(8)
+    form.host.setText("user@cluster")
+    form.ssh_options.setText("-p 2222")
     assert form.shared_filesystem.isChecked()
     assert not form.input_sync.isEnabled()
     assert not form.output_sync.isEnabled()
     values = form.values()
+    assert {key: values[key] for key in ("executor", "backend", "psij_backend", "host", "mpi", "mpi_warning", "ssh_options")} == {
+        "executor": "ssh", "backend": "psij", "psij_backend": "slurm", "host": "user@cluster",
+        "mpi": 8, "mpi_warning": True, "ssh_options": ["-p", "2222"],
+    }
     assert values["shared_filesystem"] is True
     assert values["local_root"] == "/mnt/work"
     assert values["remote_root"] == "/scratch/work"

@@ -20,18 +20,6 @@ def _application(monitors, parent):
     )
 
 
-def test_declining_exit_does_not_cancel_any_monitor(monkeypatch):
-    parent = QWidget()
-    stopped = []
-    monitor = SimpleNamespace(active_thread=object(), shutdown_cancels_job=True,
-                              shutdown_blocked=False,
-                              request_shutdown=lambda: (stopped.append(True) or ()))
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
-    assert not GuiApplication._stop_run_monitors_for_exit(_application([monitor], parent))
-    assert stopped == []
-    parent.close()
-
-
 def test_shutdown_waits_for_owned_monitor_completion_without_blocking_qt(monkeypatch):
     from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow, RunMonitorWorker
 
@@ -67,7 +55,7 @@ def test_shutdown_waits_for_owned_monitor_completion_without_blocking_qt(monkeyp
         parent.close()
 
 
-def test_exit_is_blocked_by_close_confirmation_even_without_run_thread(monkeypatch):
+def test_exit_does_not_stop_monitors_before_confirmation(monkeypatch):
     parent = QWidget()
     stopped = []
     warnings = []
@@ -80,7 +68,14 @@ def test_exit_is_blocked_by_close_confirmation_even_without_run_thread(monkeypat
     assert not GuiApplication._stop_run_monitors_for_exit(gui)
     assert warnings and not stopped
     monitor.shutdown_blocked = False
+    monitor.active_thread = object()
+    monitor.shutdown_cancels_job = True
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    assert not GuiApplication._stop_run_monitors_for_exit(gui)
+    assert not stopped
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     assert GuiApplication._stop_run_monitors_for_exit(gui)
+    assert stopped == [True]
     parent.close()
 
 
