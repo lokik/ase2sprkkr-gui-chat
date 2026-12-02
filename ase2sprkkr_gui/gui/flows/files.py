@@ -819,6 +819,7 @@ def ensure_embedded_host_potential(
     """Attach a geometrically matching native host to an existing 0D cluster."""
     if controller.can_run_embedding():
         return True
+    generation = controller.structure_generation
     cluster = controller.atoms
     old_host = cluster.info.get(EMBEDDING_HOST) if cluster is not None else None
     if old_host is None:
@@ -856,7 +857,8 @@ def ensure_embedded_host_potential(
                 "The selected host POTFIL has different site ordering, "
                 "positions or lattice vectors. Select the matching host potential."
             )
-        generation = controller.structure_generation
+        if controller.structure_generation != generation:
+            raise ValueError("The structure changed while loading the host potential.")
 
         def attach(candidate):
             candidate.embedding_host = host_potential

@@ -222,7 +222,7 @@ def test_cancelling_run_dialog_leaves_workspace_unchanged(application, monkeypat
 
 
 
-@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "before_submission_ack", "after_submission_ack"])
+@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "before_submission_ack", "after_submission_ack"])
 def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     application, monkeypatch, tmp_path, edit_timing,
 ):
@@ -275,6 +275,13 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     # Preparing the monitor is not sufficient; the backend must accept submit.
     assert controller.has_unsaved_input_parameters
 
+    if edit_timing == "retry":
+        controller.replace_input_parameters(_Parameters(dataset="changed_on_retry"))
+        controller.replace_structure(Atoms("Cu"))
+        launched["on_back_to_setup"]()
+        assert launched["request"].atoms is original_atoms
+        assert launched["request"].state_id == original_state
+        assert launched["request"].input_parameters.CONTROL.DATASET() == "dos"
     if edit_timing == "before_submission_ack":
         controller.replace_input_parameters(_Parameters(dataset="changed_early"))
 
@@ -360,9 +367,14 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
         lambda **_kwargs: pytest.fail("Save-only must not launch"),
     )
 
+    manager = object()
+    messages = []
+    history = RecentFiles(tmp_path / "recent.json")
+
     class Preparation:
-        def __init__(self, *_args, **_kwargs):
-            pass
+        def __init__(self, request, cancellation, *, profile_name, execution_manager):
+            assert request.directory == str(tmp_path)
+            assert profile_name is None and execution_manager is manager
 
         def prepare_files(self):
             if not preparation_succeeds:
@@ -373,13 +385,17 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
             return written, str(tmp_path / "dos.inp"), "Fe.pot", None
 
     monkeypatch.setattr(calculation_flow, "SprkkrExecution", Preparation)
-    monkeypatch.setattr(calculation_flow.QMessageBox, "information", lambda *_args: None)
-    monkeypatch.setattr(calculation_flow.QMessageBox, "critical", lambda *_args: None)
+    monkeypatch.setattr(calculation_flow.QMessageBox, "information",
+                        lambda *_args: messages.append("success"))
+    monkeypatch.setattr(calculation_flow.QMessageBox, "critical",
+                        lambda *_args: messages.append("failure"))
     assert controller.has_unsaved_input_parameters
     assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object(),
+        controller, history, object(), preparation_manager=manager,
     ) is None
     assert controller.has_unsaved_input_parameters is not preparation_succeeds
+    assert messages == ["success" if preparation_succeeds else "failure"]
+    assert history.paths("input") == ((str(tmp_path / "dos.inp"),) if preparation_succeeds else ())
 
 
 
