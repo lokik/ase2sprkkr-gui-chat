@@ -145,7 +145,7 @@ def describe_repeated(
         return ValueShape("repeated-dict", shapes, contains_draft)
 
     shapes = tuple(
-        describe_value(grammar, item, repeated_editor)
+        describe_value(grammar, item, repeated_editor, allow_append=not _array_children(grammar))
         for item in value_items(value)
     )
     return ValueShape(
