@@ -161,49 +161,6 @@ def test_preload_error_retries_only_on_explicit_request_or_result_change(monkeyp
     controller._executor.shutdown(wait=True, cancel_futures=True)
 
 
-def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(monkeypatch):
-    source = _Source()
-    source.release.set()
-    adopted = []
-    parsed = []
-    source.load_result = lambda job_id: parsed.append(job_id) or {"name": job_id}
-    controller = PersistentJobsController(
-        source, result_adopter=lambda *args: adopted.append(args)
-    )
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
-    controller.bind_view(view)
-    shown = []
-    monkeypatch.setattr(view.result_widget, "set_result", shown.append)
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
-        lambda _view, operation, **kwargs: (
-            kwargs["on_success"](operation())
-            if "on_success" in kwargs else operation()
-        ),
-    )
-    opened = []
-    controller.resultOpened.connect(opened.append)
-
-    controller._refresh_result_requested(view, "first")
-    assert parsed == ["first"]
-    assert {"name": "first"} in shown
-    assert not adopted and not opened
-    controller._load_result_requested(view, "first")
-    assert parsed == ["first"]  # Load uses already-parsed result.
-    assert adopted == [("first", {"name": "first"}, True)]
-    assert opened == ["first"]
-
-    # Refresh rereads after a previous result has been cached.
-    controller._refresh_result_requested(view, "first")
-    assert parsed == ["first", "first"]
-    assert adopted == [("first", {"name": "first"}, True)]
-    assert opened == ["first"]
-    controller._load_result_requested(view, "first")
-    assert parsed == ["first", "first"]  # Load uses the refreshed cache.
-    view.close()
-    controller._executor.shutdown(wait=True, cancel_futures=True)
-
-
 def test_unbinding_browser_stops_followup_preloads_and_displays():
     app = QApplication.instance()
     source = _Source()
@@ -236,6 +193,8 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
     source.release.set()
     events = []
     observations = []
+    adopted = []
+    opened = []
     view = PersistentJobsWidget(lambda *_: None, auto_load_results=False)
 
     def check(label):
@@ -249,11 +208,17 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
         ))
         events.append(label)
 
-    controller = PersistentJobsController(
-        source, result_adopter=lambda *_args: check("adopt"),
-    )
+    def adopt(*args):
+        adopted.append(args)
+        check("adopt")
+
+    def open_result(job_id):
+        opened.append(job_id)
+        check("opened")
+
+    controller = PersistentJobsController(source, result_adopter=adopt)
     controller.bind_view(view)
-    controller.resultOpened.connect(lambda _job_id: check("opened"))
+    controller.resultOpened.connect(open_result)
     original_set_result = view.set_result
 
     def set_result(job_id, result):
@@ -265,6 +230,8 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
     assert "adopt" in events and "opened" in events and "present" in events
     assert all(on_gui and visible for on_gui, visible in observations)
     assert source.calls[0][1] != get_ident()
+    assert adopted == [("first", {"name": "first"}, True)]
+    assert opened == ["first"]
 
     events.clear()
     observations.clear()
@@ -272,6 +239,23 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
     assert "present" in events
     assert "adopt" not in events
     assert all(on_gui and visible for on_gui, visible in observations)
-    assert [job for job, _thread in source.calls].count("first") == 2
+    assert adopted == [("first", {"name": "first"}, True)]
+    assert opened == ["first"]
+    assert [job for job, _thread in source.calls] == ["first", "first"]
+
+    # Loading a refreshed result does not parse it again.
+    controller._load_result_requested(view, "first")
+    assert [job for job, _thread in source.calls] == ["first", "first"]
+    assert adopted[-1] == ("first", {"name": "first"}, True)
+    assert opened == ["first", "first"]
+
+    # Refresh also works before any explicit load of a different result.
+    controller._refresh_result_requested(view, "second")
+    assert [job for job, _thread in source.calls] == ["first", "first", "second"]
+    assert len(adopted) == 2 and len(opened) == 2
+    controller._load_result_requested(view, "second")
+    assert [job for job, _thread in source.calls] == ["first", "first", "second"]
+    assert adopted[-1] == ("second", {"name": "second"}, True)
+    assert opened[-1] == "second"
     view.close()
     controller._executor.shutdown(wait=True, cancel_futures=True)
