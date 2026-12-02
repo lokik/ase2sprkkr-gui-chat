@@ -464,37 +464,6 @@ def test_monitor_formats_native_run_state_and_history_label():
     assert state_label("imported") == "Imported"
 
 
-def test_finished_monitor_keeps_non_plottable_outputs_as_file_tabs(_qt_application):
-    from types import SimpleNamespace
-
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage
-
-    class File:
-        name = "output"
-        display_name = "Output file"
-        info = ""
-
-        def value_label(self):
-            return "example.out"
-
-        def actions(self):
-            return ("open",)
-
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    value = File()
-    window._on_finished(SimpleNamespace(
-        output_values={"output": value}, result_values={"output": value}
-    ))
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "Output", "Result Overview", "example.out"
-    ]
-    page = window._tabs.widget(2)
-    assert isinstance(page, ResultFilePage)
-    assert page.plot_page is None
-    assert window._tabs.currentWidget() is page
-    window.close()
-
-
 def test_all_output_files_get_one_tab_only_after_completion(_qt_application):
     from types import SimpleNamespace
 
@@ -507,11 +476,13 @@ def test_all_output_files_get_one_tab_only_after_completion(_qt_application):
             self.display_name = filename
             self.info = ""
             self.can_plot = can_plot
+            self.calls = 0
 
         def value_label(self):
             return self.filename
 
         def actions(self):
+            self.calls += 1
             return ("plot",) if self.can_plot else ("open",)
 
         def path(self):
@@ -527,8 +498,9 @@ def test_all_output_files_get_one_tab_only_after_completion(_qt_application):
         "first": File("first.agr", can_plot=True),
         "second": File("second.dat", can_plot=True),
         "third": File("third.log", can_plot=False),
+        "auxiliary": File("Fe.pot_new", can_plot=False),
     })
-    result.result_values = result.output_values
+    result.result_values = {key: result.output_values[key] for key in ("first", "second", "third")}
     window._on_finished(result)
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
         "INFO", "Output", "Result Overview", "first.agr", "second.dat", "third.log"
@@ -542,6 +514,8 @@ def test_all_output_files_get_one_tab_only_after_completion(_qt_application):
     assert window._tabs.widget(5).plot_page is None
     assert not window._tabs.widget(3).plot_page._rendered
     assert not window._tabs.widget(4).plot_page._rendered
+    assert len(window._completed_pages.execution_widget._current_presentation.values) == 4
+    assert all(value.calls == 1 for value in result.output_values.values())
     window.close()
 
 
@@ -554,50 +528,6 @@ def test_finished_without_output_values_does_not_create_results_tab(_qt_applicat
         "Output"
     ]
     assert window._completed_pages.execution_widget is None
-    window.close()
-
-
-def test_task_metadata_selects_meaningful_result_tabs_only(_qt_application):
-    from types import SimpleNamespace
-
-    class File:
-        info = ""
-        def __init__(self, filename):
-            self.name = filename
-            self.display_name = filename
-            self.filename = filename
-
-        def value_label(self):
-            return self.filename
-
-        def actions(self):
-            return ("open",)
-
-        def path(self):
-            return "/tmp/" + self.filename
-
-    scientific = File("Fe_DOS.dos")
-    calls = []
-    scientific.actions = lambda: calls.append("actions") or ("open",)
-    auxiliary = File("Fe.pot_new")
-    log = File("Fe_DOS.out")
-    result = SimpleNamespace(
-        output_values={"DOS": scientific, "potential": auxiliary, "output": log},
-        result_values={"DOS": scientific},
-    )
-
-    window = RunMonitorWindow(lambda _: object(), autostart=False)
-    window._on_finished(result)
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "Output", "Result Overview", "Fe_DOS.dos"
-    ]
-    assert window._tabs.tabText(window._tabs.currentIndex()) == "Fe_DOS.dos"
-    all_files = window._completed_pages.execution_widget._current_presentation
-    assert len(all_files.values) == 3
-    assert calls == ["actions"]
-    assert {value.summary for value in all_files.values} == {
-        "Fe_DOS.dos", "Fe.pot_new", "Fe_DOS.out"
-    }
     window.close()
 
 

@@ -944,7 +944,7 @@ def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp
     output = tmp_path / "Fe_SCF.out"
     output.write_text("native SCF stdout\n", encoding="utf-8")
     result = SimpleNamespace(output_values={}, result_values={}, output_file=output,
-                             files={}, require_current_file=lambda path: None)
+                             files={}, require_current_file=lambda path: FileVersion.capture(path, digest=False).fingerprint)
     loads = []
     source.load_result = lambda job_id: (loads.append(job_id), result)[1]
     controller = PersistentJobsController(source)
