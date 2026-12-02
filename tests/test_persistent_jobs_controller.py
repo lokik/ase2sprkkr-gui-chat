@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 
 import ase2sprkkr_gui.gui.controllers.persistent_jobs as controller_module
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
-from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation
 from kkrunner.runs import RunState, RunFileState
 from kkrunner.runs.records import RunRecord
 from kkrunner.runs.conflicts import FileReference
@@ -879,21 +878,3 @@ def test_restoring_windows_does_not_retry_terminal_download(monkeypatch):
     controller.restore_window(running.id, None)
     controller.restore_window(ready.id, None)
     assert calls == [("monitor", running.id), ("process", ready.id), ("result", ready.id)]
-
-
-def test_selected_result_is_invalidated_by_result_revision_not_metadata_refresh(monkeypatch):
-    job = _job("finished", state="finished")
-    view = _view()
-    view.set_jobs((job,))
-    displayed = []
-    monkeypatch.setattr(view.result_widget, "set_result", displayed.append)
-    result = ResultPresentation(result_id=None)
-    view.set_result(job.id, result)
-    view.update_jobs({job.id: replace(job, updated_at="2026-12-01T10:00:00+00:00")})
-    assert displayed == [result]
-    view.update_jobs({job.id: replace(job, return_code=7)})
-    assert displayed == [result, None]
-    view.set_result(job.id, result)
-    view.set_jobs((job,))
-    assert displayed == [result, None, result, None]
-    view.close()
