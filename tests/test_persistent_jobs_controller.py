@@ -5,7 +5,8 @@ import os
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from ase2sprkkr import ResultLoader, TaskResult
+from ase2sprkkr import TaskResult
+from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 
 import pytest
 
@@ -263,14 +264,21 @@ def test_pending_launch_runner_is_reused_before_lifecycle_signal(monkeypatch):
     assert launch_window.activate_calls == 1
 
 
-def _completed_record():
-    return replace(RunRecord.new(directory="/tmp/run-17", metadata={"ase2sprkkr": {"task": "SCF"}}),
-                   state=RunState.FINISHED, file_state=RunFileState.POSTPROCESSED, return_code=0)
+def _completed_record(tmp_path):
+    record = RunRecord.new(directory=str(tmp_path), metadata={"ase2sprkkr": {"task": "SCF"}})
+    output = tmp_path / "run.out"
+    output.write_text("completed OUT")
+    files = FileManifest(outputs=OutputFiles(
+        declarations=None, members=(FileEntry(local_path=str(output), version=FileVersion.capture(output),
+                                             availability_state="available"),),
+        stdout_index=0, captured_at=record.updated_at,
+    ))
+    return replace(record, files=files, state=RunState.FINISHED,
+                   file_state=RunFileState.POSTPROCESSED, return_code=0)
 
 
-def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch):
-    monkeypatch.setattr(ResultLoader, "sources_are_current", lambda *_: True)
-    record = _completed_record()
+def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch, tmp_path):
+    record = _completed_record(tmp_path)
     completed = PersistentJob.from_run_record(record)
     job = replace(completed, state="running", file_state="waiting")
     source = _Source((job,))
@@ -298,8 +306,11 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     controller.bind_view(view)
     monkeypatch.setattr(controller_module, "start_future", lambda *a, **k: pytest.fail("redundant parse"))
     source.publish(completed)
-    result = TaskResult(None, None, record.execution.directory.local, task_name="SCF")._bind_run_record(record)
+    result = TaskResult(None, None, record.execution.directory.local,
+                        output_file=record.files.outputs.stdout.local_path, task_name="SCF")._bind_run_record(record)
     result.return_code = record.return_code
+    late = tmp_path / "late.dos"
+    value = result.files.add_file("dos", str(late), "dos")
     monkeypatch.setattr(PersistentJob, "from_run_record",
                         lambda *_: pytest.fail("Publication must not rebuild the job"))
     assert monitor.accept_result(result)
@@ -308,6 +319,10 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     monitor.result_pending = False
     monitor.workerSettled.emit()
     assert controller.load_result(job.id) is result
+    late.write_text("new calculation")
+    controller._refresh_cached_presentations((job.id,))
+    shown = next(item for item in view.result_widget._current_presentation.values if item.value is value)
+    assert "plot_unverified" in shown.actions and shown.warning and not value.is_current()
     view.close()
 
 
@@ -386,14 +401,14 @@ def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeyp
     assert controller.monitor_windows() == (untracked, created[0])
 
 
-def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
-    monkeypatch.setattr(ResultLoader, "sources_are_current", lambda *_: True)
+def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, tmp_path):
     _application = QApplication.instance() or QApplication([])
-    record = _completed_record()
+    record = _completed_record(tmp_path)
     completed = PersistentJob.from_run_record(record)
     job = replace(completed, file_state="failed", file_failure_phase="postprocessing")
     source = _Source((job,))
-    result = TaskResult(None, None, record.execution.directory.local, task_name="SCF")._bind_run_record(record)
+    result = TaskResult(None, None, record.execution.directory.local,
+                        output_file=record.files.outputs.stdout.local_path, task_name="SCF")._bind_run_record(record)
     result.return_code = record.return_code
     calls = []
 

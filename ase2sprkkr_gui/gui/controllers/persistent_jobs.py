@@ -18,7 +18,6 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJob, PersistentJobSource, is_session_job_id, job_id_for_record,
 )
 from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadError
-from ase2sprkkr_gui.gui.application.result_loading import native_result_current
 from ase2sprkkr_gui.gui.application.result_presentation import present_result
 from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
@@ -170,7 +169,9 @@ class PersistentJobsController(QObject):
     @staticmethod
     def _result_current(job, result):
         if job.native_version is not None:
-            return native_result_current(result, job.native_version)
+            return (isinstance(result, TaskResult)
+                    and result.native_result_version == job.native_version
+                    and result.captured_sources_are_current())
         # Keep the original auxiliary observations of a loose import.
         return (not isinstance(result, TaskResult) or
                 ("output" in result.files and result.files["output"].is_current()))
