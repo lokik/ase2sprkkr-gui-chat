@@ -55,9 +55,6 @@ class _Source:
     def job(self, job_id):
         return self.metadata.get(job_id)
 
-    def check_result_files(self, job_id):
-        return self.job(job_id)
-
     def load_result(self, job_id):
         self.calls.append((job_id, get_ident()))
         self.started.set()

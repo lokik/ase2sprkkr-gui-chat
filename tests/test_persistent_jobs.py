@@ -10,7 +10,7 @@ from kkrunner.runs import RunFileState, RunState, FailurePhase, ExecutionMetadat
 from kkrunner.runs.records import RunRecord
 from kkrunner.targets import SshTarget
 from kkrunner.backends import BackendConfig
-from kkrunner.files import FileManifest, FileEntry, OutputFiles
+from kkrunner.files import FileManifest, FileEntry, FileVersion, OutputFiles
 import ase2sprkkr_gui.gui.application.persistent_jobs as module
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob, PersistentJobSource
 
@@ -260,7 +260,7 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     finished = datetime(2025, 7, 18, 13, 42, 25, tzinfo=timezone.utc)
     os.utime(output, (finished.timestamp(), finished.timestamp()))
     assert assign(
-        projects, [SimpleNamespace(output_path=output, output_version=None)], first.id
+        projects, [SimpleNamespace(output_path=output, output_version=FileVersion.capture(output))], first.id
     ) == 1
 
     manager = SimpleNamespace(store=Store(record(RunState.FINISHED)))
@@ -277,12 +277,22 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert not imported.attachable
     assert not imported.cancelable
 
-    expected_result = object()
-    monkeypatch.setattr(
-        module, "load_result_file",
-        lambda path: SimpleNamespace(result=expected_result),
-    )
+    def parsed_result():
+        entry = FileEntry(local_path=str(output), availability_state="available",
+                          version=FileVersion.capture(output))
+        return SimpleNamespace(
+            run_record=None, file_manifest=FileManifest(outputs=OutputFiles(
+                declarations=None, members=(entry,), stdout_index=0, captured_at=finished.isoformat()
+            ))
+        )
+
+    expected_result = parsed_result()
+    monkeypatch.setattr(module.ResultLoader, "load_file", lambda self, path: expected_result)
     assert source.load_result(imported.id) is expected_result
+    output.write_text("changed calculation")
+    monkeypatch.setattr(module.ResultLoader, "load_file", lambda self, path: parsed_result())
+    with pytest.raises(RuntimeError, match="changed since it was assigned"):
+        source.load_result(imported.id)
 
     source.reassign_runs(
         projects, (imported.id,), second.id,
@@ -470,3 +480,23 @@ def test_direct_history_disables_cancel_for_backend_rejected_identity(identity):
     assert job.attachable
     assert not job.cancelable
     assert job.cancel_unavailable_reason
+
+
+def test_result_revision_distinguishes_native_captured_content_without_metadata_change(tmp_path):
+    path = tmp_path / "run.out"
+    item = record(RunState.FINISHED)
+
+    def publish(content):
+        path.write_text(content)
+        entry = FileEntry(local_path=str(path), availability_state="available",
+                          version=FileVersion.capture(path))
+        item.files = FileManifest(outputs=OutputFiles(
+            declarations=None, members=(entry,), stdout_index=0, captured_at=item.updated_at
+        ))
+        return PersistentJob.from_run_record(item)
+
+    first = publish("first")
+    second = publish("second")
+    assert first.result_files_state == second.result_files_state == "current"
+    assert first.updated_at == second.updated_at
+    assert first.result_version != second.result_version

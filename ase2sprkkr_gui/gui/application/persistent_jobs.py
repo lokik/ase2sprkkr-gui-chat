@@ -9,7 +9,8 @@ from threading import Lock, RLock
 from typing import Any, Callable
 
 from kkrunner import MemoryRunStore, RunFileState
-from kkrunner.files.versions import file_digest
+from ase2sprkkr import ResultLoader
+from ase2sprkkr.outputs.file_provenance import result_file_version
 from kkrunner.projects import ProjectRepository
 from kkrunner.runs.manager import RunManager
 from kkrunner.runs.records import CorruptRunRecord, RunRecord
@@ -25,7 +26,6 @@ from ase2sprkkr.sprkkr.projects import (
 from ase2sprkkr_gui.gui.application.imported_project_results import (
     assignments, reference_id, reassign_references, remove_reference,
 )
-from ase2sprkkr_gui.gui.application.result_loading import load_result_file
 
 from ase2sprkkr_gui.gui.application.run_file_deletion import FileDeletionPlan, RemoteFileReview
 from ase2sprkkr_gui.gui.application.run_file_cleanup import (
@@ -138,7 +138,6 @@ class PersistentJob:
     finished_at: str | None = None
     attachable: bool = False
     reattach_unavailable_reason: str | None = None
-    result_files_verified: bool = False
     failure_phase: str | None = None
     project_id: str | None = None
     profile: str | None = None
@@ -146,14 +145,15 @@ class PersistentJob:
     cancel_unavailable_reason: str | None = None
     imported_path: str | None = None
     imported_key: str | None = None
+    captured_versions: tuple = ()
 
     @property
     def result_version(self) -> tuple[Any, ...]:
-        """Metadata affecting the parsed result, excluding file-check bookkeeping."""
+        """Recorded native file identities and metadata affecting result availability."""
         return (
             self.state, self.file_state, self.finished_at, self.result_files_state,
             self.failure_phase, self.file_failure_phase, self.return_code,
-            self.directory, self.dataset, self.task, self.imported_key,
+            self.directory, self.dataset, self.task, self.imported_key, self.captured_versions,
         )
 
     @property
@@ -191,12 +191,7 @@ class PersistentJob:
         )
 
     @classmethod
-    def from_run_record(
-        cls,
-        record: RunRecord,
-        *,
-        result_files_verified: bool = False,
-    ) -> "PersistentJob":
+    def from_run_record(cls, record: RunRecord) -> "PersistentJob":
         state = record.state.value
         result_files_state = record.files.outputs.state.value
         finished_at = record.finished_at
@@ -221,7 +216,8 @@ class PersistentJob:
             finished_at=None if finished_at is None else str(finished_at),
             attachable=attachable,
             reattach_unavailable_reason=reattach_unavailable_reason,
-            result_files_verified=result_files_verified,
+            captured_versions=tuple((entry.local_path, entry.version)
+                                    for entry in record.files.versioned_entries()),
             failure_phase=(None if record.failure_phase is None else record.failure_phase.value),
             project_id=record.project_id,
             profile=metadata.get("profile"),
@@ -252,7 +248,6 @@ class PersistentJob:
             ),
             finished_at=timestamp if files_state == "current" else None,
             result_files_state=files_state,
-            result_files_verified=True,
             project_id=project_id,
             imported_path=str(path),
             imported_key=key,
@@ -407,22 +402,6 @@ class PersistentJobSource:
             manager.refresh(on_error=self._report_unreadable_record)
         return self.reload()
 
-    def check_result_files(self, job_id: str) -> PersistentJob:
-        job = self.job(str(job_id))
-        if job is not None and job.imported_path is not None:
-            self.reload()
-            current = self.job(str(job_id))
-            if current is None:
-                raise FileNotFoundError(job_id)
-            return current
-        with self._update_lock:
-            record = self.record(str(job_id))
-            job = PersistentJob.from_run_record(record, result_files_verified=True)
-            changed = self._replace_cached_job(job)
-        if changed:
-            self._notify(job.id)
-        return job
-
     def attach(
         self,
         job_id: str,
@@ -551,23 +530,18 @@ class PersistentJobSource:
         job = self.job(str(job_id))
         if job is not None and job.imported_path is not None:
             expected_digest = job.imported_key.partition("::")[2]
-            if expected_digest and file_digest(job.imported_path) != expected_digest:
-                raise RuntimeError(
-                    "The imported output file has changed since it was assigned. "
-                    "Add the updated file again to capture its new version."
-                )
-            return load_result_file(job.imported_path).result
+            result = ResultLoader().load_file(job.imported_path)
+            if expected_digest:
+                version = result_file_version(result, job.imported_path)
+                if version is None or version.digest != expected_digest:
+                    raise RuntimeError(
+                        "The imported output file has changed since it was assigned. "
+                        "Add the updated file again to capture its new version."
+                    )
+            return result
         manager, run_id = self._target(str(job_id))
-        result = load_project_result(
-            manager, run_id, allow_unparsed=True,
-        )
-        # Parsing can take arbitrarily long. Do not publish the record
-        # snapshot captured before parsing over a newer cache entry.
-        self.check_result_files(job_id)
+        result = load_project_result(manager, run_id, allow_unparsed=True)
+        # Re-read authoritative metadata; never publish the snapshot captured
+        # before parsing over a newer record.
+        self.job_changed(job_id)
         return result
-
-    def _replace_cached_job(self, job: PersistentJob) -> bool:
-        with self._lock:
-            previous = self._jobs.get(job.id)
-            self._jobs[job.id] = job
-        return previous != job
