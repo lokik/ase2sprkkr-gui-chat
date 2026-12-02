@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QApplication, QLabel, QTreeWidget, QTreeWidgetItem
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldPlacement
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_runtime import ExpertTreeRuntime
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_structure import ValueShape
-from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import RealEditor
+from ase2sprkkr_gui.gui.widgets.input_parameters.value_editor import ParameterValueEditorWidget
 
 
 @pytest.fixture
@@ -24,12 +24,6 @@ def make_tree():
     tree.addTopLevelItem(root)
     root.addChild(child)
     return tree, root, child
-
-
-def make_editor(tree, dependencies=()):
-    editor = RealEditor(nullable=True, parent=tree)
-    editor.dependencies = dependencies
-    return editor
 
 
 def test_runtime_keeps_row_and_shape_together(application):
@@ -49,7 +43,7 @@ def test_runtime_keeps_row_and_shape_together(application):
 @pytest.mark.parametrize("extra_dependencies", [False, True])
 def test_runtime_registers_editor_dependencies(application, extra_dependencies):
     tree, _root, child = make_tree()
-    editor = RealEditor(nullable=True, parent=tree)
+    editor = ParameterValueEditorWidget(tree)
     if extra_dependencies:
         editor.dependencies = (("ENERGY", "GRID"),)
     placement = FieldPlacement(("ENERGY", "NE"), "NE")
@@ -69,19 +63,19 @@ def test_runtime_retires_editors_and_errors_at_replacement_and_teardown(applicat
     tree, root, child = make_tree()
     runtime = ExpertTreeRuntime(tree, errors_changed=messages.append)
     placement = FieldPlacement(("SCF", "MIX"), "MIX")
-    first = make_editor(tree)
+    first = ParameterValueEditorWidget(tree)
     runtime.install_editor(first, child, placement)
-    first.validationChanged.emit("bad value")
-    first.validationChanged.emit("bad value")
+    first._set_error("bad value")
+    first._set_error("bad value")
     assert messages == [("child: bad value",)]
 
     runtime.set_value_widget(child, QLabel("summary"))
     assert not runtime.has_errors and not runtime.live_editors()
     assert messages[-1] == ()
 
-    replacement = make_editor(tree)
+    replacement = ParameterValueEditorWidget(tree)
+    replacement._set_error("another error")
     runtime.install_editor(replacement, child, placement)
-    replacement.validationChanged.emit("another error")
     assert runtime.has_errors
     assert runtime.live_editors()[0].editor is replacement
     runtime.unregister_subtree(root, include_root=False)
