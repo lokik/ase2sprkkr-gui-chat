@@ -124,7 +124,6 @@ def test_potless_historical_state_restores_structure_not_runtime_potential(tmp_p
     )
     result = controller.result_store.add_result(
         _result("scf"),
-        structure_id=controller.structure_id,
         input_state_id=child,
         input_parameters=_Parameters(),
         directory=str(tmp_path),
@@ -162,7 +161,6 @@ def test_deleted_pot_backed_state_does_not_fall_back_to_retained_atoms(
     assert state.structure_snapshot is None
     result = controller.result_store.add_result(
         _result("dos"),
-        structure_id=controller.structure_id,
         input_state_id=state_id,
         input_parameters=_Parameters(),
         directory=str(tmp_path),
@@ -204,7 +202,6 @@ def test_historical_resolution_of_unknown_current_potfil_is_read_only(
     assert historical_state_id is not None
     result = controller.result_store.add_result(
         _result("dos"),
-        structure_id=structure_id,
         input_state_id=historical_state_id,
         input_parameters=_Parameters(),
         directory=str(tmp_path),
@@ -270,7 +267,6 @@ def test_unknown_current_potfil_version_stays_in_structure_lineage(
 
     result = controller.result_store.add_result(
         _result("dos"),
-        structure_id=structure_id,
         input_state_id=historical_state_id,
         input_parameters=_Parameters(),
         directory=str(tmp_path),

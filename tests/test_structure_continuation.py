@@ -39,10 +39,8 @@ def _result(task: str = "dos"):
 
 
 def _record_result_for_state(controller: WorkspaceController, state_id: int):
-    state = controller.result_store.state(state_id)
     return controller.result_store.add_result(
         _result(),
-        structure_id=state.structure_id,
         input_state_id=state_id,
         input_parameters=None,
         directory=None,

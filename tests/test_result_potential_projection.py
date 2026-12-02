@@ -64,7 +64,6 @@ def test_empty_spheres_breaks_potential_source_provenance():
     structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=None)
     scf = store.add_result(
         _result("scf", "scf"),
-        structure_id=structure_id,
         input_state_id=root,
         input_parameters=object(),
         directory="run",
@@ -78,7 +77,6 @@ def test_empty_spheres_breaks_potential_source_provenance():
     empty_spheres_state = EmptySpheresState(count=1)
     empty_spheres = store.add_result(
         EmptySpheresResult(found=1),
-        structure_id=structure_id,
         input_state_id=scf_state,
         input_parameters={},
         directory="run",
@@ -93,7 +91,6 @@ def test_empty_spheres_breaks_potential_source_provenance():
 
     dos = store.add_result(
         _result("dos", "dos"),
-        structure_id=structure_id,
         input_state_id=empty_state,
         input_parameters=object(),
         directory="run",
@@ -120,7 +117,6 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
     structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=None)
     scf = store.add_result(
         _result("scf", "scf"),
-        structure_id=structure_id,
         input_state_id=root,
         input_parameters=object(),
         directory="run",
@@ -165,7 +161,6 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
 
     dos = store.add_result(
         _result("dos", "native"),
-        structure_id=imported_scf.structure_id,
         input_state_id=state_id,
         input_parameters=object(),
         directory="new-run",
@@ -263,7 +258,6 @@ def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
     assert imported_state is not None
     store.add_result(
         _result("dos", "native-from-import"),
-        structure_id=imported_scf.structure_id,
         input_state_id=imported_state,
         input_parameters=object(),
         directory="new-run",
@@ -275,7 +269,6 @@ def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
     )
     store.add_result(
         _result("dos", "visible"),
-        structure_id=visible_structure,
         input_state_id=visible_state,
         input_parameters=object(),
         directory="visible-run",

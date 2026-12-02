@@ -33,7 +33,6 @@ def _add_result(store: ResultStore, path: Path):
     ))
     record = store.add_result(
         result,
-        structure_id=structure_id,
         input_state_id=state_id,
         input_parameters=None,
         directory=str(path.parent),

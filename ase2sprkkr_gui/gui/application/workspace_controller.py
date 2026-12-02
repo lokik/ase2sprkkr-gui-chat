@@ -918,13 +918,13 @@ class WorkspaceController(QObject):
         request: CalculationRequest,
     ) -> ResultAdoption:
         """Record a launched result against its exact captured provenance."""
-        structure_id, state_id = request.structure_id, request.state_id
+        state_id = request.state_id
         if request.potential is False:
             source = request.file_source
             if source is None:
                 raise ValueError("File-backed results require a source input from the launch request.")
             path, version = source.versions[0]
-            structure_id, state_id = self._results.new_structure_state(
+            _, state_id = self._results.new_structure_state(
                 source.potential.atoms,
                 potential_path=str(path),
                 potential_version=version,
@@ -932,7 +932,6 @@ class WorkspaceController(QObject):
             )
         record = self._results.add_result(
             loaded.result,
-            structure_id=structure_id,
             input_state_id=state_id,
             input_parameters=request.input_parameters,
             directory=request.directory,
@@ -955,7 +954,6 @@ class WorkspaceController(QObject):
         if (
             loaded.atoms is not None
             and record.output_state_id is not None
-            and structure_id == current.structure_id
             and state_id == current.state_id
         ):
             state = self._results.state(record.output_state_id)
@@ -1172,9 +1170,8 @@ class WorkspaceController(QObject):
             return rejected
 
         source = self.atoms
-        structure_id = self.structure_id
         state_id = self.state_id
-        if source is None or structure_id is None or state_id is None:
+        if source is None or state_id is None:
             raise ValueError("No structure is loaded.")
 
         baseline = self.structure_generation
@@ -1192,7 +1189,6 @@ class WorkspaceController(QObject):
         result = EmptySpheresResult(found=empty_spheres.count)
         record = self._results.add_result(
             result,
-            structure_id=structure_id,
             input_state_id=state_id,
             input_parameters=empty_spheres.parameters,
             directory=self.directory,
