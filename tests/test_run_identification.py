@@ -199,6 +199,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     input_path = tmp_path / "Fe_SCF.inp"
     launched["on_submitted"](str(input_path))
     assert recent.paths("input") == (str(input_path.resolve()),)
+    assert recent.paths("output") == ()
     if edit_timing == "after_submission_ack":
         controller.replace_input_parameters(_Parameters(dataset="changed_later"))
 
@@ -233,9 +234,11 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
         lambda **_kwargs: pytest.fail("Save-only must not launch"),
     )
 
+    calls = []
+
     class Preparation:
-        def __init__(self, *_args, **_kwargs):
-            pass
+        def __init__(self, request, cancellation, *, profile_name):
+            calls.append((request.directory, profile_name))
 
         def prepare_files(self):
             if not preparation_succeeds:
@@ -246,13 +249,14 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
             return written, str(tmp_path / "dos.inp"), "Fe.pot", None
 
     monkeypatch.setattr(calculation_flow, "SprkkrExecution", Preparation)
-    monkeypatch.setattr(calculation_flow.QMessageBox, "information", lambda *_args: None)
-    monkeypatch.setattr(calculation_flow.QMessageBox, "critical", lambda *_args: None)
+    monkeypatch.setattr(calculation_flow.QMessageBox, "information", lambda *_args: calls.append("reported"))
+    monkeypatch.setattr(calculation_flow.QMessageBox, "critical", lambda *_args: calls.append("failed"))
+    recent = RecentFiles(tmp_path / "recent.json")
     assert controller.has_unsaved_input_parameters
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), object(),
-    ) is None
+    assert calculation_flow.run_calculation(controller, recent, object()) is None
     assert controller.has_unsaved_input_parameters is not preparation_succeeds
+    assert calls == [(str(tmp_path), None), "reported" if preparation_succeeds else "failed"]
+    assert recent.paths("input") == ((str((tmp_path / "dos.inp").resolve()),) if preparation_succeeds else ())
 
 
 
