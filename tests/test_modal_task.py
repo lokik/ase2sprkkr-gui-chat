@@ -117,3 +117,18 @@ def test_modal_task_delivers_cancelled_error():
 
     with pytest.raises(CancelledError):
         modal_task.run_modal_task(parent, operation)
+
+
+def test_modal_task_observes_existing_future_without_starting_worker(monkeypatch):
+    from concurrent.futures import Future
+
+    app = _app()
+    parent = QWidget()
+    future = Future()
+
+    def unexpected_start(*args, **kwargs):
+        pytest.fail("Waiting for an existing Future must not create another thread")
+
+    monkeypatch.setattr(modal_task, "start_future", unexpected_start)
+    QTimer.singleShot(0, lambda: future.set_result(42))
+    assert modal_task.run_modal_task(parent, future) == 42

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from shutil import copyfileobj
 from tempfile import SpooledTemporaryFile
 from threading import Event, Thread
@@ -33,6 +34,7 @@ from ase2sprkkr_gui.gui.dialogs.run_display import (
     MAX_LOGICAL_LINE_LENGTH, MAX_OUTPUT_BLOCKS, create_info_page,
 )
 from ase2sprkkr_gui.gui.dialogs.run_results import CompletedRunPages
+from ase2sprkkr_gui.gui.misc.background_task import start_future
 from ase2sprkkr_gui.gui.misc.resources import icon_path
 
 
@@ -68,7 +70,7 @@ class RunMonitorWindow(QDialog):
     """
 
     refreshed = pyqtSignal(str)
-    _background_finished = pyqtSignal(str, object, object, object)
+    _background_finished = pyqtSignal(str, object, object)
 
     def __init__(
         self,
@@ -341,29 +343,20 @@ class RunMonitorWindow(QDialog):
             return
         self._background_operations[name] = Event()
 
-        def run():
-            result, error = None, None
-            try:
-                result = operation()
-            except BaseException as exc:
-                # A worker must deliver a completion even for cancellation
-                # (asyncio.CancelledError is not an Exception).
-                logger.exception("Background operation %s failed", name)
-                error = exc
-            finally:
-                self._background_finished.emit(name, finished, result, error)
+        future = Future()
+        future.add_done_callback(
+            lambda completed: self._background_finished.emit(name, finished, completed)
+        )
+        start_future(future, operation, name=name, thread_factory=self._background_thread_factory)
 
-        try:
-            self._background_thread_factory(target=run, name=name, daemon=True).start()
-        except Exception as exc:
-            logger.exception("Could not start background operation %s", name)
-            self._on_background_finished(name, finished, None, exc)
-
-    @pyqtSlot(str, object, object, object)
-    def _on_background_finished(self, name: str, finished, result, error) -> None:
+    @pyqtSlot(str, object, object)
+    def _on_background_finished(self, name: str, finished, future) -> None:
         done = self._background_operations.pop(name)
         try:
-            finished(result, error)
+            error = future.exception()
+            if error is not None:
+                logger.error("Background operation %s failed: %s", name, error)
+            finished(future.result() if error is None else None, error)
         except Exception:
             logger.exception("Could not display background operation %s result", name)
         finally:

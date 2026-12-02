@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import sys
-import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
@@ -48,24 +47,21 @@ class _Entry:
     version: tuple[Any, ...]
     value: Any
     size: int
-    timestamp: float
 
 
 class ResultLRU:
-    """Cache only completed parsed results, bounded by count, bytes, and age."""
+    """Cache only completed parsed results, bounded by count and estimated bytes."""
 
     def __init__(
         self,
         *,
         max_entries: int = 1024,
         max_bytes: int = 512 * 1024 * 1024,
-        max_age_seconds: float = 600,
     ) -> None:
-        if max_entries < 1 or max_bytes < 1 or max_age_seconds <= 0:
+        if max_entries < 1 or max_bytes < 1:
             raise ValueError("Cache limits must be positive")
         self.max_entries = max_entries
         self.max_bytes = max_bytes
-        self.max_age_seconds = max_age_seconds
         self._entries: OrderedDict[str, _Entry] = OrderedDict()
         self._bytes = 0
 
@@ -82,7 +78,7 @@ class ResultLRU:
         entry = self._entries.get(key)
         if entry is None:
             return False, None
-        if entry.version != version or time.monotonic() - entry.timestamp > self.max_age_seconds:
+        if entry.version != version:
             self.invalidate(key)
             return False, None
         self._entries.move_to_end(key)
@@ -93,7 +89,7 @@ class ResultLRU:
         self.invalidate(key)
         if size > self.max_bytes:
             return False
-        self._entries[key] = _Entry(version, result, size, time.monotonic())
+        self._entries[key] = _Entry(version, result, size)
         self._bytes += size
         while len(self._entries) > self.max_entries or self._bytes > self.max_bytes:
             _, evicted = self._entries.popitem(last=False)
