@@ -51,9 +51,7 @@ def _load_state_version(
     else:
         snapshot = state.structure_snapshot
         host = snapshot.info.get("sprkkr_embedding_host") if snapshot is not None else None
-    if host is not None:
-        return load_potential_version(state.potential_path, version, embedding_host=host)
-    return load_potential_version(state.potential_path, version)
+    return load_potential_version(state.potential_path, version, embedding_host=host)
 
 
 def resolve_historical_state(

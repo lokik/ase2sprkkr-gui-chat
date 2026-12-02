@@ -5,9 +5,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from ase2sprkkr_gui.gui.application.result_action_policy import (
     NewCalculationSource,
-    ResultActionAvailability,
     new_calculation_source,
-    result_action_availability,
 )
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_record, present_result_tree
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -67,28 +65,15 @@ class ResultActionsPresenter(QObject):
             current_state_id=self._controller.state_id,
         ))
 
-    def action_availability(self, result_id: int) -> ResultActionAvailability:
-        """Resolve actions again at intent time to avoid stale UI decisions."""
-        try:
-            record = self._controller.result_store.result(result_id)
-        except KeyError:
-            return ResultActionAvailability()
-        return result_action_availability(
-            self._controller.result_store,
-            record,
-            current_structure_id=self._controller.structure_id,
-            current_state_id=self._controller.state_id,
-        )
-
     def _request_use_state(self, result_id: int) -> None:
-        action = self.action_availability(result_id).use_state
+        action = self._widget.presented_actions(result_id).use_state
         if action is None:
             self.refresh()
             return
         self.useStateRequested.emit(result_id, action.expected_potential)
 
     def _request_recompute(self, result_id: int) -> None:
-        if self.action_availability(result_id).recompute is None:
+        if self._widget.presented_actions(result_id).recompute is None:
             self.refresh()
             return
         self.recomputeRequested.emit(result_id)
