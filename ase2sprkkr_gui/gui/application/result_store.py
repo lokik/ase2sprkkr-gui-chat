@@ -271,46 +271,11 @@ class ResultStore:
             return None
         return self._results[result_ids[-1]]
 
-    def _prepare_structure_state(
+    def _prepare_state(
         self,
-        atoms: Any,
+        parent: CalculationStateRecord | None,
         *,
-        potential_path: str | None,
-        potential_version: FileVersion | None = None,
-        source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
-        empty_spheres: EmptySpheresState | None = None,
-        produced_by_result_id: int | None = None,
-        potential_source_result_id: int | None = None,
-    ) -> _PreparedState:
-        formula = structure_formula(atoms) or type(atoms).__name__
-        snapshot = _state_snapshot(atoms, potential_version, source_dependencies)
-        source_result_id = (
-            potential_source_result_id
-            if potential_version is not None and potential_version.available
-            else None
-        )
-        structure = StructureRecord(len(self._structures) + 1, formula)
-        state_id = len(self._states) + 1
-        state = CalculationStateRecord(
-            id=state_id,
-            structure_id=structure.id,
-            parent_id=None,
-            branch_id=state_id,
-            potential_path=potential_path,
-            potential_version=potential_version,
-            structure_snapshot=snapshot,
-            empty_spheres=empty_spheres,
-            produced_by_result_id=produced_by_result_id,
-            potential_source_result_id=source_result_id,
-            source_dependencies=source_dependencies,
-        )
-        return _PreparedState(state=state, structure=structure)
-
-    def _prepare_child_state(
-        self,
-        parent: CalculationStateRecord,
-        *,
-        potential_path: str | None | object = _KEEP_POTENTIAL,
+        potential_path: str | None | object,
         potential_version: FileVersion | None = None,
         source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
         atoms: Any | None = None,
@@ -320,7 +285,7 @@ class ResultStore:
         new_branch: bool = False,
     ) -> _PreparedState:
         if potential_path is _KEEP_POTENTIAL:
-            if potential_version is not None or source_dependencies is not None:
+            if parent is None or potential_version is not None or source_dependencies is not None:
                 raise AssertionError("Explicit potential identity requires an explicit path.")
             potential_path = parent.potential_path
             potential_version = parent.potential_version
@@ -331,38 +296,46 @@ class ResultStore:
         if potential_version is None or not potential_version.available:
             potential_source_result_id = None
 
+        structure = None
+        if parent is None:
+            if atoms is None:
+                raise ValueError("A new structure state requires atoms.")
+            formula = structure_formula(atoms) or type(atoms).__name__
         snapshot = _state_snapshot(
             parent.structure_snapshot if atoms is None else atoms,
             potential_version, source_dependencies,
         )
         state_id = len(self._states) + 1
-        branch_id = state_id if new_branch or parent.id in self._continued_states else parent.branch_id
+        if parent is None:
+            structure = StructureRecord(len(self._structures) + 1, formula)
+            structure_id, parent_id, branch_id = structure.id, None, state_id
+        else:
+            structure_id, parent_id = parent.structure_id, parent.id
+            branch_id = state_id if new_branch or parent_id in self._continued_states else parent.branch_id
+        if empty_spheres is _KEEP_EMPTY_SPHERES:
+            empty_spheres = parent.empty_spheres if parent is not None else None
         state = CalculationStateRecord(
             id=state_id,
-            structure_id=parent.structure_id,
-            parent_id=parent.id,
+            structure_id=structure_id,
+            parent_id=parent_id,
             branch_id=branch_id,
             potential_path=potential_path,
             potential_version=potential_version,
             structure_snapshot=snapshot,
-            empty_spheres=parent.empty_spheres if empty_spheres is _KEEP_EMPTY_SPHERES else empty_spheres,
+            empty_spheres=empty_spheres,
             produced_by_result_id=produced_by_result_id,
             potential_source_result_id=potential_source_result_id,
             source_dependencies=source_dependencies,
         )
-        return _PreparedState(state=state)
+        return _PreparedState(state=state, structure=structure)
 
     def _commit_prepared_state(self, prepared: _PreparedState) -> None:
         state, structure = prepared.state, prepared.structure
         if state.id != len(self._states) + 1:
             raise AssertionError("Prepared state no longer matches the store state counter.")
         if structure is not None:
-            if structure.id != len(self._structures) + 1 or state.structure_id != structure.id:
+            if structure.id != len(self._structures) + 1:
                 raise AssertionError("Prepared structure no longer matches the store.")
-        elif state.structure_id not in self._structures:
-            raise AssertionError("Prepared state belongs to an unknown structure.")
-
-        if structure is not None:
             self._structures[structure.id] = structure
         if state.branch_id == state.id:
             self._structure_branches.setdefault(state.structure_id, []).append(state.branch_id)
@@ -379,8 +352,9 @@ class ResultStore:
         source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
         empty_spheres: EmptySpheresState | None = None,
     ) -> tuple[int, int]:
-        prepared = self._prepare_structure_state(
-            atoms,
+        prepared = self._prepare_state(
+            None,
+            atoms=atoms,
             potential_path=potential_path,
             potential_version=potential_version,
             source_dependencies=source_dependencies,
@@ -400,7 +374,7 @@ class ResultStore:
         empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
         new_branch: bool = False,
     ) -> int:
-        prepared = self._prepare_child_state(
+        prepared = self._prepare_state(
             self.state(parent_id),
             potential_path=potential_path,
             potential_version=potential_version,
@@ -411,30 +385,6 @@ class ResultStore:
         )
         self._commit_prepared_state(prepared)
         return prepared.state.id
-
-    def _commit_result(
-        self,
-        record: ResultRecord,
-        *,
-        prepared_state: _PreparedState | None = None,
-    ) -> None:
-        if record.id != len(self._results) + 1:
-            raise AssertionError(
-                "Prepared result no longer matches the store result counter."
-            )
-        if prepared_state is not None:
-            if prepared_state.state.id not in (record.input_state_id, record.output_state_id):
-                raise AssertionError("Prepared result does not reference its prepared state.")
-            self._commit_prepared_state(prepared_state)
-        self._results[record.id] = record
-
-        state_id = record.output_state_id or record.input_state_id
-        if record.imported:
-            self._imported_result_ids_by_directory.setdefault(record.directory, []).append(record.id)
-        elif state_id is None:
-            self._unstructured_result_ids.append(record.id)
-        if state_id is not None:
-            self._result_ids_by_state.setdefault(state_id, []).append(record.id)
 
     def add_result(
         self,
@@ -505,36 +455,21 @@ class ResultStore:
             result.produces_potential and output_atoms is not None
         ) or output_empty_spheres is not _KEEP_EMPTY_SPHERES
         if produces_state or (imported and output_atoms is not None):
-            if input_state is None:
-                if output_atoms is None:
-                    raise ValueError("A new structure state requires atoms.")
-                prepared_state = self._prepare_structure_state(
-                    output_atoms,
-                    potential_path=output_potential_path,
-                    potential_version=output_potential_version,
-                    source_dependencies=source_dependencies or (),
-                    empty_spheres=None if output_empty_spheres is _KEEP_EMPTY_SPHERES else output_empty_spheres,
-                    produced_by_result_id=result_id if produces_state else None,
-                    potential_source_result_id=potential_source_result_id,
-                )
-                structure_id = prepared_state.state.structure_id
-            else:
-                child_potential: str | None | object = output_potential_path
-                if (
-                    output_atoms is None
-                    and output_potential_path == input_state.potential_path
-                ):
-                    child_potential = _KEEP_POTENTIAL
-                prepared_state = self._prepare_child_state(
-                    input_state,
-                    potential_path=child_potential,
-                    potential_version=output_potential_version,
-                    source_dependencies=source_dependencies,
-                    atoms=output_atoms,
-                    empty_spheres=output_empty_spheres,
-                    produced_by_result_id=result_id,
-                    potential_source_result_id=potential_source_result_id,
-                )
+            child_potential = output_potential_path
+            if (input_state is not None and output_atoms is None
+                    and output_potential_path == input_state.potential_path):
+                child_potential = _KEEP_POTENTIAL
+            prepared_state = self._prepare_state(
+                input_state,
+                potential_path=child_potential,
+                potential_version=output_potential_version,
+                source_dependencies=source_dependencies,
+                atoms=output_atoms,
+                empty_spheres=output_empty_spheres,
+                produced_by_result_id=result_id if produces_state else None,
+                potential_source_result_id=potential_source_result_id,
+            )
+            structure_id = prepared_state.state.structure_id
             if produces_state:
                 output_state_id = prepared_state.state.id
             else:
@@ -559,7 +494,21 @@ class ResultStore:
             potential_path=potential_path,
             imported=imported,
         )
-        self._commit_result(record, prepared_state=prepared_state)
+        if record.id != len(self._results) + 1:
+            raise AssertionError(
+                "Prepared result no longer matches the store result counter."
+            )
+        if prepared_state is not None:
+            self._commit_prepared_state(prepared_state)
+        self._results[record.id] = record
+
+        state_id = record.output_state_id or record.input_state_id
+        if record.imported:
+            self._imported_result_ids_by_directory.setdefault(record.directory, []).append(record.id)
+        elif state_id is None:
+            self._unstructured_result_ids.append(record.id)
+        if state_id is not None:
+            self._result_ids_by_state.setdefault(state_id, []).append(record.id)
         return record
 
     def add_external_result(
