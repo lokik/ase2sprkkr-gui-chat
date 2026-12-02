@@ -98,14 +98,11 @@ class CalculationRequest:
 
 @dataclass(frozen=True)
 class ResultAdoption:
-    """Artifacts and workspace effect of recording a completed result."""
+    """Published result and its final loading diagnostics."""
 
-    output_path: Path | None = None
-    potential_path: Path | None = None
-    potential_error: Exception | None = None
-    input_parameters_error: Exception | None = None
+    loaded: LoadedResult
+    record: ResultRecord
     workspace_updated: bool = False
-    record: ResultRecord | None = None
 
 
 class WorkspaceController(QObject):
@@ -784,22 +781,6 @@ class WorkspaceController(QObject):
             expected_active_project_generation=expected_active_project_generation,
         )
 
-    @staticmethod
-    def _result_adoption(
-        loaded: LoadedResult,
-        *,
-        record: ResultRecord | None = None,
-        workspace_updated: bool = False,
-    ) -> ResultAdoption:
-        return ResultAdoption(
-            output_path=loaded.output_path,
-            potential_path=loaded.potential_path,
-            potential_error=loaded.potential_error,
-            input_parameters_error=loaded.input_parameters_error,
-            workspace_updated=workspace_updated,
-            record=record,
-        )
-
     def _publish_structure(self, atoms) -> None:
         self.structureChanged.emit(atoms)
         self.resultViewChanged.emit(None)
@@ -869,7 +850,7 @@ class WorkspaceController(QObject):
             len(self._results) != previous_count,
             record.id if select_result else None,
         )
-        return self._result_adoption(loaded, record=record)
+        return ResultAdoption(loaded, record)
 
     def adopt_calculation_result(
         self,
@@ -919,11 +900,7 @@ class WorkspaceController(QObject):
             self._publish_structure(loaded.atoms)
         else:
             self.resultViewChanged.emit(None)
-        return self._result_adoption(
-            loaded,
-            record=record,
-            workspace_updated=workspace_updated,
-        )
+        return ResultAdoption(loaded, record, workspace_updated)
 
     def use_result_state(
         self,

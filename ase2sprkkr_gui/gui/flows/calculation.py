@@ -253,18 +253,19 @@ def run_calculation(
             adoption = (controller.adopt_calculation_result(loaded, request=request)
                         if on_result_loaded is None else
                         on_result_loaded(loaded, request))
+            loaded = adoption.loaded
             recent_files.remember_result(
-                adoption.output_path,
+                loaded.output_path,
                 potential_path=(
-                    adoption.potential_path if adoption.potential_error is None else None
+                    loaded.potential_path if loaded.potential_error is None else None
                 ),
             )
-            if adoption.potential_error is not None:
+            if loaded.potential_error is not None:
                 QMessageBox.warning(
                     parent,
                     "Potential Load Warning",
                     "The calculation finished and was recorded, but its potential "
-                    f"could not be loaded:\n{adoption.potential_error}",
+                    f"could not be loaded:\n{loaded.potential_error}",
                 )
 
         try:
