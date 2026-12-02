@@ -31,7 +31,6 @@ from ase2sprkkr_gui.gui.application.run_file_deletion import FileDeletionPlan
 from ase2sprkkr_gui.gui.application.run_file_cleanup import (
     referenced_file_deletion as plan_referenced_file_deletion,
     remote_file_review as inspect_remote_file_review,
-    capture_remote_cleanup as prepare_remote_file_cleanup,
     cleanup_remote_files as perform_remote_file_cleanup,
     delete_confirmed_local_files,
 )
@@ -437,12 +436,6 @@ class PersistentJobSource:
     def remote_file_review(self, job_id: str) -> FileDeletionPlan:
         manager, run_id = self._target(str(job_id))
         return inspect_remote_file_review(
-            manager, run_id, self.job(str(job_id)),
-        )
-
-    def capture_remote_cleanup(self, job_id: str) -> Any:
-        manager, run_id = self._target(str(job_id))
-        return prepare_remote_file_cleanup(
             manager, run_id, self.job(str(job_id)),
         )
 

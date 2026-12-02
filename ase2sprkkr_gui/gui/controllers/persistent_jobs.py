@@ -506,17 +506,11 @@ class PersistentJobsController(QObject):
         finally:
             dialog.deleteLater()
 
-        remote_record = None
-        if remote is not None:
-            try:
-                remote_record = self._source.capture_remote_cleanup(job_id)
-            except Exception as exc:  # noqa: BLE001 - optional SSH cleanup
-                logger.warning("Cannot prepare remote cleanup for %s: %s", job_id, exc)
         kwargs = {"force": active}
         if local is not None:
             kwargs["confirmed"] = local
         try:
-            run_modal_task(
+            removed = run_modal_task(
                 view,
                 lambda: self._source.forget(job_id, **kwargs),
                 title="Removing Calculation Record",
@@ -531,11 +525,11 @@ class PersistentJobsController(QObject):
 
         # Only after local cleanup and history removal succeeded. SSH errors
         # never propagate back into this workflow, including lost connections.
-        if remote_record is not None:
+        if remote is not None and removed is not None:
             def cleanup() -> None:
                 try:
                     results = self._source.cleanup_remote_files(
-                        remote_record, remote,
+                        removed, remote,
                     )
                     for item in results:
                         logger.info(

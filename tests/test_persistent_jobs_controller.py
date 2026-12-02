@@ -841,15 +841,17 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
             pending.append(self.target)
 
     source.remote_file_review = lambda _id: remote_review
-    source.capture_remote_cleanup = lambda _id: object()
+    removed_record = object()
 
     def forget(_id, **kwargs):
         assert own.exists()
         own.unlink()
         events.append(("local", kwargs))
+        return removed_record
 
     def cleanup(*args):
         assert not own.exists()
+        assert args[0] is removed_record
         events.append(("remote", args))
         raise OSError("SSH disconnected")
 
