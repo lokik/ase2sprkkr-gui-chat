@@ -42,7 +42,7 @@ class _Source:
     history_warning = None
 
     def __init__(self):
-        self.metadata = {"first": _job("first"), "second": _job("second")}
+        self.metadata = {"first": _job("first"), "second": _job("second", "2026-11-12T10:00:00+00:00")}
         self.started = Event()
         self.release = Event()
         self.calls = []
@@ -180,7 +180,7 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     opened = []
     controller.resultOpened.connect(opened.append)
 
-    controller._refresh_result_requested(view, "first")
+    controller._load_result_requested(view, "first", refresh=True)
     assert parsed == ["first"]
     assert any(p is not None and p.values[0].value == {"name": "first"} for p in shown)
     assert not adopted and not opened
@@ -190,7 +190,7 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     assert opened == ["first"]
 
     # Refresh rereads after a previous result has been cached.
-    controller._refresh_result_requested(view, "first")
+    controller._load_result_requested(view, "first", refresh=True)
     assert parsed == ["first", "first"]
     assert adopted == [("first", {"name": "first"}, True)]
     assert opened == ["first"]
@@ -264,10 +264,9 @@ def test_unbinding_browser_stops_followup_reads_and_displays():
 def test_persistent_load_and_refresh_present_before_working_disappears(monkeypatch):
     app = QApplication.instance() or QApplication([])
     source = _Source()
-    source.release.set()
     events = []
     observations = []
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=False)
+    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
 
     def check(label):
         from PyQt6.QtCore import QThread
@@ -292,6 +291,12 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
         return original_set_result(job_id, result)
 
     monkeypatch.setattr(view, "set_result", set_result)
+    from PyQt6.QtCore import QTimer
+    from ase2sprkkr_gui.gui.misc import modal_task
+
+    assert source.started.wait(5)
+    monkeypatch.setattr(modal_task, "start_future", lambda *_a, **_kw: pytest.fail("extra modal worker"))
+    QTimer.singleShot(0, source.release.set)
     controller._load_result_requested(view, "first")
     assert "adopt" in events and "opened" in events and "present" in events
     assert all(on_gui and visible for on_gui, visible in observations)
@@ -299,7 +304,7 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
 
     events.clear()
     observations.clear()
-    controller._refresh_result_requested(view, "first")
+    controller._load_result_requested(view, "first", refresh=True)
     assert "present" in events
     assert "adopt" not in events
     assert all(on_gui and visible for on_gui, visible in observations)
@@ -325,27 +330,7 @@ def test_failed_refresh_does_not_restore_stale_cached_result(monkeypatch):
 
     source.load_result = reread
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
-    controller._refresh_result_requested(view, "first")
+    controller._load_result_requested(view, "first", refresh=True)
     assert controller.load_result("first") == {"new": "first"}
     assert attempts == ["first", "first"]
     view.close()
-
-
-def test_explicit_load_uses_selected_read_without_another_worker(monkeypatch):
-    from PyQt6.QtCore import QTimer
-    from ase2sprkkr_gui.gui.misc import modal_task
-
-    app = QApplication.instance() or QApplication([])
-    source = _Source()
-    adopted = []
-    controller = PersistentJobsController(source, result_adopter=lambda *args: adopted.append(args))
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
-    controller.bind_view(view)
-    assert source.started.wait(5)
-    monkeypatch.setattr(modal_task, "start_future", lambda *_a, **_kw: pytest.fail("extra modal worker"))
-    QTimer.singleShot(0, source.release.set)
-    controller._load_result_requested(view, "first")
-    assert [job for job, _ in source.calls] == ["first"]
-    assert adopted == [("first", {"name": "first"}, True)]
-    view.close()
-
