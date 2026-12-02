@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from kkrunner.client.file_access import deletion_candidates, inspect_remote_files, delete_remote_files
 from kkrunner.files import FileEntry
-from kkrunner.files.paths import file_references, local_path_identities, local_references
+from kkrunner.files.paths import FileReference, local_path_identities
 from kkrunner.files.transport import requires_file_transfer
 from kkrunner.runs import FailurePhase, RunManager, RunRecord, RunState
 from typing import Any
@@ -77,13 +77,12 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     if selected is not None and (selected != candidate_kinds or len(selected) != len(reviewed)):
         raise RuntimeError("Referenced files changed since confirmation; review them again")
     reference_details = _run_references(manager.file_reference_records(), ignored_run_key, describe=reviewed is None)
-    for key, imported_ref in imported.items():
+    for key, project_id in imported.items():
         if key == ignored_key:
             continue
-        refs = file_references(imported_ref.files.namespace_entries(), manifest=imported_ref.files)
-        label = f"Imported result (project {imported_ref.project_id or 'unassigned'})" if reviewed is None else None
-        for reference in local_references(refs, local_path_identities):
-            reference_details.setdefault(reference, {})["import", key] = label
+        label = f"Imported result (project {project_id or 'unassigned'})" if reviewed is None else None
+        for path in local_path_identities(key.split("::", 1)[0]):
+            reference_details.setdefault(FileReference(path), {})["import", key] = label
     if reviewed is not None:
         return classify_deletion(reviewed, reference_details)
     return plan_file_deletion(candidate_kinds, references=reference_details, host=host)

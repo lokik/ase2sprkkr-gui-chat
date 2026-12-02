@@ -6,7 +6,6 @@ from threading import RLock
 from dataclasses import replace
 
 import pytest
-from ase2sprkkr.outputs import TaskResult
 from kkrunner.backends import BackendConfig
 from kkrunner.targets import SshTarget
 from kkrunner.targets.implementations.unavailable import UnavailableTarget
@@ -209,44 +208,27 @@ def test_run_record_only_keeps_referenced_files(tmp_path, make_job_source):
     assert "first" not in store.records
 
 
-def test_imported_result_can_delete_its_file_but_not_other_references(tmp_path, make_job_source):
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    output = tmp_path / "old.out"
-    output.write_text("imported")
-    assign(
-        projects, [SimpleNamespace(files=TaskResult(None, None, output.parent, output_file=output, task_name="DOS").to_file_manifest())],
-        project.id,
-    )
-    source, _store = _source(make_job_source, projects=projects)
-    imported = next(job for job in source.jobs() if job.imported_path is not None)
-    plan = source.referenced_file_deletion(imported.id)
-    assert _paths(plan, kind="file", shared=False) == (str(output),)
-    source.forget(
-        imported.id,
-        confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
-    )
-    assert not output.exists()
-    assert source.job(imported.id) is None
-
-
-def test_imported_reference_cannot_delete_a_tracked_runs_file(tmp_path, make_job_source):
+def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, make_job_source):
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Project")
     output = tmp_path / "saved.out"
     output.write_text("run")
-    assign(
-        projects, [SimpleNamespace(files=TaskResult(None, None, output.parent, output_file=output, task_name="DOS").to_file_manifest())],
-        project.id,
-    )
+    assign(projects, [SimpleNamespace(output_path=output, output_version=None)], project.id)
     run = _record("run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output)),), stdout_index=0)))
-    source, _store = _source(make_job_source, run, projects=projects)
+    source, _ = _source(make_job_source, run, projects=projects)
     imported = next(job for job in source.jobs() if job.imported_path is not None)
-    plan = source.referenced_file_deletion(imported.id)
-    assert _paths(plan, kind="file", shared=False) == ()
-    assert _paths(plan, kind="file", shared=True) == (str(output),)
-    source.forget(imported.id)
+
+    tracked_plan = source.referenced_file_deletion(run.id)
+    imported_plan = source.referenced_file_deletion(imported.id)
+    assert tracked_plan.referrers(str(output)) == (f"Imported result (project {project.id})",)
+    assert _paths(imported_plan, shared=True) == (str(output),)
+    source.forget(run.id)
     assert output.exists()
+    plan = source.referenced_file_deletion(imported.id)
+    assert _paths(plan, shared=False) == (str(output),)
+    source.forget(imported.id, confirmed=plan.confirmed((str(output),)))
+    assert not output.exists()
+    assert source.job(imported.id) is None
 
 
 def test_file_changed_since_confirmation_cannot_be_deleted(tmp_path, make_job_source):
