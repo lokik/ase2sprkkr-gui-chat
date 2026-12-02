@@ -182,49 +182,6 @@ def run_calculation(
             if answer != QMessageBox.StandardButton.Yes:
                 return None
 
-    identification = initial_identification
-    project_id = controller.active_project_id
-    prepare_only = False
-    clear_cache = request.clear_cache if request_override is not None else initial_clear_cache
-    directory = controller.directory or request.directory
-    if select_profile:
-        # Resolve the directory only after input-parameter editing. Cancelling
-        # execution setup must not change the workspace.
-        directory_generation = controller.directory_generation
-        project_generation = controller.active_project_generation
-        initial_directory = controller.directory if restore_run_directory else request.directory or controller.directory
-        accepted, profile_name, identification, directory, project_id, prepare_only, clear_cache = _select_profile(
-            parent,
-            input_parameters=request.input_parameters,
-            directory=initial_directory,
-            project_repository=project_repository,
-            active_project_id=project_id,
-            position_like_window=position_like_window,
-            selected_profile_name=profile_name,
-            initial_identification=initial_identification,
-            initial_clear_cache=clear_cache,
-            directory_is_explicit=restore_run_directory,
-        )
-        if not accepted or not directory:
-            return None
-        # Selecting a project for a run also makes it the active project.
-        # An explicit "Unassigned" selection clears the active project.
-        if not document_change_applied(
-            parent,
-            controller.set_calculation_context(
-                directory,
-                project_id,
-                expected_directory_generation=directory_generation,
-                expected_active_project_generation=project_generation,
-            ),
-        ):
-            return None
-
-    if not directory:
-        return None
-    _apply_run_identification(request.input_parameters, identification)
-    request = replace(request, directory=directory, clear_cache=clear_cache)
-
     def input_written(input_file: str | None) -> None:
         # Only the revision written by this request becomes saved.
         if submitted_input_generation is not None:
@@ -232,89 +189,122 @@ def run_calculation(
         if input_file is not None:
             recent_files.remember("input", input_file)
 
-    if prepare_only:
-        execution = SprkkrExecution(
-            request, RunCancellation(), profile_name=profile_name,
-            execution_manager=preparation_manager,
+    def launch(request, profile_name, identification, directory, project_id,
+               clear_cache, restore_run_directory):
+        prepare_only = False
+        if select_profile:
+            # Resolve the directory only after input-parameter editing. Cancelling
+            # execution setup must not change the workspace.
+            directory_generation = controller.directory_generation
+            project_generation = controller.active_project_generation
+            accepted, profile_name, identification, directory, project_id, prepare_only, clear_cache = _select_profile(
+                parent,
+                input_parameters=request.input_parameters,
+                directory=directory,
+                project_repository=project_repository,
+                active_project_id=project_id,
+                position_like_window=position_like_window,
+                selected_profile_name=profile_name,
+                initial_identification=identification,
+                initial_clear_cache=clear_cache,
+                directory_is_explicit=restore_run_directory,
+            )
+            if not accepted or not directory:
+                return None
+            # Selecting a project for a run also makes it the active project.
+            # An explicit "Unassigned" selection clears the active project.
+            if not document_change_applied(
+                parent,
+                controller.set_calculation_context(
+                    directory,
+                    project_id,
+                    expected_directory_generation=directory_generation,
+                    expected_active_project_generation=project_generation,
+                ),
+            ):
+                return None
+
+        if not directory:
+            return None
+        _apply_run_identification(request.input_parameters, identification)
+        request = replace(request, directory=directory, clear_cache=clear_cache)
+
+        if prepare_only:
+            execution = SprkkrExecution(
+                request, RunCancellation(), profile_name=profile_name,
+                execution_manager=preparation_manager,
+            )
+            try:
+                written, input_file, host_file, _output_file = execution.prepare_files()
+            except Exception as exc:  # noqa: BLE001 - native writers expose varied errors
+                QMessageBox.critical(parent, "Save SPR-KKR Files Failed", str(exc))
+                return None
+            cluster_file = written.CONTROL.POTFIL_CLU()
+            additional = f"\nCluster potential: {cluster_file}" if cluster_file else ""
+            input_written(input_file)
+            QMessageBox.information(
+                parent, "SPR-KKR Files Prepared",
+                f"Input: {input_file}\nHost potential: {host_file}{additional}\n"
+                "No calculation was started.",
+            )
+            return None
+
+        def finished(loaded) -> None:
+            adoption = (controller.adopt_calculation_result(loaded, request=request)
+                        if on_result_loaded is None else
+                        on_result_loaded(loaded, request))
+            recent_files.remember_result(
+                adoption.output_path,
+                potential_path=(
+                    adoption.potential_path if adoption.potential_error is None else None
+                ),
+            )
+            if adoption.potential_error is not None:
+                QMessageBox.warning(
+                    parent,
+                    "Potential Load Warning",
+                    "The calculation finished and was recorded, but its potential "
+                    f"could not be loaded:\n{adoption.potential_error}",
+                )
+
+        try:
+            profile_fields = profile_summary_fields(profile_name)
+        except (KeyError, TypeError, ValueError):
+            profile_fields = None
+
+        def back_to_run_setup() -> None:
+            retry = replace(request, input_parameters=request.input_parameters.copy(copy_values=True))
+            launch(retry, profile_name, identification, directory, project_id, clear_cache, True)
+
+        window = SprkkrRunWindow(
+            request=request,
+            profile_name=profile_name,
+            profile_fields=profile_fields,
+            project_id=project_id,
+            parent=None if track_launch_monitor is not None else parent,
+            on_finished=finished,
+            on_submitted=input_written,
+            on_back_to_setup=back_to_run_setup if select_profile else None,
         )
         try:
-            written, input_file, host_file, _output_file = execution.prepare_files()
-        except Exception as exc:  # noqa: BLE001 - native writers expose varied errors
-            QMessageBox.critical(parent, "Save SPR-KKR Files Failed", str(exc))
-            return None
-        cluster_file = written.CONTROL.POTFIL_CLU()
-        additional = f"\nCluster potential: {cluster_file}" if cluster_file else ""
-        input_written(input_file)
-        QMessageBox.information(
-            parent, "SPR-KKR Files Prepared",
-            f"Input: {input_file}\nHost potential: {host_file}{additional}\n"
-            "No calculation was started.",
-        )
-        return None
+            if track_launch_monitor is not None:
+                track_launch_monitor(window)
+            _position_like_window(window, position_like_window)
+            window.show()
+            window.start()
+        except BaseException:
+            window.close()
+            raise
+        return window
 
-    def finished(loaded) -> None:
-        adoption = (controller.adopt_calculation_result(loaded, request=request)
-                    if on_result_loaded is None else
-                    on_result_loaded(loaded, request))
-        recent_files.remember_result(
-            adoption.output_path,
-            potential_path=(
-                adoption.potential_path if adoption.potential_error is None else None
-            ),
-        )
-        if adoption.potential_error is not None:
-            QMessageBox.warning(
-                parent,
-                "Potential Load Warning",
-                "The calculation finished and was recorded, but its potential "
-                f"could not be loaded:\n{adoption.potential_error}",
-            )
-
-    try:
-        profile_fields = profile_summary_fields(profile_name)
-    except (KeyError, TypeError, ValueError):
-        profile_fields = None
-
-    def back_to_run_setup() -> None:
-        # Submission was rejected before the new job started. Open the
-        # normal setup dialog again, without discarding the user's last choices.
-        # The run identifiers were request-only overrides, not workspace edits.
-        run_calculation(
-            controller,
-            recent_files,
-            parent,
-            profile_name=profile_name,
-            position_like_window=position_like_window,
-            initial_identification=identification,
-            initial_clear_cache=clear_cache,
-            restore_run_directory=True,
-            track_launch_monitor=track_launch_monitor,
-            project_repository=project_repository,
-            preparation_manager=preparation_manager,
-            request_override=request_override,
-            on_result_loaded=on_result_loaded,
-        )
-
-    window = SprkkrRunWindow(
-        request=request,
-        profile_name=profile_name,
-        profile_fields=profile_fields,
-        project_id=project_id,
-        parent=None if track_launch_monitor is not None else parent,
-        on_finished=finished,
-        on_submitted=input_written,
-        on_back_to_setup=back_to_run_setup if select_profile else None,
+    return launch(
+        request, profile_name, initial_identification,
+        (request.directory or controller.directory) if select_profile and not restore_run_directory
+        else (controller.directory or request.directory),
+        controller.active_project_id,
+        request.clear_cache if request_override is not None else initial_clear_cache,
+        restore_run_directory,
     )
-    try:
-        if track_launch_monitor is not None:
-            track_launch_monitor(window)
-        _position_like_window(window, position_like_window)
-        window.show()
-        window.start()
-    except BaseException:
-        window.close()
-        raise
-    return window
 
 
 def _one_off_task_request(
@@ -385,7 +375,8 @@ def configure_and_run_task(
 
     if parameters is None:
         return None
-    if controller.structure_kind() == "0d" and not controller.can_run_embedding():
+    if (controller.structure_kind() == "0d" and not controller.can_run_embedding()
+            and controller.structure_generation == structure_generation):
         # The Guided SCF command remains visible for clusters built from ASE
         # geometry. Resolve the external native host only after the user has
         # accepted the parameter editor, without launching a periodic binary.
