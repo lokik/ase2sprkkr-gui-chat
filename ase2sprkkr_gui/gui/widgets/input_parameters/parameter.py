@@ -41,7 +41,6 @@ class ParameterEditor(QWidget):
         self.page_id = page_id
         self.atoms = atoms
         self._disabled_reason = ""
-        self._presentation_help = ""
         self.binding = create_field_binding(session, placement, page_id)
 
         layout = QHBoxLayout(self)
@@ -107,8 +106,6 @@ class ParameterEditor(QWidget):
 
     def _update_tooltip(self) -> None:
         tooltip = self._base_tooltip
-        if self._presentation_help:
-            tooltip += f"\n\n{self._presentation_help}"
         if self._disabled_reason:
             tooltip += f"\n\nDisabled: {self._disabled_reason}"
         if self.error:
@@ -119,13 +116,10 @@ class ParameterEditor(QWidget):
     def set_parameter_enabled(self, enabled: bool, reason: str | None = None) -> None:
         """Disable interaction with an explanation, retaining the underlying value."""
         self.control.setEnabled(enabled)
-        self._disabled_reason = "" if enabled else reason or ""
-        self._update_tooltip()
-
-    def set_presentation_help(self, text: str | None) -> None:
-        """Add rule-derived help without replacing validation or option help."""
-        self._presentation_help = text or ""
-        self._update_tooltip()
+        reason = "" if enabled else reason or ""
+        if self._disabled_reason != reason:
+            self._disabled_reason = reason
+            self._update_tooltip()
 
     def focus_for_history(self, path: InputParameterPath, index: int | None) -> None:
         """Focus the value restored by Undo/Redo without exposing editor internals."""
