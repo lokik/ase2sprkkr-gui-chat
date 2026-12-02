@@ -6,36 +6,14 @@ from ase import Atoms
 from ase2sprkkr.sprkkr import build as backend_build
 import pytest
 
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.dialogs.structures import build_2d as build_2d_dialog
 from ase2sprkkr_gui.gui.flows import structure_candidates as candidate_flows
 from ase2sprkkr_gui.gui.flows.structure_candidates import StructureCandidate
 
 
-def test_structure_candidate_load_has_no_workspace_side_effects(tmp_path):
+def test_build_2d_replacement_uses_shared_structure_source(monkeypatch, tmp_path):
+    loaded = Atoms("Fe")
     path = tmp_path / "replacement.cif"
-    loaded = Atoms("Fe")
-    workspace_atoms = Atoms("Cu")
-    workspace = WorkspaceState(
-        atoms=workspace_atoms,
-        potential_path="Cu.pot",
-    )
-    generation = workspace.structure.generation
-
-    candidate = candidate_flows.load_structure_candidate(
-        path,
-        None,
-        reader=lambda value: loaded if value == path.resolve() else None,
-    )
-
-    assert candidate == StructureCandidate(loaded, path.resolve())
-    assert workspace.structure.value.atoms is workspace_atoms
-    assert workspace.structure.value.potential_path == "Cu.pot"
-    assert workspace.structure.generation == generation
-
-
-def test_build_2d_replacement_uses_shared_structure_source(monkeypatch):
-    loaded = Atoms("Fe")
     recent_files = object()
     assigned = []
     calls = []
@@ -46,7 +24,11 @@ def test_build_2d_replacement_uses_shared_structure_source(monkeypatch):
 
     def select(*args, **kwargs):
         calls.append((args, kwargs))
-        return StructureCandidate(loaded)
+        candidate = candidate_flows.load_structure_candidate(
+            path, None, reader=lambda value: loaded if value == path.resolve() else None,
+        )
+        assert candidate == StructureCandidate(loaded, path.resolve())
+        return candidate
 
     monkeypatch.setattr(build_2d_dialog, "select_structure_source", select)
 

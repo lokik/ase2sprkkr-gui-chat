@@ -26,13 +26,8 @@ from ase2sprkkr_gui.gui.workflow.scf_status import (
 )
 def test_backend_scf_status_is_translated_once(status, expected):
     assert classify_scf_progress(status, converged=False) is expected
+    assert classify_scf_progress(status, converged=True) is ScfProgress.CONVERGED
+    if expected is ScfProgress.UNKNOWN:
+        assert scf_progress_label(expected, status) == "FUTURE-STATUS"
 
 
-def test_explicit_convergence_overrides_backend_progress_string():
-    assert classify_scf_progress("ITR", converged=True) is ScfProgress.CONVERGED
-
-
-def test_unknown_backend_status_remains_visible_without_becoming_policy():
-    progress = classify_scf_progress("future-status", converged=False)
-    assert progress is ScfProgress.UNKNOWN
-    assert scf_progress_label(progress, "future-status") == "FUTURE-STATUS"
