@@ -186,26 +186,22 @@ def test_real_kpath_atom_choices(application, symbol, lattice, expected):
         assert control.path_combo.itemText(control.path_combo.findData("1")).startswith("1: ")
         assert all(" — " not in control.path_combo.itemText(i) for i in range(control.path_combo.count()))
         assert not control.path_edit.isEnabled()
-    dialog.close()
-
-
-def test_custom_path_enablement_follows_unset_zero_and_undo(application):
-    parameters = InputParameters.create("bsfek")
-    parameters.set({"ENERGY": {"NE": [200]}, "TASK": {"KPATH": 0}})
-    dialog = GuidedInputParametersDialog("bsf", parameters, atoms=bulk("Fe", "bcc", a=2.8))
-    quick, primary = dialog.editors_for(("TASK", "KPATH"))
-    assert not quick.control.path_edit.isEnabled()
-    quick.control.path_combo.setCurrentIndex(quick.control.path_combo.findData(None))
-    assert quick.control.path_edit.isEnabled() and primary.control.path_edit.isEnabled()
-    assert dialog.editors_for(("TASK", "KA"))[0].control.isEnabled()
-    dialog.session.undo_stack.undo()
-    application.processEvents()
-    assert quick.control.path_combo.currentData() == "0"
-    assert not quick.control.path_edit.isEnabled() and not primary.control.path_edit.isEnabled()
-    assert not dialog.editors_for(("TASK", "KA"))[0].control.isEnabled()
-    dialog.session.undo_stack.redo()
-    application.processEvents()
-    assert quick.control.path_edit.isEnabled() and primary.control.path_edit.isEnabled()
+    if lattice == "bcc":
+        quick = dialog.editors_for(("TASK", "KPATH"))[0]
+        quick.control.path_combo.setCurrentIndex(quick.control.path_combo.findData("0"))
+        quick, primary = dialog.editors_for(("TASK", "KPATH"))
+        assert not quick.control.path_edit.isEnabled()
+        quick.control.path_combo.setCurrentIndex(quick.control.path_combo.findData(None))
+        assert quick.control.path_edit.isEnabled() and primary.control.path_edit.isEnabled()
+        assert dialog.editors_for(("TASK", "KA"))[0].control.isEnabled()
+        dialog.session.undo_stack.undo()
+        application.processEvents()
+        assert quick.control.path_combo.currentData() == "0"
+        assert not quick.control.path_edit.isEnabled() and not primary.control.path_edit.isEnabled()
+        assert not dialog.editors_for(("TASK", "KA"))[0].control.isEnabled()
+        dialog.session.undo_stack.redo()
+        application.processEvents()
+        assert quick.control.path_edit.isEnabled() and primary.control.path_edit.isEnabled()
     dialog.close()
 
 
