@@ -141,17 +141,15 @@ def load_preset(
 
 
 def save_preset(session: InputParametersSession, parent: QWidget | None, *, scope=None) -> bool:
-    """Save explicit values, choosing task scope automatically where needed.
-
-    Qualified names let users force a particular scope, including in shared
-    JXC/DMI schemas where 'jxc' is both an IPD name and a task name.
-    """
+    """Save explicit values; a fixed management scope permits new names only."""
     store = PresetStore()
-    schema = session.working_parameters.definition_name
-    task = session.working_parameters.task_name
-    prompt = (f"Preset name for {scope}:" if scope else
-              f"Preset name (or input_parameters:{schema}.name"
-              + (f" / task:{task.lower()}.name" if task else "") + "):")
+    if scope is None:
+        parameters = session.working_parameters
+        schema, task = parameters.definition_name, parameters.task_name
+        prompt = (f"Preset name (or input_parameters:{schema}.name"
+                  + (f" / task:{task.lower()}.name" if task else "") + "):")
+    else:
+        prompt = f"Preset name for {scope}:"
     name, ok = QInputDialog.getText(parent, "Save as preset", prompt)
     if not ok or not name.strip():
         return False

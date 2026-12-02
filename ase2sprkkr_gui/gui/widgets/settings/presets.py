@@ -52,9 +52,11 @@ class PresetsSettingsPage(QFrame):
         except OSError as exc:
             QMessageBox.critical(self, "Cannot list presets", str(exc))
             names = ()
+        self.presets.blockSignals(True)
         self.presets.clear()
         self.presets.addItems(names)
         self.presets.setCurrentRow(0)
+        self.presets.blockSignals(False)
         self._selection_changed(self.presets.currentItem(), None)
 
     def _add(self):
@@ -67,15 +69,15 @@ class PresetsSettingsPage(QFrame):
                 )
                 for name in registry.names()
             )
-            if not scopes:
-                return
+        except Exception as exc:
+            QMessageBox.critical(self, "Cannot list preset scopes", str(exc))
+            return
+        if scopes:
             scope, ok = QInputDialog.getItem(
                 self, "New preset", "Choose an IPD or task:", scopes, 0, False,
             )
             if ok:
                 self._open_editor(scope)
-        except Exception as exc:
-            QMessageBox.critical(self, "Cannot open preset editor", str(exc))
 
     def _copy(self):
         item = self.presets.currentItem()
@@ -91,10 +93,11 @@ class PresetsSettingsPage(QFrame):
             if source is not None:
                 parameters.load_preset(source, load_structural_info=True, store=self.store)
             dialog = InputParametersDialog(parameters, self, preset_scope=scope)
-            if dialog.exec() == dialog.DialogCode.Accepted:
-                self._refresh()
         except Exception as exc:
             QMessageBox.critical(self, "Cannot open preset editor", str(exc))
+            return
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            self._refresh()
 
     def _remove(self):
         item = self.presets.currentItem()

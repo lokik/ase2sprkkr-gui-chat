@@ -350,6 +350,7 @@ def test_manage_presets_without_structure(tmp_path, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getText",
                         lambda *_args, **_kwargs: (next(names), True))
     warnings = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *_args: pytest.fail(str(_args[-1])))
     monkeypatch.setattr(QMessageBox, "warning",
                         lambda *_args: warnings.append(_args[-1]))
 
@@ -384,5 +385,5 @@ def test_manage_presets_without_structure(tmp_path, monkeypatch):
     assert len(store.list()) == 2
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
     page.remove_button.click()
-    assert len(store.list()) == 1
+    assert store.list() == ("task:dos.first",)
     page.close()
