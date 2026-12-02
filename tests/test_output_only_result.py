@@ -26,9 +26,24 @@ def failed_run(tmp_path):
     return manager, record
 
 
-def test_output_only_result_exposes_just_captured_output(failed_run):
-    _, record = failed_run
-    result = OutputOnlyResult(record, EOFError("Unexpected end of output"))
+def test_persistent_source_requests_backend_fallback(failed_run, make_job_source, monkeypatch):
+    manager, record = failed_run
+    source = make_job_source(manager)
+    expected = OutputOnlyResult(record, EOFError("Unexpected end of output"))
+    seen = []
+
+    def load_backend(manager, run_id, *, allow_unparsed=False):
+        seen.append((manager, run_id, allow_unparsed))
+        return expected
+
+    monkeypatch.setattr(
+        "ase2sprkkr_gui.gui.application.persistent_jobs.load_project_result",
+        load_backend,
+    )
+    result = source.load_result("run")
+    assert result is expected
+    assert seen == [(manager, "run", True)]
+
     assert result.task_name == "scf"
     assert result.return_code == 139
     assert not result.produces_potential
@@ -44,24 +59,6 @@ def test_output_only_result_exposes_just_captured_output(failed_run):
     assert presentation.values[0].name == "Output file"
     assert "captured output file only" in presentation.file_warning
     assert "Unexpected end of output" in presentation.file_warning
-
-
-def test_persistent_source_requests_backend_fallback(failed_run, make_job_source, monkeypatch):
-    manager, record = failed_run
-    source = make_job_source(manager)
-    expected = OutputOnlyResult(record, EOFError("Unexpected end of output"))
-    seen = []
-
-    def load_backend(manager, run_id, *, allow_unparsed=False):
-        seen.append((manager, run_id, allow_unparsed))
-        return expected
-
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.application.persistent_jobs.load_project_result",
-        load_backend,
-    )
-    assert source.load_result("run") is expected
-    assert seen == [(manager, "run", True)]
 
 
 @pytest.mark.parametrize("error", [ValueError("Bug"), EOFError("Truncated")])

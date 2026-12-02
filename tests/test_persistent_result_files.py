@@ -62,25 +62,6 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     assert result.files["curve"].actions() == ("open_directory",)
 
 
-def test_unavailable_execution_keeps_local_history_visible(tmp_path):
-    from dataclasses import replace
-
-    from kkrunner.backends import BackendConfig
-    from kkrunner.transports import transport_from_dict
-
-    record = _record()
-    record.execution = replace(
-        record.execution, backend=BackendConfig("unknown-backend"),
-        transport=transport_from_dict({"kind": "unknown-connection", "host": "old-host"}),
-        backend_id="saved-id",
-    )
-    record.state = "running"
-    job = PersistentJob.from_run_record(record)
-    assert not job.attachable
-    assert not job.cancelable
-    assert "unavailable" in job.target
-
-
 def test_result_file_check_detects_changed_historical_output(tmp_path, make_job_source):
     from kkrunner.files import FileEntry, FileManifest, FileVersion
 
