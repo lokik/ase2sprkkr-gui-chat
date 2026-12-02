@@ -145,25 +145,23 @@ def run_calculation(
     worker starts; standalone callers that omit it retain ordinary parent
     ownership.
     """
-    # Guided actions are not the only entry point (Expert Mode also calls this
-    # function). Never submit an embedded run against a START periodic host.
-    # A partially converged host is permitted only after explicit confirmation.
-    check_host = False
-    host_status = None
-    if request_override is not None and request_override.file_source is not None:
-        host = request_override.atoms.info.get(EMBEDDING_HOST)
-        if host is not None:
-            if not isinstance(host, PeriodicPotential):
-                QMessageBox.warning(parent, "Host Potential Required",
-                                    "Attach a periodic SPR-KKR host potential before running an embedded calculation.")
-                return None
-            check_host = True
-            host_status = host.SCF_INFO.SCFSTATUS()
-    elif request_override is None or request_override.potential is None:
-        check_host = controller.structure_kind() == "0d" and controller.can_run_embedding()
-        if check_host:
-            host_status = controller.embedding_host_scf_status()
-    if check_host:
+    submitted_input_generation = (
+        controller.input_parameters_generation if request_override is None else None
+    )
+    try:
+        request = request_override if request_override is not None else controller.create_calculation_request()
+    except CalculationNotReady:
+        return None
+
+    # Check the host belonging to this captured request, not the live workspace.
+    host = request.atoms.info.get(EMBEDDING_HOST) if request.potential is None else None
+    if host is not None:
+        if not isinstance(host, PeriodicPotential):
+            QMessageBox.warning(parent, "Host Potential Required",
+                                "Attach a periodic SPR-KKR host potential before running an embedded calculation.")
+            return None
+        status = host.SCF_INFO.SCFSTATUS()
+        host_status = str(status).strip().upper() if status is not None else None
         if host_status == "START":
             QMessageBox.information(
                 parent, "Host SCF Required",
@@ -187,27 +185,17 @@ def run_calculation(
     identification = initial_identification
     project_id = controller.active_project_id
     prepare_only = False
-    clear_cache = (
-        request_override.clear_cache if request_override is not None
-        else initial_clear_cache
-    )
+    clear_cache = request.clear_cache if request_override is not None else initial_clear_cache
+    directory = controller.directory or request.directory
     if select_profile:
         # Resolve the directory only after input-parameter editing. Cancelling
         # execution setup must not change the workspace.
-        if request_override is None and (
-            controller.atoms is None or controller.input_parameters is None
-            or controller.state_id is None
-        ):
-            return None
         directory_generation = controller.directory_generation
         project_generation = controller.active_project_generation
-        initial_directory = controller.directory
-        if request_override is not None and not restore_run_directory:
-            initial_directory = request_override.directory or initial_directory
+        initial_directory = controller.directory if restore_run_directory else request.directory or controller.directory
         accepted, profile_name, identification, directory, project_id, prepare_only, clear_cache = _select_profile(
             parent,
-            input_parameters=(request_override.input_parameters if request_override is not None
-                              else controller.input_parameters),
+            input_parameters=request.input_parameters,
             directory=initial_directory,
             project_repository=project_repository,
             active_project_id=project_id,
@@ -232,21 +220,10 @@ def run_calculation(
         ):
             return None
 
-    try:
-        request = (replace(request_override, directory=controller.directory or request_override.directory)
-                   if request_override is not None
-                   else controller.create_calculation_request())
-    except CalculationNotReady:
+    if not directory:
         return None
-    # A submitted run writes the input parameters to its calculation directory.
-    # Remember which workspace revision it came from: edits made while the
-    # calculation runs must remain unsaved. Explicit request overrides (e.g.
-    # host SCF) do not represent the workspace's input-parameter document.
-    submitted_input_generation = (
-        controller.input_parameters_generation if request_override is None else None
-    )
     _apply_run_identification(request.input_parameters, identification)
-    request = replace(request, clear_cache=clear_cache)
+    request = replace(request, directory=directory, clear_cache=clear_cache)
 
     if prepare_only:
         execution = SprkkrExecution(
