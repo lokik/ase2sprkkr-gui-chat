@@ -33,7 +33,7 @@ class FileDeletionPlan:
     def confirmed(self, paths) -> FileDeletionPlan:
         paths = set(paths)
         return FileDeletionPlan(
-            tuple(item for item in self.select() if item["path"] in paths),
+            tuple(item for item in self.observations if item["status"] == "ok" and item["path"] in paths),
             {path: refs for path, refs in self.shared_referrers.items() if path in paths},
         )
 
@@ -56,13 +56,9 @@ def classify_deletion(observations, references, *, host=None):
     return FileDeletionPlan(tuple(observations), shared, host)
 
 
-def plan_file_deletion(candidates, *, references, host=None, reviewed=None):
-    if reviewed is None:
-        reviewed = remote_file_cleanup(dict(sorted(candidates.items())))
-    else:
-        reviewed = [item if item.get("kind") == candidates.get(item["path"])
-                    else dict(item, status="skipped") for item in reviewed]
-    return classify_deletion(reviewed, references, host=host)
+def plan_file_deletion(candidates, *, references, host=None):
+    return classify_deletion(remote_file_cleanup(dict(sorted(candidates.items()))),
+                             references, host=host)
 
 
 def delete_local_files(snapshots: Iterable[dict]) -> None:

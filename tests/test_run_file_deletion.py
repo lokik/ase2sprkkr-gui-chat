@@ -780,8 +780,14 @@ def test_confirmed_cleanup_does_not_repeat_preview_or_observe_unselected_files(
         return original(kinds, **kwargs)
 
     monkeypatch.setattr(run_file_deletion, "remote_file_cleanup", observe)
-    source.forget("run",
-                  confirmed=plan.confirmed((confirmed["path"],)))
+    selection = plan.confirmed((confirmed["path"],))
+    original_manifest = record.files
+    record.files = replace(original_manifest, outputs=OutputFiles((FileEntry(local_path=str(two)),)))
+    with pytest.raises(RuntimeError, match="Referenced files changed since confirmation"):
+        source.forget("run", confirmed=selection)
+    assert not calls and one.exists() and two.exists()
+    record.files = replace(original_manifest, outputs=OutputFiles((FileEntry(local_path=str(one)),)))
+    source.forget("run", confirmed=selection)
     assert len(calls) == 1
     assert calls[0][0] == {str(one): "file"}
     assert calls[0][1]["expected"][str(one)] is confirmed
