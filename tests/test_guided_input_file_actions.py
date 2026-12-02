@@ -38,11 +38,6 @@ def test_page_navigation_responds_to_mouse_and_keyboard():
     QTest.keyClick(dialog.navigation, Qt.Key.Key_Up)
     assert dialog.navigation.currentRow() == 0
     assert dialog.pages.currentIndex() == 0
-    dialog.close()
-
-
-def test_previous_and_next_navigate_pages():
-    _app, dialog = _dialog()
     assert not dialog.previous_button.isEnabled()
     dialog.next_button.click()
     assert dialog.navigation.currentRow() == 1
@@ -52,22 +47,32 @@ def test_previous_and_next_navigate_pages():
     dialog.close()
 
 
-def test_save_commits_current_draft_without_accepting_or_mutating_source(monkeypatch):
-    _app, dialog = _dialog()
+def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_path, monkeypatch):
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
+
+    monkeypatch.setattr(gui_input, "validate_setup", lambda _params: None)
+    _app, dialog = _dialog(
+        calculation_unavailable_reason=lambda p: (
+            "This input needs an existing converged potential"
+            if p.SCF.NITER() != 314 else None
+        ),
+    )
     source = dialog.session.working_parameters
     original = source.SCF.NITER()
-    saved = []
-    monkeypatch.setattr(
-        gui_input, "choose_and_save_input_parameters",
-        lambda params, parent, **_options: saved.append((params, parent)) or True,
-    )
+    assert not dialog.calculate_button.isEnabled()
+    assert "converged potential" in dialog.calculate_button.toolTip()
+    assert dialog.save_input_button.isEnabled()
     assert dialog.session.set_value(("SCF", "NITER"), 314)
+    assert dialog.calculate_button.isEnabled()
+    assert "Run a calculation" in dialog.calculate_button.toolTip()
+    history = RecentFiles(tmp_path / "recent.json")
+    dialog.recent_files = history
+    target = tmp_path / "saved.inp"
+    monkeypatch.setattr(input_flows.QFileDialog, "getSaveFileName",
+                        lambda *_args, **_kwargs: (str(target), ""))
     dialog.save_input_button.click()
-    assert len(saved) == 1
-    params, parent = saved[0]
-    assert parent is dialog
-    assert params is not dialog.session.working_parameters
-    assert params.SCF.NITER() == 314
+    assert InputParameters.from_file(str(target)).SCF.NITER() == 314
+    assert history.paths("input") == (str(target.resolve()),)
     assert dialog.result() == 0
     assert source.SCF.NITER() == original
     dialog.close()
@@ -100,24 +105,6 @@ def test_save_input_uses_native_serializer_and_cancel_is_noop(monkeypatch, tmp_p
     assert path.read_text() == saved
 
 
-def test_calculate_disabled_with_reason_and_restores_after_session_edit(monkeypatch):
-    # Isolate contextual availability from native validity of an empty model.
-    monkeypatch.setattr(gui_input, "validate_setup", lambda _params: None)
-    _app, dialog = _dialog(
-        calculation_unavailable_reason=lambda p: (
-            "This input needs an existing converged potential"
-            if p.SCF.NITER() != 314 else None
-        ),
-    )
-    assert not dialog.calculate_button.isEnabled()
-    assert "converged potential" in dialog.calculate_button.toolTip()
-    assert dialog.save_input_button.isEnabled()
-    assert dialog.session.set_value(("SCF", "NITER"), 314)
-    assert dialog.calculate_button.isEnabled()
-    assert "Run a calculation" in dialog.calculate_button.toolTip()
-    dialog.close()
-
-
 def test_calculate_invalid_input_is_disabled_without_disabling_save(monkeypatch):
     from ase2sprkkr_gui.gui.input_parameters.validation import InputParametersValidationError
 
@@ -133,18 +120,3 @@ def test_calculate_invalid_input_is_disabled_without_disabling_save(monkeypatch)
 
 
 
-def test_explicit_input_save_populates_recent_history(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-
-    _app, dialog = _dialog()
-    history = RecentFiles(tmp_path / "recent.json")
-    dialog.recent_files = history
-    target = tmp_path / "saved.inp"
-    monkeypatch.setattr(
-        input_flows.QFileDialog, "getSaveFileName",
-        lambda *_args, **_kwargs: (str(target), ""),
-    )
-    dialog.save_input_button.click()
-    assert target.is_file()
-    assert history.paths("input") == (str(target.resolve()),)
-    dialog.close()

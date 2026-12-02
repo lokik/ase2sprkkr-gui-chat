@@ -29,7 +29,11 @@ def test_scaling_default_and_type_rows_undo_redo(application, task, name):
     assert not dialog.session.is_modified()
     assert control.table.verticalHeaderItem(0).text() == "Global"
     assert control.table.verticalHeaderItem(1).text() == "Type 2"
+    control.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "bad")
+    assert ("MODE", name) in dialog.form.errors
+    assert not dialog.session.is_modified()
     control.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, .6)
+    assert ("MODE", name) not in dialog.form.errors
     assert dialog.session.value(("MODE", name)) == {"def": .6, 2: .4}
     control.type_index.setValue(3)
     control.add_button.click()
@@ -43,18 +47,6 @@ def test_scaling_default_and_type_rows_undo_redo(application, task, name):
     assert dialog.session.value(("MODE", name))[3] == .2
     dialog.redo_button.click()
     assert 3 not in dialog.session.value(("MODE", name))
-    dialog.close()
-
-
-def test_scaling_invalid_draft_does_not_modify_session(application):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    control = dialog.editors_for(("MODE", "SOC"))[0].control
-    control.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "bad")
-    assert ("MODE", "SOC") in dialog.form.errors
-    assert not dialog.session.is_modified()
-    control.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, .5)
-    assert ("MODE", "SOC") not in dialog.form.errors
-    assert dialog.session.value(("MODE", "SOC"))["def"] == .5
     dialog.close()
 
 

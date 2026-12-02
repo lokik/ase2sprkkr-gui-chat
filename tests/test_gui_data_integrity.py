@@ -66,7 +66,8 @@ def test_multi_valued_cutoffs_are_visible_and_preserved(app):
     np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 4])
     assert d.session.undo_stack.count() == 0
     editor.control.setText('[3, 5]')
-    assert editor.commit()
+    np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 4])
+    assert d._commit_pending()
     np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 5])
     d.session.undo_stack.undo()
     np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 4])
