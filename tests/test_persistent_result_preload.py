@@ -322,3 +322,22 @@ def test_failed_refresh_does_not_restore_stale_cached_result(monkeypatch):
     assert controller.load_result("first") == {"new": "first"}
     assert attempts == ["first", "first"]
     view.close()
+
+
+def test_explicit_load_uses_selected_read_without_another_worker(monkeypatch):
+    from PyQt6.QtCore import QTimer
+    from ase2sprkkr_gui.gui.misc import modal_task
+
+    app = QApplication.instance() or QApplication([])
+    source = _Source()
+    adopted = []
+    controller = PersistentJobsController(source, result_adopter=lambda *args: adopted.append(args))
+    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
+    controller.bind_view(view)
+    assert source.started.wait(5)
+    monkeypatch.setattr(modal_task, "start_future", lambda *_a, **_kw: pytest.fail("extra modal worker"))
+    QTimer.singleShot(0, source.release.set)
+    controller._load_result_requested(view, "first")
+    assert [job for job, _ in source.calls] == ["first"]
+    assert adopted == [("first", {"name": "first"}, True)]
+    view.close()

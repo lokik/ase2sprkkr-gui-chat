@@ -438,10 +438,8 @@ def test_modal_result_loading_publishes_only_on_gui_thread(monkeypatch):
         return result
 
     source.load_result = load_result
-    controller = PersistentJobsController(source)
-    monkeypatch.setattr(
-        controller, "_publish_result",
-        lambda job_id, value, *, select_result: published.append(
+    controller = PersistentJobsController(
+        source, result_adopter=lambda job_id, value, select_result: published.append(
             (get_ident(), job_id, value, select_result)
         ),
     )
