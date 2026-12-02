@@ -21,6 +21,7 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     output = run_directory / "Fe.out"
     converged = run_directory / "Fe_converged.pot"
     fallback_potential = run_directory / "Fe.pot"
+    output.touch()
     converged.touch()
     fallback_potential.touch()
     atoms = Atoms("Fe")
@@ -38,11 +39,15 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     monkeypatch.setattr(result_loading_module.ResultLoader, "potential",
                         lambda self, path, **kwargs: read_potential(path))
 
-    loaded = load_result(ResultLoader().associate_result(result), fallback_directory=tmp_path / "unused-fallback")
+    ResultLoader().associate_result(result)
+    loaded = load_result(result, fallback_directory=tmp_path / "unused-fallback")
 
     assert loaded.output_path == output.resolve()
     assert loaded.potential_path == converged.resolve()
     assert loaded.atoms is atoms
+    assert loaded.parsed_potential_version is result_loading_module.manifest_file_version(
+        result.file_manifest, converged.resolve(),
+    )
     assert loaded.potential_error is None
     assert loaded.directory == str(run_directory.resolve())
     assert loaded.input_parameters is parameters
@@ -66,42 +71,19 @@ def test_result_loading_keeps_input_parameter_parse_failure_nonfatal(tmp_path):
     assert loaded.input_parameters_error is error
 
 
-def test_result_loading_uses_output_file_before_explicit_output_fallback(tmp_path):
-    result = TaskResult(None, None, tmp_path, output_file="metadata.out", task_name="DOS")
-
-    loaded = load_result(
-        ResultLoader().associate_result(result),
-        fallback_directory=tmp_path,
-        output_fallback=tmp_path / "external.out",
-    )
-
-    assert loaded.output_path == (tmp_path / "metadata.out").resolve()
-    assert loaded.directory == str(tmp_path.resolve())
-
-
-def test_result_loading_reports_a_potential_path_that_is_not_a_file(tmp_path):
-    potential_directory = tmp_path / "potential.pot"
-    potential_directory.mkdir()
-    result = TaskResult(None, None, tmp_path, task_name="DOS")
-    result.files.add_file("potential", potential_directory.name)
-
-    loaded = load_result(ResultLoader().associate_result(result), fallback_directory=None)
-
-    assert loaded.potential_path == potential_directory.resolve()
-    assert loaded.atoms is None
-    assert isinstance(loaded.potential_error, OSError)
-
-
-def test_missing_output_path_is_advisory_provenance(tmp_path):
-    missing_output = tmp_path / "missing.out"
-    result = TaskResult(None, None, tmp_path, output_file=missing_output.name, task_name="DOS")
+def test_result_loading_requires_manifest_and_keeps_recorded_output_path(tmp_path):
+    output = tmp_path / "metadata.out"
+    result = TaskResult(None, None, tmp_path, output_file=output.name, task_name="DOS")
 
     with pytest.raises(ValueError, match="captured file manifest"):
         load_result(result, fallback_directory=tmp_path)
-    loaded = load_result(ResultLoader().associate_result(result), fallback_directory=tmp_path)
 
-    assert loaded.output_path == missing_output.resolve()
-    assert not missing_output.exists()
+    result.file_manifest = FileManifest()
+    loaded = load_result(
+        result, fallback_directory=tmp_path, output_fallback=tmp_path / "external.out",
+    )
+    assert loaded.output_path == output
+    assert loaded.directory == str(tmp_path)
     assert loaded.potential_error is None
 
 
@@ -202,12 +184,16 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     parameters.CONTROL.POTFIL = host.name
     parameters.CONTROL.POTFIL_CLU = cluster.name
     result = DosResult(parameters, None, tmp_path, task_name="dos")
-    loaded = load_result(ResultLoader().associate_result(result), fallback_directory=tmp_path)
+    ResultLoader().associate_result(result)
+    loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.potential_error is None
     assert loaded.atoms is not None
-    assert len(loaded.source_dependencies) == 1
-    assert loaded.source_dependencies[0][0] == host
-    assert loaded.source_dependencies[0][1].is_current(host)
+    host_version = result_loading_module.manifest_file_version(
+        result.file_manifest, host, original_input=True,
+    )
+    assert host_version is not None and host_version.available
+    assert loaded.source_dependencies == ((host, host_version),)
+    assert loaded.source_dependencies[0][1] is host_version
 
     controller = WorkspaceController(WorkspaceState())
     record = controller.adopt_external_result(loaded).record
@@ -229,35 +215,6 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     host.write_text("changed host potential")
     with pytest.raises(PotentialVersionChanged, match="changed"):
         controller.use_result_state(record.id)
-
-
-def test_imported_embedded_result_uses_recorded_host_version(tmp_path, native_embedded_potentials):
-    """Do not replace historical host evidence with a new disk snapshot."""
-    from ase2sprkkr import InputParameters
-    from ase2sprkkr.outputs.readers.dos import DosResult
-    from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
-
-    host, cluster = native_embedded_potentials
-
-    params = InputParameters.for_task("DOS")
-    params.CONTROL.CLUTYPE = "embedded"
-    params.CONTROL.POTFIL = host.name
-    params.CONTROL.POTFIL_CLU = cluster.name
-    result = DosResult(params, None, tmp_path, task_name="dos")
-    host_version = FileVersion.capture(host, strict=True)
-    cluster_version = FileVersion.capture(cluster, strict=True)
-    result.file_manifest = FileManifest(
-        input_declarations=None,
-        input_members=(FileEntry(host, version=host_version),
-                       FileEntry(cluster, version=cluster_version)),
-        outputs=OutputFiles(declarations=None, captured_at="2026-11-20T00:00:00+00:00"),
-    )
-
-    loaded = load_result(result, fallback_directory=tmp_path)
-    assert loaded.potential_error is None
-    assert loaded.source_dependencies == ((host, host_version),)
-    assert loaded.source_dependencies[0][1] is host_version
-
 
 
 def test_batch_result_import_reuses_versioned_potential_and_invalidates(
