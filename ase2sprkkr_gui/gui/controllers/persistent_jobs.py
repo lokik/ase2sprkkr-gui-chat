@@ -502,12 +502,10 @@ class PersistentJobsController(QObject):
         try:
             if dialog.exec() != dialog.DialogCode.Accepted:
                 return
-            local = dialog.confirmed_local
-            remote = dialog.confirmed_remote
+            local, remote = dialog.confirmed
         finally:
             dialog.deleteLater()
 
-        delete_files = local is not None
         remote_record = None
         if remote is not None:
             try:
@@ -515,7 +513,7 @@ class PersistentJobsController(QObject):
             except Exception as exc:  # noqa: BLE001 - optional SSH cleanup
                 logger.warning("Cannot prepare remote cleanup for %s: %s", job_id, exc)
         kwargs = {"force": active}
-        if delete_files:
+        if local is not None:
             kwargs["confirmed"] = local
         try:
             run_modal_task(
@@ -524,7 +522,7 @@ class PersistentJobsController(QObject):
                 title="Removing Calculation Record",
                 label=(
                     "Removing selected local files and saved calculation history…"
-                    if delete_files else "Removing saved calculation history…"
+                    if local is not None else "Removing saved calculation history…"
                 ),
             )
         except Exception as exc:  # noqa: BLE001 - filesystem/persistent storage boundary

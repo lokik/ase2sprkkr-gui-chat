@@ -54,8 +54,8 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     if not job.is_final:
         raise RuntimeError("Files of active or unknown calculations cannot be deleted")
 
-    runs = manager.file_reference_records()
     imported = assignments(projects)
+    selected = None if reviewed is None else {item["path"]: item["kind"] for item in reviewed}
     host = None
     if job.imported_path is not None:
         if job.imported_key not in imported:
@@ -66,13 +66,15 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     else:
         record = manager.store.get(job_id)
         _require_safe_cleanup(record)
-        candidate_kinds = deletion_candidates(record.files)
+        candidate_kinds = deletion_candidates(record.files, selected=selected)
         if reviewed is None and _has_remote_files(record):
             host = record.execution.target.host
         ignored_key = None
         ignored_run_key = record.key
 
-    reference_details = _run_references(runs, ignored_run_key)
+    if selected is not None and (selected != candidate_kinds or len(selected) != len(reviewed)):
+        raise RuntimeError("Referenced files changed since confirmation; review them again")
+    reference_details = _run_references(manager.file_reference_records(), ignored_run_key)
     for key, imported_ref in imported.items():
         if key == ignored_key:
             continue
@@ -80,7 +82,9 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
         label = f"Imported result (project {imported_ref.project_id or 'unassigned'})"
         for reference in local_references(refs, local_path_identities):
             reference_details.setdefault(reference, {})["import", key] = label
-    return plan_file_deletion(candidate_kinds, references=reference_details, host=host, reviewed=reviewed)
+    if reviewed is not None:
+        return classify_deletion(reviewed, reference_details)
+    return plan_file_deletion(candidate_kinds, references=reference_details, host=host)
 
 
 def _run_references(runs, ignored_key, *, remote_of=None):
@@ -106,12 +110,7 @@ def _run_references(runs, ignored_key, *, remote_of=None):
 
 def remote_file_review(manager: RunManager, job_id: str, job: Any) -> FileDeletionPlan:
     """Inspect remote files; the caller runs blocking SSH work off the GUI thread."""
-    if job is None or job.imported_path is not None or not job.is_final:
-        raise ValueError("Remote deletion is available only for finished tracked SSH runs")
-    record = manager.store.get(str(job_id))
-    _require_safe_cleanup(record)
-    if not _has_remote_files(record):
-        raise ValueError("This run has no separate remote filesystem")
+    record = capture_remote_cleanup(manager, job_id, job)
     return classify_deletion(
         inspect_remote_files(record),
         _run_references(manager.file_reference_records(), record.key, remote_of=record),
@@ -165,8 +164,6 @@ def delete_confirmed_local_files(manager, projects, job_id, job, *, confirmed: F
                     for item in confirmed.observations)
     with manager.file_mutation(entries):
         current = referenced_file_deletion(manager, projects, job_id, job, reviewed=confirmed.observations)
-        if current.observations != current.select():
-            raise RuntimeError("Referenced files changed since confirmation; review them again")
         if any(not confirmed.same_references(current, item["path"]) for item in current.observations):
             raise RuntimeError("Shared file references changed since confirmation; review them again")
         delete_local_files(confirmed.observations)

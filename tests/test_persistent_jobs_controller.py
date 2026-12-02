@@ -552,9 +552,10 @@ def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypa
 
     def prompt(dialog):
         confirmations.extend(label.text() for label in dialog.findChildren(QLabel))
-        assert dialog.selected_files == ()
+        assert _selected_paths(dialog) == ()
         assert not dialog.select_all_button.isEnabled()
-        return dialog.DialogCode.Accepted
+        dialog._confirm_selection()
+        return dialog.result()
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt)
     view.forgetRequested.emit(job.id)
@@ -578,6 +579,12 @@ def test_cancel_uses_native_backend_and_keeps_history(monkeypatch):
     view.cancelRequested.emit(job.id)
     assert calls == [job.id]
     assert view.all_jobs == (job,)
+
+
+def _selected_paths(dialog, *, remote=False, shared=False):
+    plan = dialog.selection()[1 if remote else 0]
+    return tuple(sorted(item["path"] for item in plan.observations
+                        if not shared or item["path"] in plan.shared_referrers))
 
 
 def test_delete_file_selection_is_explicit_and_displays_shared_references(monkeypatch, tmp_path):
@@ -607,7 +614,7 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     monkeypatch.setattr(controller_module, "run_modal_task", lambda _view, fn, **_kwargs: fn())
 
     def prompt_record_only(dialog):
-        assert dialog.selected_files == ()
+        assert _selected_paths(dialog) == ()
         assert dialog.select_all_button.isEnabled()
         assert dialog.select_unshared_button.isEnabled()
         tree = dialog.file_table
@@ -623,7 +630,8 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         assert "Shared" in shared_row.text(2)
         assert "Run other" in shared_row.toolTip(2)
         assert tree.topLevelItem(2).text(0) == "SSH — checking"
-        return dialog.DialogCode.Accepted
+        dialog._confirm_selection()
+        return dialog.result()
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_record_only)
     view.forgetRequested.emit(job.id)
@@ -631,10 +639,11 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
 
     def prompt_select_unshared(dialog):
         dialog.select_unshared_button.click()
-        assert dialog.selected_files == (str(own),)
-        assert dialog.selected_shared_files == ()
+        assert _selected_paths(dialog) == (str(own),)
+        assert _selected_paths(dialog, shared=True) == ()
         assert dialog.confirm_button.text() == "Delete run record and 1 file(s)"
-        return dialog.DialogCode.Accepted
+        dialog._confirm_selection()
+        return dialog.result()
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_select_unshared)
     view.forgetRequested.emit(job.id)
@@ -649,12 +658,13 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
 
     def prompt_select_shared(dialog):
         dialog.select_all_button.click()
-        assert dialog.selected_files == tuple(sorted((str(own), str(shared))))
-        assert dialog.selected_shared_files == (str(shared),)
+        assert _selected_paths(dialog) == tuple(sorted((str(own), str(shared))))
+        assert _selected_paths(dialog, shared=True) == (str(shared),)
         assert "WARNING" in dialog.selection_summary.text()
         dialog.select_none_button.click()
-        assert dialog.selected_files == ()
-        return dialog.DialogCode.Accepted
+        assert _selected_paths(dialog) == ()
+        dialog._confirm_selection()
+        return dialog.result()
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_select_shared)
     view.forgetRequested.emit(job.id)
@@ -688,6 +698,10 @@ def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
     )
     dialog._confirm_selection()
     assert dialog.result() == dialog.DialogCode.Accepted
+    confirmed, _ = dialog.confirmed
+    dialog.select_none()
+    assert confirmed is dialog.confirmed[0]
+    assert confirmed.observations[0]["path"] == str(path)
     dialog.close()
 
 
@@ -720,7 +734,7 @@ def test_deletion_dialog_lists_all_files_and_last_modified_dates(tmp_path):
     plan = plan_file_deletion({str(path): "file" for path in paths}, references={})
     dialog = DeleteRunRecordDialog(_job("complete", state="finished"), plan)
     assert dialog.file_table.topLevelItemCount() == 24
-    assert not dialog.delete_files
+    assert not any(plan.observations for plan in dialog.selection())
 
     first = dialog.file_table.topLevelItem(0)
     last = dialog.file_table.topLevelItem(23)
@@ -734,17 +748,17 @@ def test_deletion_dialog_lists_all_files_and_last_modified_dates(tmp_path):
     ).strftime("%Y-%m-%d %H:%M:%S")
 
     dialog.select_all_button.click()
-    assert dialog.delete_files
-    assert len(dialog.selected_files) == 24
+    assert any(plan.observations for plan in dialog.selection())
+    assert len(_selected_paths(dialog)) == 24
     assert all(
         dialog.file_table.topLevelItem(i).checkState(0) == Qt.CheckState.Checked
         for i in range(24)
     )
     dialog.select_none_button.click()
-    assert dialog.selected_files == ()
+    assert _selected_paths(dialog) == ()
     # Each individual checkbox can be changed independently.
     dialog.file_table.topLevelItem(5).setCheckState(0, Qt.CheckState.Checked)
-    assert dialog.selected_files == (str(paths[5]),)
+    assert _selected_paths(dialog) == (str(paths[5]),)
     dialog.close()
 
 
@@ -759,11 +773,11 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     missing = "/remote/run/missing.out"
     plan = plan_file_deletion({str(local): "file"}, references={}, host="cluster")
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
-    assert dialog.selected_remote_files == ()
+    assert _selected_paths(dialog, remote=True) == ()
     assert dialog.select_all_button.isEnabled()
     dialog.select_unshared_button.click()
-    assert dialog.selected_files == (str(local),)
-    assert dialog.selected_remote_files == ()
+    assert _selected_paths(dialog) == (str(local),)
+    assert _selected_paths(dialog, remote=True) == ()
     review = FileDeletionPlan(
         ({"path": remote, "status": "ok", "kind": "file", "fingerprint": [1, 3, 0o100644, 8, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []}, {"path": missing, "status": "missing"}),
         host="cluster",
@@ -771,14 +785,14 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     dialog.set_remote_preview(review)
     assert dialog.file_table.topLevelItem(1).text(1).startswith("2023")
     dialog.select_unshared_button.click()
-    assert dialog.selected_files == (str(local),)
-    assert dialog.selected_remote_files == (remote,)
+    assert _selected_paths(dialog) == (str(local),)
+    assert _selected_paths(dialog, remote=True) == (remote,)
     checkable = Qt.ItemFlag.ItemIsUserCheckable
     assert dialog.file_table.topLevelItem(0).flags() & checkable
     assert dialog.file_table.topLevelItem(1).flags() & checkable
     assert not (dialog.file_table.topLevelItem(2).flags() & checkable)
     dialog.select_none()
-    assert dialog.selected_files == dialog.selected_remote_files == ()
+    assert _selected_paths(dialog) == _selected_paths(dialog, remote=True) == ()
     dialog.close()
 
 
@@ -797,10 +811,10 @@ def test_shared_ssh_files_are_not_bulk_selected_as_unshared(tmp_path):
         shared_referrers={remote: {"second": "Run second (DOS, project B)"}}, host="cluster",
     ))
     dialog.select_unshared_files()
-    assert dialog.selected_files == (str(local),)
-    assert dialog.selected_remote_files == ()
+    assert _selected_paths(dialog) == (str(local),)
+    assert _selected_paths(dialog, remote=True) == ()
     dialog.select_all_files()
-    assert dialog.selected_remote_shared_files == (remote,)
+    assert _selected_paths(dialog, remote=True, shared=True) == (remote,)
     assert "Run second" in dialog.file_table.topLevelItem(1).toolTip(2)
     dialog.close()
 
@@ -850,9 +864,10 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
     def prompt(dialog):
         dialog.set_remote_preview(remote_review)
         dialog.select_all_files()
-        assert dialog.selected_files == (str(own),)
-        assert dialog.selected_remote_files == (remote,)
-        return dialog.DialogCode.Accepted
+        assert _selected_paths(dialog) == (str(own),)
+        assert _selected_paths(dialog, remote=True) == (remote,)
+        dialog._confirm_selection()
+        return dialog.result()
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt)
     view.forgetRequested.emit(job.id)
@@ -881,7 +896,7 @@ def test_local_directory_shows_children_and_requires_recursive_confirmation(
     assert root.childCount() == 2
     assert root.child(1).text(1)  # Children's modification dates are displayed.
     dialog.select_unshared_files()
-    assert dialog.selected_files == (str(taudir),)
+    assert _selected_paths(dialog) == (str(taudir),)
     prompts = []
 
     def warning(*args):
@@ -922,8 +937,8 @@ def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path)
     assert directory.child(0).text(0) == child
     assert not (directory.child(0).flags() & Qt.ItemFlag.ItemIsUserCheckable)
     dialog.select_unshared_files()
-    assert dialog.selected_remote_files == (path,)
-    assert dialog.selected_remote_snapshots[0]["kind"] == "directory"
+    assert _selected_paths(dialog, remote=True) == (path,)
+    assert dialog.selection()[1].observations[0]["kind"] == "directory"
     assert "recursively" in dialog.selection_summary.text()
     dialog.close()
 
