@@ -50,7 +50,6 @@ def test_non_potential_result_does_not_advance_workspace():
         atoms=original_atoms,
         input_parameters=object(),
         directory="run",
-        structure_id=controller.structure_id,
         state_id=controller.state_id,
     )
     original_state_id = controller.state_id
@@ -88,7 +87,6 @@ def test_controller_fast_forwards_potential_producing_result_with_atoms(tmp_path
         atoms=original_atoms,
         input_parameters=object(),
         directory="run",
-        structure_id=controller.structure_id,
         state_id=controller.state_id,
     )
     output_atoms = Atoms("Cu")

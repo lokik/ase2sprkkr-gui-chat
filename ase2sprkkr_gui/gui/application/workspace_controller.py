@@ -71,8 +71,7 @@ class CalculationNotReady(RuntimeError):
 class CalculationRequest:
     """Immutable inputs and result-lineage provenance captured at launch.
 
-    Completed calculations are always recorded against ``structure_id`` and
-    ``state_id``. A state-producing output may advance the workspace only while
+    Completed calculations are recorded against ``state_id``. A state-producing output may advance the workspace only while
     that exact input state is still active.
 
     An ordinary launch uses the attached potential of its workspace atoms.
@@ -87,7 +86,6 @@ class CalculationRequest:
     atoms: Atoms
     input_parameters: Any
     directory: str
-    structure_id: int | None
     state_id: int | None
     restart_scf: bool = False
     clear_cache: bool = False
@@ -458,13 +456,11 @@ class WorkspaceController(QObject):
         atoms = self.atoms
         parameters = self.input_parameters
         directory = self.directory
-        structure_id = self.structure_id
         state_id = self.state_id
         if (
             atoms is None
             or parameters is None
             or not directory
-            or structure_id is None
             or state_id is None
         ):
             raise CalculationNotReady(
@@ -478,7 +474,6 @@ class WorkspaceController(QObject):
             atoms=atoms,
             input_parameters=parameters.copy(copy_values=True),
             directory=directory,
-            structure_id=structure_id,
             state_id=state_id,
             restart_scf=self.restarted,
             reusable_potential_version=self.reusable_potential_version(),
@@ -1188,7 +1183,6 @@ class WorkspaceController(QObject):
         result = EmptySpheresResult(found=empty_spheres.count)
         record = self._results.add_result(
             result,
-            structure_id=structure_id,
             input_state_id=state_id,
             input_parameters=empty_spheres.parameters,
             directory=self.directory,

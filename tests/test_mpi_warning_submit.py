@@ -22,7 +22,6 @@ def test_execution_forwards_mpi_warning_from_submit(monkeypatch, tmp_path):
         atoms=Atoms("Fe"),
         input_parameters=object(),
         directory=str(tmp_path),
-        structure_id=1,
         state_id=1,
     )
     seen = []

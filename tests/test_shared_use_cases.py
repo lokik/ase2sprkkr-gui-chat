@@ -100,7 +100,6 @@ def test_run_calculation_does_not_hide_result_adoption_errors(
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", _RunWindow)
 
     def broken_adoption(_loaded, *, request):
-        assert request.structure_id == controller.structure_id
         assert request.state_id == controller.state_id
         raise RuntimeError("broken adoption invariant")
 

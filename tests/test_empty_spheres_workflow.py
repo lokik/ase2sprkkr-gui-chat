@@ -122,7 +122,6 @@ def test_empty_sphere_state_keeps_search_parameters_across_later_results():
         atoms=controller.atoms,
         input_parameters=object(),
         directory="",
-        structure_id=controller.structure_id,
         state_id=controller.state_id,
     )
     controller.replace_input_parameters(object())
