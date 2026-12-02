@@ -57,7 +57,7 @@ def test_add_result_uses_input_state_lineage():
     record = store.add_result(LoadedResult(_result("dos")), input_state_id=state, input_parameters=None, directory=None)
     assert record.id == 1
     assert store.state_for_result(record).structure_id == structure
-    assert store.results_for_state(state) == (record,)
+    assert store.latest_result_for_state(state) is record
 
 
 @pytest.mark.parametrize("imported, produces_potential", [(False, True), (True, False), (True, True)])
@@ -73,7 +73,7 @@ def test_result_publication_is_atomic(failing_parameters, monkeypatch, imported,
     assert not store.results
     assert store.structures == structures
     if parent_id is not None:
-        assert store.results_for_state(parent_id) == ()
+        assert store.latest_result_for_state(parent_id) is None
 
     with monkeypatch.context() as patch:
         def fail_capture(_atoms):

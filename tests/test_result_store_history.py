@@ -59,13 +59,14 @@ def _results(controller: WorkspaceController):
 
 def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
     controller = _controller(tmp_path)
-    structure_id = controller.structure_id
+    structure_id, state_id = controller.structure_id, controller.state_id
     results = [_result("dos") for _ in range(12)]
 
     for result in results:
         request = controller.create_calculation_request()
         adoption = controller.adopt_result(_loaded(result), request=request)
         assert not adoption.workspace_updated
+        assert controller.result is result
 
     controller.replace_input_parameters(_Parameters(2))
     controller.replace_structure(Atoms("Ni"))
@@ -73,6 +74,8 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
     assert {controller.result_store.state_for_result(record).structure_id
             for record in controller.result_store.results} == {structure_id}
     assert controller.structure_id != structure_id
+    assert controller.result is None
+    assert controller.result_store.latest_result_for_state(state_id).result is results[-1]
 
 
 def test_external_result_is_recorded_without_replacing_workspace(tmp_path):
