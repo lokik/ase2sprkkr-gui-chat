@@ -351,6 +351,9 @@ def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_p
     dialog = ProfileSelectionDialog(directory=str(tmp_path), store=store)
     assert dialog._confirm_button.text() == "Run"
     assert not dialog.save_only_selected()
+    assert not dialog.clear_cache_selected()
+    dialog.clear_cache_checkbox.setChecked(True)
+    assert dialog.clear_cache_selected()
     if named:
         assert dialog.profiles.currentText() == dialog.profile_name() == "local"
     assert dialog.profiles.itemText(dialog.profiles.count() - 1) == "<Save input files only>"
@@ -359,6 +362,8 @@ def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_p
     assert dialog.save_only_selected()
     assert dialog.profile_name() is None
     assert dialog._confirm_button.text() == "Save files"
+    assert not dialog.clear_cache_checkbox.isEnabled()
+    assert not dialog.clear_cache_selected()
     assert "without starting" in dialog.description.text()
     assert dialog.identification() is None
     assert store.names() == (["local", "remote"] if named else [])
@@ -368,6 +373,8 @@ def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_p
 
     dialog.profiles.setCurrentIndex(0)
     assert not dialog.save_only_selected()
+    assert dialog.clear_cache_checkbox.isEnabled()
+    assert dialog.clear_cache_selected()
     assert dialog._confirm_button.text() == "Run"
     assert ("Profile: local" if named else "Built-in local profile") in dialog.description.text()
     dialog.close()
