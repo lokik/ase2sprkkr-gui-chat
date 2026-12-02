@@ -39,7 +39,7 @@ from .shared import (
     magnetic_enabled,
     magnetism_group,
     orientation_group,
-    points_integration_enabled,
+    kpoint_fields,
     relativistic_scaling_group,
 )
 
@@ -50,15 +50,7 @@ def broyden_enabled(context: PresentationContext) -> bool:
 
 
 def build_spec(is_2d: bool) -> TaskDialogSpec:
-    kpoints = (
-        field("TAU", "NKTAB2D", "2D-region k-points:", "integer", minimum=1, maximum=100000, step=10,
-              enabled_when=points_integration_enabled),
-        field("TAU", "NKTAB3D", "3D-region k-points:", "integer", minimum=1, maximum=100000, step=10,
-              enabled_when=points_integration_enabled),
-    ) if is_2d else (
-        field("TAU", "NKTAB", "Special k-points:", "integer", minimum=1, maximum=100000, step=10,
-              enabled_when=points_integration_enabled),
-    )
+    kpoints = kpoint_fields(is_2d)
     ne = main_energy_mesh_field("NE", "Energy-mesh points:", "integer", minimum=1, maximum=100000)
     return TaskDialogSpec("SCF Calculation Setup", (
         PageSpec("quick", "Quick setup", (
@@ -114,7 +106,7 @@ def build_spec(is_2d: bool) -> TaskDialogSpec:
                 field("ENERGY", "ImE", "Imaginary energy:", "energy", minimum=0.),
             )),
         ), ENERGY_COLOR),
-        PageSpec("kkr", "KKR & integration", kkr_groups(is_2d), GEOMETRY_COLOR),
+        PageSpec("kkr", "KKR & integration", kkr_groups(kpoints), GEOMETRY_COLOR),
         _output_page(scf=True),
     ), intro=(
         "Configure the most useful task parameters. Quick setup mirrors a small selection from the detailed "
