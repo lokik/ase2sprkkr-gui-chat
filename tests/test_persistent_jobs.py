@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from kkrunner.runs import RunState, FailurePhase, ExecutionMetadata, WorkingDirectory
 from kkrunner.runs.records import RunRecord
-from kkrunner.transports import SshTransport
+from kkrunner.transports import LocalTransport, SshTransport
 from kkrunner.backends import BackendConfig
 from kkrunner.files import FileManifest, FileEntry
 import ase2sprkkr_gui.gui.application.persistent_jobs as module
@@ -79,17 +79,52 @@ def test_download_retry_is_explicit_and_requires_successful_execution():
     assert not PersistentJob.from_run_record(record(RunState.FINISHED)).can_retry_postprocessing
 
 
-def test_source_tracks_authoritative_changes(make_job_source):
-    initial = record()
+def test_source_tracks_authoritative_changes_without_implicit_recovery(make_job_source, monkeypatch):
+    def local_record(state, backend_id=None, return_code=None):
+        value = record(state, return_code=return_code)
+        value.execution = ExecutionMetadata(
+            LocalTransport(), WorkingDirectory("/tmp/calc"), backend_id,
+            backend=BackendConfig("kkrunner"),
+        )
+        return value
+
+    initial = local_record(RunState.SUBMITTING)
     store = Store(initial)
-    source = make_job_source(SimpleNamespace(store=store))
-    assert source.jobs()[0].state == "running"
+    calls = []
+
+    def refresh(**kwargs):
+        calls.append(store.current.state)
+        if store.current.state is RunState.SUBMITTING:
+            store.current = local_record(RunState.RUNNING, "pid-42")
+
+    def unexpected_recovery(*args, **kwargs):
+        pytest.fail("Only the manager may decide to recover a native run")
+
+    manager = SimpleNamespace(store=store, refresh=refresh, recover_submitting=unexpected_recovery)
+    monkeypatch.setattr(module, "attach_project_run", unexpected_recovery)
+    source = make_job_source(manager)
+    assert source.jobs()[0].state == "submitting"
+    assert source.reload()[0].state == "submitting"
+    jobs = source.refresh()
+    assert calls == [RunState.SUBMITTING]
+    assert jobs[0].state == "running" and jobs[0].attachable
+    assert source.refresh()[0].state == "running"
+    assert calls == [RunState.SUBMITTING, RunState.RUNNING]
+
     updates = []
     source.subscribe(updates.append)
-    store.current = record(RunState.FINISHED)
+    store.calls.clear()
+    store.current = local_record(RunState.POSTPROCESSING, "pid-42", 0)
     source.job_changed(initial.id)
     assert updates == [initial.id]
     assert store.calls == [initial.id]
+    assert source.jobs()[0].state == "postprocessing"
+    assert source.reload()[0].state == "postprocessing"
+    assert source.refresh()[0].state == "postprocessing"
+    assert calls == [RunState.SUBMITTING, RunState.RUNNING, RunState.POSTPROCESSING]
+
+    store.current = local_record(RunState.FINISHED, "pid-42", 0)
+    source.job_changed(initial.id)
     assert source.jobs()[0].state == "finished"
 
 
