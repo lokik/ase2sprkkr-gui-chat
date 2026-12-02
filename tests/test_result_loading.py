@@ -592,7 +592,7 @@ def test_standalone_scf_import_assigns_current_potential_to_newest_output(
     assert newer.atoms is not None and newer.potential_error is None
 
 
-def test_import_rejects_structure_changed_after_worker_read(tmp_path):
+def test_import_rejects_structure_changed_after_worker_read(tmp_path, native_output_result):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from kkrunner.files import FileVersion
 
@@ -602,9 +602,7 @@ def test_import_rejects_structure_changed_after_worker_read(tmp_path):
     out.write_text("SCF result")
     version = FileVersion.capture(potential)
     loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
+        result=native_output_result(out),
         output_path=out, potential_path=potential,
         atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
         potential_error=None, directory=str(tmp_path),
@@ -618,18 +616,18 @@ def test_import_rejects_structure_changed_after_worker_read(tmp_path):
     assert controller.result_store.state_for_result(adoption.record) is None
 
 
-def test_import_preserves_preparsed_potential_version(tmp_path):
+def test_import_preserves_preparsed_potential_version(tmp_path, native_output_result):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from kkrunner.files import FileVersion
 
     potential = tmp_path / "Fe.pot"
     potential.write_text("original")
     version = FileVersion.capture(potential)
+    output = tmp_path / "Fe.out"
+    output.touch()
     loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
-        output_path=tmp_path / "Fe.out", potential_path=potential,
+        result=native_output_result(output),
+        output_path=output, potential_path=potential,
         atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
         potential_error=None, directory=str(tmp_path),
         parsed_potential_version=version,
@@ -658,7 +656,7 @@ def test_import_uses_manifest_stdout_at_publication(tmp_path, monkeypatch):
     assert not controller.result_store.results
 
 
-def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_path):
+def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_path, native_output_result):
     """Unchanged stdout does not authorize reusing a stale structural record."""
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from kkrunner.files import FileVersion
@@ -668,9 +666,7 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
     pot = tmp_path / "Fe.pot_new"
     pot.write_text("first result")
     controller = WorkspaceController()
-    result = SimpleNamespace(
-        task_name="scf", produces_potential=True, output_values={},
-    )
+    result = native_output_result(output)
 
     host = tmp_path / "host.pot"
     host.write_text("first host")

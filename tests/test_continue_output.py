@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 from ase import Atoms
 from PyQt6.QtCore import QThread, QTimer
@@ -17,13 +15,9 @@ from ase2sprkkr_gui.gui.workflow.model import RunTask
 from ase2sprkkr_gui.main import GuiApplication
 
 
-def _loaded_scf(path, *, atoms=None) -> LoadedResult:
+def _loaded_scf(path, native_output_result, *, atoms=None) -> LoadedResult:
     return LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf",
-            produces_potential=True,
-            output_values={},
-        ),
+        result=native_output_result(path),
         output_path=path,
         potential_path=None,
         atoms=(
@@ -45,10 +39,10 @@ def _commands(window):
     )
 
 
-def test_continue_output_activates_state_and_reuses_same_result(tmp_path, monkeypatch):
+def test_continue_output_activates_state_and_reuses_same_result(tmp_path, monkeypatch, native_output_result):
     output = tmp_path / "SCF.out"
     output.write_text("first calculation", encoding="utf-8")
-    loaded = _loaded_scf(output)
+    loaded = _loaded_scf(output, native_output_result)
     monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
 
     def unexpected_warning(_parent, title, message):
@@ -76,10 +70,10 @@ def test_continue_output_activates_state_and_reuses_same_result(tmp_path, monkey
     assert not controller.has_unsaved_structure
 
 
-def test_restart_after_continue_resets_effective_scf_status(tmp_path, monkeypatch):
+def test_restart_after_continue_resets_effective_scf_status(tmp_path, monkeypatch, native_output_result):
     output = tmp_path / "SCF.out"
     output.write_text("calculation", encoding="utf-8")
-    loaded = _loaded_scf(output)
+    loaded = _loaded_scf(output, native_output_result)
     monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
 
     controller = WorkspaceController()
@@ -94,9 +88,7 @@ def test_restart_after_continue_resets_effective_scf_status(tmp_path, monkeypatc
     assert controller.scf_status() == "START"
 
 
-def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(
-    tmp_path, monkeypatch
-):
+def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(tmp_path, monkeypatch, native_output_result):
     application = QApplication.instance() or QApplication([])
     # This test checks workflow planning, not the QThread/Working lifecycle.
     # Keep the actual publish logic and GUI signals, but run its synthetic
@@ -114,7 +106,7 @@ def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(
     monkeypatch.setattr(file_flows.QMessageBox, "warning", unexpected_dialog)
     output = tmp_path / "SCF.out"
     output.write_text("calculation", encoding="utf-8")
-    loaded = _loaded_scf(output)
+    loaded = _loaded_scf(output, native_output_result)
     monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
 
     gui = GuiApplication(
@@ -138,13 +130,13 @@ def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(
     window.close()
 
 
-def test_new_unusable_parse_does_not_inherit_cached_structure(tmp_path):
+def test_new_unusable_parse_does_not_inherit_cached_structure(tmp_path, native_output_result):
     """A new import without atoms must not inherit another structure."""
     output = tmp_path / "SCF.out"
     output.write_text("unchanged output", encoding="utf-8")
     controller = WorkspaceController()
 
-    first = controller.adopt_external_result(_loaded_scf(output)).record
+    first = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
     assert first is not None
     assert first.output_state_id is not None
 
@@ -165,32 +157,28 @@ def test_new_unusable_parse_does_not_inherit_cached_structure(tmp_path):
     assert controller.result_store.state_for_result(first) is not None
 
 
-def test_overwritten_output_path_creates_new_result(tmp_path):
+def test_overwritten_output_path_creates_new_result(tmp_path, native_output_result):
     output = tmp_path / "SCF.out"
     output.write_text("first", encoding="utf-8")
     controller = WorkspaceController()
 
-    first = controller.adopt_external_result(_loaded_scf(output)).record
+    first = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
     assert first is not None
 
     output.write_text("a different second calculation", encoding="utf-8")
-    second = controller.adopt_external_result(_loaded_scf(output)).record
+    second = controller.adopt_external_result(_loaded_scf(output, native_output_result)).record
 
     assert second is not None
     assert second.id != first.id
     assert len(controller.result_store.results) == 2
 
 
-def test_continue_output_reports_potential_error_once(tmp_path, monkeypatch):
+def test_continue_output_reports_potential_error_once(tmp_path, monkeypatch, native_output_result):
     output = tmp_path / "SCF.out"
     output.write_text("calculation", encoding="utf-8")
     broken_potential = tmp_path / "SCF.pot"
     loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf",
-            produces_potential=True,
-            output_values={},
-        ),
+        result=native_output_result(output),
         output_path=output,
         potential_path=broken_potential,
         atoms=None,
@@ -220,16 +208,11 @@ def test_continue_output_reports_potential_error_once(tmp_path, monkeypatch):
     assert controller.state_id is None
 
 
-def test_continue_output_without_reconstructable_structure_reports_one_warning(
-    tmp_path, monkeypatch
-):
+def test_continue_output_without_reconstructable_structure_reports_one_warning(tmp_path, monkeypatch, native_output_result):
     output = tmp_path / "SCF.out"
+    output.touch()
     loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf",
-            produces_potential=True,
-            output_values={},
-        ),
+        result=native_output_result(output),
         output_path=output,
         potential_path=None,
         atoms=None,
@@ -253,7 +236,7 @@ def test_continue_output_without_reconstructable_structure_reports_one_warning(
     assert "potential could not be loaded" not in warnings[0][1]
 
 
-def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monkeypatch):
+def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monkeypatch, native_output_result):
     app = QApplication.instance() or QApplication([])
     parent = QWidget()
     # An unexpected Qt error dialog is otherwise modal and stalls headless
@@ -265,7 +248,7 @@ def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monk
     monkeypatch.setattr(file_flows.QMessageBox, "warning", unexpected_dialog)
     output = tmp_path / "SCF.out"
     output.touch()
-    loaded = _loaded_scf(output)
+    loaded = _loaded_scf(output, native_output_result)
     controller = WorkspaceController()
     recent = RecentFiles(tmp_path / "recent.json")
     events = []

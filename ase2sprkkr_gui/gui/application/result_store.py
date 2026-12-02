@@ -9,7 +9,6 @@ from typing import Any, Iterator
 
 from ase2sprkkr import InputParameters
 from kkrunner.files import FileManifest, FileVersion
-from kkrunner.files.availability import capture_local_manifest
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
 from ase2sprkkr.outputs import TaskResult
 from ase2sprkkr.outputs.file_provenance import result_file_manifest
@@ -223,16 +222,12 @@ class ResultStore:
             return self.result_for_persistent_ref(persistent_ref)
         if output_path is None:
             return None
-        path = Path(output_path).resolve()
         files = result_file_manifest(result) if isinstance(result, TaskResult) else None
-        for record in self.results:
-            if record.output_path != path:
-                continue
-            if files is not None:
-                if record.files == replace(files, outputs=replace(
-                        files.outputs, captured_at=record.files.outputs.captured_at)):
-                    return record
-            elif not isinstance(result, TaskResult) and record.output_version is not None and record.output_version.is_current(path):
+        if files is None:
+            return None
+        for record in reversed(self._results.values()):
+            if record.output_path == output_path and record.files == replace(
+                    files, outputs=replace(files.outputs, captured_at=record.files.outputs.captured_at)):
                 return record
         return None
 
@@ -565,15 +560,10 @@ class ResultStore:
         imported: bool,
     ) -> ResultRecord:
         """Snapshot one result record completely before anything is committed."""
-        files = None
-        if isinstance(result, TaskResult):
-            files = result_file_manifest(result)
-            if files is None and (output_path is not None or result.output_file is not None):
-                raise ValueError("A native output result must be assembled before publication")
-        elif output_path is not None:
-            # Non-native operation results have no task file declarations.
-            path = Path(output_path).expanduser().absolute()
-            files = capture_local_manifest(FileManifest.from_declarations(output_file=path))
+        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
+        if files is None and (output_path is not None or
+                              isinstance(result, TaskResult) and result.output_file is not None):
+            raise ValueError("An output result must be assembled before publication")
         return ResultRecord(
             id=self._next_result_id,
             result=result,

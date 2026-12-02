@@ -344,6 +344,11 @@ def test_import_matches_captured_membership_not_current_directory(tmp_path):
     first = adopt()
     assert adopt() is first
     auxiliary.write_text("late data")
+    # History must compare supplied evidence, not re-observe its source files.
+    assert store.add_external_result(
+        first.result, atoms=None, input_parameters=None, directory=str(tmp_path),
+        output_path=output, potential_path=None,
+    ) is first
     assert not first.result.files["data"].is_current()
     second = adopt()
     assert second.id != first.id
