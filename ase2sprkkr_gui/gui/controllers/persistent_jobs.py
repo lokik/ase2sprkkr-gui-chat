@@ -159,39 +159,26 @@ class PersistentJobsController(QObject):
         self._adopt_result(job_id, result, select_result=select_result)
         return result
 
-    def _result_future(self, job_id, job, *, refresh=False, synchronous=False, preview=False):
-        """Return the single read receipt for this revision, starting only if needed."""
+    def _result_future(self, job_id, job, *, refresh=False, synchronous=False):
+        """Return the read receipt for an explicit consumer."""
         version = job.result_version if job is not None else None
-        key = (job_id, version)
         if refresh:
             self._result_cache.invalidate(job_id)
-        future = self._loads.get(key)
-        if not refresh and _can_load_result(job) and (preview or future is None):
+        future = self._loads.get((job_id, version))
+        if future is not None and (not future.done() or future.exception() is None):
+            return future
+        if not refresh and _can_load_result(job):
             found, result = self._result_cache.lookup(job_id, version)
             if found:
-                if isinstance(result, ResultReadError):
-                    if preview:
-                        self._show_result_error(job_id, result.message)
-                        return
-                    self._result_cache.invalidate(job_id)
-                else:
+                if not isinstance(result, ResultReadError):
                     self._set_result_in_views(job_id, result)
-                    if preview:
-                        return
                     future = Future()
                     future.set_result(result)
                     return future
+                self._result_cache.invalidate(job_id)
+        return self._start_read(job_id, version, synchronous=synchronous)
 
-        if preview:
-            for view in self._live_views():
-                if view.auto_load_results:
-                    view.set_result_pending(job_id)
-            monitor = self._monitor_for_job(job_id)
-            if self._loads or (monitor is not None and monitor.result_pending):
-                return
-        if future is not None and (not future.done() or future.exception() is None):
-            return future
-
+    def _start_read(self, job_id, version, *, synchronous=False):
         future = Future()
         self._loads[(job_id, version)] = future
 
@@ -214,14 +201,22 @@ class PersistentJobsController(QObject):
         if not self._complete_read(job_id, version, future):
             raise RuntimeError(f"Calculation {job_id} changed while loading its result")
 
-    def _selected_preview_ids(self):
-        return {view.selected_persistent_ref for view in self._live_views()
-                if view.auto_load_results and view.selected_persistent_ref is not None}
-
-    def _load_in_background(self, job_id: str) -> None:
+    def _load_in_background(self, job_id: str, *, resume=False) -> None:
         job = self._source.job(job_id)
-        if _can_load_result(job):
-            self._result_future(job_id, job, preview=True)
+        if not _can_load_result(job):
+            return
+        version = job.result_version
+        found, result = self._result_cache.lookup(job_id, version)
+        if found:
+            if not resume:
+                self._set_result_in_views(job_id, result)
+            return
+        for view in self._live_views():
+            if view.auto_load_results:
+                view.set_result_pending(job_id)
+        monitor = self._monitor_for_job(job_id)
+        if not self._loads and (monitor is None or not monitor.result_pending):
+            self._start_read(job_id, version)
 
     @pyqtSlot(str, object, object)
     def _complete_read(self, job_id, version, future):
@@ -240,11 +235,6 @@ class PersistentJobsController(QObject):
                 self._loads.pop(key)
             self._resume_previews()
         return version is None or current
-
-    def _show_result_error(self, job_id, message):
-        for view in self._live_views():
-            if view.auto_load_results:
-                view.set_result_error(job_id, message)
 
     @pyqtSlot(object)
     def _source_changed(self, job_ids: tuple[str, ...]) -> None:
@@ -351,10 +341,9 @@ class PersistentJobsController(QObject):
             self._publish_result(job, result)
 
     def _resume_previews(self):
-        for job_id in self._selected_preview_ids():
-            job = self._source.job(job_id)
-            if _can_load_result(job) and not self._result_cache.lookup(job_id, job.result_version)[0]:
-                self._result_future(job_id, job, preview=True)
+        for job_id in {view.selected_persistent_ref for view in self._live_views()
+                       if view.auto_load_results and view.selected_persistent_ref is not None}:
+            self._load_in_background(job_id, resume=True)
 
     def _job_selected(
         self, job_id: object, view: PersistentJobsWidget | None = None
@@ -698,22 +687,22 @@ class PersistentJobsController(QObject):
         """Publish an already obtained result, independent of how it was produced."""
         self._loads.pop((job.id, job.result_version), None)
         self._result_cache.store(job.id, job.result_version, result)
-        if isinstance(result, ResultReadError):
-            self._show_result_error(job.id, result.message)
-        else:
-            self._set_result_in_views(job.id, result)
+        self._set_result_in_views(job.id, result)
 
     def _adopt_result(self, job_id, result, *, select_result):
         if self._result_adopter is not None:
             self._result_adopter(job_id, result, select_result)
 
     def _set_result_in_views(self, job_id: str, result: Any) -> None:
-        if not is_session_job_id(job_id):
-            views = [view for view in self._live_views() if view.selected_persistent_ref == job_id]
-            if views:
-                presentation = present_result(result)
-                for view in views:
-                    view.set_result(job_id, presentation)
+        views = [view for view in self._live_views() if view.selected_persistent_ref == job_id]
+        if isinstance(result, ResultReadError):
+            for view in views:
+                if view.auto_load_results:
+                    view.set_result_error(job_id, result.message)
+        elif views:
+            presentation = present_result(result)
+            for view in views:
+                view.set_result(job_id, presentation)
 
     def _load_result_requested(self, view: QWidget, job_id: str, *, refresh=False) -> None:
         """Read a result in the existing modal workflow, optionally without adoption."""

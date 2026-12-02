@@ -124,7 +124,9 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     view.close()
 
 
-def test_background_errors_are_cached_but_manual_loading_can_retry(monkeypatch):
+def test_background_errors_are_cached_per_revision_but_manual_loading_can_retry(monkeypatch):
+    from dataclasses import replace
+
     app = QApplication.instance() or QApplication([])
     source = _Source()
     source.release.set()
@@ -132,7 +134,7 @@ def test_background_errors_are_cached_but_manual_loading_can_retry(monkeypatch):
 
     def flaky(job_id):
         attempts.append(job_id)
-        if len(attempts) == 1:
+        if len(attempts) <= 2:
             raise ValueError("invalid output")
         return {"ok": job_id}
 
@@ -140,7 +142,16 @@ def test_background_errors_are_cached_but_manual_loading_can_retry(monkeypatch):
     controller = PersistentJobsController(source)
     view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
     controller.bind_view(view)
-    _spin_until(app, lambda: "Result unavailable:" in view.result_widget._empty_label.text())
+    _spin_until(app, lambda: "invalid output" in view.result_widget._empty_label.text())
+    source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00")
+    controller._source_changed(("first",))
+    controller._resume_previews()
+    assert attempts == ["first"]
+    assert "invalid output" in view.result_widget._empty_label.text()
+
+    source.metadata["first"] = replace(source.metadata["first"], return_code=139)
+    controller._source_changed(("first",))
+    _spin_until(app, lambda: len(attempts) == 2 and not controller._loads)
     monkeypatch.setattr(
         "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
         lambda _view, operation, **kwargs: (
@@ -150,7 +161,7 @@ def test_background_errors_are_cached_but_manual_loading_can_retry(monkeypatch):
     )
     controller._load_result_requested(view, "first")
     assert controller.load_result("first") == {"ok": "first"}
-    assert attempts == ["first", "first"]
+    assert attempts == ["first", "first", "first"]
     controller.unbind_view(view)
     _spin_until(app, lambda: not controller._loads)
     view.close()
@@ -198,43 +209,6 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     assert parsed == ["first", "first"]  # Load uses the refreshed cache.
     controller.unbind_view(view)
     _spin_until(app, lambda: not controller._loads)
-    view.close()
-
-
-def test_failed_result_parse_is_not_requeued_by_project_reprojection():
-    from dataclasses import replace
-
-    app = QApplication.instance() or QApplication([])
-    source = _Source()
-    source.release.set()
-    attempts = []
-
-    def fail_parse(job_id):
-        attempts.append(job_id)
-        raise EOFError("Unexpected end of output")
-
-    source.load_result = fail_parse
-    controller = PersistentJobsController(source)
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
-    controller.bind_view(view)
-    _spin_until(app, lambda: "Result unavailable:" in view.result_widget._empty_label.text())
-    assert attempts.count("first") == 1
-
-    # Project projection and status timestamps do not change a captured result.
-    source.metadata["first"] = replace(
-        source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00"
-    )
-    for _ in range(5):
-        controller._source_changed(("first",))
-        app.processEvents()
-    assert attempts.count("first") == 1
-    assert "Unexpected end of output" in view.result_widget._empty_label.text()
-
-    # A result-relevant revision change permits one new attempt.
-    source.metadata["first"] = replace(source.metadata["first"], return_code=139)
-    controller._source_changed(("first",))
-    _spin_until(app, lambda: attempts.count("first") == 2)
-    controller.unbind_view(view)
     view.close()
 
 
