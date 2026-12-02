@@ -26,97 +26,59 @@ def _loaded(path, *, task="dos", potential=None):
     )
 
 
-def test_loading_dos_also_imports_scf_but_selects_dos(tmp_path, monkeypatch):
-    dos_path = tmp_path / "Fe_DOS.out"
-    scf_path = tmp_path / "Fe_SCF.out"
-    dos_path.write_text("dos")
-    scf_path.write_text("scf")
-    potential = tmp_path / "Fe.pot_new"
-    dos = _loaded(dos_path, potential=potential)
-    scf = _loaded(scf_path, task="scf", potential=potential)
-    monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: dos)
-    monkeypatch.setattr(
-        file_flows, "load_companion_scf_result", lambda _loaded, **_kwargs: scf
-    )
-    controller = WorkspaceController()
-    selected = []
-    controller.resultSelectionRequested.connect(selected.append)
-
-    assert file_flows.load_output(
-        controller, RecentFiles(tmp_path / "recent.json"), dos_path, None
-    )
-    records = controller.result_store.results
-    assert [record.task_name for record in records] == ["dos", "scf"]
-    assert selected == [records[0].id]
-
-
-def test_companion_failure_does_not_prevent_primary_output(tmp_path, monkeypatch):
-    dos_path = tmp_path / "Fe_DOS.out"
-    dos_path.write_text("dos")
-    monkeypatch.setattr(
-        file_flows, "load_result_file", lambda *_args, **_kwargs: _loaded(dos_path)
-    )
-
-    def fail(_loaded, **_kwargs):
-        raise OSError("missing or broken SCF output")
-
-    monkeypatch.setattr(file_flows, "load_companion_scf_result", fail)
-    controller = WorkspaceController()
-
-    assert file_flows.load_output(
-        controller, RecentFiles(tmp_path / "recent.json"), dos_path, None
-    )
-    assert [record.task_name for record in controller.result_store.results] == ["dos"]
-
-
-def test_result_working_dialog_covers_companion_search_and_publication(
-    tmp_path, monkeypatch,
+def test_companion_import_uses_captured_identity_and_one_publication(
+    tmp_path, monkeypatch, native_output_result,
 ):
-    """Parsing belongs to worker; result and history signals run under Working."""
     app = QApplication.instance() or QApplication([])
     parent = QWidget()
-    dos_path = tmp_path / "Fe_DOS.out"
-    scf_path = tmp_path / "Fe_SCF.out"
+    dos_path, scf_path = tmp_path / "Fe_DOS.out", tmp_path / "Fe_SCF.out"
     dos_path.touch()
     scf_path.touch()
     potential = tmp_path / "Fe.pot_new"
-    dos = _loaded(dos_path, potential=potential)
-    scf = _loaded(scf_path, task="scf", potential=potential)
-    events = []
+    events, loaders = [], []
+    controller = WorkspaceController()
+    history = RecentFiles(tmp_path / "recent.json")
 
-    def read(_path, *, cache=None):
+    def read(path, *, cache):
         assert QThread.currentThread() is not app.thread()
+        loaders.append(cache)
         events.append("read")
-        return dos
+        return LoadedResult(native_output_result(path, "DOS"), path, potential,
+                            None, None, str(tmp_path))
 
-    def companion(loaded, *, cache=None):
+    def companion(loaded, *, cache):
         assert QThread.currentThread() is not app.thread()
-        assert loaded is dos
+        assert cache is loaders[-1]
         events.append("companion")
-        return scf
+        if not scf_path.exists():
+            raise OSError("missing SCF")
+        return LoadedResult(native_output_result(scf_path), scf_path, potential,
+                            None, None, str(tmp_path))
 
-    def assert_gui_and_working(label):
+    def check_publication(result_id):
         assert QThread.currentThread() is app.thread()
-        waiting = parent.findChild(_ModalTaskDialog)
-        assert waiting is not None and waiting.isVisible()
-        events.append(label)
+        assert parent.findChild(_ModalTaskDialog).isVisible()
+        assert controller.result_store.result(result_id).task_name == "dos"
+        events.append("publish")
 
     monkeypatch.setattr(file_flows, "load_result_file", read)
     monkeypatch.setattr(file_flows, "load_companion_scf_result", companion)
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-    controller.resultChanged.connect(
-        lambda result: assert_gui_and_working(f"adopt:{result.task_name}")
-    )
-    history.changed.connect(lambda: assert_gui_and_working("history"))
+    controller.resultViewChanged.connect(check_publication)
+    controller.resultSelectionRequested.connect(check_publication)
 
-    assert file_flows.load_output(controller, history, dos_path, parent)
-    assert events == [
-        "read", "companion", "adopt:scf", "adopt:dos", "history",
-    ]
-    assert [record.task_name for record in controller.result_store.results] == [
-        "dos", "scf",
-    ]
+    def load():
+        assert file_flows.load_output(controller, history, dos_path, parent)
+        assert events[-3:] == ["read", "companion", "publish"]
+        return [record.task_name for record in controller.result_store.results]
+
+    assert load() == ["dos", "scf"]
+    assert load() == ["dos", "scf"]  # Exact captured identities deduplicate.
+    scf_path.write_text("new SCF using the same potential path")
+    assert load() == ["scf", "dos", "scf"]
+    scf_path.unlink()
+    dos_path.write_text("new DOS without a companion")
+    assert load() == ["dos", "scf", "dos", "scf"]
+    assert len({id(loader) for loader in loaders}) == 4
     parent.close()
 
 
@@ -169,46 +131,3 @@ def test_companion_loading_delegates_to_backend_without_rereading_potential(
     assert companion_loaded.atoms is atoms
     assert len(parses) == 1
     assert seen == [selected.result]
-
-
-def test_explicit_load_shares_one_loader_but_next_load_starts_fresh(
-    tmp_path, monkeypatch,
-):
-    """One import shares its loader with companion SCF; the next starts fresh."""
-    path = tmp_path / "Fe_DOS.out"
-    path.touch()
-    main = _loaded(path, potential=tmp_path / "Fe.pot_new")
-    seen = []
-
-    def read(_path, *, cache):
-        assert _path == path
-        seen.append(("main", cache))
-        return main
-
-    def companion(loaded, *, cache):
-        assert loaded is main
-        seen.append(("companion", cache))
-        return None
-
-    # Native directory and parsed-potential caching is covered in ASE2SPRKKR.
-    monkeypatch.setattr(file_flows, "load_result_file", read)
-    monkeypatch.setattr(file_flows, "load_companion_scf_result", companion)
-    monkeypatch.setattr(
-        file_flows, "run_modal_task",
-        lambda _parent, operation, **kwargs: kwargs["on_success"](operation()),
-    )
-
-    def explicit_load():
-        return file_flows._read_output(
-            path, None, known_scf_potentials=frozenset(),
-            on_success=lambda loaded, scf: (loaded, scf),
-        )
-
-    assert explicit_load() == (main, None)
-    assert explicit_load() == (main, None)
-    assert [kind for kind, _ in seen] == [
-        "main", "companion", "main", "companion",
-    ]
-    assert seen[0][1] is seen[1][1]
-    assert seen[2][1] is seen[3][1]
-    assert seen[0][1] is not seen[2][1]
