@@ -14,29 +14,35 @@ def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     path = tmp_path / "runstore.json"
     old = MemoryRunStore()
     manager = RunManager(old)
-    record = RunRecord.new(directory=tmp_path, detached=True)
-    record = manager.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
-                                        execution=record.execution.submitted("native-42")))
-    refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"))
-    save_session(path, (record,), refs)
+    def running(detached):
+        item = RunRecord.new(directory=tmp_path, detached=detached)
+        return manager.store.save(replace(item, state=RunState.RUNNING, file_state=RunFileState.WAITING,
+                                          execution=item.execution.submitted("native-" + item.id)))
+
+    record, hidden, attached = running(True), running(True), running(False)
+    old.save(RunRecord.new(directory=tmp_path, detached=True))
+    out = tmp_path / "out"
+    out.write_text("original")
+    output_ref = WindowReference.output(out, FileVersion.capture(out, strict=True))
+    refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"), output_ref)
+    save_session(path, old.runs(), refs)
+    out.write_text("overwritten")
     new = MemoryRunStore()
-    assert take_session(path, new) == refs
+    restored = take_session(path, new)
+    assert restored == refs
+    assert not restored[-1].version.is_current(restored[-1].value)
     assert new.get(record.id) == record
     assert new.get(record.id).store is new
+    assert {item.id for item in new.runs()} == {record.id, hidden.id}
     assert take_session(path, MemoryRunStore()) == ()
     assert not path.exists()
 
-
-def test_session_output_reference_retains_original_version(tmp_path):
-    path = tmp_path / "session.json"
-    out = tmp_path / "out"
-    out.write_text("original")
-    ref = WindowReference.output(out, FileVersion.capture(out, strict=True))
-    save_session(path, (), (ref,))
-    out.write_text("overwritten")
-    restored, = take_session(path, MemoryRunStore())
-    assert restored == ref
-    assert not restored.version.is_current(restored.value)
+    # A later clean exit retains independent runs even without open monitors.
+    save_session(path, new.runs(), ())
+    again = MemoryRunStore()
+    assert take_session(path, again) == ()
+    assert {item.id for item in again.runs()} == {record.id, hidden.id}
+    assert all(item.store is again for item in again.runs())
 
 
 def test_invalid_session_entry_does_not_prevent_other_windows(tmp_path):
@@ -45,31 +51,6 @@ def test_invalid_session_entry_does_not_prevent_other_windows(tmp_path):
     path.write_text(json.dumps({"version": 2, "runs": [{"invalid": True}],
                                 "windows": [{"kind": "persistent", "value": "ok"}]}))
     assert take_session(path, MemoryRunStore()) == (WindowReference("persistent", "ok"),)
-
-
-def test_hidden_independent_runs_roundtrip_without_windows(tmp_path):
-    path = tmp_path / "session.json"
-    old = MemoryRunStore()
-    manager = RunManager(old)
-
-    def running(detached):
-        record = RunRecord.new(directory=tmp_path, detached=detached)
-        return manager.store.save(replace(record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
-                                           execution=record.execution.submitted("native-" + record.id)))
-
-    independent, attached = running(True), running(False)
-    unaccepted = RunRecord.new(directory=tmp_path, detached=True)
-    old.save(unaccepted)
-    save_session(path, old.runs(), ())
-    restored = MemoryRunStore()
-    assert take_session(path, restored) == ()
-    assert restored.runs() == (independent,)
-    # A later clean exit still retains the hidden run even without a monitor.
-    save_session(path, restored.runs(), ())
-    again = MemoryRunStore()
-    assert take_session(path, again) == ()
-    assert again.get(independent.id).store is again
-    assert len(again.runs()) == 1
 
 
 def test_startup_only_reopens_visible_independent_run_windows(tmp_path):

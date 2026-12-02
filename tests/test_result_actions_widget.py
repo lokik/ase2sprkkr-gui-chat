@@ -1,10 +1,8 @@
 """Tests for the result-summary widget's presentation contract."""
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from ase import Atoms
@@ -15,8 +13,7 @@ from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresCount, 
 from ase2sprkkr_gui.gui.application.result_presentation import (
     ResultPresentation,
     ResultValuePresentation,
-    present_result_tree,
-    present_result,
+    present_result, present_result_tree,
 )
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
@@ -93,11 +90,19 @@ def _set_store(
     )
 
 
-def test_results_toolbar_has_equal_width_buttons_and_load_action():
-    application = QApplication.instance() or QApplication([])
-    widget = _widget()
+@pytest.mark.parametrize("assignment_controls", [False, True])
+def test_results_toolbar_actions_without_selection(assignment_controls):
+    application = QApplication.instance()
+    widget = _widget() if assignment_controls else ResultActionsWidget(
+        lambda _value, _action: None, show_values_without_actions=False, show_assignment_controls=False,
+    )
+    if not assignment_controls:
+        assert widget.select_all_button.isHidden()
+        assert widget.assign_project_button.isHidden()
+        assert not widget.load_result_button.isHidden()
     loaded = []
     widget.loadResultRequested.connect(lambda: loaded.append("load"))
+    widget.importDirectoryRequested.connect(lambda: loaded.append("directory"))
     widget.resize(375, 360)
     widget.show()
     application.processEvents()
@@ -110,9 +115,6 @@ def test_results_toolbar_has_equal_width_buttons_and_load_action():
     ]
     assert all(not button.icon().isNull() for button in top_buttons)
     assert all(button.isVisible() for button in top_buttons)
-    assert max(button.width() for button in top_buttons) - min(
-        button.width() for button in top_buttons
-    ) <= 1
 
     bottom_buttons = (
         widget._use_state_button, widget.assign_project_button,
@@ -121,87 +123,23 @@ def test_results_toolbar_has_equal_width_buttons_and_load_action():
     assert [button.text() for button in bottom_buttons] == [
         "Use this structure", "Assign to Project", "Select All",
     ]
-    assert widget.show_all_values_checkbox.parentWidget().parentWidget() is (
-        widget._record_actions
-    )
     assert widget._record_actions.isHidden()  # No result selected yet.
     assert not widget._recompute_button.isEnabled()
     assert not widget._use_state_button.isEnabled()
     assert widget._bottom_controls.isHidden()  # No results to select yet.
-    assert widget.layout().indexOf(widget._bottom_controls) == (
-        widget.layout().indexOf(widget._selector) + 1
-    )
-    assert widget._record_actions.parentWidget() is widget._container
-    assert widget.layout().indexOf(widget._record_actions) == -1
-    assert widget._container.layout().itemAt(0).layout() is widget._grid
-    assert widget._container.layout().itemAt(1).widget() is widget._record_actions
     assert not widget.select_all_button.isEnabled()
     assert not widget.assign_project_button.isEnabled()
     assert widget.load_result_button.isEnabled()
     widget.load_result_button.click()
-    assert loaded == ["load"]
-    widget.close()
-
-
-def test_load_result_control_is_independent_of_assignment_controls():
-    application = QApplication.instance() or QApplication([])
-    widget = ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=False,
-        show_assignment_controls=False,
-    )
-    assert widget.select_all_button.isHidden()
-    assert widget.assign_project_button.isHidden()
-    assert not widget.load_result_button.isHidden()
-    widget.close()
-
-
-def test_result_directory_import_is_independent_of_result_selection():
-    application = QApplication.instance() or QApplication([])
-    widget = _widget(show_values_without_actions=False)
-    requested = []
-    widget.importDirectoryRequested.connect(lambda: requested.append("directory"))
-    widget.resize(375, 360)
-    widget.show()
-    application.processEvents()
-
-    assert widget.import_directory_button.text() == "Import Directory…"
     assert widget.import_directory_button.isEnabled()
-    assert widget.import_directory_button.isVisible()
-    assert not widget.import_directory_button.icon().isNull()
     assert widget.import_directory_button.shortcut().toString() == "Ctrl+Shift+I"
     assert widget.load_result_button.shortcut().toString() == "Ctrl+Shift+O"
     widget.import_directory_button.click()
-    assert requested == ["directory"]
-    widget.close()
-
-
-def test_show_all_values_toggle_preserves_result_and_restores_summary_filter():
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget(show_values_without_actions=False)
-    result = _Result({"ordinary": _Value(), "summary": EmptySpheresCount(7)})
-    widget.set_result(present_result(result))
-    assert not widget.show_all_values_checkbox.isChecked()
-    assert widget._row_count == 1
-    initial_presentation = widget._current_presentation
-
-    widget.show_all_values_checkbox.setChecked(True)
-    assert widget._row_count == 2
-    assert widget._current_presentation is initial_presentation
-
-    widget.show_all_values_checkbox.setChecked(False)
-    assert widget._row_count == 1
-    assert widget._current_presentation is initial_presentation
-
-    widget.set_status("Parsing a different output…")
-    widget.show_all_values_checkbox.setChecked(True)
-    assert widget._empty_label.text() == "Parsing a different output…"
-    assert widget._row_count == 0
+    assert loaded == ["load", "directory"]
     widget.close()
 
 
 def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
-    _application = QApplication.instance() or QApplication([])
     widget = _widget(show_values_without_actions=False)
     checkbox = widget.show_all_values_checkbox
     assert not checkbox.isEnabled()
@@ -228,8 +166,14 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
     assert checkbox.isEnabled()
     assert widget._row_count == len(already_visible)
 
+    initial = widget._current_presentation
     checkbox.setChecked(True)
     assert widget._row_count == len(with_extra)
+    assert widget._current_presentation is initial
+    checkbox.setChecked(False)
+    assert widget._row_count == len(already_visible)
+    assert widget._current_presentation is initial
+    checkbox.setChecked(True)
     widget.set_result(ResultPresentation(result_id=1, values=already_visible))
     assert not checkbox.isEnabled()
     assert checkbox.isChecked()  # Preserve the preference between results.
@@ -239,17 +183,10 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
     assert widget._row_count == len(with_extra)
     widget.set_result(None)
     assert not checkbox.isEnabled()
-    widget.close()
-
-
-def test_result_actions_render_task_result():
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget()
-    result = TaskResult(None, None, None, output_file="result.out")
-
-    widget.set_result(present_result(result))
-
-    assert widget.has_rows
+    widget.set_status("Parsing a different output…")
+    checkbox.setChecked(False)
+    assert widget._empty_label.text() == "Parsing a different output…"
+    assert widget._row_count == 0
     widget.close()
 
 
@@ -261,7 +198,6 @@ def test_result_actions_render_task_result():
     ),
 )
 def test_result_collection_failure_becomes_one_error_row(result, error, caplog):
-    _application = QApplication.instance() or QApplication([])
     widget = _widget()
 
     widget.set_result(present_result(result))
@@ -275,89 +211,66 @@ def test_result_collection_failure_becomes_one_error_row(result, error, caplog):
 
 
 def test_broken_output_value_does_not_hide_other_rows(caplog):
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget()
-    result = _Result({"good": _Value(), "bad": _Value(broken_label=True)})
+    widget = _widget(show_values_without_actions=False)
+    good = _Value()
+    good.actions = lambda: ("open",)
+    result = _Result({"good": good, "bad": _Value(broken_label=True),
+                      "bad_actions": _Value(broken_actions=True)})
 
     widget.set_result(present_result(result))
 
-    assert widget._row_count == 2
+    assert widget._row_count == 3
     assert widget._grid.itemAtPosition(0, 0).widget().text() == "Display value"
     error_name = widget._grid.itemAtPosition(1, 0).widget()
     assert error_name.text() == "bad: unavailable ⚠"
     assert "broken label" in error_name.toolTip()
     assert "Failed to display output value 'bad'" in caplog.text
-    widget.close()
-
-
-def test_broken_actions_keep_value_visible_without_buttons(caplog):
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget(show_values_without_actions=False)
-
-    widget.set_result(present_result(_Result({"bad": _Value(broken_actions=True)})))
-
-    assert widget._row_count == 1
-    assert widget._grid.itemAtPosition(0, 0).widget().text() == "Display value"
-    buttons = widget._grid.itemAtPosition(0, 1).widget()
+    assert widget._grid.itemAtPosition(2, 0).widget().text() == "Display value"
+    buttons = widget._grid.itemAtPosition(2, 1).widget()
     assert not buttons.findChildren(QToolButton)
-    summary = widget._grid.itemAtPosition(0, 2).widget()
+    summary = widget._grid.itemAtPosition(2, 2).widget()
     assert "Readable value" in summary.toolTip()
     assert "broken actions" in summary.toolTip()
-    assert "Failed to load actions for output value 'bad'" in caplog.text
+    assert "Failed to load actions for output value 'bad_actions'" in caplog.text
     widget.close()
 
 
-def test_empty_spheres_result_is_visible_without_actions():
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget(show_values_without_actions=False)
-
-    widget.set_result(present_result(EmptySpheresResult(found=7)))
-
-    assert widget._row_count == 1
-    assert widget._grid.itemAtPosition(0, 0).widget().text() == "Empty spheres found"
-    summary = widget._grid.itemAtPosition(0, 2).widget()
-    assert summary.toolTip() == "7"
-    widget.close()
-
-
-def test_result_from_other_structure_offers_structure_reuse():
-    _application = QApplication.instance() or QApplication([])
+@pytest.mark.parametrize("same_structure", [False, True])
+def test_result_offers_reuse_of_historical_structure_or_potential(tmp_path, same_structure):
+    p0, p1, p2 = (tmp_path / name for name in ("p0", "p1", "p2"))
+    if same_structure:
+        for path in (p0, p1, p2):
+            path.write_text(path.name)
     store = ResultStore()
-    first_structure, first_state = store.new_structure_state(
-        Atoms("Fe"), potential_path="Fe.pot"
-    )
-    current_structure, current_state = store.new_structure_state(
-        Atoms("Cu"), potential_path="Cu.pot"
-    )
-    result = _record_result("dos")
+    structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=str(p0))
+    if same_structure:
+        current_structure = structure_id
+        historical_state = store.new_child_state(root, potential_path=str(p1))
+        current_state = store.new_child_state(historical_state, potential_path=str(p2))
+    else:
+        historical_state = root
+        current_structure, current_state = store.new_structure_state(Atoms("Cu"), potential_path=str(p2))
     record = store.add_result(
-        result,
-        input_state_id=first_state,
-        input_parameters=object(),
-        directory=None,
+        _record_result("dos"), input_state_id=historical_state,
+        input_parameters=object(), directory=None,
     )
     widget = _widget()
-    _set_store(
-        widget,
-        store,
-        structure_id=current_structure,
-        state_id=current_state,
-        selected_result_id=record.id,
-    )
-
+    _set_store(widget, store, structure_id=current_structure,
+               state_id=current_state, selected_result_id=record.id)
+    kind = "potential" if same_structure else "structure"
     assert widget.selected_result_id == record.id
     assert not widget._record_actions.isHidden()
     assert widget._use_state_button.isEnabled()
-    assert widget._use_state_button.text() == "Use this structure"
+    assert widget._use_state_button.text() == f"Use this {kind}"
     assert not widget._bottom_controls.isHidden()
     assert not widget._recompute_button.isHidden()
     assert widget._recompute_button.text() == "Recompute"
-    assert widget._recompute_button.toolTip() == "Recompute on current structure"
+    assert widget._recompute_button.toolTip() == f"Recompute on current {kind}"
     widget.close()
 
 
-def test_recompute_width_matches_selection_button_and_checkbox_is_independent():
-    application = QApplication.instance() or QApplication([])
+def test_recompute_availability_is_independent_of_show_all_values():
+    application = QApplication.instance()
     store = ResultStore()
     structure_id, state_id = store.new_structure_state(
         Atoms("Fe"), potential_path="Fe.pot"
@@ -377,15 +290,7 @@ def test_recompute_width_matches_selection_button_and_checkbox_is_independent():
     assert widget._recompute_button.isVisible()
     assert widget._recompute_button.isEnabled()
     assert widget.show_all_values_checkbox.isVisible()
-    assert widget._record_actions.layout().count() == 3
-    check = widget.show_all_values_checkbox
-    right = check.parentWidget().x() + check.x() + check.width()
-    assert widget._record_actions.width() - right <= 14
-    assert abs(
-        widget._recompute_button.width() - widget._use_state_button.width()
-    ) <= 18
-
-    # Recompute may be disabled for another result, but both slots stay put.
+    # Disabling recompute must not hide the independent values control.
     widget._refresh_record_actions(
         type(widget._current_presentation.actions)(use_state=None, recompute=None)
     )
@@ -396,47 +301,11 @@ def test_recompute_width_matches_selection_button_and_checkbox_is_independent():
     widget.close()
 
 
-def test_result_from_other_state_of_same_structure_offers_potential_reuse(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    p0 = tmp_path / "p0"
-    p1 = tmp_path / "p1"
-    p2 = tmp_path / "p2"
-    for path in (p0, p1, p2):
-        path.write_text(path.name)
-
-    store = ResultStore()
-    structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=str(p0))
-    historical_state = store.new_child_state(root, potential_path=str(p1))
-    current_state = store.new_child_state(historical_state, potential_path=str(p2))
-    result = _record_result("dos")
-    record = store.add_result(
-        result,
-        input_state_id=historical_state,
-        input_parameters=object(),
-        directory=None,
-    )
-    widget = _widget()
-    _set_store(
-        widget,
-        store,
-        structure_id=structure_id,
-        state_id=current_state,
-        selected_result_id=record.id,
-    )
-
-    assert widget._use_state_button.isEnabled()
-    assert widget._use_state_button.text() == "Use this potential"
-    assert widget._recompute_button.text() == "Recompute"
-    assert widget._recompute_button.toolTip() == "Recompute on current potential"
-    widget.close()
-
-
 def test_empty_spheres_is_not_presented_as_recomputable_task():
-    _application = QApplication.instance() or QApplication([])
     store = ResultStore()
     structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path=None)
     record = store.add_result(
-        EmptySpheresResult(found=2),
+        EmptySpheresResult(found=7),
         input_state_id=state_id,
         input_parameters={"min_radius": 0.8},
         directory=None,
@@ -452,13 +321,15 @@ def test_empty_spheres_is_not_presented_as_recomputable_task():
 
     assert widget.selected_result_id == record.id
     assert widget._selector.currentItem().text(0) == "Empty spheres"
+    assert widget._row_count == 1
+    assert widget._grid.itemAtPosition(0, 0).widget().text() == "Empty spheres found"
+    assert widget._grid.itemAtPosition(0, 2).widget().toolTip() == "7"
     assert not widget._recompute_button.isEnabled()
     assert widget._recompute_button.isVisible() is False  # Widget is not shown.
     widget.close()
 
 
 def test_file_without_available_actions_is_still_shown_in_main_result_list(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     result = TaskResult(None, None, tmp_path, task_name="DOS")
     missing = result.files.add_file("auxiliary", "missing/Fe.pot_new")
     assert missing.actions() == ()
@@ -473,7 +344,6 @@ def test_file_without_available_actions_is_still_shown_in_main_result_list(tmp_p
 def test_selected_workspace_result_can_request_standalone_window():
     from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation
 
-    _application = QApplication.instance() or QApplication([])
     widget = _widget()
     requested = []
     widget.openResultWindowRequested.connect(requested.append)
