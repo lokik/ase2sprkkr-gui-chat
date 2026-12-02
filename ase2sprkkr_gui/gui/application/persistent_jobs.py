@@ -476,7 +476,6 @@ class PersistentJobSource:
 
     def forget(
         self, job_id: str, *, force: bool = False, delete_files: bool = False,
-        expected_files: tuple[str, ...] | None = None,
         expected_file_snapshots: tuple | None = None,
         expected_shared_files: tuple[str, ...] = (),
         allow_shared_files: bool = False,
@@ -492,7 +491,6 @@ class PersistentJobSource:
         if delete_files:
             delete_confirmed_local_files(
                 manager, self._projects, run_id, job,
-                expected_files=expected_files,
                 expected_file_snapshots=expected_file_snapshots,
                 expected_shared_files=expected_shared_files,
                 allow_shared_files=allow_shared_files,

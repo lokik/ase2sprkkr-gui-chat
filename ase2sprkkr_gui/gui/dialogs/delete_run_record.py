@@ -1,7 +1,6 @@
 """Explicit, per-file confirmation of run history and local-file deletion."""
 from __future__ import annotations
 
-import os
 from datetime import datetime
 
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
@@ -21,24 +20,16 @@ from PyQt6.QtWidgets import (
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
-    FileDeletionPlan, FileDeletionSnapshot, RemoteFileReview,
+    FileDeletionPlan, RemoteFileReview,
 )
+from kkrunner.files.fingerprints import FileFingerprint
 
 
-def _last_modified(
-    path: str, *, remote: bool = False, modified_ns: int | None = None,
-) -> str:
-    """Display modification date in local time, not inode change time."""
-    if remote and modified_ns is None:
-        return "— (remote)"
-    if modified_ns is not None:
-        timestamp = modified_ns / 1_000_000_000
-    else:
-        try:
-            timestamp = os.stat(path, follow_symlinks=False).st_mtime
-        except OSError:
-            return "—"
-    return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
+def _last_modified(modified_ns: int | None, *, remote: bool = False) -> str:
+    """Display only the already reviewed modification date."""
+    if modified_ns is None:
+        return "— (remote)" if remote else "—"
+    return datetime.fromtimestamp(modified_ns / 1_000_000_000).strftime("%Y-%m-%d %H:%M:%S")
 
 
 class DeleteRunRecordDialog(QDialog):
@@ -119,23 +110,19 @@ class DeleteRunRecordDialog(QDialog):
         self._remote_rows: dict[str, QTreeWidgetItem] = {}
         self._remote_selectable: dict[str, QTreeWidgetItem] = {}
         self._remote_review: RemoteFileReview | None = None
-        self._shared_files = frozenset(
-            () if plan is None else (*plan.shared, *plan.shared_directories)
-        )
         if plan is not None:
-            snapshots = {item.path: item for item in plan.selectable_snapshots}
             groups = (
-                (plan.files, "Only this record", "No other saved run references this file", False, True),
-                (plan.shared, "Shared", "Referenced by other runs or imported results", False, True),
-                (plan.directories, "Directory — recursive", "Delete directory and all its contents", False, True),
-                (plan.shared_directories, "Shared directory — recursive", "Deleting this directory affects other saved runs", False, True),
-                (plan.unsafe, "Cannot delete", "Symlink or special file", False, False),
-                (plan.missing, "Missing", "File does not exist", False, False),
-                (plan.remote, "SSH — checking", "Checking remote file metadata (local cleanup is available immediately)", True, False),
+                (plan.select(kind="file", shared=False), "Only this record", "No other saved run references this file", False, True),
+                (plan.select(kind="file", shared=True), "Shared", "Referenced by other runs or imported results", False, True),
+                (plan.select(kind="directory", shared=False), "Directory — recursive", "Delete directory and all its contents", False, True),
+                (plan.select(kind="directory", shared=True), "Shared directory — recursive", "Deleting this directory affects other saved runs", False, True),
+                (plan.select(status="skipped"), "Cannot delete", "Symlink or special file", False, False),
+                (plan.select(status="missing"), "Missing", "File does not exist", False, False),
+                (({"path": path} for path in plan.remote), "SSH — checking", "Checking remote file metadata (local cleanup is available immediately)", True, False),
             )
-            for paths, status, reason, remote, selectable in groups:
-                for filename in paths:
-                    snapshot = snapshots.get(filename)
+            for items, status, reason, remote, selectable in groups:
+                for snapshot in items:
+                    filename = snapshot["path"]
                     referrers = (
                         plan.referrers(filename) if "Shared" in status else ()
                     )
@@ -150,10 +137,8 @@ class DeleteRunRecordDialog(QDialog):
                     row = QTreeWidgetItem([
                         filename,
                         _last_modified(
-                            filename, remote=remote,
-                            modified_ns=(
-                                None if snapshot is None else snapshot.modified_ns
-                            ),
+                            FileFingerprint(*snapshot["fingerprint"]).mtime_ns if selectable else None,
+                            remote=remote,
                         ),
                         references,
                     ])
@@ -169,7 +154,7 @@ class DeleteRunRecordDialog(QDialog):
                     if remote:
                         self._remote_rows[filename] = row
                     self.file_table.addTopLevelItem(row)
-                    if snapshot is not None and snapshot.kind == "directory":
+                    if selectable and snapshot["kind"] == "directory":
                         self._add_directory_contents(row, snapshot)
         if not self.file_table.topLevelItemCount():
             self.file_table.addTopLevelItem(
@@ -224,19 +209,21 @@ class DeleteRunRecordDialog(QDialog):
 
     @staticmethod
     def _add_directory_contents(
-        row: QTreeWidgetItem, snapshot: FileDeletionSnapshot,
+        row: QTreeWidgetItem, snapshot: dict,
     ) -> None:
         """Display the reviewed tree without selecting descendants twice."""
-        for path, kind, modified_ns, _size, _device, _inode in snapshot.contents:
+        for member in snapshot["contents"]:
+            path, kind = member["path"], member["kind"]
+            modified_ns = FileFingerprint(*member["fingerprint"]).mtime_ns
             child = QTreeWidgetItem([
                 path,
-                _last_modified(path, modified_ns=modified_ns),
+                _last_modified(modified_ns),
                 kind.capitalize() + " — included with directory",
             ])
             child.setFlags(child.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
             child.setToolTip(0, path)
             row.addChild(child)
-        row.setExpanded(bool(snapshot.contents))
+        row.setExpanded(bool(snapshot["contents"]))
 
     @property
     def selected_files(self) -> tuple[str, ...]:
@@ -247,14 +234,15 @@ class DeleteRunRecordDialog(QDialog):
 
     @property
     def selected_shared_files(self) -> tuple[str, ...]:
-        return tuple(sorted(set(self.selected_files) & self._shared_files))
+        shared = () if self._plan is None else self._plan.shared_referrers
+        return tuple(sorted(set(self.selected_files).intersection(shared)))
 
     @property
-    def selected_file_snapshots(self) -> tuple[FileDeletionSnapshot, ...]:
+    def selected_file_snapshots(self) -> tuple[dict, ...]:
         selected = set(self.selected_files)
         return tuple(
-            snapshot for snapshot in self._plan.selectable_snapshots
-            if snapshot.path in selected
+            snapshot for snapshot in self._plan.select()
+            if snapshot["path"] in selected
         ) if self._plan is not None else ()
 
     @property
@@ -270,14 +258,14 @@ class DeleteRunRecordDialog(QDialog):
 
     @property
     def selected_remote_shared_files(self) -> tuple[str, ...]:
-        shared = () if self._remote_review is None else self._remote_review.shared
+        shared = () if self._remote_review is None else self._remote_review.referrers
         return tuple(sorted(set(self.selected_remote_files).intersection(shared)))
 
     @property
-    def selected_remote_snapshots(self) -> tuple[FileDeletionSnapshot, ...]:
+    def selected_remote_snapshots(self) -> tuple[dict, ...]:
         selected = set(self.selected_remote_files)
         return (
-            tuple(item for item in self._remote_review.snapshots if item.path in selected)
+            tuple(item for item in self._remote_review.snapshots if item["path"] in selected)
             if self._remote_review is not None else ()
         )
 
@@ -295,7 +283,7 @@ class DeleteRunRecordDialog(QDialog):
     def set_remote_preview(self, review: RemoteFileReview) -> None:
         """Update remote rows on the Qt thread after background SSH inspection."""
         self._remote_review = review
-        snapshots = {snapshot.path: snapshot for snapshot in review.snapshots}
+        snapshots = {snapshot["path"]: snapshot for snapshot in review.snapshots}
         reasons = dict(review.unavailable)
         self.file_table.blockSignals(True)
         try:
@@ -307,19 +295,20 @@ class DeleteRunRecordDialog(QDialog):
                     continue
                 other = review.referrers_for(path)
                 row.setText(
-                    1, _last_modified(path, remote=True, modified_ns=snapshot.modified_ns)
+                    1, _last_modified(FileFingerprint(*snapshot["fingerprint"]).mtime_ns, remote=True)
                 )
                 row.setText(
                     2, f"SSH · shared ({len(other)} other reference(s))"
-                    if other else f"SSH · {review.host} · unshared",
+                    if path in review.referrers else f"SSH · {review.host} · unshared",
                 )
                 row.setToolTip(
                     2, ("Referenced by:\n" + "\n".join(other)) if other
-                    else f"On SSH host {review.host}; no other saved references",
+                    else ("Referenced by other saved records" if path in review.referrers
+                          else f"On SSH host {review.host}; no other saved references"),
                 )
                 row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 row.setCheckState(0, Qt.CheckState.Unchecked)
-                if snapshot.kind == "directory":
+                if snapshot["kind"] == "directory":
                     self._add_directory_contents(row, snapshot)
                     row.setText(2, row.text(2) + " · directory (recursive)")
                 self._remote_selectable[path] = row
@@ -360,13 +349,11 @@ class DeleteRunRecordDialog(QDialog):
     def select_unshared_files(self) -> None:
         remote = (
             set() if self._remote_review is None
-            else {item.path for item in self._remote_review.snapshots}
-                 - set(self._remote_review.shared)
+            else {item["path"] for item in self._remote_review.snapshots}
+                 - set(self._remote_review.referrers)
         )
         self._select(
-            set() if self._plan is None else set((
-                *self._plan.files, *self._plan.directories,
-            )), remote,
+            set(self._selectable_rows).difference(self._plan.shared_referrers if self._plan else ()), remote,
         )
 
     def select_all_files(self) -> None:
@@ -378,9 +365,9 @@ class DeleteRunRecordDialog(QDialog):
         shared = len(self.selected_shared_files) + len(self.selected_remote_shared_files)
         count = local_count + remote_count
         directories = sum(
-            1 for item in self.selected_file_snapshots if item.kind == "directory"
+            1 for item in self.selected_file_snapshots if item["kind"] == "directory"
         ) + sum(
-            1 for item in self.selected_remote_snapshots if item.kind == "directory"
+            1 for item in self.selected_remote_snapshots if item["kind"] == "directory"
         )
         note = (
             f"{local_count} local and {remote_count} SSH item(s) selected. "
@@ -437,11 +424,11 @@ class DeleteRunRecordDialog(QDialog):
         directories = [
             item for item in (
                 *self.selected_file_snapshots, *self.selected_remote_snapshots,
-            ) if item.kind == "directory"
+            ) if item["kind"] == "directory"
         ]
         if directories:
             description = "\n".join(
-                f"{item.path} ({len(item.contents)} contained entries)"
+                f"{item['path']} ({len(item['contents'])} contained entries)"
                 for item in directories
             )
             result = QMessageBox.warning(

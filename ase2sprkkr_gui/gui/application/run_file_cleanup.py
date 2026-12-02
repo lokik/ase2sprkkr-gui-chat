@@ -17,13 +17,13 @@ from kkrunner.runs import FailurePhase, RunManager, RunRecord, RunState
 from typing import Any
 
 from kkrunner.runs.conflicts import (
-    FileReference, file_reference_overlaps, filesystem_namespace, referenced_paths,
+    FileReference, filesystem_namespace, referenced_paths,
     same_filesystem_namespace,
 )
 from ase2sprkkr_gui.gui.application.imported_project_results import assignments
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
     FileDeletionPlan, RemoteFileReview, delete_local_files,
-    expected_identity, plan_file_deletion, snapshot_from_review,
+    plan_file_deletion, reference_labels,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def _require_safe_cleanup(record: RunRecord) -> None:
         raise RuntimeError("Files of active or unknown calculations cannot be deleted")
 
 
-def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, job: Any) -> FileDeletionPlan:
+def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, job: Any, *, reviewed=None) -> FileDeletionPlan:
     """Preview explicit local-file cleanup using authoritative persisted refs.
 
     Other saved records are detected regardless of project or application.
@@ -62,7 +62,6 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
     if job.imported_path is not None:
         if job.imported_key not in imported:
             raise RuntimeError("The imported result reference has changed; refresh first")
-        candidates = (job.imported_path,)
         candidate_kinds = {job.imported_path: "file"}
         ignored_key = job.imported_key
         ignored_run_key = None
@@ -70,8 +69,7 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
         record = manager.store.get(job_id)
         _require_safe_cleanup(record)
         candidate_kinds = deletion_candidates(record.files)
-        candidates = tuple(candidate_kinds)
-        remote = tuple(sorted(deletion_candidates(record.files, remote=True))) if _has_remote_files(record) else ()
+        remote = tuple(sorted(deletion_candidates(record.files, remote=True))) if reviewed is None and _has_remote_files(record) else ()
         ignored_key = None
         ignored_run_key = record.key
 
@@ -95,8 +93,7 @@ def referenced_file_deletion(manager: RunManager, projects: Any, job_id: str, jo
         for reference in local_references(refs, local_path_identities):
             reference_details.setdefault(reference, set()).add(label)
     return plan_file_deletion(
-        candidates, other_references=reference_details, remote_references=remote,
-        reference_details=reference_details, expected_kinds=candidate_kinds,
+        candidate_kinds, references=reference_details, remote_references=remote, reviewed=reviewed,
     )
 
 
@@ -121,14 +118,9 @@ def _remote_reference_details(manager: RunManager, record: RunRecord) -> dict[Fi
     return {reference: tuple(sorted(labels)) for reference, labels in references.items()}
 
 
-def _reference_labels(references, snapshot):
-    path = posixpath.normpath(snapshot.path)
-    return tuple(sorted({
-        label for reference, labels in references.items()
-        if file_reference_overlaps(path, reference, directory=snapshot.kind == "directory")
-        for label in labels
-    }))
-
+def _remote_labels(references, snapshot):
+    return reference_labels(references, posixpath.normpath(snapshot["path"]),
+                            directory=snapshot["kind"] == "directory")
 
 def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFileReview:
     """Inspect remote files; the caller runs blocking SSH work off the GUI thread."""
@@ -136,30 +128,22 @@ def remote_file_review(manager: RunManager, job_id: str, job: Any) -> RemoteFile
         raise ValueError("Remote deletion is available only for finished tracked SSH runs")
     record = manager.store.get(str(job_id))
     _require_safe_cleanup(record)
-    target = record.execution.target
     if not _has_remote_files(record):
         raise ValueError("This run has no separate remote filesystem")
-    candidates = tuple(sorted(deletion_candidates(record.files, remote=True)))
     referrers = _remote_reference_details(manager, record)
-    replies = inspect_remote_files(record, candidates)
+    replies = inspect_remote_files(record)
     snapshots = []
     unavailable = []
     for item in replies:
         if item["status"] == "ok":
-            snapshots.append(snapshot_from_review(item))
+            snapshots.append(item)
         else:
             unavailable.append((
                 item["path"], item.get("message") or item["status"],
             ))
-    details = tuple(
-        (snap.path, labels) for snap in snapshots
-        if (labels := _reference_labels(referrers, snap))
-    )
-    shared = tuple(sorted(path for path, _labels in details))
-    return RemoteFileReview(
-        record.execution.target.host, tuple(snapshots),
-        shared, details, tuple(unavailable),
-    )
+    details = {snap["path"]: labels for snap in snapshots
+               if (labels := _remote_labels(referrers, snap)) is not None}
+    return RemoteFileReview(record.execution.target.host, tuple(snapshots), details, tuple(unavailable))
 
 
 def capture_remote_cleanup(manager: RunManager, job_id: str, job: Any) -> Any:
@@ -183,8 +167,8 @@ def cleanup_remote_files(
     Shared-reference changes since the preview cause only the affected
     remote path to be skipped. The record is already removed by this point.
     """
-    snapshots = {snapshot.path: snapshot for snapshot in review.snapshots}
-    entries = tuple(FileEntry(remote_path=path, kind=snapshots[path].kind)
+    snapshots = {snapshot["path"]: snapshot for snapshot in review.snapshots}
+    entries = tuple(FileEntry(remote_path=path, kind=snapshots[path]["kind"])
                     for path in selected_files if path in snapshots)
     try:
         with manager.file_mutation(entries, remote_of=record):
@@ -204,25 +188,11 @@ def _cleanup_reserved_remote_files(manager, record, review, selected_files, snap
             skipped.append({"path": path, "status": "skipped",
                             "message": "Not present in the inspected remote file list"})
             continue
-        before = review.referrers_for(path)
-        if before != _reference_labels(references, snapshot):
+        if review.referrers.get(path) != _remote_labels(references, snapshot):
             skipped.append({"path": path, "status": "skipped",
                             "message": "Other run references changed since confirmation"})
             continue
-        approved[path] = expected_identity(snapshot)
-    # A recursive directory target already covers explicitly selected
-    # children; sending both would lead to misleading missing-file errors.
-    directories = {
-        path for path, snapshot in snapshots.items()
-        if path in approved and snapshot.kind == "directory"
-    }
-    for path in tuple(approved):
-        if any(
-            path != directory
-            and posixpath.commonpath((path, directory)) == directory
-            for directory in directories
-        ):
-            del approved[path]
+        approved[path] = snapshot
     if not approved:
         return tuple(skipped)
     try:
@@ -245,29 +215,24 @@ def _cleanup_reserved_remote_files(manager, record, review, selected_files, snap
 
 def delete_confirmed_local_files(
     manager: RunManager, projects: Any, job_id: str, job: Any, *,
-    expected_files: tuple[str, ...] | None,
     expected_file_snapshots: tuple | None,
     expected_shared_files: tuple[str, ...],
     allow_shared_files: bool,
 ) -> None:
     """Revalidate a user-confirmed selection before deleting any local files."""
-    if expected_files is None:
+    if not expected_file_snapshots:
         raise ValueError("File deletion requires a confirmed file preview")
-    selected = tuple(expected_files)
-    if not selected or len(selected) != len(set(selected)):
-        raise ValueError("File deletion requires a nonempty, unique selection")
-    if expected_file_snapshots is None or {snap.path for snap in expected_file_snapshots} != set(selected):
-        raise RuntimeError("Deletion requires the confirmed last-modified times of selected files")
-    entries = tuple(FileEntry(local_path=snap.path, kind=snap.kind) for snap in expected_file_snapshots)
+    selected = {snap["path"] for snap in expected_file_snapshots}
+    if len(selected) != len(expected_file_snapshots):
+        raise ValueError("File deletion requires a unique selection")
+    entries = tuple(FileEntry(local_path=snap["path"], kind=snap["kind"]) for snap in expected_file_snapshots)
     with manager.file_mutation(entries):
-        plan = referenced_file_deletion(manager, projects, job_id, job)
-        if not set(selected).issubset(plan.selectable_files):
+        plan = referenced_file_deletion(manager, projects, job_id, job, reviewed=expected_file_snapshots)
+        if selected != {item["path"] for item in plan.select()}:
             raise RuntimeError(
                 "Referenced files changed since confirmation; review them again"
             )
-        shared = tuple(sorted(set(selected).intersection((
-            *plan.shared, *plan.shared_directories,
-        ))))
+        shared = tuple(sorted(selected.intersection(plan.shared_referrers)))
         if shared != tuple(sorted(expected_shared_files)):
             raise RuntimeError(
                 "Shared file references changed since confirmation; review them again"
@@ -277,13 +242,4 @@ def delete_confirmed_local_files(
                 "Deletion of files referenced by other runs requires an "
                 "additional explicit confirmation"
             )
-        selected_snapshots = tuple(
-            snapshot for snapshot in plan.selectable_snapshots
-            if snapshot.path in selected
-        )
-        if tuple(expected_file_snapshots) != selected_snapshots:
-            raise RuntimeError(
-                "A file changed since the displayed last-modified times; "
-                "review the deletion list again"
-            )
-        delete_local_files(selected, snapshots=selected_snapshots)
+        delete_local_files(expected_file_snapshots)
