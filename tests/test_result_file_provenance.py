@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+
+import pytest
 from ase2sprkkr.outputs import TaskResult
 from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 
@@ -39,41 +41,12 @@ def _add_result(store: ResultStore, path: Path):
     return record, value
 
 
-def _result_store(path: Path):
+@pytest.mark.parametrize("replacement", [False, True])
+def test_historical_file_presentation_never_substitutes_current_bytes(tmp_path, replacement):
+    path = tmp_path / "Fe.dos"
+    path.write_text("historical")
     store = ResultStore()
-    record, value = _add_result(store, path)
-    return store, record, value
-
-
-def test_missing_historical_result_file_disables_value_actions(tmp_path):
-    path = tmp_path / "Fe.dos"
-    path.write_text("historical")
-    store, record, _value = _result_store(path)
-    path.unlink()
-
-    presentation = present_result_record(
-        store,
-        record,
-        current_structure_id=store.state_for_result(record).structure_id,
-        current_state_id=record.input_state_id,
-    )
-
-    assert presentation.file_warning is not None
-    assert "no longer available" in presentation.file_warning.lower()
-    assert len(presentation.values) == 1
-    value = presentation.values[0]
-    assert value.actions == ("open_directory",)
-    assert value.warning is not None
-    assert value.name.endswith("⚠")
-    assert "no longer exists" in value.warning.lower()
-
-
-def test_historical_result_never_substitutes_a_different_calculation(tmp_path):
-    path = tmp_path / "Fe.dos"
-    path.write_text("historical")
-    store, old_record, old_value = _result_store(path)
-    path.write_text("new current contents")
-    new_record, new_value = _add_result(store, path)
+    old_record, old_value = _add_result(store, path)
 
     def present(record):
         return present_result_record(
@@ -81,11 +54,21 @@ def test_historical_result_never_substitutes_a_different_calculation(tmp_path):
             current_state_id=record.input_state_id,
         )
 
-    old, = present(old_record).values
-    assert old.value is old_value
-    assert old.actions == ("open_unverified", "open_directory", "plot_unverified")
-    assert "overwritten" in old.warning and "separately" in old.warning
-    new, = present(new_record).values
-    assert new.value is new_value
-    assert new.warning is None
-    assert "open" in new.actions
+    if replacement:
+        path.write_text("new current contents")
+        new_record, new_value = _add_result(store, path)
+        new, = present(new_record).values
+        assert new.value is new_value and new.warning is None and "open" in new.actions
+    else:
+        path.unlink()
+
+    presentation = present(old_record)
+    old, = presentation.values
+    assert presentation.file_warning and "no longer available" in presentation.file_warning.lower()
+    assert old.value is old_value and old.name.endswith("⚠")
+    if replacement:
+        assert old.actions == ("open_unverified", "open_directory", "plot_unverified")
+        assert "overwritten" in old.warning and "separately" in old.warning
+    else:
+        assert old.actions == ("open_directory",)
+        assert "no longer exists" in old.warning.lower()

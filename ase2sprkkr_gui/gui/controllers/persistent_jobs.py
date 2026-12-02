@@ -181,6 +181,7 @@ class PersistentJobsController(QObject):
         if (inspect and found and not isinstance(result, ResultReadError)
                 and not self._result_current(job, result)):
             self._result_cache.invalidate(job.id)
+            self._set_result_in_views(job.id, None)
             return False, None
         return found, result
 
@@ -288,7 +289,7 @@ class PersistentJobsController(QObject):
         for job_id in job_ids:
             job = self._source.job(job_id)
             if job is not None:
-                found, result = self._result_cache.lookup(job_id, job.result_version)
+                found, result = self._cached_result(job)
                 if found:
                     self._set_result_in_views(job_id, result)
 

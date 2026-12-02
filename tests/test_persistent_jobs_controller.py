@@ -325,6 +325,10 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     shown = next(item for item in view.result_widget._current_presentation.values if item.value is value)
     assert shown.actions == ("open_unverified", "open_directory", "plot_unverified")
     assert "separately" in shown.warning and not value.is_current()
+    (tmp_path / "run.out").write_text("different calculation")
+    controller._refresh_cached_presentations((job.id,))
+    assert view.result_widget._current_presentation is None
+    assert controller._result_cache.lookup(job.id, completed.result_version) == (False, None)
     view.close()
 
 
