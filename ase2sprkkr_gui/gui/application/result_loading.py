@@ -10,6 +10,7 @@ from ase2sprkkr.outputs.file_provenance import manifest_file_version, result_fil
 from ase2sprkkr.potentials.potentials import PotentialFileChanged
 
 from kkrunner.files import FileEntry, FileVersion
+from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
 
 
 class PotentialVersionChanged(RuntimeError):
@@ -24,7 +25,7 @@ class OutputVersionChanged(RuntimeError):
 class LoadedResult:
     """A result whose filesystem references have already been interpreted.
 
-    ``output_path`` and ``potential_path`` are provenance file locations.
+    The stdout entry belongs to the native manifest; ``potential_path`` is the structure source.
     The authoritative physical potential, when successfully loaded, is attached
     to ``atoms``. A missing referenced potential is different: reconstructing
     atoms depends on it, so ``potential_error`` contains ``FileNotFoundError``.
@@ -34,10 +35,10 @@ class LoadedResult:
     not duplicate the backend-specific run reference.
     """
 
-    result: TaskResult
-    potential_path: Path | None
-    atoms: Any | None
-    potential_error: Exception | None
+    result: ResultCapabilities
+    potential_path: Path | None = None
+    atoms: Any | None = None
+    potential_error: Exception | None = None
     input_parameters: Any | None = None
     input_parameters_error: Exception | None = None
     persistent_ref: str | None = None
@@ -50,6 +51,7 @@ class LoadedResult:
     def stdout(self) -> FileEntry | None:
         files = result_file_manifest(self.result) if isinstance(self.result, TaskResult) else None
         return files.outputs.stdout if files is not None else None
+
 
 def load_potential_atoms(file_path: str | Path, *, embedding_host=None, check_file_unchanged=True) -> Any:
     """Read a native potential, using the parser's own format dispatch."""

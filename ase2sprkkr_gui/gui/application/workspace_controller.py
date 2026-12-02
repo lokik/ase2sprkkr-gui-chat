@@ -823,7 +823,7 @@ class WorkspaceController(QObject):
             # parsed stdout nor its structure dependencies may have changed.
             stdout = loaded.stdout
             output_path = Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
-            if stdout is not None and stdout.version is not None:
+            if output_path is not None and stdout.version is not None:
                 require_output_version_current(output_path, stdout.version)
             for path, version in (
                 ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_dependencies
@@ -855,17 +855,12 @@ class WorkspaceController(QObject):
             directory = request.directory
 
         record = self._results.add_result(
-            loaded.result,
+            loaded,
             imported=request is None,
             input_state_id=state_id,
             input_parameters=parameters,
             directory=directory,
-            persistent_ref=loaded.persistent_ref,
             restart_scf=request.restart_scf if request is not None else False,
-            potential_path=loaded.potential_path,
-            output_atoms=loaded.atoms,
-            output_potential_version=loaded.parsed_potential_version,
-            source_dependencies=loaded.source_dependencies,
         )
         if request is None:
             self._notify_external_result(
@@ -1041,13 +1036,11 @@ class WorkspaceController(QObject):
             return rejected
 
         empty_spheres = EmptySpheresState(count=count, parameters=parameters or {})
-        result = EmptySpheresResult(found=empty_spheres.count)
         record = self._results.add_result(
-            result,
+            LoadedResult(EmptySpheresResult(found=empty_spheres.count), atoms=updated if structure_changed else None),
             input_state_id=state_id,
             input_parameters=empty_spheres.parameters,
             directory=self.directory,
-            output_atoms=updated if structure_changed else None,
             output_empty_spheres=empty_spheres,
         )
 

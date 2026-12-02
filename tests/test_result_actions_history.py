@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ase import Atoms
 from PyQt6.QtWidgets import QApplication
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_tree
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
@@ -52,13 +53,13 @@ def test_result_selector_groups_by_formula_and_switches_displayed_result():
     older = _ui_result("dos", "old")
     newest = _ui_result("jxc", "new")
     older_record = store.add_result(
-        older,
+        LoadedResult(older),
         input_state_id=state_id,
         input_parameters=None,
         directory=None,
     )
     newest_record = store.add_result(
-        newest,
+        LoadedResult(newest),
         input_state_id=state_id,
         input_parameters=None,
         directory=None,
@@ -90,20 +91,16 @@ def test_result_selector_does_not_expose_internal_branch_nodes():
     structure_id, root_state = store.new_structure_state(Atoms("Fe"), potential_path="p0")
 
     first = store.add_result(
-        _ui_result("scf", "a"),
+        LoadedResult(_ui_result("scf", "a"), atoms=Atoms("Fe"), potential_path=Path("pa")),
         input_state_id=root_state,
         input_parameters=None,
         directory=None,
-        output_atoms=Atoms("Fe"),
-        potential_path=Path("pa"),
     )
     second = store.add_result(
-        _ui_result("scf", "b"),
+        LoadedResult(_ui_result("scf", "b"), atoms=Atoms("Fe"), potential_path=Path("pb")),
         input_state_id=root_state,
         input_parameters=None,
         directory=None,
-        output_atoms=Atoms("Fe"),
-        potential_path=Path("pb"),
     )
 
     assert store.branch_id_for_result(first) != store.branch_id_for_result(second)

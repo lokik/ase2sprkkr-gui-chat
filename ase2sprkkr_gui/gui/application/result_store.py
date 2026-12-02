@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 from ase2sprkkr import InputParameters
 from kkrunner.files import FileManifest, FileVersion
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr.outputs import TaskResult
 from ase2sprkkr.outputs.file_provenance import result_file_manifest
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
@@ -325,44 +326,39 @@ class ResultStore:
 
     def add_result(
         self,
-        result: ResultCapabilities,
+        loaded: LoadedResult,
         *,
         input_state_id: int | None,
         input_parameters: Any | None,
         directory: str | None,
-        persistent_ref: str | None = None,
         restart_scf: bool = False,
-        potential_path: Path | None = None,
-        output_atoms: Any | None = None,
-        output_potential_version: FileVersion | None = None,
         output_empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
-        source_dependencies: tuple[tuple[Path, FileVersion], ...] | None = None,
         imported: bool = False,
     ) -> ResultRecord:
-        """Publish a result and its state, matching captured identity for imports."""
+        """Publish loaded evidence and its state, matching captured identity for imports."""
+        result = loaded.result
         if imported:
             if input_state_id is not None:
                 raise ValueError("An imported result cannot have a captured input state.")
-            if persistent_ref is not None:
-                if (existing := self.result_for_persistent_ref(persistent_ref)) is not None:
+            if loaded.persistent_ref is not None:
+                if (existing := self.result_for_persistent_ref(loaded.persistent_ref)) is not None:
                     return existing
-            source_dependencies = source_dependencies or ()
 
         files = result_file_manifest(result) if isinstance(result, TaskResult) else None
         if files is None and isinstance(result, TaskResult) and result.output_file is not None:
             raise ValueError("An output result must be assembled before publication")
         stdout = files.outputs.stdout if files is not None else None
-        if imported and persistent_ref is None and stdout is not None and stdout.local_path is not None:
+        if imported and loaded.persistent_ref is None and stdout is not None and stdout.local_path is not None:
             for record in reversed(self._results.values()):
                 if (record.files is None or record.files.outputs.stdout != stdout
-                        or record.potential_path != potential_path):
+                        or record.potential_path != loaded.potential_path):
                     continue
                 state = self.state_for_result(record)
-                if (state is None) != (output_atoms is None):
+                if (state is None) != (loaded.atoms is None):
                     continue
                 if state is not None and (
-                    state.potential_version != output_potential_version
-                    or state.source_dependencies != source_dependencies
+                    state.potential_version != loaded.parsed_potential_version
+                    or state.source_dependencies != loaded.source_dependencies
                 ):
                     continue
                 if record.files is files or record.files == replace(files, outputs=replace(
@@ -375,20 +371,20 @@ class ResultStore:
         prepared_state = None
         output_state_id = None
         produces_state = (
-            result.produces_potential and output_atoms is not None
+            result.produces_potential and loaded.atoms is not None
         ) or output_empty_spheres is not _KEEP_EMPTY_SPHERES
-        if produces_state or (imported and output_atoms is not None):
+        if produces_state or (imported and loaded.atoms is not None):
             # A state-only operation without new atoms inherits the parent source.
-            child_potential = (_KEEP_POTENTIAL if output_atoms is None and input_state is not None
-                               else str(potential_path) if potential_path is not None else None)
+            child_potential = (_KEEP_POTENTIAL if loaded.atoms is None and input_state is not None
+                               else str(loaded.potential_path) if loaded.potential_path is not None else None)
             prepared_state = self._prepare_state(
                 input_state,
                 potential_path=child_potential,
-                potential_version=output_potential_version,
-                source_dependencies=source_dependencies,
-                atoms=output_atoms,
+                potential_version=loaded.parsed_potential_version,
+                source_dependencies=loaded.source_dependencies or None,
+                atoms=loaded.atoms,
                 empty_spheres=output_empty_spheres,
-                potential_source_result_id=result_id if result.produces_potential and potential_path is not None else None,
+                potential_source_result_id=result_id if result.produces_potential and loaded.potential_path is not None else None,
             )
             if produces_state:
                 output_state_id = prepared_state.state.id
@@ -404,9 +400,9 @@ class ResultStore:
             input_parameters=_snapshot_input_parameters(input_parameters),
             directory=directory,
             files=files,
-            persistent_ref=persistent_ref,
+            persistent_ref=loaded.persistent_ref,
             restart_scf=restart_scf,
-            potential_path=potential_path,
+            potential_path=loaded.potential_path,
             imported=imported,
         )
         if record.id != len(self._results) + 1:

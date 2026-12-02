@@ -6,6 +6,7 @@ import numpy as np
 from ase import Atoms
 from kkrunner.files import FileVersion
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -71,11 +72,11 @@ def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms(
     assert state_id is not None
 
     record = controller.result_store.add_result(
-        SimpleNamespace(
+        LoadedResult(SimpleNamespace(
             task_name="dos",
             produces_potential=False,
             output_values={},
-        ),
+        )),
         input_state_id=state_id,
         input_parameters={},
         directory=None,
@@ -101,13 +102,13 @@ def test_history_publication_uses_recorded_native_membership(tmp_path):
     # Publishing is not an implicit import.
     import pytest
     with pytest.raises(ValueError, match="assembled before publication"):
-        store.add_result(result, **kwargs)
+        store.add_result(LoadedResult(result), **kwargs)
     assert not store.results
 
     ResultLoader().associate_result(result)
     captured = result.file_manifest
     stdout.write_text("replacement")
-    record = store.add_result(result, **kwargs)
+    record = store.add_result(LoadedResult(result), **kwargs)
     assert record.files is captured
     assert record.output_path == stdout
     assert record.output_version is captured.outputs.stdout.version

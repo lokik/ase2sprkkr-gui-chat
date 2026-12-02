@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ase import Atoms
 from PyQt6.QtWidgets import QApplication
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application import result_loading
 from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_presentation import (
@@ -50,25 +51,19 @@ def _make_two_scf_versions(controller, potential, tmp_path):
 
     potential.write_text("version one", encoding="utf-8")
     scf1 = store.add_result(
-        _result("scf"),
+        LoadedResult(_result("scf"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
         input_state_id=initial_state_id,
         input_parameters=None,
         directory=str(tmp_path),
-        output_atoms=Atoms("Fe"),
-        potential_path=potential,
-        output_potential_version=FileVersion.capture(potential),
     )
     assert scf1.output_state_id is not None
 
     potential.write_text("version two is deliberately longer", encoding="utf-8")
     scf2 = store.add_result(
-        _result("scf"),
+        LoadedResult(_result("scf"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
         input_state_id=scf1.output_state_id,
         input_parameters=None,
         directory=str(tmp_path),
-        output_atoms=Atoms("Fe"),
-        potential_path=potential,
-        output_potential_version=FileVersion.capture(potential),
     )
     assert scf2.output_state_id is not None
     return scf1, scf2
@@ -81,13 +76,10 @@ def test_potential_source_uses_result_capability_not_task_name(tmp_path):
     store = controller.result_store
 
     record = store.add_result(
-        _result("not-scf", produces_potential=True),
+        LoadedResult(_result("not-scf", produces_potential=True), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
         input_state_id=controller.state_id,
         input_parameters=None,
         directory=str(tmp_path),
-        output_atoms=Atoms("Fe"),
-        potential_path=potential,
-        output_potential_version=FileVersion.capture(potential),
     )
 
     assert record.output_state_id is not None
@@ -157,7 +149,7 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     assert store.structures == structures_before
 
     dos = store.add_result(
-        _result("dos"),
+        LoadedResult(_result("dos")),
         input_state_id=controller.state_id,
         input_parameters=None,
         directory=str(tmp_path),
@@ -171,7 +163,6 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
         resolve_historical_state,
     )
     from ase2sprkkr.sprkkr.input_sources import ExistingPotentialInput
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
     import pytest
 

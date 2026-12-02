@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.result_presentation import (
     present_result_record,
 )
@@ -33,7 +34,7 @@ def _add_result(store: ResultStore, path: Path):
         declarations=None, members=members, captured_at="2026-11-22T00:00:00+00:00",
     ))
     record = store.add_result(
-        result,
+        LoadedResult(result),
         input_state_id=state_id,
         input_parameters=None,
         directory=str(path.parent),

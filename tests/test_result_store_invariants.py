@@ -6,6 +6,7 @@ import pytest
 from ase import Atoms
 from ase2sprkkr import InputParameters
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application import result_store as result_store_module
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace_controller import (
@@ -47,9 +48,9 @@ def test_add_result_uses_input_state_lineage():
     store.new_structure_state(Atoms("Fe"), potential_path=None)
     structure, state = store.new_structure_state(Atoms("Cu"), potential_path=None)
     with pytest.raises(KeyError):
-        store.add_result(_result("dos"), input_state_id=999, input_parameters=None, directory=None)
+        store.add_result(LoadedResult(_result("dos")), input_state_id=999, input_parameters=None, directory=None)
     assert not store.results
-    record = store.add_result(_result("dos"), input_state_id=state, input_parameters=None, directory=None)
+    record = store.add_result(LoadedResult(_result("dos")), input_state_id=state, input_parameters=None, directory=None)
     assert record.id == 1
     assert store.state_for_result(record).structure_id == structure
     assert store.results_for_state(state) == (record,)
@@ -60,16 +61,17 @@ def test_result_publication_is_atomic(failing_parameters, imported, produces_pot
     store = ResultStore()
     parent_id = None if imported else store.new_structure_state(Atoms("Fe"), potential_path=None)[1]
     result = _result("scf" if produces_potential else "dos", produces_potential=produces_potential)
-    kwargs = dict(imported=imported, input_state_id=parent_id, directory=None, output_atoms=Atoms("Fe"))
+    kwargs = dict(imported=imported, input_state_id=parent_id, directory=None)
+    loaded = LoadedResult(result, atoms=Atoms("Fe"))
     structures = store.structures
     with pytest.raises(ValueError, match="parameter snapshot failed"):
-        store.add_result(result, input_parameters=failing_parameters, **kwargs)
+        store.add_result(loaded, input_parameters=failing_parameters, **kwargs)
     assert not store.results
     assert store.structures == structures
     if parent_id is not None:
         assert store.results_for_state(parent_id) == ()
 
-    record = store.add_result(result, input_parameters=None, **kwargs)
+    record = store.add_result(loaded, input_parameters=None, **kwargs)
     state = store.state_for_result(record)
     assert record.id == 1
     assert record.imported == imported
@@ -176,7 +178,7 @@ def test_result_record_snapshots_task_name_and_input_parameters():
     result = _result(parameters.task_name)
 
     record = store.add_result(
-        result,
+        LoadedResult(result),
         input_state_id=state_id,
         input_parameters=parameters,
         directory=None,
@@ -204,7 +206,7 @@ def test_result_record_deep_copies_generic_mapping_parameters():
     parameters = {"mesh": [10, 20, 30]}
 
     record = store.add_result(
-        _result("empty-spheres"),
+        LoadedResult(_result("empty-spheres")),
         input_state_id=state_id,
         input_parameters=parameters,
         directory=None,
@@ -227,7 +229,7 @@ def test_import_matches_captured_membership_not_current_directory(tmp_path):
         result.files.add_file("data", auxiliary)
         ResultLoader().associate_result(result)
         return store.add_result(
-            result, imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
+            LoadedResult(result), imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
         )
 
     first = adopt()
@@ -235,7 +237,7 @@ def test_import_matches_captured_membership_not_current_directory(tmp_path):
     auxiliary.write_text("late data")
     # History must compare supplied evidence, not re-observe its source files.
     assert store.add_result(
-        first.result, imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
+        LoadedResult(first.result), imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
     ) is first
     assert not first.result.files["data"].is_current()
     second = adopt()
