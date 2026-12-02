@@ -16,6 +16,7 @@ from ase2sprkkr_gui.gui.application.result_presentation import (
     ResultPresentation,
     ResultValuePresentation,
     present_result_tree,
+    present_result,
 )
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
@@ -179,7 +180,7 @@ def test_show_all_values_toggle_preserves_result_and_restores_summary_filter():
     _application = QApplication.instance() or QApplication([])
     widget = _widget(show_values_without_actions=False)
     result = _Result({"ordinary": _Value(), "summary": EmptySpheresCount(7)})
-    widget.set_result(result)
+    widget.set_result(present_result(result))
     assert not widget.show_all_values_checkbox.isChecked()
     assert widget._row_count == 1
     initial_presentation = widget._current_presentation
@@ -246,7 +247,7 @@ def test_result_actions_render_task_result():
     widget = _widget()
     result = TaskResult(None, None, None, output_file="result.out")
 
-    widget.set_result(result)
+    widget.set_result(present_result(result))
 
     assert widget.has_rows
     widget.close()
@@ -263,7 +264,7 @@ def test_result_collection_failure_becomes_one_error_row(result, error, caplog):
     _application = QApplication.instance() or QApplication([])
     widget = _widget()
 
-    widget.set_result(result)
+    widget.set_result(present_result(result))
 
     assert widget._row_count == 1
     name = widget._grid.itemAtPosition(0, 0).widget()
@@ -278,7 +279,7 @@ def test_broken_output_value_does_not_hide_other_rows(caplog):
     widget = _widget()
     result = _Result({"good": _Value(), "bad": _Value(broken_label=True)})
 
-    widget.set_result(result)
+    widget.set_result(present_result(result))
 
     assert widget._row_count == 2
     assert widget._grid.itemAtPosition(0, 0).widget().text() == "Display value"
@@ -293,7 +294,7 @@ def test_broken_actions_keep_value_visible_without_buttons(caplog):
     _application = QApplication.instance() or QApplication([])
     widget = _widget(show_values_without_actions=False)
 
-    widget.set_result(_Result({"bad": _Value(broken_actions=True)}))
+    widget.set_result(present_result(_Result({"bad": _Value(broken_actions=True)})))
 
     assert widget._row_count == 1
     assert widget._grid.itemAtPosition(0, 0).widget().text() == "Display value"
@@ -310,7 +311,7 @@ def test_empty_spheres_result_is_visible_without_actions():
     _application = QApplication.instance() or QApplication([])
     widget = _widget(show_values_without_actions=False)
 
-    widget.set_result(EmptySpheresResult(found=7))
+    widget.set_result(present_result(EmptySpheresResult(found=7)))
 
     assert widget._row_count == 1
     assert widget._grid.itemAtPosition(0, 0).widget().text() == "Empty spheres found"
@@ -465,7 +466,7 @@ def test_file_without_available_actions_is_still_shown_in_main_result_list(tmp_p
     missing = result.files.add_file("auxiliary", "missing/Fe.pot_new")
     assert missing.actions() == ()
     widget = _widget(show_values_without_actions=False)
-    widget.set_result(result)
+    widget.set_result(present_result(result))
     assert widget._row_count == 1
     assert widget._grid.itemAtPosition(0, 0).widget().text() == missing.display_name
     assert not widget.show_all_values_checkbox.isEnabled()

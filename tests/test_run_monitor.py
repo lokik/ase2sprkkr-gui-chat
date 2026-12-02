@@ -577,6 +577,8 @@ def test_task_metadata_selects_meaningful_result_tabs_only(_qt_application):
             return "/tmp/" + self.filename
 
     scientific = File("Fe_DOS.dos")
+    calls = []
+    scientific.actions = lambda: calls.append("actions") or ("open",)
     auxiliary = File("Fe.pot_new")
     log = File("Fe_DOS.out")
     result = SimpleNamespace(
@@ -592,6 +594,7 @@ def test_task_metadata_selects_meaningful_result_tabs_only(_qt_application):
     assert window._tabs.tabText(window._tabs.currentIndex()) == "Fe_DOS.dos"
     all_files = window._completed_pages.execution_widget._current_presentation
     assert len(all_files.values) == 3
+    assert calls == ["actions"]
     assert {value.summary for value in all_files.values} == {
         "Fe_DOS.dos", "Fe.pot_new", "Fe_DOS.out"
     }

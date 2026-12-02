@@ -46,6 +46,7 @@ class ResultPresentation:
     values: tuple[ResultValuePresentation, ...] = ()
     file_warning: str | None = None
     actions: ResultActionAvailability = field(default_factory=ResultActionAvailability)
+    scientific_values: tuple[ResultValuePresentation, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,8 +119,9 @@ def _present_value(
         logger.exception("Failed to display output value %r", key)
         return _error_value(f"{key}: unavailable", exc)
 
+    warning = None
+    always_visible = isinstance(value, (OutputFileOption, EmptySpheresCount))
     try:
-        warning = None
         if isinstance(value, OutputFileOption):
             actions, reason = value.actions_with_reason()
             if reason:
@@ -131,20 +133,11 @@ def _present_value(
                 }.get(reason, "The file cannot be used for this result.")
         else:
             actions = tuple(str(action) for action in value.actions())
+        if warning:
+            name = f"{name} ⚠"
     except Exception as exc:
         logger.exception("Failed to load actions for output value %r", key)
-        return ResultValuePresentation(
-            value=value,
-            name=name,
-            info=info,
-            summary=summary,
-            actions=(),
-            warning=f"Actions could not be loaded: {exc}",
-            always_visible=True,
-        )
-
-    if warning:
-        name = f"{name} ⚠"
+        actions, warning, always_visible = (), f"Actions could not be loaded: {exc}", True
     return ResultValuePresentation(
         value=value,
         name=name,
@@ -152,7 +145,7 @@ def _present_value(
         summary=summary,
         actions=actions,
         warning=warning,
-        always_visible=isinstance(value, (OutputFileOption, EmptySpheresCount)),
+        always_visible=always_visible,
     )
 
 
@@ -161,28 +154,27 @@ def present_result(
     *,
     result_id: int | None = None,
     actions: ResultActionAvailability | None = None,
-    result_only: bool = False,
+    include_scientific: bool = False,
 ) -> ResultPresentation | None:
-    """Convert result values into presentation data.
-
-    The completed-run monitor requests only task-declared scientific results;
-    the main result browser continues to expose every managed output file.
-    """
+    """Present each named value once, optionally selecting scientific tabs too."""
     if result is None:
         return None
 
-    try:
-        values = result.result_values if result_only else result.output_values
-        items = list(values.items())
-    except Exception as exc:
-        logger.exception("Failed to load result output values")
-        return ResultPresentation(
-            result_id=result_id,
-            values=(_error_value("Output values could not be loaded", exc),),
-            actions=actions or ResultActionAvailability(),
-        )
+    presented = {}
 
-    values = [_present_value(str(key), value) for key, value in items]
+    def project(attribute):
+        try:
+            items = list(getattr(result, attribute).items())
+        except Exception as exc:
+            logger.exception("Failed to load result output values")
+            return (_error_value("Output values could not be loaded", exc),)
+        for key, value in items:
+            if key not in presented:
+                presented[key] = _present_value(str(key), value)
+        return tuple(presented[key] for key, _ in items)
+
+    values = project("output_values")
+    scientific = project("result_values") if include_scientific else ()
     file_warning = ("⚠ Some result files are no longer available."
                     if any(isinstance(item.value, OutputFileOption) and item.warning for item in values)
                     else None)
@@ -197,7 +189,8 @@ def present_result(
 
     return ResultPresentation(
         result_id=result_id,
-        values=tuple(values),
+        values=values,
+        scientific_values=scientific,
         file_warning=file_warning,
         actions=actions or ResultActionAvailability(),
     )

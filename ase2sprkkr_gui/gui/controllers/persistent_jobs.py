@@ -16,6 +16,7 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJob, PersistentJobSource, is_session_job_id, job_id_for_record,
 )
 from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadError
+from ase2sprkkr_gui.gui.application.result_presentation import present_result
 from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 from ase2sprkkr_gui.gui.dialogs.attached_run import create_attached_run_monitor_window
@@ -784,8 +785,11 @@ class PersistentJobsController(QObject):
 
     def _set_result_in_views(self, job_id: str, result: Any) -> None:
         if not is_session_job_id(job_id):
-            for view in self._live_views():
-                view.set_result(job_id, result)
+            views = [view for view in self._live_views() if view.selected_persistent_ref == job_id]
+            if views:
+                presentation = present_result(result)
+                for view in views:
+                    view.set_result(job_id, presentation)
 
     def _load_result_requested(
         self,

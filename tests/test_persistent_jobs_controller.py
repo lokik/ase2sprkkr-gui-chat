@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 
 import ase2sprkkr_gui.gui.controllers.persistent_jobs as controller_module
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
+from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation
 from kkrunner.runs.conflicts import FileReference
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
     FileDeletionPlan, plan_file_deletion,
@@ -385,24 +386,6 @@ def test_source_change_upserts_job_in_all_bound_views():
 
     assert {job.id for job in first.all_jobs} == {"first", "second"}
     assert {job.id for job in second.all_jobs} == {"first", "second"}
-
-
-def test_metadata_updates_do_not_clear_loaded_result(monkeypatch):
-    first_job = _job("first")
-    source = _Source((first_job, _job("second")))
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
-    rendered = []
-    monkeypatch.setattr(view.result_widget, "set_result", rendered.append)
-    result = object()
-
-    view.set_result(first_job.id, result)
-    source.publish(_job("first", updated_at="2026-10-14T09:00:00+00:00"))
-    source.publish(_job("second", updated_at="2026-10-14T10:00:00+00:00"))
-
-    assert rendered == [result]
-    assert view.selected_persistent_ref == first_job.id
 
 
 def test_destroyed_view_is_removed_from_controller_registry():
@@ -1264,7 +1247,7 @@ def test_selected_result_is_invalidated_by_result_revision_not_metadata_refresh(
     view.set_jobs((job,))
     displayed = []
     monkeypatch.setattr(view.result_widget, "set_result", displayed.append)
-    result = object()
+    result = ResultPresentation(result_id=None)
     view.set_result(job.id, result)
     view.update_job(replace(job, updated_at="2026-12-01T10:00:00+00:00"))
     assert displayed == [result]
