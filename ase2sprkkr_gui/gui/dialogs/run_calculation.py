@@ -270,7 +270,7 @@ class SprkkrRunWindow(RunMonitorWindow):
         if self._shutting_down:
             return
         response = QMessageBox.warning(
-            self, "Unreadable run history",
+            self._conflict_dialog or self, "Unreadable run history",
             f"{error}\n\nForce forget this history file? Its process or file operation "
             "may still be active. This does not stop it or remove its result files.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
@@ -320,7 +320,6 @@ class SprkkrRunWindow(RunMonitorWindow):
         dialog, and the actual new submission still goes through reserve().
         """
         errors: dict[tuple | str, str] = {}
-        updated = False
         conflicts = None
         try:
             manager = self._conflict_manager()
@@ -342,7 +341,6 @@ class SprkkrRunWindow(RunMonitorWindow):
                     try:
                         if action == "delete":
                             manager.forget(record, force=True)
-                            updated = True
                         elif isinstance(record, RunRecord):
                             if action == "abandon":
                                 record = manager.abandon_file_processing(record)
@@ -365,10 +363,12 @@ class SprkkrRunWindow(RunMonitorWindow):
             # Use the same collision predicate and global store as reserve().
             # Do not assume that the initial conflict list remains complete.
             conflicts = DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
+        except CorruptRunRecord:
+            raise
         except Exception as exc:  # noqa: BLE001 - manager/storage boundary
             logger.exception("Could not check run reservation conflicts")
             errors["Reservation check"] = str(exc)
-        return action, conflicts, errors, updated
+        return conflicts, errors
 
     def _on_conflict_action_finished(self, outcome: object, error: BaseException | None,
                                      *, local=False, revision=None) -> None:
@@ -380,14 +380,12 @@ class SprkkrRunWindow(RunMonitorWindow):
                 return
             if error is not None:
                 dialog.set_verification_error({"Conflict resolution": str(error)})
+                if isinstance(error, CorruptRunRecord):
+                    self._on_corrupt_history(error)
                 return
-            action, conflicts, errors, updated = outcome
+            conflicts, errors = outcome
             if conflicts is not None:
-                dialog.set_conflicts(
-                    conflicts,
-                    errors=errors,
-                    manually_changed=updated and action == "delete",
-                )
+                dialog.set_conflicts(conflicts, errors=errors)
             elif errors:
                 # A failed store check cannot justify enabling Calculate.
                 dialog.set_verification_error(errors)

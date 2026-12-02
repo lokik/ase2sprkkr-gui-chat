@@ -117,12 +117,11 @@ class SubmissionConflictDialog(QDialog):
             and item.checkState(0) == Qt.CheckState.Checked
         )
 
-    def set_conflicts(self, conflict, *, errors=None, manually_changed=False) -> None:
+    def set_conflicts(self, conflict, *, errors=None) -> None:
         """Replace the live blocker list, retaining checked jobs that remain."""
         selected = set(self.selected_keys()) if self.details.topLevelItemCount() else set()
         self._conflict = conflict
         self._verified = True
-        self._manual_override |= manually_changed
         self._errors = dict(errors or {})
         self.details.blockSignals(True)
         self.details.clear()
@@ -238,6 +237,9 @@ class SubmissionConflictDialog(QDialog):
             )
             if response != QMessageBox.StandardButton.Yes:
                 return
+            # Remember the acknowledged risk even if the subsequent local
+            # conflict recheck fails and must be repeated.
+            self._manual_override = True
         self.set_busy(True, local=local)
         self.actionRequested.emit(action, selected)
 

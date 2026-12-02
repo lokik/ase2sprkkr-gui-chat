@@ -233,11 +233,10 @@ def test_manual_clear_requires_second_confirmation_before_calculate(
     monkeypatch, tmp_path
 ):
     app = QApplication.instance() or QApplication([])
-    _manager, conflict = _conflict(tmp_path)
-    dialog = SubmissionConflictDialog(conflict)
-    dialog.set_conflicts(DuplicateSubmissionError(conflict.record, ()),
-                         manually_changed=True)
-    responses = [QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Yes]
+    manager, conflict = _conflict(tmp_path)
+    window, dialog = _window(tmp_path, manager, conflict)
+    responses = [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Cancel,
+                 QMessageBox.StandardButton.Yes]
     warnings = []
 
     def warn(_parent, _title, message, *_args):
@@ -245,12 +244,14 @@ def test_manual_clear_requires_second_confirmation_before_calculate(
         return responses.pop(0)
 
     monkeypatch.setattr(QMessageBox, "warning", warn)
+    _select(dialog)
+    dialog.delete_button.click()
     assert dialog.calculate_button.isEnabled()
     dialog.calculate_button.click()
     assert dialog.result() == QDialog.DialogCode.Rejected
     dialog.calculate_button.click()
     assert dialog.result() == QDialog.DialogCode.Accepted
-    assert all("still" in warning and "processes" in warning for warning in warnings)
+    assert all("still" in warning and "processes" in warning for warning in warnings[1:])
     assert app is QApplication.instance()
 
 
@@ -429,7 +430,7 @@ def test_submission_thread_end_cannot_destroy_open_conflict_dialog(monkeypatch, 
         assert not window.close()
         assert not window.shutdown_blocked
         dialog.set_busy(True)
-        window._on_conflict_action_finished(("refresh", conflict, {}, False), None)
+        window._on_conflict_action_finished((conflict, {}), None)
         assert dialog.cancel_button.isEnabled()
         dialog.reject()
         return dialog.result()
@@ -558,7 +559,7 @@ def test_force_forget_does_not_wait_for_pending_refresh_or_reapply_its_result(mo
 
     def resolve(action, *args):
         if action == "refresh":
-            return "refresh", conflict, {}, False
+            return conflict, {}
         return original(action, *args)
 
     monkeypatch.setattr(window, "_resolve_conflict_action", resolve)
@@ -575,4 +576,26 @@ def test_force_forget_does_not_wait_for_pending_refresh_or_reapply_its_result(mo
     assert dialog.calculate_button.isEnabled()
     assert not dialog.conflicting_records
     assert not window._background_operations
+    assert app is QApplication.instance()
+
+
+def test_corrupt_history_can_be_forgotten_only_after_confirmation(monkeypatch, tmp_path):
+    from kkrunner.runs import CorruptRunRecord
+
+    app = QApplication.instance() or QApplication([])
+    manager, conflict = _conflict(tmp_path)
+    record = conflict.conflicts[0]
+    path = manager.store._path(record)
+    path.write_text("invalid history")
+    with pytest.raises(CorruptRunRecord) as caught:
+        manager.conflicts(conflict.record)
+    window, _dialog = _window(tmp_path, manager, conflict)
+    window._conflict_dialog = None
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Cancel)
+    window._on_corrupt_history(caught.value)
+    assert path.exists()
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
+    window._on_corrupt_history(caught.value)
+    assert not path.exists()
+    assert not manager.conflicts(conflict.record)
     assert app is QApplication.instance()
