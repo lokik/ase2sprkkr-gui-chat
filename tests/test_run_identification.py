@@ -222,7 +222,7 @@ def test_cancelling_run_dialog_leaves_workspace_unchanged(application, monkeypat
 
 
 
-@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "before_submission_ack", "after_submission_ack"])
+@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "before_submission_ack", "after_submission_ack"])
 def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     application, monkeypatch, tmp_path, edit_timing,
 ):
@@ -275,6 +275,13 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     # Preparing the monitor is not sufficient; the backend must accept submit.
     assert controller.has_unsaved_input_parameters
 
+    if edit_timing == "retry":
+        controller.replace_input_parameters(_Parameters(dataset="changed_on_retry"))
+        controller.replace_structure(Atoms("Cu"))
+        launched["on_back_to_setup"]()
+        assert launched["request"].atoms is original_atoms
+        assert launched["request"].state_id == original_state
+        assert launched["request"].input_parameters.CONTROL.DATASET() == "dos"
     if edit_timing == "before_submission_ack":
         controller.replace_input_parameters(_Parameters(dataset="changed_early"))
 
