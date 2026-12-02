@@ -1,22 +1,12 @@
-import os
-
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
-
 import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit
+from PyQt6.QtWidgets import QLineEdit
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def erase(control):
@@ -90,28 +80,14 @@ def test_expert_delete_number_unsets(application, task, section, name, value):
         assert (control.placeholderText() if isinstance(control, QLineEdit) else control.text()) == 'Not set'
     else:
         assert not energy.relative.isChecked()
-    dialog.close()
-
-
-def test_expert_nullable_numeric_editor_accepts_direct_typing_from_unset_state(application):
-    parameters = InputParameters.create('scf')
-    parameters.MODE.MALF.set(0.25)
-    dialog = InputParametersDialog(parameters)
-    tree = dialog.tree_editor.tree
-    item, = tree.findItems('MALF', Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0)
-    control = tree.itemWidget(item, 2)
-
-    control.setValue(control.minimum())
-    control.setFocus()
-    application.processEvents()
-    assert control.text() == 'Not set'
-
-    QTest.keyClicks(control, '1')
-    application.processEvents()
-
-    assert control.text() != 'Not set'
-    assert control.value() == 1.0
-    assert dialog.parameters().MODE.MALF() == 1.0
+    if name == "MALF":
+        control.setFocus()
+        application.processEvents()
+        QTest.keyClicks(control, '1')
+        application.processEvents()
+        assert control.text() != 'Not set'
+        assert control.value() == 1.0
+        assert dialog.parameters().MODE.MALF() == 1.0
     dialog.close()
 
 
