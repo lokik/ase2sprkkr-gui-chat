@@ -29,36 +29,6 @@ def _loaded(name: str) -> LoadedResult:
     )
 
 
-def test_explicit_import_selects_new_result_but_background_update_does_not(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
-    )
-    widget = ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=True,
-    )
-    window = QWidget()
-    window.result_actions_widget = widget
-    gui._wire_result_actions(window)
-
-    first = gui.controller.adopt_external_result(_loaded("first"), select_result=True)
-    assert first.record is not None
-    assert widget.selected_result_id == first.record.id
-
-    background = gui.controller.adopt_external_result(_loaded("background"))
-    assert background.record is not None
-    assert widget.selected_result_id == first.record.id
-
-    explicit = gui.controller.adopt_external_result(_loaded("explicit"), select_result=True)
-    assert explicit.record is not None
-    assert widget.selected_result_id == explicit.record.id
-
-    window.close()
-    widget.close()
-
-
 def test_result_import_rebuilds_tree_once_and_selection_does_not_rebuild(tmp_path, monkeypatch):
     _application = QApplication.instance() or QApplication([])
     gui = GuiApplication(
@@ -86,17 +56,23 @@ def test_result_import_rebuilds_tree_once_and_selection_does_not_rebuild(tmp_pat
     assert first.record is not None
     assert len(rebuilds) == 1
 
+    assert widget.selected_result_id == first.record.id
+    background = gui.controller.adopt_external_result(_loaded("background"))
+    assert background.record is not None
+    assert widget.selected_result_id == first.record.id
+    assert len(rebuilds) == 2
+
     second = gui.controller.adopt_external_result(_loaded("second"), select_result=True)
     assert second.record is not None
-    assert len(rebuilds) == 2
+    assert len(rebuilds) == 3
     assert widget.selected_result_id == second.record.id
 
     with gui.controller.batch_external_results():
         for name in ("third", "fourth", "fifth"):
             final = gui.controller.adopt_external_result(_loaded(name), select_result=True)
-        assert len(rebuilds) == 2
+        assert len(rebuilds) == 3
 
-    assert len(rebuilds) == 3
+    assert len(rebuilds) == 4
     assert widget.selected_result_id == final.record.id
     window.close()
     widget.close()

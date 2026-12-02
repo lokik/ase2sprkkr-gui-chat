@@ -1,3 +1,4 @@
+import pytest
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -121,24 +122,8 @@ def test_workflow_hides_empty_spheres_when_scf_restart_is_required(
     assert controller.structure_change_requires_scf_restart()
     assert not any(isinstance(command, UpdateEmptySpheres)
                    for command in _commands(workflow))
-    workflow.close()
-
-
-def test_workflow_build2d_action_uses_shared_capability(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json",
-                         settings_path=tmp_path / "settings.json")
-    workflow = gui.create_workflow_window()
-
-    gui.controller.replace_structure(
-        Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    )
-    workflow._refresh()
     assert any(isinstance(command, Build2D) for command in _commands(workflow))
-
-    gui.controller.replace_structure(
-        Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=(True, True, False))
-    )
+    controller.replace_structure(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=(True, True, False)))
     workflow._refresh()
     assert not any(isinstance(command, Build2D) for command in _commands(workflow))
     workflow.close()
@@ -173,34 +158,13 @@ def test_empty_sphere_warning_does_not_preemptively_reset_scf(monkeypatch):
         lambda atoms, **kwargs: atoms,
     )
 
+    with monkeypatch.context() as patch:
+        patch.setattr(structure_flows.QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Cancel)
+        patch.setattr(structure_flows, "add_empty_spheres", lambda *a, **kw: pytest.fail("Search after cancellation"))
+        assert not structure_flows.update_empty_spheres(controller, None)
+        assert controller.structure_generation == generation
     assert structure_flows.update_empty_spheres(controller, None)
     assert not controller.restarted
     assert controller.structure_generation == generation.next()
 
 
-def test_empty_sphere_warning_can_cancel_before_search(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    monkeypatch.setattr(
-        controller, "structure_change_requires_scf_restart", lambda: True
-    )
-    searched = []
-
-    monkeypatch.setattr(
-        structure_flows,
-        "select_empty_spheres_parameters",
-        lambda *, initial, parent: {},
-    )
-    monkeypatch.setattr(
-        structure_flows.QMessageBox,
-        "question",
-        lambda *args, **kwargs: QMessageBox.StandardButton.Cancel,
-    )
-    monkeypatch.setattr(
-        structure_flows,
-        "add_empty_spheres",
-        lambda *args, **kwargs: searched.append((args, kwargs)),
-    )
-
-    assert not structure_flows.update_empty_spheres(controller, None)
-    assert searched == []

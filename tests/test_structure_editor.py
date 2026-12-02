@@ -1,6 +1,8 @@
 """Transactional Structure Editor and its conditional pages."""
 from __future__ import annotations
 
+import pytest
+
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
@@ -173,7 +175,8 @@ def test_discard_cluster_is_a_transform_and_retains_host(monkeypatch):
     editor_module.QDialog.reject(dialog)
 
 
-def test_discard_cluster_retains_native_host_potential(monkeypatch):
+@pytest.mark.parametrize("edit", [False, True])
+def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatch, edit):
     from ase2sprkkr.potentials.potential_base import Potential
 
     cluster = _cluster()
@@ -181,16 +184,28 @@ def test_discard_cluster_retains_native_host_potential(monkeypatch):
     host.SCF_INFO.SCFSTATUS = "CONVERGED"
     cluster.embedding_host = host
     dialog = _dialog(cluster)
-    monkeypatch.setattr(
-        editor_module.QMessageBox, "question",
-        lambda *_args, **_kwargs: editor_module.QMessageBox.StandardButton.Yes,
-    )
+    monkeypatch.setattr(editor_module.QMessageBox, "question",
+                        lambda *a, **kw: editor_module.QMessageBox.StandardButton.Yes)
     dialog.discard_cluster_button.click()
-    assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
     assert cluster.embedding_host is host
+    assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
+    if edit:
+        dialog.tabs.setCurrentWidget(dialog._lattice_page)
+        dialog.lattice_spinboxes[0][0].setValue(3.5)
+    warnings = []
+
+    def confirm(_parent, title, message, *_args, **_kwargs):
+        warnings.append(title)
+        return editor_module.QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(editor_module.QMessageBox, "warning", confirm)
     dialog._on_ok()
-    assert dialog._result is host.atoms
-    assert dialog._result.potential is host
+    if edit:
+        assert "Host Transformation Invalidates SCF" in warnings
+        np.testing.assert_allclose(dialog._result.cell[0, 0], 3.5)
+    else:
+        assert dialog._result is host.atoms
+        assert dialog._result.potential is host
     assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
     dialog.close()
 
@@ -383,84 +398,43 @@ def test_discard_cluster_keeps_pending_host_geometry(monkeypatch):
     dialog.close()
 
 
-def test_host_edit_after_cluster_discard_is_checked_on_final_apply(monkeypatch):
-    from ase2sprkkr.potentials.potential_base import Potential
-
-    cluster = _cluster()
-    host = Potential.from_atoms(cluster.embedding_host)
-    host.SCF_INFO.SCFSTATUS = "CONVERGED"
-    cluster.embedding_host = host
-    dialog = _dialog(cluster)
-    monkeypatch.setattr(
-        editor_module.QMessageBox, "question",
-        lambda *_args, **_kwargs: editor_module.QMessageBox.StandardButton.Yes,
-    )
-    dialog.discard_cluster_button.click()
-    dialog.tabs.setCurrentWidget(dialog._lattice_page)
-    dialog.lattice_spinboxes[0][0].setValue(3.5)
-    warnings = []
-    def confirm(_parent, title, message, *_args, **_kwargs):
-        warnings.append((title, message))
-        return editor_module.QMessageBox.StandardButton.Yes
-    monkeypatch.setattr(editor_module.QMessageBox, "warning", confirm)
-    dialog._on_ok()
-    assert any(title == "Host Transformation Invalidates SCF"
-               for title, _ in warnings)
-    np.testing.assert_allclose(dialog._result.cell[0, 0], 3.5)
-    assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
-    dialog.close()
-
-
-def test_close_prompts_only_once_for_entire_editor(monkeypatch):
+@pytest.mark.parametrize("window_close", [False, True])
+@pytest.mark.parametrize("decision", ["apply", "discard"])
+def test_close_prompts_once_and_respects_decision(monkeypatch, window_close, decision):
     cluster = _cluster()
     dialog = _dialog(cluster)
     embedded = dialog._embedded_editor
     site = next(iter(embedded.draft.entries))
     embedded.draft.set_occupation([site], {"Fe": 1.0})
     outcomes = []
+    choices = iter(("continue", decision))
+
     def choose():
         outcomes.append("called")
-        return "continue"
+        return next(choices)
+
     monkeypatch.setattr(dialog, "_confirm_close_changes", choose)
     dialog.show()
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
     dialog.tabs.setCurrentWidget(dialog.overview)
     dialog.tabs.setCurrentWidget(dialog._lattice_page)
     assert outcomes == []
-    dialog.reject()
+    close = dialog.close if window_close else dialog.reject
+    close()
     assert outcomes == ["called"]
     assert dialog.isVisible()
+    assert embedded.has_unapplied_changes()
     assert dialog._result is None
-    monkeypatch.setattr(dialog, "_confirm_close_changes", lambda: "apply")
-    dialog.reject()
-    assert dialog.result() == editor_module.QDialog.DialogCode.Accepted
-    assert dialog._result is not None
-    assert "Fe" in dialog._result.sites[0].occupation.to_dict(True)
-    assert "Co" in cluster.sites[0].occupation.to_dict(True)
-    dialog.close()
-
-    dialog = _dialog(_cluster())
-    site = next(iter(dialog._embedded_editor.draft.entries))
-    dialog._embedded_editor.draft.set_occupation([site], {"Fe": 1.0})
-    monkeypatch.setattr(dialog, "_confirm_close_changes", lambda: "discard")
-    dialog.reject()
-    assert dialog.result() == editor_module.QDialog.DialogCode.Rejected
-    assert dialog._result is None
-
-
-def test_window_close_can_continue_editing_or_discard(monkeypatch):
-    dialog = _dialog(_cluster())
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    site = next(iter(dialog._embedded_editor.draft.entries))
-    dialog._embedded_editor.draft.set_occupation([site], {"Fe": 1.0})
-    monkeypatch.setattr(dialog, "_confirm_close_changes", lambda: "continue")
-    dialog.show()
-    dialog.close()
-    assert dialog.isVisible()
-    assert dialog._embedded_editor.has_unapplied_changes()
-    monkeypatch.setattr(dialog, "_confirm_close_changes", lambda: "discard")
-    dialog.close()
+    close()
+    assert outcomes == ["called", "called"]
     assert not dialog.isVisible()
+    if decision == "apply":
+        assert dialog.result() == editor_module.QDialog.DialogCode.Accepted
+        assert "Fe" in dialog._result.sites[0].occupation.to_dict(True)
+        assert "Co" in cluster.sites[0].occupation.to_dict(True)
+    else:
+        assert dialog.result() == editor_module.QDialog.DialogCode.Rejected
+        assert dialog._result is None
 
 
 def test_editing_host_lattice_rebases_cluster_displacement_without_touching_original():

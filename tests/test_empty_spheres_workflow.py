@@ -84,18 +84,24 @@ def test_empty_sphere_update_publishes_found_count_and_new_state():
     change = controller.update_empty_spheres(
         add_one,
         expected_structure_generation=generation,
+        parameters={"radius": 1.25},
     )
 
     assert change is DocumentChange.APPLIED
     assert controller.atoms is not original
     assert len(original) == 1
     assert len(controller.atoms) == 2
-    assert controller.empty_spheres == EmptySpheresState(count=1)
+    assert controller.empty_spheres.count == 1
+    assert dict(controller.empty_spheres.parameters) == {"radius": 1.25}
     record = controller.result_store.results[0]
     assert record.result == EmptySpheresResult(found=1)
     assert record.structure_id == structure_id
     assert record.input_state_id == input_state_id
     assert record.output_state_id == controller.state_id
+    state = controller.result_store.state(controller.state_id)
+    assert state.parent_id == input_state_id
+    assert state.empty_spheres == controller.empty_spheres
+    assert record.task_name == "empty_spheres"
     assert published == [record.result]
     assert controller.potential_path is None
     assert controller.structure_generation == generation.next()

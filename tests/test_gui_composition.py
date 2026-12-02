@@ -15,29 +15,15 @@ from ase2sprkkr_gui.main import GuiApplication
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 
 
-def test_composition_root_owns_state_objects_and_loads_history(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    history = tmp_path / 'recent.json'
-    history.write_text(json.dumps({
-        'recent_files': {
-            'structure': ['/tmp/Fe.cif'],
-            'input': [],
-            'output': [],
-        },
-        'last_recent_kind': 'structure',
-    }))
-
-    gui = GuiApplication(recent_files_path=history)
-
-    assert gui.controller.parent() is gui
-    assert gui.recent_files.parent() is gui
-    assert gui.recent_files.paths('structure') == ('/tmp/Fe.cif',)
-
-
 def test_composition_root_reuses_one_guided_window_and_shared_state(tmp_path):
     application = QApplication.instance() or QApplication([])
     workspace = WorkspaceState()
-    gui = GuiApplication(workspace=workspace, recent_files_path=tmp_path / "recent.json")
+    history = tmp_path / "recent.json"
+    history.write_text(json.dumps({"recent_files": {"structure": ["/tmp/Fe.cif"], "input": [], "output": []}, "last_recent_kind": "structure"}))
+    gui = GuiApplication(workspace=workspace, recent_files_path=history)
+    assert gui.controller.parent() is gui
+    assert gui.recent_files.parent() is gui
+    assert gui.recent_files.paths("structure") == ("/tmp/Fe.cif",)
     workflow = gui.create_workflow_window()
     assert gui.create_workflow_window() is workflow
     assert workflow.controller is gui.controller

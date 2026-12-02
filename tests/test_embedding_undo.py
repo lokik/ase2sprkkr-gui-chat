@@ -234,36 +234,24 @@ def test_pending_displacement_keeps_its_original_symmetry_context(dialog):
     np.testing.assert_array_equal(dialog.draft.entries[selected].displacement, [.1, 0., 0.])
 
 
-def test_invalid_pending_vector_undo_cancels_it_without_undoing_previous_command(dialog, monkeypatch):
+@pytest.mark.parametrize("undo", [False, True])
+def test_invalid_pending_displacement_preserves_previous_history(dialog, monkeypatch, undo):
     dialog._cell_changed((1, 0, 0))
     dialog._include()
     before = dialog.draft.snapshot()
     dialog.symmetric.setChecked(True)
-    dialog.deltas[1].setValue(.1)  # Conflicts with the site's stabilizer symmetry.
+    dialog.deltas[1].setValue(.1)  # Conflicts with stabilizer symmetry.
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
-    dialog._undo()
+    if undo:
+        dialog._undo()
+    else:
+        dialog._apply_pending_displacement()
     assert dialog.draft.snapshot() == before
     assert not dialog._displacement_timer.isActive()
     assert dialog.deltas[1].value() == 0.
     assert dialog.undo_stack.index() == 1
-    assert not warnings
-
-
-def test_rejected_displacement_commit_restores_controls_and_preserves_history(dialog, monkeypatch):
-    dialog._cell_changed((1, 0, 0))
-    dialog._include()
-    before = dialog.draft.snapshot()
-    dialog.symmetric.setChecked(True)
-    dialog.deltas[1].setValue(.1)
-    warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
-    dialog._apply_pending_displacement()
-    assert len(warnings) == 1
-    assert dialog.draft.snapshot() == before
-    assert dialog.deltas[1].value() == 0.
-    assert not dialog._displacement_timer.isActive()
-    assert dialog.undo_stack.index() == 1
+    assert len(warnings) == (0 if undo else 1)
 
 
 def test_incomplete_occupation_undo_only_cancels_its_own_edit(dialog):

@@ -163,24 +163,6 @@ def test_guided_and_standalone_expert_share_single_site_policy(application):
     expert.close()
 
 
-def test_guided_expert_cancel_keeps_parent_session(application, monkeypatch):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    parent = dialog.session
-    before = _editable_values(parent.result())
-    history_count = parent.undo_stack.count()
-
-    def cancel(session, **_kwargs):
-        assert session is parent
-        return None
-
-    monkeypatch.setattr(guided_input, "edit_input_parameters_session", cancel)
-    dialog._open_expert_settings()
-
-    assert values_equal(_editable_values(parent.result()), before)
-    assert parent.undo_stack.count() == history_count
-    dialog.close()
-
-
 def test_guided_expert_accept_imports_state_as_one_transaction(
     application,
     monkeypatch,
@@ -193,6 +175,15 @@ def test_guided_expert_accept_imports_state_as_one_transaction(
     before = _editable_values(parent.result())
     before_history = parent.undo_stack.count()
     old_niter = parent.result().SCF.NITER()
+
+    def cancel(session, **_kwargs):
+        assert session is parent
+        return None
+
+    monkeypatch.setattr(guided_input, "edit_input_parameters_session", cancel)
+    dialog._open_expert_settings()
+    assert values_equal(_editable_values(parent.result()), before)
+    assert parent.undo_stack.count() == before_history
 
     equivalent = parent.fork()
     equivalent.set_value(("ENERGY", "SPLITSS"), True)

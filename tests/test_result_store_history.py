@@ -214,33 +214,6 @@ def test_use_result_state_explicitly_switches_to_historical_potential(tmp_path):
     assert controller.result is result_b
 
 
-def test_empty_spheres_is_result_transition_within_same_structure(tmp_path):
-    controller = _controller(tmp_path, potential_path="Fe.pot")
-    structure_id = controller.structure_id
-    input_state_id = controller.state_id
-
-    def add_one(atoms, _previous):
-        atoms += Atoms("X")
-        return atoms, 1, True
-
-    controller.update_empty_spheres(
-        add_one,
-        expected_structure_generation=controller.structure_generation,
-        parameters={"radius": 1.25},
-    )
-
-    record = controller.result_store.results[0]
-    state = controller.result_store.state(controller.state_id)
-    assert record.result == EmptySpheresResult(found=1)
-    assert record.structure_id == structure_id
-    assert record.input_state_id == input_state_id
-    assert record.output_state_id == controller.state_id
-    assert state.parent_id == input_state_id
-    assert state.empty_spheres == controller.empty_spheres
-    assert dict(state.empty_spheres.parameters) == {"radius": 1.25}
-    assert controller.potential_path is None
-
-
 def test_empty_spheres_without_structure_change_creates_restorable_state(tmp_path):
     controller = _controller(tmp_path, potential_path="Fe.pot")
     input_state_id = controller.state_id

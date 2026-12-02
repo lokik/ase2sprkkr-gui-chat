@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -219,51 +221,25 @@ def _import_scf_and_dos(
     return store, imported
 
 
-def test_imported_dos_is_nested_under_scf_with_identical_potential_bytes(
-    tmp_path,
-):
-    # Directory imports discover files alphabetically: DOS may arrive first.
-    for reverse in (False, True):
-        store, imported = _import_scf_and_dos(
-            tmp_path / str(reverse), reverse=reverse,
-        )
-
-        _application = QApplication.instance() or QApplication([])
-        widget = _widget()
-        _set_store(widget, store)
-        assert widget._selector.topLevelItemCount() == 1
-        directory = widget._selector.topLevelItem(0)
+@pytest.mark.parametrize("case", ["matching", "reverse", "unrelated", "ambiguous"])
+def test_imported_dos_nests_only_under_unambiguous_matching_scf(tmp_path, case):
+    kwargs = {"reverse": case == "reverse", "second_scf": case == "ambiguous"}
+    if case == "unrelated":
+        kwargs["dos_contents"] = "the SCF input, not its output"
+    store, imported = _import_scf_and_dos(tmp_path, **kwargs)
+    widget = _widget()
+    _set_store(widget, store)
+    assert widget._selector.topLevelItemCount() == 1
+    directory = widget._selector.topLevelItem(0)
+    scf_item = widget._find_result_item(imported["scf"].id)
+    dos_item = widget._find_result_item(imported["dos"].id)
+    assert scf_item.parent() is directory
+    if case in ("matching", "reverse"):
         assert directory.childCount() == 1
-        scf_item = widget._find_result_item(imported["scf"].id)
-        dos_item = widget._find_result_item(imported["dos"].id)
-        assert scf_item.parent() is directory
         assert dos_item.parent() is scf_item
-        widget.close()
-
-
-def test_imported_dos_with_unrelated_potential_remains_scf_sibling(tmp_path):
-    store, imported = _import_scf_and_dos(
-        tmp_path, dos_contents="the SCF input, not its output",
-    )
-
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget()
-    _set_store(widget, store)
-    directory = widget._selector.topLevelItem(0)
-    assert directory.childCount() == 2
-    assert widget._find_result_item(imported["dos"].id).parent() is directory
-    widget.close()
-
-
-def test_ambiguous_imported_scf_sources_do_not_guess_dos_parent(tmp_path):
-    store, imported = _import_scf_and_dos(tmp_path, second_scf=True)
-
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget()
-    _set_store(widget, store)
-    directory = widget._selector.topLevelItem(0)
-    assert directory.childCount() == 3
-    assert widget._find_result_item(imported["dos"].id).parent() is directory
+    else:
+        assert directory.childCount() == (3 if case == "ambiguous" else 2)
+        assert dos_item.parent() is directory
     widget.close()
 
 

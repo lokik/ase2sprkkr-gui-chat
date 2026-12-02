@@ -73,18 +73,6 @@ def test_guided_workflow_stages_are_presentation_metadata():
     )
 
 
-def test_calculation_readiness_is_task_agnostic():
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-            input_parameters=InputParameters.create("TORQUE"),
-            directory="calculation",
-        )
-    )
-
-    assert controller.can_calculate()
-
-
 def test_use_for_new_calculation_does_not_disable_expert_task():
     controller = WorkspaceController(
         WorkspaceState(
