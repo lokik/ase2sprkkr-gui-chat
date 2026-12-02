@@ -97,7 +97,9 @@ def take_session(path: Path, store):
 
 def output_reference(record):
     """Use the recorded output version, never a fresh snapshot of changed data."""
-    entry = record.files.outputs.stdout
-    if entry is not None and entry.version is not None and entry.version.is_current(entry.local_path):
+    outputs = record.files.outputs
+    entry = outputs.stdout
+    if (outputs.captured_at is not None and entry is not None and entry.local_path is not None
+            and entry.version is not None and entry.version.is_current(entry.local_path)):
         return WindowReference.output(entry.local_path, entry.version)
     return None

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import pytest
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace

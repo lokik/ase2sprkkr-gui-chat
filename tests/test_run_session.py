@@ -149,7 +149,8 @@ def test_output_reference_uses_only_current_captured_stdout(tmp_path):
     manager = RunManager(MemoryRunStore())
     record = RunRecord.new(
         directory=tmp_path,
-        files=FileManifest(outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=version),), stdout_index=0)),
+        files=FileManifest(outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=version),), stdout_index=0,
+            captured_at="2026-11-30T00:00:00+00:00")),
     )
     assert output_reference(record) == WindowReference.output(output, version)
     output.write_text("different output")
