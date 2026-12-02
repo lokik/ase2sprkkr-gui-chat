@@ -100,6 +100,10 @@ def test_action_columns_classify_embedded_and_restart_workflows():
 def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     application = QApplication.instance() or QApplication([])
     _gui, window = _workflow(tmp_path)
+    window.show()
+    application.processEvents()
+    inspector = window._structure_overview
+    assert inspector.isHidden()
 
     def names(widget):
         return {
@@ -128,7 +132,14 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     assert window._structure_title.text() == "Structure"
     assert RunTask("scf") in _commands(window)
     assert CreateStructure(CreateStructureKind.THREE_D) not in _commands(window)
-    assert not window._structure_overview.isHidden()
+    assert not inspector.isHidden()
+    assert "Type: Bulk (3D)" in inspector.details.text()
+    assert "Elements: Fe" in inspector.details.text()
+    assert "Periodicity: x, y, z (3D)" in inspector.details.text()
+    assert "Cell (Å)" in inspector.details.text()
+    assert inspector._view_selector.isHidden()
+    assert inspector.preview.isVisible()
+    assert not window._subtitle.isVisible()
     assert "Edit Structure" in names(window._structure_actions)
     assert "Save Structure" in names(window._structure_actions)
     assert window._actions.has_actions
@@ -145,6 +156,9 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     assert CreateStructure(CreateStructureKind.THREE_D) in _commands(window)
     assert not window._actions.has_actions
     assert window._custom_button.text() == "Custom Input File"
+    assert inspector.isHidden()
+    assert window._subtitle.isHidden()
+    assert Load(LoadKind.STRUCTURE) in _commands(window)
     window.close()
 
 
@@ -650,39 +664,6 @@ def test_save_embedded_cluster_from_shutdown_keeps_host_and_writes_both_files(
     assert gui.controller.atoms.embedding_host is periodic_host
     workflow.close()
 
-
-def test_guided_structure_sidebar_tracks_current_structure(tmp_path):
-    """Structure facts stay separate from actions and results."""
-    from ase.build import bulk
-    application = QApplication.instance() or QApplication([])
-    _gui, window = _workflow(tmp_path)
-    window.show()
-    application.processEvents()
-
-    assert window._structure_overview.isHidden()
-
-    atoms = bulk("Fe", "bcc", a=2.87, cubic=True)
-    window.controller.replace_structure(atoms)
-    application.processEvents()
-
-    inspector = window._structure_overview
-    assert not inspector.isHidden()
-    assert "Type: Bulk (3D)" in inspector.details.text()
-    assert "Elements: Fe" in inspector.details.text()
-    assert "Periodicity: x, y, z (3D)" in inspector.details.text()
-    assert "Cell (Å)" in inspector.details.text()
-    assert inspector._view_selector.isHidden()
-    assert inspector.preview.isVisible()
-    assert not window._subtitle.isVisible()
-
-    window.controller.reset()
-    application.processEvents()
-    assert inspector.isHidden()
-    assert window._structure_title.text() == "Start with..."
-    assert window._subtitle.isHidden()  # The initial plan has no subtitle.
-    assert CreateStructure(CreateStructureKind.THREE_D) in _commands(window)
-    assert Load(LoadKind.STRUCTURE) in _commands(window)
-    window.close()
 
 def test_introductory_cluster_action_appears_without_structure_and_can_be_hidden(
     tmp_path, monkeypatch,
