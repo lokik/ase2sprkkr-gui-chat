@@ -193,6 +193,8 @@ def test_back_from_conflict_reopens_run_picker_with_previous_settings(
 
     assert calculation_flow.run_calculation(controller, recent, object()) is not None
     assert len(launched) == 1
+    controller.change_directory(str(tmp_path / "other"))
+    controller.set_active_project("other-project")
     launched[0]["on_back_to_setup"]()
     assert len(selected) == 2
     # Declining a conflicting run does not start the second calculation.
