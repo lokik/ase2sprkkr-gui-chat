@@ -630,10 +630,7 @@ class ProjectBrowserDialog(QWidget):
             return original
 
         try:
-            saved = self._repository.save(
-                edited,
-                expected_generation=original.generation,
-            )
+            saved = self._repository.save(edited)
         except ProjectConflictError:
             answer = QMessageBox.question(
                 self,
@@ -652,10 +649,7 @@ class ProjectBrowserDialog(QWidget):
                 if edited == current:
                     saved = current
                 else:
-                    saved = self._repository.save(
-                        edited,
-                        expected_generation=current.generation,
-                    )
+                    saved = self._repository.save(edited)
             except ProjectConflictError:
                 QMessageBox.warning(
                     self,
