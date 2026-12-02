@@ -941,6 +941,7 @@ def test_global_whole_mode_includes_all_cluster_sites_and_has_padded_bounds():
     assert "Cluster: 2/2" in dialog.preview_info.text()
     dialog.layer.setValue(2)
     dialog.global_scope.setCurrentIndex(1)
+    dialog._render()
     target = HostSite(0, (0, 0, 2))
     assert dialog._site_rows == dialog._local_sites == [target]
     assert dialog._selected_site == target
@@ -968,11 +969,14 @@ def test_embedding_symmetry_colors_and_actions_follow_same_checkbox():
     click_cell(dialog, (1, 0, 0))
     site = dialog._selected_site
     assert len(dialog._highlighted) == 6
+    dialog._render()
     assert set(dialog._highlighted) <= set(dialog._rendered_sites)
     assert dialog._local_sites == [site]
     dialog.global_scope.setCurrentIndex(1)
+    dialog._render_global()
     assert all(s.cell_index[2] == dialog.layer.value() for s in dialog._rendered_sites)
     dialog.global_scope.setCurrentIndex(0)
+    dialog._render_global()
     assert set(dialog._highlighted) <= set(dialog._rendered_sites)
     assert dialog._site_style(site)[0] == "#a6aeb6"
     # The 3D orbit also contains sites in other displayed layers. Choose
