@@ -59,10 +59,20 @@ def test_modal_task_returns_result_or_reraises_worker_error(fail):
         assert modal_task.run_modal_task(parent, operation) is value
 
 
-def test_modal_task_prepares_on_gui_thread_before_hiding_wait_dialog():
+@pytest.mark.parametrize("fail", [False, True])
+def test_modal_task_prepares_on_gui_thread_before_hiding_wait_dialog(monkeypatch, fail):
     app = _app()
     parent = QWidget()
     called = []
+    error = ValueError("editor preparation failed")
+    finished = []
+    original_finish = _ModalTaskDialog.finish_successfully
+
+    def finish(dialog):
+        finished.append(QThread.currentThread() is app.thread())
+        original_finish(dialog)
+
+    monkeypatch.setattr(_ModalTaskDialog, "finish_successfully", finish)
 
     def read():
         assert QThread.currentThread() is not app.thread()
@@ -73,23 +83,18 @@ def test_modal_task_prepares_on_gui_thread_before_hiding_wait_dialog():
         dialog = parent.findChild(_ModalTaskDialog)
         assert dialog is not None and dialog.isVisible()
         called.append(value)
+        if fail:
+            raise error
         return 2 * value
 
-    assert modal_task.run_modal_task(parent, read, on_success=prepare) == 42
+    if fail:
+        with pytest.raises(ValueError) as caught:
+            modal_task.run_modal_task(parent, read, on_success=prepare)
+        assert caught.value is error
+    else:
+        assert modal_task.run_modal_task(parent, read, on_success=prepare) == 42
+        assert finished == [True]
     assert called == [21]
-
-
-def test_modal_task_preparation_error_is_reported_to_caller():
-    _app()
-    parent = QWidget()
-    error = ValueError("editor preparation failed")
-
-    def prepare(_value):
-        raise error
-
-    with pytest.raises(ValueError) as caught:
-        modal_task.run_modal_task(parent, lambda: 21, on_success=prepare)
-    assert caught.value is error
 
 
 @pytest.mark.parametrize("fail", [False, True])

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from ase import Atoms
 from ase.build import bulk
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import QCoreApplication, QEvent, QPoint
 from PyQt6.QtWidgets import QApplication, QSpinBox, QComboBox
 
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
@@ -354,7 +354,14 @@ def test_history_expands_and_scrolls_to_changed_detail_without_navigating_on_edi
     assert 0 <= top_left.y() < scroll.viewport().height() - editor.height()
     assert not dialog.session.is_modified()
     assert dialog.session.undo_stack.count() == 1
-    dialog.close()
+    calls = []
+    dialog._reveal_history_field = lambda *args: calls.append(args)
+    dialog.session.undo_stack.redo()
+    assert dialog._history_navigation_timer.isActive()
+    dialog.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    application.processEvents()
+    assert calls == []
 
 
 def test_bulk_history_describes_changes_and_finds_a_guided_field():
