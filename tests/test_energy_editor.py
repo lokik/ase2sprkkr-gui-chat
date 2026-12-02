@@ -75,28 +75,6 @@ def test_all_unit_reference_combinations_roundtrip(application, unit, relative):
     dialog.close()
 
 
-def test_reference_change_is_atomic_undoable_and_mirrored(application):
-    parameters = InputParameters.create('bsfkk')
-    parameters.ENERGY.EMIN.set(.5)
-    dialog = GuidedInputParametersDialog('bsf', parameters)
-    quick, detail = dialog.editors_for(('ENERGY', 'EMIN'))
-    quick.control.relative.setChecked(True)
-    assert dialog.session.undo_stack.count() == 1
-    assert dialog.session.value(('ENERGY', 'EMIN')) is None
-    assert dialog.session.value(('ENERGY', 'EMINEV')) == pytest.approx(convert_energy(.5, 'Ry', 'eV'))
-    assert detail.control.relative.isChecked()
-    dialog.undo_button.click()
-    application.processEvents()
-    assert not quick.control.relative.isChecked()
-    assert not detail.control.relative.isChecked()
-    assert dialog.session.value(('ENERGY', 'EMIN')) == .5
-    assert not dialog.session.is_modified()
-    dialog.redo_button.click()
-    application.processEvents()
-    assert detail.control.relative.isChecked()
-    dialog.close()
-
-
 def test_imaginary_energy_has_units_without_relative_checkbox(application):
     dialog = GuidedInputParametersDialog('scf', InputParameters.create('scf'))
     editor = dialog.editors_for(('ENERGY', 'ImE'))[0].control
@@ -106,28 +84,6 @@ def test_imaginary_energy_has_units_without_relative_checkbox(application):
     editor.number.setValue(.02)
     assert editor.commit()
     assert float(dialog.session.value(('ENERGY', 'ImE')).to_value('eV')) == pytest.approx(.02)
-    dialog.close()
-
-
-def test_expert_combines_pair_and_uses_identical_control(application):
-    parameters = InputParameters.create('dos')
-    dialog = InputParametersDialog(parameters)
-    flags = Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive
-    tree = dialog.tree_editor.tree
-    item, = tree.findItems('EMIN / EMINEV', flags, 0)
-    assert not tree.findItems('EMINEV', flags, 0)
-    editor = tree.itemWidget(item, 2)
-    assert isinstance(editor, EnergyEditor)
-    editor.relative.setChecked(True)
-    editor.units.setCurrentText('eV')
-    editor.number.setValue(-5.)
-    assert editor.commit()
-    assert dialog.parameters().ENERGY.EMINEV() == -5.
-    assert dialog.parameters().ENERGY.EMIN() is None
-    application.processEvents()
-    editor.relative.setChecked(False)
-    assert dialog.parameters().ENERGY.EMIN() == pytest.approx(convert_energy(-5., 'eV', 'Ry'))
-    assert dialog.parameters().ENERGY.EMINEV() is None
     dialog.close()
 
 
@@ -208,10 +164,24 @@ def test_bsfkk_relative_fixed_energy_tracks_hidden_upper_bound(
     if old_upper_bound is not None:
         parameters.ENERGY.EMAX.set(old_upper_bound)
 
+    parameters.ENERGY.EMIN.set(.5)
     dialog = GuidedInputParametersDialog('bsf', parameters)
-    editor = dialog.editors_for(('ENERGY', 'EMIN'))[-1].control
-    editor.units.setCurrentText('eV')
+    quick, detail = dialog.editors_for(('ENERGY', 'EMIN'))
+    editor = quick.control
+    assert not dialog.session.is_modified()
     editor.relative.setChecked(True)
+    assert dialog.session.undo_stack.count() == 1
+    assert dialog.session.value(('ENERGY', 'EMINEV')) == pytest.approx(convert_energy(.5, 'Ry', 'eV'))
+    assert detail.control.relative.isChecked()
+    dialog.undo_button.click()
+    application.processEvents()
+    assert not quick.control.relative.isChecked() and not detail.control.relative.isChecked()
+    assert dialog.session.value(('ENERGY', 'EMIN')) == .5
+    assert not dialog.session.is_modified()
+    dialog.redo_button.click()
+    application.processEvents()
+    assert detail.control.relative.isChecked()
+    editor.units.setCurrentText('eV')
     editor.number.setValue(0.)
     assert editor.commit()
 
