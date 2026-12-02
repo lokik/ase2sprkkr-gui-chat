@@ -1,10 +1,8 @@
 """The browser loads selected results without changing the live workspace."""
 from __future__ import annotations
 
-import os
 from threading import Event, get_ident
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
 from ase2sprkkr_gui.gui.misc.background_task import resolve_operation
@@ -77,7 +75,7 @@ def _spin_until(app, predicate, timeout=5):
 
 
 def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     source = _Source()
     adopted = []
     controller = PersistentJobsController(source, result_adopter=lambda *args: adopted.append(args))
@@ -126,7 +124,7 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
 def test_background_errors_are_cached_per_revision_but_manual_loading_can_retry(monkeypatch):
     from dataclasses import replace
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     source = _Source()
     source.release.set()
     attempts = []
@@ -167,7 +165,7 @@ def test_background_errors_are_cached_per_revision_but_manual_loading_can_retry(
 
 
 def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(monkeypatch):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     source = _Source()
     source.release.set()
     adopted = []
@@ -223,7 +221,7 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
 
 
 def test_unbinding_browser_stops_followup_reads_and_displays():
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     source = _Source()
     controller = PersistentJobsController(source)
     view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
@@ -246,7 +244,7 @@ def test_unbinding_browser_stops_followup_reads_and_displays():
 
 
 def test_persistent_load_and_refresh_present_before_working_disappears(monkeypatch):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     source = _Source()
     events = []
     observations = []

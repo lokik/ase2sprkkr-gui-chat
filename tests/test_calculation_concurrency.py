@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from ase import Atoms
 from ase2sprkkr import SPRKKRAtoms
 import pytest
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QWidget
 
 from ase2sprkkr_gui.ase.element_assignment import ElementAssignmentDraft
 from ase2sprkkr_gui.gui.application import result_loading as result_loading_module
@@ -40,7 +40,8 @@ class _Cancellation:
         return True
 
 
-def test_confirmed_structure_edit_is_copy_on_write():
+@pytest.mark.parametrize("fails", [False, True])
+def test_structure_edit_is_atomic_copy_on_write(fails):
     atoms = Atoms("Fe")
     controller = WorkspaceController(
         WorkspaceState(atoms=atoms, potential_path="Fe.pot")
@@ -54,7 +55,17 @@ def test_confirmed_structure_edit_is_copy_on_write():
     def edit(candidate):
         assert candidate is not atoms
         candidate.symbols = "Cu"
+        if fails:
+            raise RuntimeError("edit failed")
         return candidate
+
+    if fails:
+        with pytest.raises(RuntimeError, match="edit failed"):
+            controller.apply_structure_edit(edit, expected_structure_generation=generation)
+        assert controller.atoms is atoms and controller.structure_generation == generation
+        assert atoms.get_chemical_symbols() == ["Fe"]
+        assert controller.potential_path == "Fe.pot" and not structures and not results
+        return
 
     returned = controller.apply_structure_edit(
         edit,
@@ -70,26 +81,6 @@ def test_confirmed_structure_edit_is_copy_on_write():
     assert controller.structure_generation == generation.next()
     assert structures == [controller.atoms]
     assert results == [None]
-
-
-def test_failed_structure_edit_leaves_published_atoms_untouched():
-    atoms = Atoms("Fe")
-    controller = WorkspaceController(WorkspaceState(atoms=atoms))
-    generation = controller.structure_generation
-
-    def fail(candidate):
-        candidate.symbols = "Cu"
-        raise RuntimeError("edit failed")
-
-    with pytest.raises(RuntimeError, match="edit failed"):
-        controller.apply_structure_edit(
-            fail,
-            expected_structure_generation=generation,
-        )
-
-    assert controller.atoms is atoms
-    assert atoms.get_chemical_symbols() == ["Fe"]
-    assert controller.structure_generation == generation
 
 
 @pytest.mark.parametrize("promoted", [False, True])
@@ -210,7 +201,8 @@ def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
         execution.run()
 
 
-def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path, native_output_result):
+@pytest.mark.parametrize("structure_changed", [False, True])
+def test_completed_result_retains_launch_state_and_directory(tmp_path, native_output_result, structure_changed):
     original = Atoms("Fe", cell=(1, 1, 1), pbc=True)
     controller = WorkspaceController(
         WorkspaceState(
@@ -223,7 +215,10 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path, nat
     draft = ElementAssignmentDraft(controller.atoms)
     request = controller.create_calculation_request()
     replacement = Atoms("Cu")
-    controller.replace_structure(replacement)
+    if structure_changed:
+        controller.replace_structure(replacement)
+    else:
+        controller.change_directory(str(tmp_path / "next"))
 
     output = tmp_path / "Fe.out"
     output.touch()
@@ -231,10 +226,14 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path, nat
     loaded = load_result(result, fallback_directory=tmp_path)
     adoption = controller.adopt_result(loaded, request=request)
     assert not adoption.workspace_updated
-    assert controller.atoms is replacement
+    assert controller.atoms is (replacement if structure_changed else original)
+    assert adoption.record.directory == str(tmp_path)
     assert controller.result_store.results[0].result is result
     assert controller.result_store.results[0].input_state_id == request.state_id
-    assert controller.result_store.state_for_result(adoption.record).structure_id != controller.structure_id
+    assert (controller.result_store.state_for_result(adoption.record).structure_id != controller.structure_id) is structure_changed
+    if not structure_changed:
+        assert controller.directory == str(tmp_path / "next")
+        return
 
     change = controller.apply_structure_edit(
         lambda atoms: draft.apply(atoms),
@@ -314,31 +313,5 @@ def test_external_result_load_survives_intervening_workspace_change(monkeypatch,
     assert not adoption.workspace_updated
     assert controller.atoms is original_structure
     assert controller.result_store.results[0].result is result
-
-
-def test_directory_change_does_not_discard_completed_calculation_result(tmp_path, native_output_result):
-    original_directory = tmp_path / "first"
-    next_directory = tmp_path / "next"
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(1),
-            directory=str(original_directory),
-        )
-    )
-    request = controller.create_calculation_request()
-    original_directory.mkdir()
-    output = original_directory / "Fe.out"
-    output.touch()
-    result = native_output_result(output, "DOS")
-    loaded = load_result(result, fallback_directory=original_directory)
-
-    controller.change_directory(str(next_directory))
-    adoption = controller.adopt_result(loaded, request=request)
-
-    assert not adoption.workspace_updated
-    assert controller.result_store.results[0].result is result
-    assert controller.directory == str(next_directory)
-    assert adoption.record.directory == str(original_directory)
 
 

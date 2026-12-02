@@ -1,21 +1,12 @@
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import numpy as np
 import pytest
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication
 from ase2sprkkr.common.grammar_types import SetOf
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.mark.parametrize("task,name", [("scf", "C"), ("bsf", "SOC")])

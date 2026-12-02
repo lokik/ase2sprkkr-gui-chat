@@ -1,11 +1,9 @@
 """Tests for the generic run monitor and persistent attach adapter."""
 from __future__ import annotations
 
-import os
 import pytest
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QPlainTextEdit
 
@@ -85,7 +83,7 @@ def test_attached_worker_receives_replayed_output_before_wait():
 
 @pytest.mark.parametrize("observation_only", [False, True])
 def test_generic_monitor_has_cancellation_state_before_worker_start(observation_only):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False, observation_only=observation_only)
     if observation_only:
         assert window._stop_btn.text() == "Stop monitoring"
@@ -100,7 +98,7 @@ def test_generic_monitor_has_cancellation_state_before_worker_start(observation_
 
 @pytest.mark.parametrize("observation_only", [False, True])
 def test_independent_monitor_hides_and_reopens_without_cancelling(observation_only):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
 
     class RunningThread:
         @staticmethod
@@ -128,7 +126,6 @@ def test_independent_monitor_hides_and_reopens_without_cancelling(observation_on
 
 
 def test_monitor_header_aligns_two_label_value_groups_per_row():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda _cancellation: object(),
         header_fields=(
@@ -162,7 +159,6 @@ def test_monitor_header_aligns_two_label_value_groups_per_row():
 
 
 def test_new_run_displays_job_id_when_persistent_id_arrives():
-    app = QApplication.instance() or QApplication([])
     window = SprkkrRunWindow(SimpleNamespace(directory="/tmp/calc"))
     ids = []
     window.persistentJobChanged.connect(ids.append)
@@ -202,9 +198,7 @@ def test_attached_scf_monitor_shows_info_and_accepts_replayed_iterations():
     window.close()
 
 
-
 def test_jxc_monitor_uses_task_specific_info_events():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="JXC", autostart=False
     )
@@ -226,9 +220,7 @@ def test_jxc_monitor_uses_task_specific_info_events():
     window.close()
 
 
-
 def test_dos_monitor_uses_structured_progress_and_preserves_raw_output():
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="DOS", autostart=False
     )
@@ -250,7 +242,7 @@ def test_dos_monitor_uses_structured_progress_and_preserves_raw_output():
 
 
 def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
     assert not window._copy_output_btn.isEnabled()
     assert not window._save_output_btn.isEnabled()
@@ -314,7 +306,6 @@ def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypa
 
 @pytest.mark.parametrize("total", [None, 300])
 def test_dos_info_native_energy_blocks_count_points_not_atomic_components(total):
-    app = QApplication.instance() or QApplication([])
     window = RunMonitorWindow(
         lambda cancellation: object(),
         task_name="DOS",
@@ -543,84 +534,44 @@ def test_reopened_spleed_result(tmp_path, _qt_application, available):
     window.close()
 
 
-def test_saved_dos_replay_matches_live_monitor_with_mpi_energy_total(_qt_application):
-    """Restored ENERGY.NE must yield the same progress events as live stdout."""
+@pytest.mark.parametrize("task, truncated", [("DOS", False), ("DOS", True), ("XAS", False)])
+def test_saved_energy_progress_replays_live_output(_qt_application, task, truncated):
     from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
     from ase2sprkkr_gui.gui.application.result_store import ResultRecord
     from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
     from ase2sprkkr_gui.gui.dialogs.run_display import info_page_settings
 
-    parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: 300))
-    result = SimpleNamespace(
-        task_name="DOS", output_values={}, result_values={},
-    )
-    record = ResultRecord(
-        id=1, result=result, task_name="DOS",
-        input_state_id=None, output_state_id=None, input_parameters=parameters,
-        directory=None, files=None,
-    )
-    stdout = (
-        "MPI calculation with NPROCS = 4\n"
-        " 226 E= 0.4061 0.0100 IT= 1 Fe\n"
-        " 227 E= 0.4081 0.0100 IT= 1 Fe\n"
-        " 228 E= 0.4101 0.0100 IT= 1 Fe\n"
-        "program stopped regularly via STOP_REGULAR\n"
-    )
-    live = RunMonitorWindow(
-        lambda _: object(), task_name="DOS",
-        **info_page_settings("DOS", parameters), autostart=False,
-    )
-    live._append_output(stdout, "out")
-    reopened = CompletedResultWindow(
-        result, record=record, saved_output=SavedOutput(text=stdout),
-    )
-    assert reopened._info_page.progress.maximum() == 300
-    assert reopened._info_page.progress.value() == 300
-    assert reopened._info_page.progress.isHidden() is False
-    assert reopened._info_page.last_info.text() == "300/300 done."
-    assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
-    live.close()
+    total = 300 if task == "DOS" else 180
+    parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: total))
+    result = SimpleNamespace(task_name=task, input_parameters=parameters, output_values={}, result_values={})
+    record = ResultRecord(id=1, result=result, task_name=task, input_state_id=None,
+                          output_state_id=None, input_parameters=parameters, directory=None, files=None)
+    if task == "DOS":
+        stdout = "MPI calculation with NPROCS = 4\n 226 E= 0.4061 0.0100 IT= 1 Fe\n"
+        if not truncated:
+            stdout += (" 227 E= 0.4081 0.0100 IT= 1 Fe\n"
+                       " 228 E= 0.4101 0.0100 IT= 1 Fe\n"
+                       "program stopped regularly via STOP_REGULAR\n")
+        expected = 300, "300/300 done."
+    else:
+        stdout = " LOOP 1   75 E= 0.735 0.001  IQ= 1  IT= 1\n"
+        expected = 74, "Calculating XAS energy 75/180..."
+    reopened = CompletedResultWindow(result, record=record if task == "DOS" and not truncated else None,
+                                      saved_output=SavedOutput(text=stdout, truncated=truncated))
+    assert reopened._info_page.progress.maximum() == total
+    if truncated:
+        assert "Partial INFO" in reopened._info_page.layout().itemAt(0).widget().text()
+        assert "Earlier output was omitted" in reopened._output.toPlainText()
+    else:
+        live = RunMonitorWindow(lambda _: object(), task_name=task,
+                                **info_page_settings(task, parameters), autostart=False)
+        live._append_output(stdout, "out")
+        assert (reopened._info_page.progress.value(), reopened._info_page.last_info.text()) == expected
+        assert not reopened._info_page.progress.isHidden()
+        if task == "DOS":
+            assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
+        live.close()
     reopened.close()
-
-
-def test_saved_xas_replay_recovers_input_energy_total(_qt_application):
-    from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: 180))
-    result = SimpleNamespace(
-        task_name="XAS", input_parameters=parameters,
-        output_values={}, result_values={},
-    )
-    stdout = " LOOP 1   75 E= 0.735 0.001  IQ= 1  IT= 1\n"
-    window = CompletedResultWindow(result, saved_output=SavedOutput(text=stdout))
-    assert window._info_page.progress.maximum() == 180
-    assert window._info_page.progress.value() == 74
-    assert window._info_page.last_info.text() == "Calculating XAS energy 75/180..."
-    window.close()
-
-
-def test_saved_dos_partial_output_displays_info_warning(_qt_application):
-    from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    params = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: 300))
-    result = SimpleNamespace(
-        task_name="DOS", input_parameters=params,
-        output_values={}, result_values={},
-    )
-    window = CompletedResultWindow(
-        result,
-        saved_output=SavedOutput(
-            text="MPI calculation with NPROCS = 4\n"
-                 " 226 E= 0.4061 0.0100 IT= 1 Fe\n",
-            truncated=True,
-        ),
-    )
-    assert window._info_page.progress.maximum() == 300
-    assert "Partial INFO" in window._info_page.layout().itemAt(0).widget().text()
-    assert "Earlier output was omitted" in window._output.toPlainText()
-    window.close()
 
 
 @pytest.mark.parametrize("saved", [True, False])

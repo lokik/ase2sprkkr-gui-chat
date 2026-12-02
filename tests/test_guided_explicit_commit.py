@@ -1,20 +1,12 @@
 """Regressions for synchronous Guided editor draft commits."""
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
 from ase import Atoms
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def test_commit_pending_applies_unfinished_text_draft(application):

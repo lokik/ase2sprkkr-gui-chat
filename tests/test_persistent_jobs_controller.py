@@ -10,7 +10,6 @@ from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget
@@ -146,7 +145,6 @@ def _view() -> PersistentJobsWidget:
 
 
 def test_two_views_share_one_attached_monitor_window(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     job = _job("run-17")
     source = _Source((job,))
     controller = PersistentJobsController(source)
@@ -209,7 +207,6 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
 
 
 def test_finalization_retry_uses_attached_monitor_without_marking_job_active(monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     job = _job("run-17", state="failed")
     source = _Source((job,))
     controller = PersistentJobsController(source)
@@ -356,7 +353,6 @@ def test_launch_cannot_replace_existing_monitor(monkeypatch, attached):
 
 
 def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, tmp_path):
-    _application = QApplication.instance() or QApplication([])
     record = _completed_record(tmp_path)
     completed = PersistentJob.from_run_record(record)
     job = replace(completed, file_state="failed", file_failure_phase="postprocessing")
@@ -407,7 +403,6 @@ def test_reconnect_action_explains_unknown_run_availability(attachable):
 
 
 def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
     job = _job("unresolved", state="unknown")
     source = _Source((job,))
     calls = []
@@ -440,7 +435,6 @@ def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypa
 
 
 def test_cancel_uses_native_backend_and_keeps_history(monkeypatch):
-    _app = QApplication.instance() or QApplication([])
     job = replace(_job("active"), cancelable=True)
     source = _Source((job,))
     calls = []
@@ -463,7 +457,6 @@ def _selected_paths(dialog, *, remote=False, shared=False):
 
 
 def test_delete_file_selection_is_explicit_and_displays_shared_references(monkeypatch, tmp_path):
-    _app = QApplication.instance() or QApplication([])
     from datetime import datetime
     from PyQt6.QtCore import Qt
     import os
@@ -561,31 +554,42 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     assert calls[-1] == (job.id, {"force": False})
 
 
-def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
-    _app = QApplication.instance() or QApplication([])
+@pytest.mark.parametrize("directory", [False, True])
+def test_destructive_selection_requires_second_confirmation(monkeypatch, tmp_path, directory):
     from PyQt6.QtWidgets import QMessageBox
 
-    path = tmp_path / "shared.out"
-    path.write_text("important")
-    plan = plan_file_deletion({str(path): "file"},
-        references={FileReference(str(path)): {"another-job": "Run another-job (DOS, project B)"}})
+    path = tmp_path / "tau" if directory else tmp_path / "shared.out"
+    if directory:
+        (path / "nested").mkdir(parents=True)
+        (path / "nested" / "Fe.tau").write_text("tau")
+        references = {}
+    else:
+        path.write_text("important")
+        references = {FileReference(str(path)): {"another-job": "Run another-job (DOS, project B)"}}
+    plan = plan_file_deletion({str(path): "directory" if directory else "file"}, references=references)
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
-    dialog.select_all_files()
+    if directory:
+        root = dialog.file_table.topLevelItem(0)
+        assert root.text(0) == str(path) and root.childCount() == 2
+        assert root.child(1).text(1)
+        dialog.select_unshared_files()
+    else:
+        dialog.select_all_files()
+    assert _selected_paths(dialog, shared=not directory) == (str(path),)
     prompts = []
 
-    def cancel_first(_parent, title, question, *_buttons):
+    def cancel(_parent, title, question, *_buttons):
         prompts.append((title, question))
         return QMessageBox.StandardButton.Cancel
 
-    monkeypatch.setattr(QMessageBox, "warning", cancel_first)
+    monkeypatch.setattr(QMessageBox, "warning", cancel)
     dialog._confirm_selection()
     assert dialog.result() != dialog.DialogCode.Accepted
-    assert "Run another-job" in prompts[0][1]
-
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *_args: QMessageBox.StandardButton.Yes,
-    )
+    if directory:
+        assert prompts[0][0] == "Delete entire directories?"
+    else:
+        assert "Run another-job" in prompts[0][1]
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     dialog._confirm_selection()
     assert dialog.result() == dialog.DialogCode.Accepted
     confirmed, _ = dialog.confirmed
@@ -596,7 +600,6 @@ def test_shared_file_requires_second_confirmation(monkeypatch, tmp_path):
 
 
 def test_ssh_preview_does_not_disable_local_selection(tmp_path):
-    _app = QApplication.instance() or QApplication([])
     from PyQt6.QtCore import Qt
 
     local = tmp_path / "local.out"
@@ -635,7 +638,6 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
 
 
 def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_path):
-    _app = QApplication.instance() or QApplication([])
     job = _job("finished", state="finished")
     source = _Source((job,))
     own = tmp_path / "output.out"
@@ -695,45 +697,7 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
     assert [event[0] for event in events] == ["local", "remote"]
 
 
-
-def test_local_directory_shows_children_and_requires_recursive_confirmation(
-    monkeypatch, tmp_path,
-):
-    _app = QApplication.instance() or QApplication([])
-    from PyQt6.QtWidgets import QMessageBox
-    from ase2sprkkr_gui.gui.application.run_file_deletion import plan_file_deletion
-
-    taudir = tmp_path / "tau"
-    (taudir / "nested").mkdir(parents=True)
-    (taudir / "nested" / "Fe.tau").write_text("tau")
-    plan = plan_file_deletion({str(taudir): "directory"}, references={})
-    dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
-    root = dialog.file_table.topLevelItem(0)
-    assert root.text(0) == str(taudir)
-    assert root.childCount() == 2
-    assert root.child(1).text(1)  # Children's modification dates are displayed.
-    dialog.select_unshared_files()
-    assert _selected_paths(dialog) == (str(taudir),)
-    prompts = []
-
-    def warning(*args):
-        prompts.append((args[1], args[2]))
-        return QMessageBox.StandardButton.Cancel
-
-    monkeypatch.setattr(QMessageBox, "warning", warning)
-    dialog._confirm_selection()
-    assert prompts[0][0] == "Delete entire directories?"
-    assert dialog.result() != dialog.DialogCode.Accepted
-    monkeypatch.setattr(
-        QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes,
-    )
-    dialog._confirm_selection()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-
-
 def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path):
-    _app = QApplication.instance() or QApplication([])
     from PyQt6.QtCore import Qt
 
     path = "/scratch/TAUDIR"
@@ -806,7 +770,7 @@ def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
 
 @pytest.mark.parametrize("saved_stdout", [True, False])
 def test_completed_job_reuses_open_result_window_and_recreates_closed_window(monkeypatch, tmp_path, saved_stdout):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     job = _job("finished-run", state="finished")
     source = _Source((job,))
     output = tmp_path / "Fe_SCF.out"
@@ -874,7 +838,7 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     from kkrunner.runs import RunRecord
     from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     disk, memory = RunManager(RunStore(tmp_path / "runs")), RunManager(MemoryRunStore())
     same = RunRecord.new(directory=tmp_path).id
     for manager in (disk, memory):
@@ -912,7 +876,6 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
 
 @pytest.mark.parametrize("file_state", ["discovering", "collecting"])
 def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeypatch, file_state):
-    app = QApplication.instance() or QApplication([])
     interrupted = _job("interrupted", state="finished", file_state=file_state)
     ready = _job("ready", state="finished", file_state="ready")
     live = _job("live", state="finished", file_state=file_state)
@@ -945,7 +908,6 @@ def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeyp
     assert len(created) == 1
     assert window.show_calls == 1
     assert window.start_calls == 1
-    assert app is QApplication.instance()
 
 
 def test_restoring_windows_does_not_retry_terminal_download(monkeypatch):
@@ -968,7 +930,6 @@ def test_restoring_windows_does_not_retry_terminal_download(monkeypatch):
 
 
 def test_selected_result_is_invalidated_by_result_revision_not_metadata_refresh(monkeypatch):
-    app = QApplication.instance() or QApplication([])
     job = _job("finished", state="finished")
     view = _view()
     view.set_jobs((job,))

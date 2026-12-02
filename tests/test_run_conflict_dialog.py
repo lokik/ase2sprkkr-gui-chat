@@ -1,18 +1,16 @@
 """Regression tests for the persistent file-conflict resolution workflow."""
 from __future__ import annotations
 
-import os
 import pytest
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from ase2sprkkr import InputParameters
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
+from PyQt6.QtWidgets import QDialog, QMessageBox
 from kkrunner import RunFileState, RunManager, RunState, RunStore
 from kkrunner.files import FileEntry, FileManifest
 from kkrunner.runs import DuplicateSubmissionError, RunRecord
@@ -75,7 +73,6 @@ def _select(dialog, index=0):
 
 
 def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
-    app = QApplication.instance() or QApplication([])
     _manager, conflict = _conflict(tmp_path)
     dialog = SubmissionConflictDialog(conflict)
 
@@ -97,11 +94,9 @@ def test_conflict_list_has_job_ids_file_paths_and_disabled_calculate(tmp_path):
     dialog.stop_button.click()
     assert requests == [("stop", (conflict.conflicts[0],))]
     assert not dialog.calculate_button.isEnabled()
-    assert app is QApplication.instance()
 
 
 def test_temporary_file_reservation_can_be_forcibly_forgotten(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
     manager = RunManager(RunStore(tmp_path / "history"))
     path = str(tmp_path / "same.out")
     proposed = RunRecord.new(directory=tmp_path, files=FileManifest.from_declarations(output_file=path))
@@ -126,7 +121,6 @@ def test_temporary_file_reservation_can_be_forcibly_forgotten(tmp_path, monkeypa
         dialog.calculate_button.click()
         assert dialog.result() == QDialog.DialogCode.Accepted
         assert len(warnings) == 1
-    assert app is QApplication.instance()
 
 
 def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, tmp_path):
@@ -153,7 +147,6 @@ def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, t
 
 
 def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path, count=2)
     _window_obj, dialog = _window(tmp_path, manager, conflict)
     first, second = (r.id for r in conflict.conflicts)
@@ -177,7 +170,6 @@ def test_delete_only_selected_job_preserves_other_conflicts(monkeypatch, tmp_pat
     assert not dialog._conflict.conflicts
     assert dialog.calculate_button.isEnabled()
     assert dialog.result() == QDialog.DialogCode.Rejected
-    assert app is QApplication.instance()
 
 
 @pytest.mark.parametrize("outcome", ["failed", "confirmed", "pending"])
@@ -218,7 +210,6 @@ def test_backend_stop_only_enables_calculation_when_confirmed(monkeypatch, tmp_p
 
 
 def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
-    app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path)
     window, dialog = _window(tmp_path, manager, conflict)
     first = conflict.conflicts[0]
@@ -235,7 +226,6 @@ def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
     assert ids == {first.id, second.id}
     assert not dialog.calculate_button.isEnabled()
     assert not window._background_operations
-    assert app is QApplication.instance()
 
 
 @pytest.mark.parametrize("backend_error", [False, True])
@@ -294,7 +284,6 @@ def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(mon
 @pytest.mark.parametrize("same_id", [False, True])
 def test_foreign_store_conflicts_select_independently(tmp_path, monkeypatch, same_id):
     from kkrunner import MemoryRunStore
-    app = QApplication.instance() or QApplication([])
     disk, original = _conflict(tmp_path)
     old = original.conflicts[0]
     memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
@@ -309,11 +298,9 @@ def test_foreign_store_conflicts_select_independently(tmp_path, monkeypatch, sam
     with pytest.raises(FileNotFoundError):
         memory.store.get(other.id)
     assert dialog.details.topLevelItemCount() == 1
-    assert app is QApplication.instance()
 
 
 def test_submission_thread_end_cannot_destroy_open_conflict_dialog(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
     _manager, conflict = _conflict(tmp_path)
     window = calculation.SprkkrRunWindow(_request(tmp_path))
     window.show()
@@ -340,7 +327,6 @@ def test_submission_thread_end_cannot_destroy_open_conflict_dialog(monkeypatch, 
     assert not restarted
     assert not window.isVisible()
     assert not window.shutdown_blocked
-    assert app is QApplication.instance()
 
 
 def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatch, tmp_path):
@@ -348,7 +334,6 @@ def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatc
     from PyQt6.QtWidgets import QWidget
     from ase2sprkkr_gui.main import GuiApplication
 
-    app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path)
     parent = QWidget()
     window = calculation.SprkkrRunWindow(_request(tmp_path))
@@ -392,11 +377,9 @@ def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatc
     assert calls == ["refresh"]
     window.close()
     parent.close()
-    assert app is QApplication.instance()
 
 
 def test_force_forget_supersedes_pending_refresh(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path)
     window, dialog = _window(tmp_path, manager, conflict)
     pending = []
@@ -424,11 +407,9 @@ def test_force_forget_supersedes_pending_refresh(monkeypatch, tmp_path):
         assert dialog.calculate_button.isEnabled()
     pending.pop()()
     assert dialog.calculate_button.isEnabled() and not window._background_operations
-    assert app is QApplication.instance()
 
 
 def test_corrupt_history_uses_same_conflict_action(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path)
     path = manager.store._path(conflict.conflicts[0])
     path.write_text("invalid history")
@@ -440,4 +421,3 @@ def test_corrupt_history_uses_same_conflict_action(monkeypatch, tmp_path):
     dialog.delete_button.click()
     assert not path.exists()
     assert dialog.calculate_button.isEnabled()
-    assert app is QApplication.instance()

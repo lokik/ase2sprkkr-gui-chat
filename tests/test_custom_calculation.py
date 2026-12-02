@@ -1,13 +1,10 @@
 """Standalone input and native-task chooser regressions."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from shutil import copyfile
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 from ase import Atoms
 import ase2sprkkr
@@ -268,7 +265,6 @@ def test_file_input_prepares_without_workspace_structure(tmp_path, monkeypatch, 
     assert all(path.read_bytes() == content for path, content in original.items())
 
 
-
 def test_file_input_keeps_working_dialog_until_editor_is_prepared(tmp_path, monkeypatch):
     app = _app()
     parent = QWidget()
@@ -430,7 +426,6 @@ def test_native_2d_applicability_uses_registered_task_metadata():
     bulk_choices = {row.name: row for row in task_metadata.task_choices(bulk)}
     assert bulk_choices["CHILANDAU"].applicable == "Yes"
     assert bulk_choices["BONDING"].applicable == "No"
-
 
 
 def test_expert_explicit_save_populates_recent_history(tmp_path, monkeypatch):

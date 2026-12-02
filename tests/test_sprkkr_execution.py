@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from ase2sprkkr import InputParameters
@@ -477,7 +474,7 @@ def test_run_monitor_forwards_worker_submit_signal_on_gui_thread(tmp_path):
     from PyQt6.QtWidgets import QApplication
     from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     observed = []
     window = SprkkrRunWindow(
         replace(_request(tmp_path), input_parameters=InputParameters.for_task("DOS")),

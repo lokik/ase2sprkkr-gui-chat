@@ -1,7 +1,4 @@
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import numpy as np
 import pytest
@@ -39,7 +36,7 @@ def _contour_session(task):
 
 
 def test_session_undo_redo_and_content_based_modified_state():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     session = InputParametersSession(InputParameters.create("dos"))
     path = ("ENERGY", "NE")
     initial = int(_first(session.value(path)))
@@ -81,7 +78,7 @@ def test_session_undo_redo_and_content_based_modified_state():
 
 
 def test_quick_mirror_and_primary_editor_stay_synchronised_through_undo():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = GuidedInputParametersDialog(
         "dos",
         InputParameters.create("dos"),
@@ -159,7 +156,7 @@ def test_scf_spec_covers_xband_and_common_input_groups():
 
 
 def test_grid_choices_come_from_keyword_and_both_meshes_survive_edits_and_undo():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     parameters = InputParameters.create("scf")
     parameters.ENERGY.GRID.set([5, 3])
     parameters.ENERGY.NE.set([32, 80])
@@ -195,7 +192,7 @@ def test_grid_choices_come_from_keyword_and_both_meshes_survive_edits_and_undo()
 
 
 def test_krmt_zero_is_not_automatic_and_repeated_values_remain_visible():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     parameters = InputParameters.create("scf")
     parameters.MODE.SOC.set({"def": 1., 2: .5})
     dialog = GuidedInputParametersDialog("scf", parameters)
@@ -215,7 +212,7 @@ def test_krmt_zero_is_not_automatic_and_repeated_values_remain_visible():
 def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     parameters = InputParameters.create("scf")
     parameters.CONTROL.FSOHFF.set(True)
     parameters.ENERGY.GRID.set([5])
@@ -264,7 +261,7 @@ def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(m
 
 
 def test_kkr_controls_follow_integration_mode_without_losing_values():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     bzint, = dialog.editors_for(("TAU", "BZINT"))
     nkmin, = dialog.editors_for(("TAU", "NKMIN"))
@@ -285,7 +282,7 @@ def test_kkr_controls_follow_integration_mode_without_losing_values():
 
 
 def test_history_tooltips_describe_next_change_and_its_direction():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     assert dialog.undo_button.toolTip() == "Nothing to undo"
     assert dialog.redo_button.toolTip() == "Nothing to redo"
@@ -308,7 +305,7 @@ def test_history_tooltips_describe_next_change_and_its_direction():
 
 
 def test_history_returns_to_quick_mirror_and_exact_single_site_field():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     parameters = InputParameters.create("scf")
     parameters.ENERGY.NE.set([32, 80])
     parameters.ENERGY.GRID.set([5, 3])
@@ -346,7 +343,7 @@ def test_history_returns_to_quick_mirror_and_exact_single_site_field():
 
 
 def test_history_expands_and_scrolls_to_changed_detail_without_navigating_on_edit():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     dialog.show()
     application.processEvents()
@@ -371,7 +368,7 @@ def test_history_expands_and_scrolls_to_changed_detail_without_navigating_on_edi
 
 
 def test_bulk_history_describes_changes_and_finds_a_guided_field():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     candidate = dialog.session.result()
     candidate.SCF.NITER.set(250)
@@ -388,7 +385,7 @@ def test_bulk_history_describes_changes_and_finds_a_guided_field():
 
 
 def test_expert_history_finds_changed_array_component():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     parameters = InputParameters.create("scf")
     parameters.ENERGY.NE.set([32, 80])
     parameters.ENERGY.GRID.set([5, 3])
@@ -408,7 +405,7 @@ def test_expert_history_finds_changed_array_component():
 @pytest.mark.parametrize("task", ["scf", "bsf"])
 @pytest.mark.parametrize("switch", [("ENERGY", "SPLITSS"), ("CONTROL", "SPLITSS"), ("CONTROL", "FSOHFF")])
 def test_single_site_toggle_restores_clean_input_and_remembers_values(task, switch, tmp_path):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     # This test exercises E-K (NE=200), not the Bsf-KK requested-task alias.
     parameters = InputParameters.create("bsfek" if task == "bsf" else _backend_task(task))
     if task == "bsf":
@@ -470,7 +467,7 @@ def test_single_site_toggle_restores_clean_input_and_remembers_values(task, swit
 
 @pytest.mark.parametrize("task", ["scf", "bsf"])
 def test_single_site_history_branch_does_not_reuse_future_cache(task):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     session = _contour_session(task)
     flag = ("ENERGY", "SPLITSS")
     ne = ("ENERGY", "NE")
@@ -520,7 +517,7 @@ def test_replace_parameters_discards_dormant_state_and_restores_it_on_undo(via_p
 
 @pytest.mark.parametrize("task", ["scf", "bsf"])
 def test_forced_single_site_contour_stays_active_until_last_flag_is_off(task):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     session = _contour_session(task)
     flag, force = ("ENERGY", "SPLITSS"), ("CONTROL", "FSOHFF")
     session.set_value(flag, True)
@@ -559,7 +556,7 @@ def test_requested_task_provenance_does_not_force_single_site_contour(monkeypatc
 
 @pytest.mark.parametrize("task", ["scf", "bsf"])
 def test_energy_grids_are_aligned_side_by_side(task):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = GuidedInputParametersDialog(task, InputParameters.create(_backend_task(task)))
     dialog.select_page("energy")
     dialog.show()
@@ -578,7 +575,7 @@ def test_energy_grids_are_aligned_side_by_side(task):
 
 @pytest.mark.parametrize("task", ["scf", "bsf"])
 def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = GuidedInputParametersDialog(task, InputParameters.create(_backend_task(task)))
     note = dialog.group_note("cluster_extent")
     radius = dialog.editors_for(("TAU", "CLURAD"))[0]

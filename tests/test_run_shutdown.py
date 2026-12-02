@@ -1,16 +1,14 @@
 """Exit requests keep the Qt event loop alive and respect native lifetime."""
 from __future__ import annotations
 
-import os
 from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QThread, QTimer
-from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
+from PyQt6.QtWidgets import QMessageBox, QWidget
 
 from ase2sprkkr_gui.main import GuiApplication
 
@@ -23,7 +21,6 @@ def _application(monitors, parent):
 
 
 def test_declining_exit_does_not_cancel_any_monitor(monkeypatch):
-    app = QApplication.instance() or QApplication([])
     parent = QWidget()
     stopped = []
     monitor = SimpleNamespace(active_thread=object(), shutdown_cancels_job=True,
@@ -33,13 +30,11 @@ def test_declining_exit_does_not_cancel_any_monitor(monkeypatch):
     assert not GuiApplication._stop_run_monitors_for_exit(_application([monitor], parent))
     assert stopped == []
     parent.close()
-    assert app is QApplication.instance()
 
 
 def test_shutdown_waits_for_owned_monitor_completion_without_blocking_qt(monkeypatch):
     from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow, RunMonitorWorker
 
-    app = QApplication.instance() or QApplication([])
     parent = QWidget()
     release = Event()
     delivered = []
@@ -70,11 +65,9 @@ def test_shutdown_waits_for_owned_monitor_completion_without_blocking_qt(monkeyp
             assert monitor._thread.wait(2000)
             monitor.close()
         parent.close()
-    assert app is QApplication.instance()
 
 
 def test_exit_is_blocked_by_close_confirmation_even_without_run_thread(monkeypatch):
-    app = QApplication.instance() or QApplication([])
     parent = QWidget()
     stopped = []
     warnings = []
@@ -89,13 +82,11 @@ def test_exit_is_blocked_by_close_confirmation_even_without_run_thread(monkeypat
     monitor.shutdown_blocked = False
     assert GuiApplication._stop_run_monitors_for_exit(gui)
     parent.close()
-    assert app is QApplication.instance()
 
 
 def test_aborted_exit_restores_monitor_refresh(monkeypatch):
     from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 
-    app = QApplication.instance() or QApplication([])
     parent = QWidget()
     idle = RunMonitorWindow(lambda _: object(), autostart=False)
     active = RunMonitorWindow(lambda _: object(), autostart=False, observation_only=True)
@@ -141,4 +132,3 @@ def test_aborted_exit_restores_monitor_refresh(monkeypatch):
         active.close()
         idle.close()
         parent.close()
-    assert app is QApplication.instance()
