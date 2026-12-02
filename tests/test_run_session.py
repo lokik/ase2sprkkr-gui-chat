@@ -1,5 +1,6 @@
 """Normal-exit snapshots contain no project history and are consumed once."""
 from dataclasses import replace
+import json
 
 import pytest
 
@@ -8,7 +9,7 @@ from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 from kkrunner.runs import RunRecord
 
 from ase2sprkkr_gui.gui.application.run_session import (
-    WindowReference, save_session, take_session,
+    WindowReference, output_reference, save_session, take_session,
 )
 
 
@@ -25,10 +26,21 @@ def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     old.save(RunRecord.new(directory=tmp_path, detached=True))
     out = tmp_path / "out"
     out.write_text("original")
-    output_ref = WindowReference.output(out, FileVersion.capture(out, strict=True))
+    version = FileVersion.capture(out, strict=True)
+    captured = replace(record, files=FileManifest(outputs=OutputFiles(
+        declarations=None, members=(FileEntry(out, version=version),), stdout_index=0,
+        captured_at=record.updated_at,
+    )))
+    output_ref = output_reference(captured)
+    assert output_ref == WindowReference.output(out, version)
     refs = (WindowReference("memory", record.id), WindowReference("persistent", "project-42"), output_ref)
     save_session(path, old.runs(), refs)
+    snapshot = json.loads(path.read_text())
+    snapshot["runs"].append({"invalid": True})
+    path.write_text(json.dumps(snapshot))
     out.write_text("overwritten")
+    assert output_reference(captured) is None
+    assert output_reference(replace(captured, files=FileManifest.from_declarations(output_file=out))) is None
     new = MemoryRunStore()
     restored = take_session(path, new)
     assert restored == refs
@@ -45,14 +57,6 @@ def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     assert take_session(path, again) == ()
     assert {item.id for item in again.runs()} == {record.id, hidden.id}
     assert all(item.store is again for item in again.runs())
-
-
-def test_invalid_session_entry_does_not_prevent_other_windows(tmp_path):
-    import json
-    path = tmp_path / "runstore.json"
-    path.write_text(json.dumps({"version": 2, "runs": [{"invalid": True}],
-                                "windows": [{"kind": "persistent", "value": "ok"}]}))
-    assert take_session(path, MemoryRunStore()) == (WindowReference("persistent", "ok"),)
 
 
 @pytest.mark.parametrize("finalizing", [False, True])
@@ -95,21 +99,3 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path, finalizi
     assert {record.id for record in recovered} == {visible.id, hidden.id}
     assert restored.get(visible.id) == visible
     assert not path.exists()
-
-
-def test_output_reference_uses_only_current_captured_stdout(tmp_path):
-    from ase2sprkkr_gui.gui.application.run_session import output_reference
-
-    output = tmp_path / "run.out"
-    output.write_text("original")
-    version = FileVersion.capture(output, strict=True)
-    manager = RunManager(MemoryRunStore())
-    record = RunRecord.new(
-        directory=tmp_path,
-        files=FileManifest(outputs=OutputFiles(declarations=None, members=(FileEntry(output, version=version),), stdout_index=0,
-            captured_at="2026-11-30T00:00:00+00:00")),
-    )
-    assert output_reference(record) == WindowReference.output(output, version)
-    output.write_text("different output")
-    assert output_reference(record) is None
-    assert output_reference(replace(record, files=FileManifest.from_declarations(output_file=output))) is None
