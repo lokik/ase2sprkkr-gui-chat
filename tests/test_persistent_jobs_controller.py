@@ -144,7 +144,7 @@ def _view() -> PersistentJobsWidget:
     return PersistentJobsWidget(lambda _value, _action: None)
 
 
-def test_two_views_share_one_attached_monitor_window(monkeypatch):
+def test_shared_monitor_registry_handles_attachment_and_download_retry(monkeypatch):
     job = _job("run-17")
     source = _Source((job,))
     controller = PersistentJobsController(source)
@@ -165,12 +165,12 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
         on_finished=None,
         autostart=True,
     ):
-        assert _job is job
+        assert _job is source.job(_job.id)
         assert _source is source
         assert parent is None
         assert autostart is False
         window = _MonitorWindow()
-        created.append((window, on_finished))
+        created.append(window)
         return window
 
     monkeypatch.setattr(
@@ -184,7 +184,7 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
 
     assert source.subscribe_calls == 1
     assert len(created) == 1
-    monitor_window = created[0][0]
+    monitor_window = created[0]
     assert controller.monitor_windows() == (untracked, monitor_window)
     assert monitor_window.start_calls == 1
     assert monitor_window.show_calls == 2
@@ -205,51 +205,17 @@ def test_two_views_share_one_attached_monitor_window(monkeypatch):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert len(controller._views) == 1
 
-
-def test_finalization_retry_uses_attached_monitor_without_marking_job_active(monkeypatch):
-    job = _job("run-17", state="failed")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
-    created = []
-
-    def create_monitor_window(
-        _job,
-        _source,
-        parent=None,
-        *,
-        on_finished=None,
-        autostart=True,
-    ):
-        assert _job is job
-        assert _source is source
-        assert parent is None
-        assert autostart is False
-        window = _MonitorWindow()
-        created.append(window)
-        return window
-
-    monkeypatch.setattr(
-        controller_module,
-        "create_attached_run_monitor_window",
-        create_monitor_window,
-    )
-
-    assert job.is_final
-    assert not job.attachable
-    assert job.can_retry_download
-    assert view.retry_download_button.isVisible() is False
-    # The parent-less test widget is itself hidden, so inspect hidden state rather
-    # than QWidget.isVisible(), which includes ancestor visibility.
-    assert not view.retry_download_button.isHidden()
-
-    view.retryDownloadRequested.emit(job.id)
-
-    assert len(created) == 1
-    assert controller.monitor_windows() == (created[0],)
-    assert created[0].start_calls == 1
-    assert created[0].show_calls == 1
+    failed = _job("second", state="failed")
+    source.publish(failed)
+    first._show_job(failed)
+    assert failed.is_final and not failed.attachable and failed.can_retry_download
+    assert not first.retry_download_button.isHidden()
+    first.retryDownloadRequested.emit(failed.id)
+    assert len(created) == 2
+    retry = created[-1]
+    assert retry in controller.monitor_windows()
+    assert retry.start_calls == retry.show_calls == 1
+    assert source.job(failed.id).is_final
 
 
 def _completed_record(tmp_path):
@@ -607,6 +573,8 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     remote = "/remote/run/output.out"
     missing = "/remote/run/missing.out"
     shared = "/remote/run/shared.out"
+    directory = "/scratch/TAUDIR"
+    child = directory + "/Fe.tau"
     plan = plan_file_deletion({str(local): "file"}, references={}, host="cluster")
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
     assert _selected_paths(dialog, remote=True) == ()
@@ -616,20 +584,31 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     assert _selected_paths(dialog, remote=True) == ()
     review = FileDeletionPlan(
         tuple({"path": path, "status": "ok", "kind": "file", "fingerprint": [1, inode, 0o100644, 8, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []}
-              for inode, path in enumerate((remote, shared), 3)) + ({"path": missing, "status": "missing"},),
+              for inode, path in enumerate((remote, shared), 3)) + ({"path": missing, "status": "missing"},
+              {"path": directory, "status": "ok", "kind": "directory",
+               "fingerprint": [1, 10, 0o40755, 64, 1_700_000_000_000_000_000, 0],
+               "contents": [{"path": child, "kind": "file",
+                             "fingerprint": [1, 11, 0o100644, 6, 1_700_000_000_000_000_001, 0]}]}),
         shared_referrers={shared: {"second": "Run second (DOS, project B)"}}, host="cluster",
     )
     dialog.set_remote_preview(review)
-    assert dialog.file_table.topLevelItem(1).text(1).startswith("2023")
+    assert any(dialog.file_table.topLevelItem(i).text(1).startswith("2023")
+               for i in range(1, dialog.file_table.topLevelItemCount()))
     dialog.select_unshared_button.click()
     assert _selected_paths(dialog) == (str(local),)
-    assert _selected_paths(dialog, remote=True) == (remote,)
+    assert set(_selected_paths(dialog, remote=True)) == {remote, directory}
     checkable = Qt.ItemFlag.ItemIsUserCheckable
-    assert dialog.file_table.topLevelItem(0).flags() & checkable
-    assert dialog.file_table.topLevelItem(1).flags() & checkable
-    assert dialog.file_table.topLevelItem(2).flags() & checkable
-    assert not (dialog.file_table.topLevelItem(3).flags() & checkable)
-    assert "Run second" in dialog.file_table.topLevelItem(2).toolTip(2)
+    rows = {dialog.file_table.topLevelItem(i).text(0): dialog.file_table.topLevelItem(i)
+            for i in range(dialog.file_table.topLevelItemCount())}
+    assert all(rows[name].flags() & checkable for name in (str(local), remote, shared, directory))
+    assert not rows[missing].flags() & checkable
+    assert "Run second" in rows[shared].toolTip(2)
+    root = rows[directory]
+    assert root.childCount() == 1 and root.child(0).text(0) == child
+    assert not root.child(0).flags() & checkable
+    assert any(item["path"] == directory and item["kind"] == "directory"
+               for item in dialog.selection()[1].observations)
+    assert "recursively" in dialog.selection_summary.text()
     dialog.select_all_files()
     assert _selected_paths(dialog, remote=True, shared=True) == (shared,)
     dialog.select_none()
@@ -695,33 +674,6 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
     assert [event[0] for event in events] == ["local"]
     pending[-1]()  # Failure is reported asynchronously, not raised by local cleanup.
     assert [event[0] for event in events] == ["local", "remote"]
-
-
-def test_remote_directory_tree_preview_is_not_confused_with_local_file(tmp_path):
-    from PyQt6.QtCore import Qt
-
-    path = "/scratch/TAUDIR"
-    child = path + "/Fe.tau"
-    review = FileDeletionPlan(
-        ({"path": path, "status": "ok", "kind": "directory",
-            "fingerprint": [1, 10, 0o40755, 64, 1_700_000_000_000_000_000, 0],
-            "contents": [{"path": child, "kind": "file",
-                          "fingerprint": [1, 11, 0o100644, 6, 1_700_000_000_000_000_001, 0]}]},), host="cluster",
-    )
-    dialog = DeleteRunRecordDialog(
-        _job("done", state="finished"),
-        FileDeletionPlan(host="cluster"),
-    )
-    dialog.set_remote_preview(review)
-    directory = dialog.file_table.topLevelItem(0)
-    assert directory.childCount() == 1
-    assert directory.child(0).text(0) == child
-    assert not (directory.child(0).flags() & Qt.ItemFlag.ItemIsUserCheckable)
-    dialog.select_unshared_files()
-    assert _selected_paths(dialog, remote=True) == (path,)
-    assert dialog.selection()[1].observations[0]["kind"] == "directory"
-    assert "recursively" in dialog.selection_summary.text()
-    dialog.close()
 
 
 def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
