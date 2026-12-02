@@ -8,6 +8,7 @@ from typing import Any
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     Cancellation,
     ExecutionCancelled,
+    register_runner,
     wait_for_runner,
 )
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
@@ -41,12 +42,7 @@ class AttachedRunExecution:
             self._job_id,
             output_listener=self._output,
         )
-        # Attachment acquires client ownership but starts no observer.
-        # If registration loses to cancellation, release the unused handle
-        # without observing or cancelling the underlying calculation.
-        if not self._cancellation.register(runner):
-            runner.close()
-            raise ExecutionCancelled
+        register_runner(self._cancellation, runner)
         self._attached(runner)
         return runner
 

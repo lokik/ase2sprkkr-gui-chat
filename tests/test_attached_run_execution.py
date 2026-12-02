@@ -92,7 +92,7 @@ def test_attached_execution_honors_cancellation_before_registration():
     assert source.changed == ["run-1"]
 
 
-def test_attached_execution_converts_wait_failure_after_cancel_to_cancellation():
+def test_attached_execution_preserves_wait_failure_after_stop_request():
     cancellation = _Cancellation()
 
     class Runner:
@@ -103,7 +103,7 @@ def test_attached_execution_converts_wait_failure_after_cancel_to_cancellation()
         def cancel(self):
             pass
 
-    with pytest.raises(ExecutionCancelled):
+    with pytest.raises(RuntimeError, match="backend stopped"):
         AttachedRunExecution(_Source(Runner()), "run-1", cancellation).run()
 
 

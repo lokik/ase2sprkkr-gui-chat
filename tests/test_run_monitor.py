@@ -1016,3 +1016,37 @@ def test_failed_refresh_releases_monitor_and_allows_exit(_qt_application):
     assert not window._background_operations
     window.close()
     parent.close()
+
+
+def test_failed_stop_uses_monitor_operation_and_can_be_retried(_qt_application):
+    pending = []
+    calls = []
+
+    class DeferredThread:
+        def __init__(self, *, target, **_kwargs):
+            self.target = target
+        def start(self):
+            pending.append(self.target)
+
+    class Runner:
+        detached = False
+        def cancel(self):
+            calls.append("cancel")
+            if len(calls) == 1:
+                raise OSError("connection lost")
+
+    window = RunMonitorWindow(lambda _: object(), autostart=False,
+                              background_thread_factory=DeferredThread)
+    window._cancellation.register(Runner())
+    window._thread = SimpleNamespace(isRunning=lambda: True)
+    window._stop_btn.click()
+    assert len(pending) == 1 and not window._stop_btn.isEnabled()
+    pending.pop()()
+    assert window._stop_btn.isEnabled()
+    assert "connection lost" in window._output.toPlainText()
+    window._stop_btn.click()
+    pending.pop()()
+    assert calls == ["cancel", "cancel"]
+    assert window._stop_btn.isEnabled()
+    window._thread = None
+    window.close()

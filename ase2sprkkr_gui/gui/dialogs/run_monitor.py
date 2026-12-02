@@ -102,6 +102,7 @@ class RunMonitorWindow(QDialog):
         self._background_thread_factory = background_thread_factory
         self._cancellation = RunCancellation(observation_only=observation_only)
         self._thread: QThread | None = None
+        self._worker_done: Event | None = None
         self._worker: RunMonitorWorker | None = None
         self._close_requested = False
         self._confirming_close = False
@@ -266,7 +267,7 @@ class RunMonitorWindow(QDialog):
             event.ignore()
             return
         if self.active_thread is not None and self.shutdown_cancels_job:
-            if not self._cancellation.requested:
+            if not self._cancellation.requested and "run-stop" not in self._background_operations:
                 self._confirming_close = True
                 try:
                     answer = QMessageBox.question(
@@ -288,7 +289,8 @@ class RunMonitorWindow(QDialog):
                 self._on_stop()
                 event.ignore()
                 return
-        if self.active_thread is not None or self._background_operations:
+        if (self.active_thread is not None or self._background_operations
+                or (self._worker_done is not None and not self._worker_done.is_set())):
             self._close_requested = True
             self.hide()
             event.ignore()
@@ -309,22 +311,26 @@ class RunMonitorWindow(QDialog):
     @property
     def shutdown_cancels_job(self) -> bool:
         runner = self.runner
-        return (not self._cancellation.observation_only and
-                (runner is None or not runner.detached))
+        return (self.active_thread is not None and not self._cancellation.observation_only
+                and (runner is None or not runner.detached))
 
     def request_shutdown(self) -> tuple[Event, ...]:
-        """Stop the worker and return completion events for auxiliary operations."""
+        """Request shutdown and return completion events for owned operations."""
+        if self.active_thread is not None:
+            self._request_stop(shutdown=True)
         self._shutting_down = True
         self._refresh_btn.setEnabled(False)
-        if self.active_thread is not None:
-            self._stop_btn.setEnabled(False)
-            self._cancellation.request(shutdown=True)
-        return tuple(self._background_operations.values())
+        self._stop_btn.setEnabled(False)
+        operations = tuple(self._background_operations.values())
+        if self._worker_done is not None and not self._worker_done.is_set():
+            operations += (self._worker_done,)
+        return operations
 
     def resume_after_aborted_shutdown(self) -> None:
         """Restore monitor interaction without undoing requested cancellation."""
         self._shutting_down = False
         self._refresh_btn.setEnabled("run-refresh" not in self._background_operations)
+        self._update_stop_button()
 
     def _start_background_operation(
         self, name: str, operation: Callable[[], Any],
@@ -397,7 +403,9 @@ class RunMonitorWindow(QDialog):
         worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
         worker.error.connect(thread.quit, Qt.ConnectionType.DirectConnection)
         worker.cancelled.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-        thread.finished.connect(self._thread_finished)
+        # Queue completion behind the worker's result/error delivery on the GUI thread.
+        self._worker_done = Event()
+        thread.finished.connect(self._thread_finished, Qt.ConnectionType.QueuedConnection)
 
         self._thread = thread
         self._worker = worker
@@ -405,6 +413,10 @@ class RunMonitorWindow(QDialog):
 
     @pyqtSlot()
     def _thread_finished(self) -> None:
+        if self._worker_done is not None:
+            self._worker_done.set()
+        if self.active_thread is None:
+            self._stop_btn.setEnabled(False)
         if self._close_requested:
             self.close()
 
@@ -485,8 +497,30 @@ class RunMonitorWindow(QDialog):
 
     @pyqtSlot()
     def _on_stop(self) -> None:
+        self._request_stop()
+
+    def _request_stop(self, *, shutdown=False) -> None:
+        if self._shutting_down or "run-stop" in self._background_operations:
+            return
         self._stop_btn.setEnabled(False)
-        self._cancellation.request()
+        operation = self._cancellation.request(shutdown=shutdown)
+        if operation is None:
+            return
+
+        def finished(_result, error):
+            if error is not None:
+                self._append_output(f"\n[ERROR] Stop request failed: {error}\n", "stderr")
+                self._close_requested = False
+            self._update_stop_button()
+
+        self._start_background_operation("run-stop", operation, finished)
+
+    def _update_stop_button(self) -> None:
+        self._stop_btn.setEnabled(
+            not self._shutting_down and self.active_thread is not None
+            and "run-stop" not in self._background_operations
+            and not self._cancellation.requested
+        )
 
     @pyqtSlot()
     def _on_refresh(self) -> None:

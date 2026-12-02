@@ -34,8 +34,12 @@ class _Cancellation:
         return self._register and not self.requested
 
 
-@pytest.mark.parametrize("code", [1, None, 0])
-def test_raw_execution_outcome_is_reported_before_result_loading(monkeypatch, tmp_path, code):
+@pytest.mark.parametrize("state, code, withdrawn", [
+    ("failed", 1, False), ("failed", None, False), ("failed", 0, False),
+    ("cancelled", 1, False), ("unknown", None, True),
+    ("unknown", None, False), ("failed", 1, True),
+])
+def test_raw_execution_outcome_is_reported_before_result_loading(monkeypatch, tmp_path, state, code, withdrawn):
     from kkrunner import RunState
     from kkrunner.files.availability import capture_local_manifest
 
@@ -44,10 +48,16 @@ def test_raw_execution_outcome_is_reported_before_result_loading(monkeypatch, tm
     stdout.write_text("partial output")
     stderr.write_text("native diagnostics")
     files = capture_local_manifest(FileManifest.from_declarations(output_file=stdout, error_file=stderr))
-    outcome = ExecutionOutcome(files=files, return_code=code, state=RunState.FAILED)
-    runner = SimpleNamespace(record=SimpleNamespace(message="Native execution stopped"), run=lambda **kwargs: outcome, id="failed-run")
+    outcome = ExecutionOutcome(files=files, return_code=code, state=RunState(state))
+    cancellation = _Cancellation()
+
+    def run(**kwargs):
+        cancellation.requested = withdrawn
+        return outcome
+
+    runner = SimpleNamespace(record=SimpleNamespace(message="Native execution stopped"), run=run, id="failed-run")
     statuses = []
-    execution = SprkkrExecution(_request(tmp_path), _Cancellation(), status=statuses.append)
+    execution = SprkkrExecution(_request(tmp_path), cancellation, status=statuses.append)
     monkeypatch.setattr(execution, "_calculator", lambda: object())
     monkeypatch.setattr(execution, "_create_runner", lambda _calculator: runner)
 
@@ -55,6 +65,10 @@ def test_raw_execution_outcome_is_reported_before_result_loading(monkeypatch, tm
         raise AssertionError("Raw execution diagnostics must not be adopted as TaskResult")
 
     monkeypatch.setattr(execution_module, "load_result", forbid_load)
+    if state == "cancelled" or (state == "unknown" and withdrawn):
+        with pytest.raises(ExecutionCancelled):
+            execution.run()
+        return
     with pytest.raises(RuntimeError) as caught:
         execution.run()
     message = str(caught.value)
@@ -394,7 +408,7 @@ def test_cancel_before_registration_never_submits(monkeypatch, tmp_path):
     else:  # pragma: no cover - assertion helper
         raise AssertionError("cancelled execution must not continue")
 
-    assert events == ["cancel", "close"]
+    assert events == ["close"]
 
 
 def test_cancel_racing_with_submit_is_not_cancelled_twice(monkeypatch, tmp_path):
@@ -411,14 +425,15 @@ def test_cancel_racing_with_submit_is_not_cancelled_twice(monkeypatch, tmp_path)
 
         def submit(self):
             events.append("submit")
-            cancellation.requested = True
             self.cancel()
 
         def cancel(self):
             events.append("cancel")
 
         def wait(self):
+            from asyncio import CancelledError
             events.append("wait")
+            raise CancelledError
 
     class Calculator:
         def create_run(self, **_kwargs):
