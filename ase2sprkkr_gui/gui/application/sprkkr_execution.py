@@ -133,9 +133,8 @@ class SprkkrExecution:
             return {"potential": str(path)}
         return {"atoms": self.request.atoms, "potential_file": potential_file}
 
-    def _notify_persistent_job_changed(self, runner: Run) -> None:
+    def _notify_persistent_job_changed(self, record: RunRecord | None) -> None:
         callback = self._persistent_job_changed
-        record = runner.record
         if callback is None or record is None:
             return
         # A rejected reservation has an in-memory NEW record, but was never
@@ -145,7 +144,7 @@ class SprkkrExecution:
         try:
             callback(record)
         except Exception:  # noqa: BLE001 - observer must never fail execution
-            logger.exception("Persistent-job change observer failed for %s", runner.id)
+            logger.exception("Persistent-job change observer failed for %s", record.id)
 
     def _execute(self, calculator: SPRKKR):
         validate = self._validate_file_input if self._reused_versions() else None
@@ -153,8 +152,8 @@ class SprkkrExecution:
         register_runner(self.cancellation, runner)
 
         def submitted(current):
-            self._notify_persistent_job_changed(current)
             record = current.record
+            self._notify_persistent_job_changed(record)
             if self._submitted is not None:
                 try:
                     path = record.files.input_path
@@ -173,7 +172,7 @@ class SprkkrExecution:
                 lambda: runner.run(validate_inputs=validate, on_submitted=submitted),
             ))
         finally:
-            self._notify_persistent_job_changed(runner)
+            self._notify_persistent_job_changed(runner.record)
         return runner, result
 
     def _reused_versions(self):
