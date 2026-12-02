@@ -272,6 +272,9 @@ def single_site_mesh_reason(_context: PresentationContext) -> str:
 
 
 def _energy_grid_groups(ne: FieldPlacement) -> tuple[GroupSpec, ...]:
+    def secondary_required(context, _path):
+        return single_site_mesh_enabled(context)
+
     return (
         GroupSpec("Single-site contribution", (
             field("ENERGY", "SPLITSS", "Separate single-site contour:", "boolean"),
@@ -285,7 +288,7 @@ def _energy_grid_groups(ne: FieldPlacement) -> tuple[GroupSpec, ...]:
                 label="Single-site energy grid (contour):",
                 enabled_when=single_site_mesh_enabled,
                 disabled_reason_when=single_site_mesh_reason,
-                required_when=single_site_mesh_enabled,
+                required_when=secondary_required,
                 required_message="A separate single-site contour requires a grid value.",
             ),
             ne,
@@ -293,7 +296,7 @@ def _energy_grid_groups(ne: FieldPlacement) -> tuple[GroupSpec, ...]:
                   index=1, minimum=1, maximum=100000,
                   enabled_when=single_site_mesh_enabled,
                   disabled_reason_when=single_site_mesh_reason,
-                  required_when=single_site_mesh_enabled,
+                  required_when=secondary_required,
                   required_message="A separate single-site contour requires an energy-point value."),
         ), layout="paired", id="energy_grids"),
     )

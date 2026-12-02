@@ -432,16 +432,13 @@ class GuidedFormRenderer(QObject):
             if placement.label_when:
                 view.set_label(placement.label_when(context))
             self._update_field_tooltip(view)
-            if placement.required_when and placement.required_when(context):
+            if placement.required_when and placement.role is FieldRole.PRIMARY:
                 for path in placement.paths:
-                    if not self._missing(self._placement_value(placement, path)):
-                        continue
-                    message = placement.required_message
-                    if callable(message):
-                        message = message(context)
-                    rule_errors.setdefault(path, (view, message or
-                        f"{'.'.join(path)} is required for the selected settings."
-                    ))
+                    if (placement.required_when(context, path)
+                            and self._missing(self._placement_value(placement, path))):
+                        rule_errors.setdefault(path, (view, placement.required_message or
+                            f"{'.'.join(path)} is required for the selected settings."
+                        ))
 
         self._rule_errors = rule_errors
         if emit:

@@ -1,6 +1,7 @@
 """BSF guided setup pages."""
 from dataclasses import replace
 
+from ase2sprkkr_gui.gui.input_parameters.bindings import resolve_option
 from ase2sprkkr_gui.gui.input_parameters.bsf import EK, bsf_mode
 
 from .schema import (
@@ -40,12 +41,14 @@ def kk_mode(context: PresentationContext) -> bool:
     return not ek_mode(context)
 
 
-def custom_ek_path(context: PresentationContext) -> bool:
-    return ek_mode(context) and context.value("TASK", "KPATH") is None
+def geometry_required(context: PresentationContext, path) -> bool:
+    option = resolve_option(context.parameters, path)
+    return not option._definition.is_optional_for(option)
 
 
 def vectors_visible(context: PresentationContext) -> bool:
-    return kk_mode(context) or custom_ek_path(context)
+    task = context.parameters["TASK"]
+    return task["KA"]._definition.allowed(task)
 
 
 def vectors_title(context: PresentationContext) -> str:
@@ -96,12 +99,12 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
     bsf_ne = main_energy_mesh_field("NE", "BSF mode / energy points:", editor="bsf_mesh")
     bsf_im = field("ENERGY", "ImE", "Imaginary broadening:", "energy", minimum=0.)
     kpath = field("TASK", "KPATH", "Path:", editor="bsf_kpath", visible_when=ek_mode)
-    nk = field("TASK", "NK", "Total points along path:", "integer", minimum=2, maximum=100000,
+    nk = field("TASK", "NK", "Total points along path:", "integer", maximum=100000,
                step=10, visible_when=ek_mode)
-    nk1 = field("TASK", "NK1", "Points along K1:", "integer", minimum=1, maximum=100000,
-                visible_when=kk_mode, required_when=kk_mode)
-    nk2 = field("TASK", "NK2", "Points along K2:", "integer", minimum=1, maximum=100000,
-                visible_when=kk_mode, required_when=kk_mode)
+    nk1 = field("TASK", "NK1", "Points along K1:", "integer", maximum=100000,
+                visible_when=kk_mode, required_when=geometry_required)
+    nk2 = field("TASK", "NK2", "Points along K2:", "integer", maximum=100000,
+                visible_when=kk_mode, required_when=geometry_required)
     physical, kkr = _bsf_pages(is_2d)
     return TaskDialogSpec("BSF Calculation Setup", (
         PageSpec("quick", "Quick setup", (GroupSpec("Common BSF settings", (
@@ -120,11 +123,11 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
             GroupSpec("Explicit k-vectors", (
                 field("TASK", "KA", "Path segments / plane origin:", editor="bsf_vectors",
                       related_paths=(("TASK", "KE"),), label_when=vectors_label,
-                      enabled_when=vectors_visible, required_when=custom_ek_path),
+                      enabled_when=vectors_visible, required_when=geometry_required),
                 field("TASK", "K1", "First spanning vector (2π/a):", "vector",
-                      visible_when=kk_mode, required_when=kk_mode), nk1,
+                      visible_when=kk_mode, required_when=geometry_required), nk1,
                 field("TASK", "K2", "Second spanning vector (2π/a):", "vector",
-                      visible_when=kk_mode, required_when=kk_mode), nk2,
+                      visible_when=kk_mode, required_when=geometry_required), nk2,
             ), id="vectors", visible_when=vectors_visible, title_when=vectors_title),
         ), SPECIAL_COLOR),
         physical,
