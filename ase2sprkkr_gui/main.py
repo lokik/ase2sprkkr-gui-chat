@@ -5,7 +5,9 @@ from ase2sprkkr.sprkkr.projects import default_project_repository
 
 import sys
 import logging
+from os import _exit
 from threading import Event
+from time import monotonic
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +53,7 @@ from ase2sprkkr_gui.gui.presenters.result_actions import ResultActionsPresenter
 
 
 logger = logging.getLogger(__name__)
+_SHUTDOWN_TIMEOUT = 5
 
 
 class GuiApplication(QObject):
@@ -653,9 +656,9 @@ class GuiApplication(QObject):
                 return True
 
             def wait_for_shutdown():
-                for event in operations:
-                    event.wait()
-                return done.wait(5)
+                deadline = monotonic() + _SHUTDOWN_TIMEOUT
+                return all(event.wait(max(0, deadline - monotonic()))
+                           for event in (*operations, done))
 
             completed = run_modal_task(
                 parent, wait_for_shutdown,
@@ -663,12 +666,16 @@ class GuiApplication(QObject):
                 modality=Qt.WindowModality.ApplicationModal,
             )
             if not completed:
-                QMessageBox.warning(
-                    parent, "Calculations Still Active",
-                    "Shutdown was requested, but some monitors have not stopped yet. "
-                    "Some jobs may already have stopped or detached. Close the GUI again "
-                    "after the remaining monitors settle.",
+                answer = QMessageBox.question(
+                    parent, "Force quit?",
+                    "Shutdown timed out. Force quit the GUI without waiting for its workers? "
+                    "Running calculations may continue, and pending file operations or "
+                    "session saving may be interrupted.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
                 )
+                if answer == QMessageBox.StandardButton.Yes:
+                    _exit(1)
             if completed and not monitor_dialog_open():
                 return True
             for monitor in self.persistent_jobs_controller.monitor_windows():
