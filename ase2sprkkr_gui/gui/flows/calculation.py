@@ -150,7 +150,7 @@ def run_calculation(
     # A partially converged host is permitted only after explicit confirmation.
     check_host = False
     host_status = None
-    if request_override is not None and request_override.potential is False:
+    if request_override is not None and request_override.file_source is not None:
         host = request_override.atoms.info.get(EMBEDDING_HOST)
         if host is not None:
             if not isinstance(host, PeriodicPotential):

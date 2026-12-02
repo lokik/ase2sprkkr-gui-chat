@@ -297,7 +297,7 @@ def test_file_input_prepares_without_workspace_structure(tmp_path, monkeypatch, 
     def prepare(execution):
         request = execution.request
         assert request.directory == str(run_path)
-        assert request.potential is False
+        assert request.file_source is not None
         assert request.state_id is None
         assert request.input_parameters.CONTROL.DATASET() == ("CoFe6" if embedded else "Fe")
         files = prepare_files(execution)

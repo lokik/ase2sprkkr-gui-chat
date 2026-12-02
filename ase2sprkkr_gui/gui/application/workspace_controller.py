@@ -11,6 +11,7 @@ from typing import Any
 from ase import Atoms
 from ase2sprkkr import PeriodicPotential, SPRKKRAtoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST
+from ase2sprkkr.sprkkr.input_sources import ExistingPotentialInput
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ase2sprkkr_gui.ase.copy import copy_for_edit
@@ -91,10 +92,9 @@ class CalculationRequest:
     clear_cache: bool = False
     # An explicit host Potential can be used without rebuilding it from a copy
     # of its atoms (which would lose its native SCFSTATUS).
-    # False selects the backend's existing-POTFIL mode.
     potential: Any | None = None
     # Parsed and versioned source from an input file, not part of the workspace.
-    file_source: Any | None = None
+    file_source: ExistingPotentialInput | None = None
     # Exact native POTFIL backing the unchanged workspace state. A runner can
     # reference its bytes directly instead of serializing the live Atoms again.
     reusable_potential_version: tuple[Path, FileVersion] | None = None
@@ -363,7 +363,6 @@ class WorkspaceController(QObject):
         state_id = self._results.new_child_state(
             parent_id,
             potential_path=None,
-            atoms=updated,
             empty_spheres=None,
             new_branch=True,
         )
@@ -914,10 +913,7 @@ class WorkspaceController(QObject):
     ) -> ResultAdoption:
         """Record a launched result against its exact captured provenance."""
         state_id = request.state_id
-        if request.potential is False:
-            source = request.file_source
-            if source is None:
-                raise ValueError("File-backed results require a source input from the launch request.")
+        if (source := request.file_source) is not None:
             path, version = source.versions[0]
             _, state_id = self._results.new_structure_state(
                 source.potential.atoms,
