@@ -405,31 +405,31 @@ class ResultStore:
         imported: bool = False,
     ) -> ResultRecord:
         """Publish a result and its state, matching captured identity for imports."""
-        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
         if imported:
             if input_state_id is not None:
                 raise ValueError("An imported result cannot have a captured input state.")
-            output_potential_path = str(potential_path) if potential_path is not None else None
             if persistent_ref is not None:
                 if (existing := self.result_for_persistent_ref(persistent_ref)) is not None:
                     return existing
-            elif output_path is not None and isinstance(result, TaskResult):
-                if files is not None:
-                    for record in reversed(self._results.values()):
-                        if record.output_path != output_path or record.potential_path != potential_path:
-                            continue
-                        state = self.state_for_result(record)
-                        if (state is None) != (output_atoms is None):
-                            continue
-                        if state is not None and (
-                            state.potential_version != output_potential_version
-                            or state.source_dependencies != (source_dependencies or ())
-                        ):
-                            continue
-                        if record.files == replace(files, outputs=replace(
-                                files.outputs, captured_at=record.files.outputs.captured_at)):
-                            return record
+            output_potential_path = str(potential_path) if potential_path is not None else None
+            source_dependencies = source_dependencies or ()
 
+        files = result_file_manifest(result) if isinstance(result, TaskResult) else None
+        if imported and persistent_ref is None and output_path is not None and files is not None:
+            for record in reversed(self._results.values()):
+                if record.output_path != output_path or record.potential_path != potential_path:
+                    continue
+                state = self.state_for_result(record)
+                if (state is None) != (output_atoms is None):
+                    continue
+                if state is not None and (
+                    state.potential_version != output_potential_version
+                    or state.source_dependencies != source_dependencies
+                ):
+                    continue
+                if record.files == replace(files, outputs=replace(
+                        files.outputs, captured_at=record.files.outputs.captured_at)):
+                    return record
 
         input_state = self.state(input_state_id) if input_state_id is not None else None
         structure_id = input_state.structure_id if input_state is not None else None
