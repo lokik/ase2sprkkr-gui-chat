@@ -33,10 +33,6 @@ logger = logging.getLogger(__name__)
 PersistentResultAdopter = Callable[[str, Any, bool], None]
 
 
-class _SourceSignals(QObject):
-    changed = pyqtSignal(str)
-
-
 class _ResultSignals(QObject):
     ready = pyqtSignal(str, object, object)
 
@@ -68,6 +64,7 @@ class PersistentJobsController(QObject):
     not any particular browser or workspace window, owns their GUI lifetime.
     """
 
+    _historyChanged = pyqtSignal(object)
     launchUpdated = pyqtSignal(str, object)
     resultOpened = pyqtSignal(str)
 
@@ -91,9 +88,8 @@ class PersistentJobsController(QObject):
             self._complete_read, Qt.ConnectionType.QueuedConnection
         )
 
-        self._source_signals = _SourceSignals(self)
-        self._source_signals.changed.connect(self._source_changed)
-        self._unsubscribe = self._source.subscribe(self._source_signals.changed.emit)
+        self._historyChanged.connect(self._source_changed)
+        self._unsubscribe = self._source.subscribe(self._historyChanged.emit)
         self.destroyed.connect(lambda *_args: self._unsubscribe())
 
     def bind_view(self, view: PersistentJobsWidget) -> None:
@@ -131,7 +127,7 @@ class PersistentJobsController(QObject):
         view.jobSelected.connect(
             lambda job_id, bound_view=view_ref: self._job_selected(job_id, bound_view())
         )
-        self.refresh_view(view)
+        self.refresh_views(view)
 
     def unbind_view(self, view: PersistentJobsWidget) -> None:
         """Release a closed browser\'s background result-loading interest."""
@@ -144,17 +140,12 @@ class PersistentJobsController(QObject):
             if (view := view_ref()) is not None
         )
 
-    def refresh_view(self, view: PersistentJobsWidget) -> None:
-        """Project the complete cached source state into one registered view."""
-        view.set_jobs(
-            tuple(job for job in self._source.jobs() if not is_session_job_id(job.id)),
-            history_warning=self._source.history_warning,
-        )
-
-    def refresh_views(self) -> None:
-        """Project the complete cached source state into all registered views."""
-        for view in self._live_views():
-            self.refresh_view(view)
+    def refresh_views(self, *views: PersistentJobsWidget) -> None:
+        """Publish the complete cached history to the requested or all views."""
+        jobs = tuple(job for job in self._source.jobs() if not is_session_job_id(job.id))
+        warning = self._source.history_warning
+        for view in views or self._live_views():
+            view.set_jobs(jobs, history_warning=warning)
 
     def load_result(self, job_id: str, *, select_result: bool = True) -> Any:
         """Synchronously obtain and publish a cached or persisted result."""
@@ -267,19 +258,21 @@ class PersistentJobsController(QObject):
             if view.auto_load_results:
                 view.set_result_error(job_id, message)
 
-    @pyqtSlot(str)
-    def _source_changed(self, job_id: str) -> None:
-        """Project one authoritative source change without rebuilding unrelated state."""
-        job = self._source.job(job_id)
-        if job is None:
-            self._result_cache.invalidate(job_id)
+    @pyqtSlot(object)
+    def _source_changed(self, job_ids: tuple[str, ...]) -> None:
+        """Apply one batch using current projections, never queued snapshots."""
+        changes = {}
+        for job_id in job_ids:
+            job = self._source.job(job_id)
+            if job is None:
+                self._result_cache.invalidate(job_id)
+            else:
+                self._result_cache.invalidate(job_id, unless_version=job.result_version)
             if not is_session_job_id(job_id):
-                self.refresh_views()
-            return
-        self._result_cache.invalidate(job_id, unless_version=job.result_version)
-        if not is_session_job_id(job_id):
-            for view in self._live_views():
-                view.update_job(job)
+                changes[job_id] = job
+        warning = self._source.history_warning
+        for view in self._live_views():
+            view.update_jobs(changes, history_warning=warning)
 
     def monitor_windows(self):
         """Own every live launch and attached monitor, including hidden ones."""

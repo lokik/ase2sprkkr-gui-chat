@@ -56,7 +56,7 @@ class _JobSource:
     def replace_jobs(self, jobs, changed_id):
         self._jobs = tuple(jobs)
         for listener in tuple(self._listeners):
-            listener(changed_id)
+            listener((changed_id,))
 
     def refresh(self):
         return self._jobs
@@ -66,7 +66,7 @@ class _JobSource:
 
     def job_changed(self, job_id):
         for listener in tuple(self._listeners):
-            listener(job_id)
+            listener((job_id,))
         return self.job(job_id)
 
 
@@ -428,9 +428,8 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
                 replace(job, project_id=destination) if job.id in run_ids else job
                 for job in self._jobs
             )
-            for job_id in run_ids:
-                for listener in tuple(self._listeners):
-                    listener(job_id)
+            for listener in tuple(self._listeners):
+                listener(tuple(run_ids))
 
     source = MovingSource((
         _job("run-1", dataset="A", project_id=origin.id),

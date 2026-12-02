@@ -5,7 +5,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock, RLock
+from threading import Lock
 from typing import Any, Callable
 
 from kkrunner import MemoryRunStore, RunFileState
@@ -38,7 +38,7 @@ from ase2sprkkr_gui.gui.application.run_file_cleanup import (
 logger = logging.getLogger(__name__)
 
 _FINAL_FILE_STATES = frozenset(state.value for state in RunFileState if state.is_terminal)
-JobChangedListener = Callable[[str], None]
+JobChangedListener = Callable[[tuple[str, ...]], None]
 _SESSION_PREFIX = "session/"
 
 
@@ -262,16 +262,15 @@ class PersistentJobSource:
         self._manager = manager
         self._session_manager = session_manager
         self._projects = projects
-        self.history_warning: str | None = None
-        self._unreadable_records: dict[Path, str] = {}
+        self._unreadable_records: set[Path] = set()
         # Serialize authoritative read -> projection -> cache publication.
         # Readers only need the short cache lock, never the history I/O lock.
         self._update_lock = Lock()
-        self._lock = RLock()
+        self._lock = Lock()
         self._jobs: dict[str, PersistentJob] = {}
         self._listeners: set[JobChangedListener] = set()
 
-        self.reload(notify=False)
+        self.reload()
 
     def _target(self, job_id: str):
         """Resolve a GUI job id to the manager and its native record id."""
@@ -295,104 +294,113 @@ class PersistentJobSource:
 
         return unsubscribe
 
-    def _notify(self, job_id: str) -> None:
+    def _notify(self, changed: tuple[str, ...] | None) -> None:
+        if changed is None:
+            return
         with self._lock:
             listeners = tuple(self._listeners)
         for listener in listeners:
             try:
-                listener(job_id)
+                listener(changed)
             except Exception:  # noqa: BLE001 - subscriber isolation boundary
-                logger.exception("Persistent-job listener failed for %s", job_id)
+                logger.exception("Persistent-job listener failed")
 
     def jobs(self) -> tuple[PersistentJob, ...]:
         """Return cached history without backend or filesystem I/O."""
         with self._lock:
-            jobs = tuple(self._jobs.values())
-        return tuple(sorted(jobs, key=lambda job: job.started_at, reverse=True))
+            return tuple(self._jobs.values())
 
     def job(self, job_id: str) -> PersistentJob | None:
         with self._lock:
             return self._jobs.get(str(job_id))
 
-    def _report_unreadable_record(self, error: CorruptRunRecord) -> None:
-        """Keep a damaged history entry visible as a warning, not as a run."""
-        logger.warning("Skipping unreadable persistent run: %s", error)
+    @property
+    def history_warning(self) -> str | None:
         with self._lock:
-            self._unreadable_records[error.path] = str(error)
             count = len(self._unreadable_records)
-            noun = "record" if count == 1 else "records"
-            verb = "is" if count == 1 else "are"
-            self.history_warning = (
-                f"{count} stored run {noun} could not be read and {verb} not shown "
+        if count:
+            records = "record could not be read and is" if count == 1 else "records could not be read and are"
+            return (
+                f"{count} stored run {records} not shown "
                 "in the history. The original files were not changed. "
                 "See the application log for their paths and errors."
             )
+        return None
 
-    def _records(self):
-        """Browse both stores while keeping strict reads for run operations."""
+    @staticmethod
+    def _project(record):
+        return PersistentJob.from_run_record(record) if record is not None and "ase2sprkkr" in record.metadata else None
+
+    def _publish(self, loaded, unreadable, *, complete=False):
+        """Commit a complete snapshot or selected updates under the cache lock.
+
+        None means no change; an empty tuple means only the warning changed.
+        """
         with self._lock:
-            self._unreadable_records.clear()
-            self.history_warning = None
-        records = []
-        for manager in (self._manager, self._session_manager):
-            records.extend(manager.store.runs(on_error=self._report_unreadable_record))
-        return tuple(records)
+            ids = self._jobs.keys() | loaded.keys() if complete else loaded
+            changed = tuple(key for key in ids if self._jobs.get(key) != loaded.get(key))
+            for key in changed:
+                if (job := loaded.get(key)) is None:
+                    self._jobs.pop(key, None)
+                else:
+                    self._jobs[key] = job
+            count = len(self._unreadable_records)
+            if complete:
+                self._unreadable_records = unreadable
+            else:
+                self._unreadable_records.update(unreadable)
+            return changed if changed or count != len(self._unreadable_records) else None
 
-    def reload(self, *, notify: bool = True) -> tuple[PersistentJob, ...]:
+    def reload(self) -> tuple[PersistentJob, ...]:
         """Reload authoritative metadata without starting another runner."""
         with self._update_lock:
-            records = self._records()
+            unreadable = set()
+
+            def on_error(error):
+                logger.warning("Skipping unreadable persistent run: %s", error)
+                unreadable.add(error.path)
+
             loaded = {
-                job_id_for_record(record): PersistentJob.from_run_record(record)
-                for record in records
-                if "ase2sprkkr" in record.metadata
+                job.id: job
+                for manager in (self._manager, self._session_manager)
+                for record in manager.store.runs(on_error=on_error)
+                if (job := self._project(record)) is not None
             }
             for key, project_id in assignments(self._projects).items():
                 imported = PersistentJob.from_external_reference(key, project_id)
                 loaded[imported.id] = imported
-            with self._lock:
-                previous = self._jobs
-                self._jobs = loaded
-            changed = tuple(
-                job_id
-                for job_id in set(previous) | set(loaded)
-                if previous.get(job_id) != loaded.get(job_id)
-            )
-        if notify:
-            for job_id in changed:
-                self._notify(job_id)
+            changed = self._publish(loaded, unreadable, complete=True)
+        self._notify(changed)
         return self.jobs()
+
+    def _refresh_jobs(self, job_ids):
+        """Re-read changed records before publishing one batch."""
+        with self._update_lock:
+            loaded, unreadable = {}, set()
+            for job_id in job_ids:
+                try:
+                    loaded[job_id] = self._project(self.record(job_id))
+                except (FileNotFoundError, KeyError, CorruptRunRecord) as exc:
+                    if isinstance(exc, CorruptRunRecord):
+                        logger.warning("Skipping unreadable persistent run: %s", exc)
+                        unreadable.add(exc.path)
+                    loaded[job_id] = None
+            changed = self._publish(loaded, unreadable)
+        self._notify(changed)
 
     def job_changed(self, job_id) -> PersistentJob | None:
         """Read one authoritative record and publish its changed presentation."""
         job_id = job_id if isinstance(job_id, str) else job_id_for_record(job_id)
         if job_id.startswith("external:"):
             self.reload()
-            return self.job(job_id)
-        with self._update_lock:
-            try:
-                record = self.record(job_id)
-            except (FileNotFoundError, KeyError, CorruptRunRecord) as exc:
-                if isinstance(exc, CorruptRunRecord):
-                    self._report_unreadable_record(exc)
-                record = None
-
-            job = (PersistentJob.from_run_record(record)
-                   if record is not None and "ase2sprkkr" in record.metadata else None)
-            with self._lock:
-                previous = self._jobs.get(job_id)
-                if job is None:
-                    self._jobs.pop(job_id, None)
-                else:
-                    self._jobs[job_id] = job
-        if previous != job:
-            self._notify(job_id)
-        return job
+        else:
+            self._refresh_jobs((job_id,))
+        return self.job(job_id)
 
     def refresh(self) -> tuple[PersistentJob, ...]:
         """Ask the managers to refresh their own records, then update the view."""
         for manager in (self._manager, self._session_manager):
-            manager.refresh(on_error=self._report_unreadable_record)
+            manager.refresh(on_error=lambda error: logger.warning("Skipping unreadable persistent run: %s", error))
         return self.reload()
 
     def attach(
@@ -417,8 +425,8 @@ class PersistentJobSource:
             manager, run_id = self._target(str(job_id))
             manager.cancel(run_id)
         finally:
-            self.job_changed(str(job_id))
-        return self.job(str(job_id))
+            job = self.job_changed(str(job_id))
+        return job
 
     def referenced_file_deletion(self, job_id: str) -> FileDeletionPlan:
         """Return the deletable files and their current reference/snapshot state."""
@@ -493,8 +501,7 @@ class PersistentJobSource:
                 run_ids, project_id,
                 expected_project_ids={key: expected_project_ids[key] for key in run_ids},
             )
-            for record in records:
-                self.job_changed(record.id)
+            self._refresh_jobs(record.id for record in records)
         if imported:
             reassign_references(
                 projects, project_id,

@@ -118,7 +118,7 @@ def test_selected_preview_stays_off_gui_thread_and_never_adopts(monkeypatch):
     from dataclasses import replace
     shown.clear()
     source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-12-01T12:00:00+00:00")
-    controller._source_changed("first")
+    controller._source_changed(("first",))
     assert not shown
     assert [job for job, _ in source.calls] == ["first", "second"]
     view.close()
@@ -225,14 +225,14 @@ def test_failed_result_parse_is_not_requeued_by_project_reprojection():
         source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00"
     )
     for _ in range(5):
-        controller._source_changed("first")
+        controller._source_changed(("first",))
         app.processEvents()
     assert attempts.count("first") == 1
     assert "Unexpected end of output" in view.result_widget._empty_label.text()
 
     # A result-relevant revision change permits one new attempt.
     source.metadata["first"] = replace(source.metadata["first"], return_code=139)
-    controller._source_changed("first")
+    controller._source_changed(("first",))
     _spin_until(app, lambda: attempts.count("first") == 2)
     controller.unbind_view(view)
     view.close()

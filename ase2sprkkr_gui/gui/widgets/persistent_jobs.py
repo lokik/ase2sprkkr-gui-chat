@@ -139,13 +139,6 @@ class PersistentJobsWidget(QWidget):
         self._selected_job_id: str | None = None
         self._group_column = 2  # Initially group by start date as before.
 
-
-
-
-
-
-
-
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
 
@@ -399,6 +392,7 @@ class PersistentJobsWidget(QWidget):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([600, 500])
+        self._show_job(None)
         self._update_project_actions()
 
     @property
@@ -439,29 +433,12 @@ class PersistentJobsWidget(QWidget):
             self.moveRunsRequested.emit(selected)
 
     def set_jobs(
-        self,
-        jobs: Collection[PersistentJob],
-        *,
-        history_warning: str | None = None,
+        self, jobs: Collection[PersistentJob], *, history_warning: str | None = None,
     ) -> None:
-        """Render a complete source snapshot while preserving view selection."""
-        previous = self._jobs_by_id.get(self._selected_job_id)
-        self._jobs_by_id = {job.id: job for job in sorted(jobs, key=lambda job: job.started_at, reverse=True)}
-        self.refresh_button.setEnabled(True)
-
-        if history_warning:
-            self.backend_notice.setText(history_warning)
-            self.backend_notice.show()
-        elif not self._jobs_by_id:
-            self.backend_notice.setText(
-                "No persistent calculation jobs have been recorded yet."
-            )
-            self.backend_notice.show()
-        else:
-            self.backend_notice.hide()
-
-        self._populate_tree(previous)
-        self.membershipChanged.emit()
+        """Apply a complete source snapshot through the normal update path."""
+        changes = {job.id: job for job in jobs}
+        changes.update(dict.fromkeys(self._jobs_by_id.keys() - changes.keys()))
+        self.update_jobs(changes, history_warning=history_warning)
 
     def set_visible_refs(self, persistent_refs: Collection[str] | None) -> None:
         visible = None if persistent_refs is None else frozenset(map(str, persistent_refs))
@@ -469,22 +446,35 @@ class PersistentJobsWidget(QWidget):
             self._visible_refs = visible
             self._populate_tree()
 
-    def update_job(self, job: PersistentJob) -> None:
-        """Project one changed job without maintaining a second collection."""
-        previous = self._jobs_by_id.get(job.id)
-        if previous == job:
-            return
+    def update_jobs(self, changes, *, history_warning: str | None = None) -> None:
+        """Apply additions, removals and updates, then render the batch once."""
         selected = self._jobs_by_id.get(self._selected_job_id)
-        self._jobs_by_id[job.id] = job
-        reordered = previous is None or previous.started_at != job.started_at
+        reordered = redraw = membership = False
+        for key, job in changes.items():
+            previous = self._jobs_by_id.get(key)
+            if previous == job:
+                continue
+            if job is None:
+                del self._jobs_by_id[key]
+            else:
+                self._jobs_by_id[key] = job
+            order_changed = previous is None or job is None or previous.started_at != job.started_at
+            reordered |= order_changed
+            membership |= previous is None or job is None or previous.project_id != job.project_id
+            if self._visible_refs is None or key in self._visible_refs:
+                redraw |= order_changed or self._row(previous) != self._row(job)
         if reordered:
-            self._jobs_by_id = dict(sorted(self._jobs_by_id.items(), key=lambda item: item[1].started_at, reverse=True))
-        if self._visible_refs is None or job.id in self._visible_refs:
-            if reordered or self._row(previous) != self._row(job):
-                self._populate_tree(selected)
-            elif job.id == self._selected_job_id:
-                self._show_job(job, selected)
-        if previous is None or previous.project_id != job.project_id:
+            self._jobs_by_id = dict(sorted(self._jobs_by_id.items(), key=lambda item: (item[1].started_at, item[0]), reverse=True))
+        self.refresh_button.setEnabled(True)
+        notice = history_warning or (None if self._jobs_by_id else "No persistent calculation jobs have been recorded yet.")
+        if notice:
+            self.backend_notice.setText(notice)
+        self.backend_notice.setVisible(bool(notice))
+        if redraw:
+            self._populate_tree(selected)
+        elif (current := self._jobs_by_id.get(self._selected_job_id)) != selected:
+            self._show_job(current, selected)
+        if membership:
             self.membershipChanged.emit()
 
     def set_result(self, job_id: str, result: ResultPresentation | None) -> None:

@@ -28,7 +28,6 @@ def _job(
     target: str = "SSH · cluster",
     attachable: bool | None = None,
     result_files_state: str | None = None,
-    result_files_verified: bool = False,
 ) -> PersistentJob:
     if attachable is None:
         attachable = state not in {"finished", "failed", "cancelled"}
@@ -49,7 +48,6 @@ def _job(
         message=None,
         result_files_state=result_files_state,
         attachable=attachable,
-        result_files_verified=result_files_verified,
     )
 
 
@@ -79,7 +77,7 @@ class _Source:
             replacement if job.id == replacement.id else job for job in self._jobs
         )
         for listener in tuple(self._listeners):
-            listener(replacement.id)
+            listener((replacement.id,))
 
     def refresh(self):
         self.refresh_calls += 1
@@ -87,15 +85,12 @@ class _Source:
 
     def job_changed(self, job_id):
         for listener in tuple(self._listeners):
-            listener(job_id)
+            listener((job_id,))
         return self.job(job_id)
 
     def attach(self, job_id, *, callback=None, output_listener=None):
         self.attach_calls.append(job_id)
         return self.runners.setdefault(job_id, object())
-
-    def check_result_files(self, job_id):
-        return self.job(job_id)
 
     def load_result(self, job_id):
         self.loaded.append(job_id)
@@ -189,46 +184,6 @@ def test_finished_job_shows_stable_finished_time_and_can_load_result():
     dialog.close()
 
 
-def test_selected_final_job_verifies_result_files():
-    _application = QApplication.instance() or QApplication([])
-    job = _job(
-        "finished-overwritten",
-        state="finished",
-        task="DOS",
-        dataset="Fe-DOS",
-        created_at="2026-10-13T08:00:00+00:00",
-        finished_at="2026-10-13T08:37:00+00:00",
-    )
-
-    class Source(_Source):
-
-        def __init__(self, jobs):
-            super().__init__(jobs)
-            self.checked = []
-
-        def check_result_files(self, job_id):
-            self.checked.append(job_id)
-            return _job(
-                job_id,
-                state="finished",
-                task="DOS",
-                dataset="Fe-DOS",
-                created_at="2026-10-13T08:00:00+00:00",
-                finished_at="2026-10-13T08:37:00+00:00",
-                result_files_state="overwritten",
-                result_files_verified=True,
-            )
-
-    source = Source((job,))
-    dialog = _dialog(source)
-    view = _view(dialog)
-
-    assert source.checked == [job.id]
-    assert view.result_files_value.text() == "Overwritten"
-    assert view._jobs_by_id[job.id].result_files_verified
-    dialog.close()
-
-
 def test_source_change_rebuilds_view_without_widget_owned_recovery():
     application = QApplication.instance() or QApplication([])
     running = _job(
@@ -254,9 +209,20 @@ def test_source_change_rebuilds_view_without_widget_owned_recovery():
     source.replace_job(finished)
     application.processEvents()
 
-    assert view._jobs_by_id[finished.id].state == "finished"
+    assert view.all_jobs == (finished,)
     assert not view.load_result_button.isHidden()
-    assert not hasattr(view, "_recovery")
+
+    # Warning changes must be delivered even without a changed job.
+    source.history_warning = "Unreadable run record"
+    for listener in source._listeners:
+        listener(())
+    application.processEvents()
+    assert view.backend_notice.text() == source.history_warning
+    source.history_warning = None
+    for listener in source._listeners:
+        listener(())
+    application.processEvents()
+    assert view.backend_notice.isHidden()
     dialog.close()
 
 
