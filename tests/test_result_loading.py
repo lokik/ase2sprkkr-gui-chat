@@ -578,14 +578,17 @@ def test_standalone_scf_import_assigns_current_potential_to_newest_output(
         def potential_filename(self):
             return str(potential)
 
+    loaders = {}
     def parsed(path, *, on_files_parsed=None):
+        loaders[path] = on_files_parsed.__self__
         return FakeSCF(None, None, tmp_path, output_file=path, task_name="SCF")
 
+    def potential_from_loader(self, filename, **kwargs):
+        assert self is loaders[second.resolve()]
+        return SimpleNamespace(atoms=Atoms("Fe"))
+
     monkeypatch.setattr(result_loading_module.TaskResult, "_parse_file", staticmethod(parsed))
-    monkeypatch.setattr(
-        result_loading_module.ResultLoader, "potential",
-        lambda self, filename, **kwargs: SimpleNamespace(atoms=Atoms("Fe")),
-    )
+    monkeypatch.setattr(result_loading_module.ResultLoader, "potential", potential_from_loader)
     older, newer = load_result_file(first), load_result_file(second)
     assert older.atoms is None
     assert isinstance(older.potential_error, OSError)
