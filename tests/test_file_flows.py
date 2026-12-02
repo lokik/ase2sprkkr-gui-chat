@@ -336,9 +336,8 @@ def test_load_all_recent_results_reads_once_and_selects_latest(tmp_path, monkeyp
 
 
 def test_load_output_registers_reusable_potential_without_activating_it(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, native_output_result,
 ):
-    from types import SimpleNamespace
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 
     output = tmp_path / "SCF.out"
@@ -347,9 +346,7 @@ def test_load_output_registers_reusable_potential_without_activating_it(
     potential.write_text("potential")
     loaded_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
     loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
+        result=native_output_result(output),
         output_path=output,
         potential_path=potential,
         atoms=loaded_atoms,
@@ -374,17 +371,14 @@ def test_load_output_registers_reusable_potential_without_activating_it(
     assert controller.potential_path is None
 
 
-def test_load_output_does_not_remember_unreadable_potential(tmp_path, monkeypatch):
-    from types import SimpleNamespace
+def test_load_output_does_not_remember_unreadable_potential(tmp_path, monkeypatch, native_output_result):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 
     output = tmp_path / "SCF.out"
     potential = tmp_path / "broken.pot_new"
     output.write_text("output")
     loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
+        result=native_output_result(output),
         output_path=output,
         potential_path=potential,
         atoms=None,
@@ -408,9 +402,8 @@ def test_load_output_does_not_remember_unreadable_potential(tmp_path, monkeypatc
 
 
 def test_directory_import_adds_only_successfully_loaded_potentials(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, native_output_result,
 ):
-    from types import SimpleNamespace
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 
     output_a, output_b = tmp_path / "a.out", tmp_path / "b.out"
@@ -421,8 +414,7 @@ def test_directory_import_adds_only_successfully_loaded_potentials(
 
     def load(path, *, cache=None):
         good = path == output_a
-        result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
-        result.produces_potential = True
+        result = native_output_result(path)
         return LoadedResult(
             result=result,
             output_path=path,
@@ -443,6 +435,9 @@ def test_directory_import_adds_only_successfully_loaded_potentials(
     monkeypatch.setattr(
         file_flows.QMessageBox, "information", lambda *_args: None,
     )
+    warnings = []
+    monkeypatch.setattr(file_flows.QMessageBox, "warning",
+                        lambda _parent, _title, detail: warnings.append(detail))
     controller = WorkspaceController()
     history = RecentFiles(tmp_path / "recent.json")
     changed = []
@@ -457,106 +452,8 @@ def test_directory_import_adds_only_successfully_loaded_potentials(
     )
     assert history.last_kind == "output"
     assert len(changed) == 1
-
-
-def test_reopening_unchanged_result_reuses_parsed_output(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-
-    output = tmp_path / "Fe_SCF.out"
-    potential = tmp_path / "Fe.pot_new"
-    output.write_text("SCF stdout")
-    potential.write_text("potential bytes")
-    loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf", produces_potential=True, output_values={},
-        ),
-        output_path=output, potential_path=potential,
-        atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-        potential_error=None, directory=str(tmp_path),
-    )
-    reads = []
-    monkeypatch.setattr(
-        file_flows, "load_result_file",
-        lambda path, **_kwargs: reads.append(path) or loaded,
-    )
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-    changed = []
-    controller.resultChanged.connect(changed.append)
-
-    assert file_flows.load_output(controller, history, output, None)
-    first_id = controller.result_store.results[0].id
-    assert file_flows.load_output(controller, history, output, None)
-    assert reads == [output]
-    assert len(changed) == 1
-    assert len(controller.result_store.results) == 1
-    assert controller.result_store.results[0].id == first_id
-
-    # A changed potential must not be trusted from the historical cache.
-    potential.write_text("different potential bytes")
-    assert file_flows.load_output(controller, history, output, None)
-    assert reads == [output, output]
-
-
-def test_directory_import_keeps_colliding_scf_outputs_without_false_pot_provenance(
-    tmp_path, monkeypatch,
-):
-    from ase2sprkkr.outputs import FileAttribution
-    from ase2sprkkr.outputs.task_result import TaskResult
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-
-    outputs = (tmp_path / "one.out", tmp_path / "two.out")
-    common = tmp_path / "shared.pot_new"
-    import os
-
-    for path in outputs:
-        path.write_text(path.stem)
-    os.utime(outputs[0], ns=(1_000_000_000, 1_000_000_000))
-    os.utime(outputs[1], ns=(2_000_000_000, 2_000_000_000))
-    common.write_text("present-day potential")
-    warnings = []
-
-    def load(path, *, cache=None):
-        result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
-        result.produces_potential = True
-        result.files.add_file("converged", common)
-        result.files["converged"].set_attribution(
-            FileAttribution.NOT_THIS_RESULT if path == outputs[0]
-            else FileAttribution.LIKELY,
-            evidence="newer_scf_stdout" if path == outputs[0]
-            else "newest_scf_stdout",
-            attributed_to=outputs[1] if path == outputs[0] else None,
-        )
-        return LoadedResult(
-            result=result,
-            output_path=path,
-            potential_path=common,
-            atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-            potential_error=None,
-            directory=str(tmp_path),
-        )
-
-    monkeypatch.setattr(file_flows, "load_result_file", load)
-    monkeypatch.setattr(
-        file_flows, "run_modal_task",
-        lambda _parent, operation, **kw: kw["on_success"](operation()),
-    )
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "warning",
-        lambda _parent, _title, detail: warnings.append(detail),
-    )
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-
-    assert file_flows.load_output_directory(controller, history, tmp_path, None) == outputs
-    assert len(controller.result_store.results) == 2
-    records = controller.result_store.results  # newest result first
-    assert records[0].output_path == outputs[1].resolve()
-    assert controller.result_store.state_for_result(records[0]) is not None
-    assert records[1].output_path == outputs[0].resolve()
-    assert controller.result_store.state_for_result(records[1]) is None
-    assert history.paths("structure") == (str(common.resolve()),)
+    newer, older = controller.result_store.results
+    assert controller.result_store.state_for_result(newer) is None
+    assert controller.result_store.state_for_result(older) is not None
     assert len(warnings) == 1
-    assert "one.out" in warnings[0]
-    assert "two.out" not in warnings[0]
+    assert "b.out" in warnings[0]

@@ -111,6 +111,10 @@ def test_history_publication_uses_recorded_native_membership(tmp_path):
     with pytest.raises(ValueError, match="assembled before publication"):
         store.add_result(result, **kwargs)
     assert not store.results
+    from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
+    with pytest.raises(ValueError, match="assembled before publication"):
+        store.add_result(EmptySpheresResult(1), **kwargs)
+    assert not store.results
 
     ResultLoader().associate_result(result)
     captured = result.file_manifest
