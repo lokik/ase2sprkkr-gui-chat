@@ -532,8 +532,8 @@ def _cached_output(
         state = controller.result_store.state_for_result(record)
         if (
             state is None or state.potential_version is None
-            or not state.potential_version.is_current()
-            or any(not version.is_current() for version in state.source_dependencies)
+            or not state.potential_version.is_current(state.potential_path)
+            or any(not version.is_current(path) for path, version in state.source_dependencies)
         ):
             return None
     return LoadedResult(

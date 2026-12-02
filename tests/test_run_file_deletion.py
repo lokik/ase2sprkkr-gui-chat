@@ -79,7 +79,7 @@ def test_plan_covers_inputs_outputs_caches_and_streams(tmp_path):
     paths = [tmp_path / name for name in ("in.inp", "out.dos", "cache.pot", "stderr.log", "stdout.log")]
     for path in paths:
         path.write_text("test")
-    manifest = FileManifest(inputs=(FileEntry(local_path=str(paths[0])),), outputs=OutputFiles((FileEntry(local_path=str(paths[4])), FileEntry(local_path=str(paths[3])), FileEntry(local_path=str(paths[1])),), caches=(FileEntry(local_path=str(paths[2])),), stdout_index=0, stderr_index=1))
+    manifest = FileManifest(input_declarations=(FileEntry(local_path=str(paths[0])),), outputs=OutputFiles((FileEntry(local_path=str(paths[4])), FileEntry(local_path=str(paths[3])), FileEntry(local_path=str(paths[1])),), caches=(FileEntry(local_path=str(paths[2])),), stdout_index=0, stderr_index=1))
     assert set(deletion_candidates(manifest)) == set(map(str, paths))
 
 
@@ -118,11 +118,11 @@ def test_run_cleanup_keeps_files_referenced_by_other_runs(tmp_path, make_job_sou
     shared.write_text("shared")
     first = _record(
         "first", tmp_path,
-        FileManifest(inputs=(FileEntry(local_path=str(shared)),), outputs=OutputFiles((FileEntry(local_path=str(own), remote_path="/remote/own.dos"),), stdout_index=0)),
+        FileManifest(input_declarations=(FileEntry(local_path=str(shared)),), outputs=OutputFiles((FileEntry(local_path=str(own), remote_path="/remote/own.dos"),), stdout_index=0)),
     )
     second = _record(
         "second", tmp_path,
-        FileManifest(inputs=(FileEntry(local_path=str(shared)),)),
+        FileManifest(input_declarations=(FileEntry(local_path=str(shared)),)),
     )
     source, store = _source(make_job_source, first, second)
     plan = source.referenced_file_deletion("first")
@@ -178,7 +178,7 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
     assert output.exists()
 
     store.records["second"] = _record(
-        "second", tmp_path, FileManifest(inputs=(FileEntry(local_path=str(output)),)),
+        "second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(output)),)),
     )
     with pytest.raises(RuntimeError, match="changed since confirmation"):
         source.forget(
@@ -292,7 +292,7 @@ def test_shared_file_requires_explicit_override_and_matching_references(tmp_path
         "first", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(shared)),))),
     )
     second = _record(
-        "second", tmp_path, FileManifest(inputs=(FileEntry(local_path=str(shared)),)),
+        "second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(shared)),)),
     )
     source, store = _source(make_job_source, first, second)
     plan = source.referenced_file_deletion(first.id)
@@ -328,7 +328,7 @@ def test_new_other_run_reference_after_preview_forces_review(tmp_path, make_job_
     plan = source.referenced_file_deletion(first.id)
     store.records["another"] = _record(
         "another", tmp_path,
-        FileManifest(inputs=(FileEntry(local_path=str(file)),)),
+        FileManifest(input_declarations=(FileEntry(local_path=str(file)),)),
     )
     with pytest.raises(RuntimeError, match="Shared file references changed"):
         source.forget(
@@ -369,7 +369,7 @@ def test_ssh_preview_uses_manifest_and_detects_shared_remote_references(tmp_path
     )
     second = _record(
         "second", tmp_path,
-        FileManifest(inputs=(FileEntry(remote_path=path),),
+        FileManifest(input_declarations=(FileEntry(remote_path=path),),
                      mapping=mapping if other_host is not None else replace(mapping, filesystem_id=None)),
     )
     target = SshTarget(other_host) if other_host is not None else UnavailableTarget({"kind": "removed"})
@@ -460,7 +460,7 @@ def test_ssh_cleanup_skips_newly_shared_file_without_affecting_other_files(tmp_p
     record = source.capture_remote_cleanup(run.id)
     store.records["later"] = _record(
         "later", tmp_path,
-        FileManifest(inputs=(FileEntry(remote_path=first_path),)),
+        FileManifest(input_declarations=(FileEntry(remote_path=first_path),)),
     )
     source.forget(run.id)
     results = source.cleanup_remote_files(
@@ -505,7 +505,7 @@ def test_declared_directory_becomes_shared_when_other_run_uses_descendant(tmp_pa
     )
     other = _record(
         "second", tmp_path,
-        FileManifest(inputs=(FileEntry(local_path=str(used)),)),
+        FileManifest(input_declarations=(FileEntry(local_path=str(used)),)),
     )
     source, store = _source(make_job_source, first, other)
     plan = source.referenced_file_deletion("first")
@@ -666,7 +666,7 @@ def test_confirmed_shared_file_cannot_be_deleted_during_active_run(tmp_path, mak
     output = tmp_path / "shared.out"
     output.write_text("still in use")
     old = _record("old", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(output),), stdout_index=0)))
-    reader = replace(RunRecord.new(directory=tmp_path, files=FileManifest(inputs=(FileEntry(output),))),
+    reader = replace(RunRecord.new(directory=tmp_path, files=FileManifest(input_declarations=(FileEntry(output),))),
                      state=RunState.RUNNING, file_state=RunFileState.WAITING)
     source, store = _source(make_job_source, old, reader)
     plan = source.referenced_file_deletion(old.id)
@@ -686,7 +686,7 @@ def test_remote_cleanup_rejects_active_reference_even_if_confirmed(tmp_path, mak
     old = _record("old", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(remote_path=remote),))))
     reader = replace(RunRecord.new(
         directory=tmp_path, target=SshTarget("cluster"), remote_directory="/remote/directory",
-        files=FileManifest(inputs=(FileEntry(remote_path=remote),), mapping=FileMapping(tmp_path, "/remote")),
+        files=FileManifest(input_declarations=(FileEntry(remote_path=remote),), mapping=FileMapping(tmp_path, "/remote")),
     ), state=RunState.RUNNING, file_state=RunFileState.WAITING)
     source, _ = _source(make_job_source, old, reader)
 
@@ -710,7 +710,7 @@ def test_cleanup_includes_separate_primary_input(tmp_path):
     primary = tmp_path / "input.inp"
     aux = tmp_path / "data.dat"
     manifest = FileManifest(
-        inputs=(FileEntry(str(primary), "/remote/input.inp"), FileEntry(str(aux), "/remote/data.dat")),
+        input_declarations=(FileEntry(str(primary), "/remote/input.inp"), FileEntry(str(aux), "/remote/data.dat")),
         input_path=str(primary),
     )
     assert {ref.path for ref in referenced_paths(_record("example", tmp_path, manifest), remote=False)} == {
@@ -758,7 +758,7 @@ def test_cleanup_candidates_use_entry_owned_versions_and_tree_roots(tmp_path):
     tree = tmp_path / "tau"
     manifest = FileManifest(outputs=OutputFiles((FileEntry(output, version=FileVersion.capture(output)),
                  FileEntry(tree, kind="tree"),
-                 FileEntry(str(tmp_path / "*.dat"), kind="pattern"))), input_path=primary, inputs=(FileEntry(primary, version=FileVersion.capture(primary)),), inputs_materialized=True)
+                 FileEntry(str(tmp_path / "*.dat"), kind="pattern"))), input_path=primary, input_members=(FileEntry(primary, version=FileVersion.capture(primary)),), input_declarations=None)
     assert deletion_candidates(manifest) == {
         str(primary): "file",
         str(output): "file",

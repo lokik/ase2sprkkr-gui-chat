@@ -9,7 +9,7 @@ from ase import Atoms
 from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.application import result_loading
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_presentation import (
     present_result_record,
     present_result_tree,
@@ -101,7 +101,7 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     store = controller.result_store
 
     scf2_state = store.state(scf2.output_state_id)
-    version2 = PotentialFileVersion.capture(potential)
+    version2 = FileVersion.capture(potential)
     assert scf2_state.potential_version == version2
     assert scf2_state.potential_source_result_id == scf2.id
     assert scf2_state.structure_snapshot is None
@@ -184,9 +184,7 @@ def test_current_version_policy_approves_version_and_widget_emits_only_intent(tm
     assert presentation.actions.use_state.label == (
         "Continue with current version of this potential"
     )
-    assert presentation.actions.use_state.expected_potential == PotentialFileVersion.capture(
-        potential
-    )
+    assert presentation.actions.use_state.expected_potential == (potential.resolve(), FileVersion.capture(potential))
 
     widget = ResultActionsWidget(
         lambda _value, _action: None,

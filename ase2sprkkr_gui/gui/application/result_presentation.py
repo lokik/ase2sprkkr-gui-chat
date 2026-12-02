@@ -6,8 +6,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from kkrunner.files import FileState
+
 from ase2sprkkr import TaskResult
 from ase2sprkkr.outputs import OutputOnlyResult
+from ase2sprkkr.outputs.file_provenance import result_file_manifest
 from ase2sprkkr.outputs.result_options import OutputFileOption
 
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresCount
@@ -16,7 +19,6 @@ from ase2sprkkr_gui.gui.application.result_action_policy import (
     ResultActionAvailability,
     result_action_availability,
 )
-from ase2sprkkr_gui.gui.application.result_artifacts import resolve_result_value
 from ase2sprkkr_gui.gui.application.result_store import ResultRecord, ResultStore
 
 logger = logging.getLogger(__name__)
@@ -158,8 +160,6 @@ def present_result(
     result: Any | None,
     *,
     result_id: int | None = None,
-    record: ResultRecord | None = None,
-    store: ResultStore | None = None,
     actions: ResultActionAvailability | None = None,
     result_only: bool = False,
 ) -> ResultPresentation | None:
@@ -182,33 +182,27 @@ def present_result(
             actions=actions or ResultActionAvailability(),
         )
 
+    historical = isinstance(result, TaskResult) and result_file_manifest(result) is not None
     values: list[ResultValuePresentation] = []
-    has_replaced_result_file = False
-    has_unavailable_result_file = False
+    has_unavailable_file = False
     for key, value in items:
-        name = str(key)
+        warning = None
+        if historical and isinstance(value, OutputFileOption):
+            version = value.recorded_version
+            if version is None:
+                warning = "No file identity was captured for this result."
+            else:
+                warning = {
+                    FileState.OVERWRITTEN: "The historical result file was overwritten; the original data are unavailable.",
+                    FileState.MISSING: "The historical result file no longer exists.",
+                    FileState.UNAVAILABLE: "The historical result file cannot currently be inspected.",
+                }.get(version.state(value.path()))
+        has_unavailable_file |= warning is not None
+        values.append(_present_value(str(key), value, warning=warning,
+                                     disable_actions=warning is not None))
 
-        resolved = resolve_result_value(store, record, value)
-        has_replaced_result_file |= resolved.replaced
-        has_unavailable_result_file |= resolved.unavailable
-        values.append(
-            _present_value(
-                name,
-                resolved.value,
-                warning=resolved.warning,
-                disable_actions=resolved.disable_actions,
-            )
-        )
-
-    file_warning = None
-    if has_replaced_result_file:
-        file_warning = (
-            "⚠ Historical result files were overwritten. Showing current contents "
-            "only where a current recorded result is available; these are not "
-            "the original data from the selected calculation."
-        )
-    elif has_unavailable_result_file:
-        file_warning = "⚠ Some historical result files are no longer available."
+    file_warning = ("⚠ Some historical result files are no longer available."
+                    if has_unavailable_file else None)
 
     if isinstance(result, OutputOnlyResult):
         warning = (
@@ -242,51 +236,11 @@ def present_result_record(
     presentation = present_result(
         record.result,
         result_id=record.id,
-        record=record,
-        store=store,
         actions=availability,
     )
     assert presentation is not None
     return presentation
 
-
-def _imported_scf_source(store: ResultStore, record: ResultRecord, imported: tuple[ResultRecord, ...]) -> ResultRecord | None:
-    """Find a uniquely identifiable SCF source for an imported result.
-
-    Imported files have independent structure states: do not rewrite their
-    scientific provenance merely to group them in a history tree. A source
-    may be inferred for presentation only when both results still have
-    usable, current potential snapshots with identical content. Paths may
-    differ (e.g. a copied POTFIL), but ambiguous SCFs never become parents.
-    """
-    if not record.imported or record.task_name in {"scf", "empty_spheres"}:
-        return None
-    state = store.state_for_result(record)
-    version = state.potential_version if state is not None else None
-    if version is None or not version.available or not version.is_current():
-        return None
-
-    sources = []
-    for candidate in imported:
-        if candidate.id == record.id or candidate.task_name != "scf":
-            continue
-        if candidate.output_state_id is None:
-            continue
-        scf_state = store.state(candidate.output_state_id)
-        scf_version = scf_state.potential_version
-        if (
-            scf_version is None
-            or not scf_version.available
-            or scf_version.kind != version.kind
-            or scf_version.digest != version.digest
-            or scf_state.source_dependencies != state.source_dependencies
-            or not scf_version.is_current()
-        ):
-            continue
-        sources.append(candidate)
-        if len(sources) > 1:
-            return None
-    return sources[0] if sources else None
 
 def present_result_tree(
     store: ResultStore,
@@ -306,19 +260,13 @@ def present_result_tree(
             continue
         directory_node = _MutableTreeNode(directory or "(unknown directory)")
         directory_nodes.append(directory_node)
-        # Create every node first: output discovery can import DOS before
-        # SCF, and a later import can introduce the matching SCF source.
+        # Imported files do not establish an execution lineage. Only recorded
+        # native relationships may attach a later calculation to these nodes.
         for record in imported:
             records[record.id] = record
-            result_nodes[record.id] = _MutableTreeNode(
-                _result_label(record), result_id=record.id,
-            )
-        for record in imported:
-            source = _imported_scf_source(store, record, imported)
-            parent = result_nodes.get(source.id) if source is not None else None
-            (parent.children if parent is not None else directory_node.children).append(
-                result_nodes[record.id]
-            )
+            node = _MutableTreeNode(_result_label(record), result_id=record.id)
+            result_nodes[record.id] = node
+            directory_node.children.append(node)
 
     roots: list[_MutableTreeNode] = []
     formula_counts: dict[str, int] = {}

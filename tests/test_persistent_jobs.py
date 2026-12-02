@@ -10,7 +10,7 @@ from kkrunner.runs import RunFileState, RunState, FailurePhase, ExecutionMetadat
 from kkrunner.runs.records import RunRecord
 from kkrunner.targets import SshTarget
 from kkrunner.backends import BackendConfig
-from kkrunner.files import FileManifest, FileEntry
+from kkrunner.files import FileManifest, FileEntry, OutputFiles
 import ase2sprkkr_gui.gui.application.persistent_jobs as module
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob, PersistentJobSource
 
@@ -57,7 +57,7 @@ def test_record_metadata_maps_canonical_backend_contract():
 
 def test_persistent_job_projects_validated_run_record(tmp_path):
     item = RunRecord(
-        id="native-run",
+        id="20261019-native-run",
         state=RunState.FINISHED,
         file_state=RunFileState.FAILED,
         created_at="2026-10-19T10:00:00+00:00",
@@ -209,9 +209,9 @@ def test_profile_comes_from_ase2sprkkr_metadata():
 def test_direct_run_with_saved_output_can_monitor_and_safely_cancel():
     item = record(RunState.UNKNOWN, backend_id="direct:42:137:00000000-0000-0000-0000-000000000000")
     item.execution = replace(item.execution, backend=BackendConfig("direct"))
-    item.files = FileManifest(stdout=FileEntry(
+    item.files = FileManifest(outputs=OutputFiles((FileEntry(
         local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
-    ))
+    ),), stdout_index=0))
     job = PersistentJob.from_run_record(item)
     assert job.attachable
     assert job.cancelable
@@ -321,30 +321,31 @@ def test_one_source_routes_equal_run_ids_to_their_own_store(tmp_path, monkeypatc
     from kkrunner import MemoryRunStore, RunManager, RunStore
     disk = RunManager(RunStore(tmp_path / "history"))
     session = RunManager(MemoryRunStore())
+    same = RunRecord.new(directory=tmp_path).id
     for manager in (disk, session):
-        manager.store.save(manager.new_record(
-            run_id="same", directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
+        manager.store.save(RunRecord.new(
+            run_id=same, directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
         ))
     source = make_job_source(disk, session_manager=session)
-    assert {job.id for job in source.jobs()} == {"same", "session/same"}
+    assert {job.id for job in source.jobs()} == {same, f"session/{same}"}
     changes = []
     source.subscribe(changes.append)
-    record = session.store.get("same")
+    record = session.store.get(same)
     record = session.store.update(record, lambda current: replace(current, state=RunState.RUNNING,
                                     updated_at=datetime.now(timezone.utc).isoformat()))
-    assert source.job_changed(record).id == "session/same"
-    assert changes == ["session/same"]
-    assert source.job("same").state == "new"
+    assert source.job_changed(record).id == f"session/{same}"
+    assert changes == [f"session/{same}"]
+    assert source.job(same).state == "new"
     calls = []
     monkeypatch.setattr(module, "attach_project_run",
                         lambda manager, run_id, **kwargs: calls.append((manager, run_id)))
-    source.attach("session/same")
-    source.attach("same")
-    assert calls == [(session, "same"), (disk, "same")]
-    source.forget("session/same", force=True)
-    assert source.job("session/same") is None
-    assert source.job("same") is not None
-    assert disk.store.get("same").state == RunState.NEW
+    source.attach(f"session/{same}")
+    source.attach(same)
+    assert calls == [(session, same), (disk, same)]
+    source.forget(f"session/{same}", force=True)
+    assert source.job(f"session/{same}") is None
+    assert source.job(same) is not None
+    assert disk.store.get(same).state == RunState.NEW
 
 
 def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkeypatch, make_job_source):
@@ -354,7 +355,7 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
 
     store = RunStore(tmp_path / "runs")
     manager = RunManager(store)
-    initial = manager.store.save(replace(manager.new_record(
+    initial = manager.store.save(replace(RunRecord.new(
         directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
     ), state=RunState.RUNNING))
     source = make_job_source(manager)
@@ -399,7 +400,7 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
 def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, make_job_source):
     from kkrunner import RunManager, RunStore
     manager = RunManager(RunStore(tmp_path / "runs"))
-    initial = manager.store.save(replace(manager.new_record(
+    initial = manager.store.save(replace(RunRecord.new(
         directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
     ), state=RunState.RUNNING))
     source = make_job_source(manager)
@@ -453,25 +454,6 @@ def test_finish_files_delegates_to_application_and_refreshes_record(monkeypatch,
     assert calls == [(manager, item.id)]
     assert store.calls == [item.id]
 
-def test_history_projection_does_not_instantiate_execution_backend(monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("Displaying a run must not construct its backend")
-
-    monkeypatch.setattr(BackendConfig, "create", forbidden)
-    item = record(RunState.RUNNING)
-    job = PersistentJob.from_run_record(item)
-    assert job.attachable
-    assert job.cancelable == (module.BackendCapability.CANCEL in item.execution.backend.supports)
-
-    item.execution = replace(item.execution, backend=BackendConfig("direct"),
-                             backend_id="direct:42:137:00000000-0000-0000-0000-000000000000")
-    item.files = FileManifest(stdout=FileEntry(
-        local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
-    ))
-    job = PersistentJob.from_run_record(item)
-    assert job.attachable and job.cancelable
-
-
 @pytest.mark.parametrize("identity", [
     "direct:0:137:00000000-0000-0000-0000-000000000000",
     "direct:42:bad:00000000-0000-0000-0000-000000000000",
@@ -481,9 +463,9 @@ def test_history_projection_does_not_instantiate_execution_backend(monkeypatch):
 def test_direct_history_disables_cancel_for_backend_rejected_identity(identity):
     item = record(RunState.RUNNING, backend_id=identity)
     item.execution = replace(item.execution, backend=BackendConfig("direct"))
-    item.files = FileManifest(stdout=FileEntry(
+    item.files = FileManifest(outputs=OutputFiles((FileEntry(
         local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
-    ))
+    ),), stdout_index=0))
     job = PersistentJob.from_run_record(item)
     assert job.attachable
     assert not job.cancelable

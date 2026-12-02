@@ -11,6 +11,7 @@ import pytest
 from dataclasses import replace
 from kkrunner import ExecutionOutcome, RunFileState
 from kkrunner.files import FileEntry, FileManifest, FileVersion
+from kkrunner.runs import RunRecord
 
 from ase2sprkkr_gui.gui.application import sprkkr_execution as execution_module
 from ase2sprkkr_gui.gui.application.execution_cancellation import ExecutionCancelled
@@ -19,7 +20,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import CalculationReque
 
 
 def _manifest_with_input_versions(versions):
-    return FileManifest(input_members=tuple(FileEntry(v.path, version=v) for v in versions))
+    return FileManifest(input_declarations=None, input_members=tuple(FileEntry(path, version=version) for path, version in versions))
 
 
 class _Cancellation:
@@ -36,16 +37,13 @@ class _Cancellation:
 @pytest.mark.parametrize("code", [1, None, 0])
 def test_raw_execution_outcome_is_reported_before_result_loading(monkeypatch, tmp_path, code):
     from kkrunner import RunState
-    from kkrunner.files import OutputDeclarations
-    from kkrunner.files.availability import capture_result_files
+    from kkrunner.files.availability import capture_local_manifest
 
     stdout = tmp_path / "Fe_SCF.out"
     stderr = tmp_path / "Fe_SCF.out.err"
     stdout.write_text("partial output")
     stderr.write_text("native diagnostics")
-    files = capture_result_files(FileManifest(outputs=OutputDeclarations(
-        stdout=FileEntry(stdout), stderr=FileEntry(stderr),
-    )))
+    files = capture_local_manifest(FileManifest.from_declarations(output_file=stdout, error_file=stderr))
     outcome = ExecutionOutcome(files=files, return_code=code, state=RunState.FAILED)
     runner = SimpleNamespace(record=SimpleNamespace(message="Native execution stopped"), run=lambda **kwargs: outcome, id="failed-run")
     statuses = []
@@ -141,17 +139,16 @@ def test_embedded_submission_keeps_both_input_versions(tmp_path, native_embedded
     execution = SprkkrExecution(request, _Cancellation())
     execution._validate_file_input(_manifest_with_input_versions(source.versions))
     assert execution._file_backed_input.input_versions == source.versions
-    assert execution._file_backed_input.potential_version.path == tmp_path / "cluster.pot"
+    assert execution._file_backed_input.input_versions[-1][0] == tmp_path / "cluster.pot"
     with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
         execution._validate_file_input(_manifest_with_input_versions((source.versions[0],)))
 
     # The source may remain unchanged locally while the remote staging target
     # contains different bytes (for example under a CHANGED synchronization policy).
     from kkrunner.files import FileVersion
-    different_staged_cluster = FileVersion(
-        source.versions[1].path, fingerprint=None, digest="0" * 64,
-    )
-    assert source.versions[1].is_current()
+    path, version = source.versions[1]
+    different_staged_cluster = (path, FileVersion(fingerprint=None, digest="0" * 64))
+    assert version.is_current(path)
     with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
         execution._validate_file_input(
             _manifest_with_input_versions((source.versions[0], different_staged_cluster)),
@@ -166,7 +163,6 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
     from ase2sprkkr import InputParameters, SPRKKR
     from ase2sprkkr.sprkkr.input_sources import load_existing_potential_input
     from ase2sprkkr.sprkkr.profile import SPRKKRProfile
-    from kkrunner.client import ExecutionClient
     from kkrunner.files import FileManifest
     from kkrunner.backends.contracts import SubmissionNotStarted
 
@@ -187,18 +183,17 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
     try:
         runner = prepared.create_run(
             result_context=calculator, profile=calculator.profile,
-            executor=ExecutionClient(),
         )
         # This comes from the actual SPRKKR -> KKRunner execution spec, not
         # a test-authored SimpleNamespace with manually selected input paths.
-        manifest = FileManifest.from_spec(runner.spec)
-        for expected in source.versions:
-            assert str(expected.path) in manifest.input_files
+        manifest = runner.spec.files
+        for path, _version in source.versions:
+            assert str(path) in {entry.local_path for entry in manifest.inputs}
 
         staged = replace(
-            manifest, inputs=(), input_members=tuple(
+            manifest, input_declarations=None, input_members=tuple(
                 replace(entry, version=FileVersion.capture(entry.local_path, require_digest=True))
-                for entry in manifest.input_entries if entry.local_path is not None
+                for entry in manifest.inputs if entry.local_path is not None
             ),
         )
         request = CalculationRequest(
@@ -488,7 +483,7 @@ def test_execution_notifies_persistent_job_id_after_submit_and_completion(
     manager = RunManager(MemoryRunStore())
 
     class Runner:
-        record = manager.new_record(directory=tmp_path)
+        record = RunRecord.new(directory=tmp_path)
         id = record.id
 
         def run(self, *, validate_inputs=None, on_submitted=None):
@@ -533,7 +528,7 @@ def test_persistent_job_observer_failure_does_not_fail_calculation(
     manager = RunManager(MemoryRunStore())
 
     class Runner:
-        record = manager.new_record(directory=tmp_path)
+        record = RunRecord.new(directory=tmp_path)
         id = record.id
 
         def run(self, *, validate_inputs=None, on_submitted=None):
@@ -657,7 +652,7 @@ def test_submission_acknowledgement_precedes_completion_and_ignores_rejected_lau
 
     class Runner:
         record = None
-        files = FileManifest(input=FileEntry(tmp_path / "Fe_SCF.inp"))
+        files = FileManifest.from_declarations(input_file=tmp_path / "Fe_SCF.inp")
 
         def run(self, *, validate_inputs=None, on_submitted=None):
             self.submit()
@@ -764,7 +759,7 @@ def test_execution_notifies_with_authoritative_run_record(tmp_path):
     from kkrunner import MemoryRunStore, RunManager
     manager = RunManager(MemoryRunStore())
     from kkrunner import RunState
-    record = manager.store.save(replace(manager.new_record(directory=tmp_path),
+    record = manager.store.save(replace(RunRecord.new(directory=tmp_path),
                                         state=RunState.RUNNING, file_state=RunFileState.WAITING))
     changes = []
     execution = SprkkrExecution(_request(tmp_path), _Cancellation(),

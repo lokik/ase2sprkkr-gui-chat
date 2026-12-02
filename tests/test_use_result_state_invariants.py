@@ -126,6 +126,6 @@ def test_restore_presentation_never_silently_treats_overwritten_potential_as_exa
     assert after.actions.use_state is not None
     assert after.actions.use_state.label == "Continue with current version of this potential"
     assert after.actions.use_state.expected_potential is not None
-    assert after.actions.use_state.expected_potential != (
+    assert after.actions.use_state.expected_potential[1] != (
         controller.result_store.state_for_result(historical.record).potential_version
     )

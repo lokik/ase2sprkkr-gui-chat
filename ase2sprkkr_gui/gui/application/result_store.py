@@ -6,15 +6,12 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
-from datetime import datetime, timezone
 
 from ase2sprkkr import InputParameters
-from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileManifest, FileVersion
+from kkrunner.files.availability import capture_local_manifest
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
 from ase2sprkkr.outputs import ResultLoader, TaskResult
-from ase2sprkkr.outputs.file_provenance import manifest_file_version
-from ase2sprkkr.outputs.result_options import OutputFileOption
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
 from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 from ase2sprkkr_gui.physics.composition import structure_formula
@@ -43,25 +40,22 @@ def _snapshot_input_parameters(parameters: Any | None) -> Any | None:
     return deepcopy(parameters)
 
 
-def _capture_potential(path: str | Path | None) -> PotentialFileVersion | None:
-    return PotentialFileVersion.capture(path) if path is not None else None
+def _capture_potential(path: str | Path | None) -> FileVersion | None:
+    return FileVersion.capture(path) if path is not None else None
 
 
 def _resolve_potential_version(
     path: str | Path | None,
-    version: PotentialFileVersion | None,
-) -> PotentialFileVersion | None:
+    version: FileVersion | None,
+) -> FileVersion | None:
     if version is None:
         return _capture_potential(path)
     if path is None:
         raise AssertionError("A captured potential version requires its potential path.")
-    resolved_path = Path(path).expanduser().absolute()
-    if version.path != resolved_path:
-        raise AssertionError("Captured potential version does not match potential path.")
     return version
 
 
-def _snapshot_needed(version: PotentialFileVersion | None) -> bool:
+def _snapshot_needed(version: FileVersion | None) -> bool:
     return version is None or not version.available
 
 
@@ -94,24 +88,24 @@ class CalculationStateRecord:
     parent_id: int | None
     branch_id: int
     potential_path: str | None
-    potential_version: PotentialFileVersion | None
+    potential_version: FileVersion | None
     structure_snapshot: StructureSnapshot | None = None
     empty_spheres: EmptySpheresState | None = None
     produced_by_result_id: int | None = None
     potential_source_result_id: int | None = None
     # A native structure can depend on both the host POTFIL and the CLUPOT.
-    source_versions: tuple[FileVersion, ...] = ()
+    source_versions: tuple[tuple[Path, FileVersion], ...] = ()
 
     @property
-    def source_dependencies(self) -> tuple[FileVersion, ...]:
+    def source_dependencies(self) -> tuple[tuple[Path, FileVersion], ...]:
         """Versions required in addition to this state's primary potential."""
         primary = (
             Path(self.potential_path).expanduser().absolute()
             if self.potential_path is not None else None
         )
         return tuple(
-            version for version in self.source_versions
-            if version.path != primary
+            source for source in self.source_versions
+            if source[0] != primary
         )
 
 
@@ -142,12 +136,6 @@ class ResultRecord:
     def output_version(self) -> FileVersion | None:
         stdout = self.files.outputs.stdout if self.files is not None else None
         return stdout.version if stdout is not None else None
-
-    def file_version(self, value) -> FileVersion | None:
-        if isinstance(value, OutputFileOption):
-            return manifest_file_version(self.files, value.path(),
-                                         original_input=value.name.casefold() == "input")
-        return None
 
 
 @dataclass(frozen=True)
@@ -259,8 +247,8 @@ class ResultStore:
             version = record.output_version
             if version is None or record.output_path is None or record.output_path.resolve() != path:
                 continue
-            if any(entry.version is not None and not entry.version.is_current()
-                   for entry in (*record.files.inputs, *record.files.outputs.collected())):
+            if any(entry.version is not None and not entry.version.is_current(entry.local_path)
+                   for entry in (*record.files.inputs, *record.files.outputs.entries)):
                 continue
             if (isinstance(record.result, TaskResult)
                     and record.result._source_snapshot is not None
@@ -269,34 +257,17 @@ class ResultStore:
             return record
         return None
 
-    def current_value_for_result_file(self, path: str | Path) -> Any | None:
-        """Find a recorded scientific value that owns the current bytes at path."""
-        path = Path(path).absolute()
-        for record in self.results:
-            if not isinstance(record.result, TaskResult) or manifest_file_version(record.files, path) is None:
-                continue
-            try:
-                values = record.result.output_values
-            except Exception:  # noqa: BLE001 - optional presentation metadata
-                continue
-            for value in values.values():
-                if not isinstance(value, OutputFileOption) or Path(value.path()).absolute() != path:
-                    continue
-                version = record.file_version(value)
-                if version is not None and version.is_current() and value.is_current():
-                    return value
-        return None
-
     def state_for_result(self, record: ResultRecord) -> CalculationStateRecord | None:
         state_id = record.output_state_id or record.input_state_id
         return self._states.get(state_id) if state_id is not None else None
 
     def state_for_potential_version(
         self,
-        version: PotentialFileVersion,
+        path: Path,
+        version: FileVersion,
         *,
         structure_id: int | None = None,
-        source_dependencies: tuple[FileVersion, ...] = (),
+        source_dependencies: tuple[tuple[Path, FileVersion], ...] = (),
     ) -> CalculationStateRecord | None:
         """Find a state for this potential AND its additional input versions."""
         for state_id in sorted(self._states, reverse=True):
@@ -304,7 +275,9 @@ class ResultStore:
             if structure_id is not None and state.structure_id != structure_id:
                 continue
             if (
-                state.potential_version == version
+                state.potential_path is not None
+                and Path(state.potential_path).expanduser().absolute() == path
+                and state.potential_version == version
                 and state.source_dependencies == source_dependencies
             ):
                 return state
@@ -374,8 +347,8 @@ class ResultStore:
         atoms: Any,
         *,
         potential_path: str | None,
-        potential_version: PotentialFileVersion | None = None,
-        source_versions: tuple[FileVersion, ...] = (),
+        potential_version: FileVersion | None = None,
+        source_versions: tuple[tuple[Path, FileVersion], ...] = (),
         empty_spheres: EmptySpheresState | None = None,
         produced_by_result_id: int | None = None,
         potential_source_result_id: int | None = None,
@@ -417,7 +390,7 @@ class ResultStore:
         parent_id: int,
         *,
         potential_path: str | None | object = _KEEP_POTENTIAL,
-        potential_version: PotentialFileVersion | None = None,
+        potential_version: FileVersion | None = None,
         structure_snapshot: StructureSnapshot | None | object = _KEEP_STRUCTURE,
         empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
         produced_by_result_id: int | None = None,
@@ -473,8 +446,8 @@ class ResultStore:
                 if parent.potential_path is not None else None
             )
             source_versions = tuple(
-                version for version in parent.source_versions
-                if version.path != previous
+                source for source in parent.source_versions
+                if source[0] != previous
             )
         else:
             source_versions = ()
@@ -547,8 +520,8 @@ class ResultStore:
         atoms: Any,
         *,
         potential_path: str | None,
-        potential_version: PotentialFileVersion | None = None,
-        source_versions: tuple[FileVersion, ...] = (),
+        potential_version: FileVersion | None = None,
+        source_versions: tuple[tuple[Path, FileVersion], ...] = (),
         empty_spheres: EmptySpheresState | None = None,
         produced_by_result_id: int | None = None,
         potential_source_result_id: int | None = None,
@@ -571,7 +544,7 @@ class ResultStore:
         parent_id: int,
         *,
         potential_path: str | None | object = _KEEP_POTENTIAL,
-        potential_version: PotentialFileVersion | None = None,
+        potential_version: FileVersion | None = None,
         structure_snapshot: StructureSnapshot | None | object = _KEEP_STRUCTURE,
         empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
         produced_by_result_id: int | None = None,
@@ -651,10 +624,7 @@ class ResultStore:
         elif output_path is not None:
             # Non-native operation results have no task file declarations.
             path = Path(output_path).expanduser().absolute()
-            files = FileManifest(outputs=OutputFiles(
-                stdout=FileEntry(path, version=FileVersion.capture(path)),
-                materialized=True, captured_at=datetime.now(timezone.utc).isoformat(),
-            ))
+            files = capture_local_manifest(FileManifest.from_declarations(output_file=path))
         return ResultRecord(
             id=self._next_result_id,
             result=result,
@@ -685,7 +655,7 @@ class ResultStore:
         potential_path: Path | None = None,
         output_atoms: Any | None = None,
         output_potential_path: str | None = None,
-        output_potential_version: PotentialFileVersion | None = None,
+        output_potential_version: FileVersion | None = None,
         output_empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
     ) -> ResultRecord:
         """Record one native operation result and its optional state transition."""
@@ -720,9 +690,9 @@ class ResultStore:
         potential_path: Path | None = None,
         output_atoms: Any | None = None,
         output_potential_path: str | None = None,
-        output_potential_version: PotentialFileVersion | None = None,
+        output_potential_version: FileVersion | None = None,
         output_empty_spheres: EmptySpheresState | None | object = _KEEP_EMPTY_SPHERES,
-        source_versions: tuple[FileVersion, ...] = (),
+        source_versions: tuple[tuple[Path, FileVersion], ...] = (),
         imported: bool,
     ) -> ResultRecord:
         if (structure_id is None) != (input_state_id is None):
@@ -821,8 +791,8 @@ class ResultStore:
         output_path: Path | None,
         potential_path: Path | None,
         persistent_ref: str | None = None,
-        source_versions: tuple[FileVersion, ...] = (),
-        parsed_potential_version: PotentialFileVersion | None = None,
+        source_versions: tuple[tuple[Path, FileVersion], ...] = (),
+        parsed_potential_version: FileVersion | None = None,
         cached_record_id: int | None = None,
     ) -> ResultRecord:
         existing = self.result_for_external_source(
@@ -856,8 +826,8 @@ class ResultStore:
                 state is None or (
                     (state.potential_version is None
                      or not state.potential_version.available
-                     or state.potential_version.is_current())
-                    and all(version.is_current() for version in state.source_dependencies)
+                     or state.potential_version.is_current(state.potential_path))
+                    and all(version.is_current(path) for path, version in state.source_dependencies)
                     and (parsed_potential_version is None
                          or state.potential_version == parsed_potential_version)
                 )

@@ -7,7 +7,6 @@ from collections.abc import Sequence
 
 from PyQt6.QtCore import QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QMessageBox
-from kkrunner import RunFileState
 from kkrunner.backends.contracts import SubmissionNotStarted
 from kkrunner.runs import DuplicateSubmissionError, RunRecord
 
@@ -163,8 +162,7 @@ class SprkkrRunWindow(RunMonitorWindow):
             # Abandon this rejected launch even if another monitor later
             # prevents the application from exiting.
             self._close_requested = True
-            if "resolve-conflicting-runs" not in self._background_operations:
-                self._conflict_dialog.reject()
+            self._conflict_dialog.reject()
         return operations
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
@@ -250,7 +248,7 @@ class SprkkrRunWindow(RunMonitorWindow):
             self._set_status("Conflicts resolved — starting calculation…")
             self._retry_after_conflict()
         else:
-            self._set_status("New calculation cancelled; existing jobs were kept")
+            self._set_status("New calculation cancelled")
             self._return_to_setup()
 
     def _conflict_manager(self):
@@ -261,79 +259,62 @@ class SprkkrRunWindow(RunMonitorWindow):
 
         return project_run_manager(default_project_repository())
 
-    @pyqtSlot(str, object)
-    def _on_conflict_action(self, action: str, selected: object) -> None:
+    @pyqtSlot(object)
+    def _on_conflict_action(self, operation) -> None:
         if self._shutting_down or self._conflict_dialog is None:
             return
-        proposed = self._conflict_dialog.proposed_record
-        records = self._conflict_dialog.conflicting_records
+        dialog = self._conflict_dialog
+        action, selected = operation
+        proposed = dialog.proposed_record
+
+        def finished(outcome, error):
+            if self._conflict_dialog is dialog and dialog.operation is operation:
+                self._on_conflict_action_finished(outcome, error)
+
         self._start_background_operation(
-            "resolve-conflicting-runs",
-            lambda: self._resolve_conflict_action(action, tuple(selected), proposed, records),
-            self._on_conflict_action_finished,
+            f"resolve-conflicting-runs/{action}/{id(operation)}",
+            lambda: self._resolve_conflict_action(action, selected, proposed),
+            finished,
         )
 
     def _resolve_conflict_action(
-        self, action: str, selected: tuple, proposed, records
+        self, action: str, selected: tuple, proposed
     ) -> tuple:
         """Resolve only selected records, then recheck the global reservations.
 
-        An overridden FAILED state or a deleted record does not terminate a
+        Deleting a record does not terminate a
         native process. User confirmation for these operations belongs to the
         dialog, and the actual new submission still goes through reserve().
         """
         errors: dict[tuple | str, str] = {}
-        updated = False
         conflicts = None
         try:
             manager = self._conflict_manager()
             if action == "refresh":
                 try:
-                    runs = tuple(record for record in manager.conflicts(proposed)
-                                 if isinstance(record, RunRecord))
-                    for refreshed in manager.refresh(runs):
+                    for refreshed in manager.refresh(selected):
                         self.conflictJobChanged.emit(refreshed)
                 except Exception as exc:  # noqa: BLE001 - backend status query
                     logger.exception("Failed to refresh conflicting job statuses")
                     errors["Refresh"] = str(exc)
-            elif action in ("stop", "fail", "delete"):
-                by_key = {record.key: record for record in records if isinstance(record, RunRecord)}
-                for key in selected:
-                    record = by_key.get(key)
-                    if record is None:
-                        continue
+            elif action in ("stop", "delete"):
+                for record in selected:
+                    key = record.key
                     try:
-                        record = record.store.get(record.id)
                         if action == "stop":
-                            if not record.state.is_terminal:
-                                manager.cancel(record)
-                        elif action == "fail":
-                            if record.is_active:
-                                result = manager.mark_failed(
-                                    record,
-                                    message=(
-                                        "Manually abandoned file processing to clear a "
-                                        "reservation; process termination was NOT verified."
-                                    ),
-                                )
-                                if result.file_state != RunFileState.FAILED:
-                                    raise RuntimeError(
-                                        "The job could not be marked failed in its current state"
-                                    )
-                                updated = True
+                            manager.cancel(record)
                         else:
                             manager.forget(record, force=True)
-                            updated = True
-                        self.conflictJobChanged.emit(record)
                     except FileNotFoundError:
-                        # The record was removed concurrently; verify the
-                        # complete active set below rather than assume success.
-                        self.conflictJobChanged.emit(record)
+                        pass
                     except Exception as exc:  # noqa: BLE001 - backend/store boundary
                         logger.exception(
-                            "Could not %s conflicting job %s", action, record.id
+                            "Could not %s conflicting reservation %s", action, key
                         )
                         errors[key] = str(exc)
+                    finally:
+                        if isinstance(record, RunRecord):
+                            self.conflictJobChanged.emit(record)
             else:
                 errors["Action"] = f"Unsupported conflict action: {action}"
 
@@ -343,7 +324,7 @@ class SprkkrRunWindow(RunMonitorWindow):
         except Exception as exc:  # noqa: BLE001 - manager/storage boundary
             logger.exception("Could not check run reservation conflicts")
             errors["Reservation check"] = str(exc)
-        return action, conflicts, errors, updated
+        return conflicts, errors
 
     def _on_conflict_action_finished(self, outcome: object, error: BaseException | None) -> None:
         dialog = self._conflict_dialog
@@ -355,18 +336,14 @@ class SprkkrRunWindow(RunMonitorWindow):
             if error is not None:
                 dialog.set_verification_error({"Conflict resolution": str(error)})
                 return
-            action, conflicts, errors, updated = outcome
+            conflicts, errors = outcome
             if conflicts is not None:
-                dialog.set_conflicts(
-                    conflicts,
-                    errors=errors,
-                    manually_changed=updated and action in ("fail", "delete"),
-                )
+                dialog.set_conflicts(conflicts, errors=errors)
             elif errors:
                 # A failed store check cannot justify enabling Calculate.
                 dialog.set_verification_error(errors)
         finally:
-            dialog.set_busy(False)
+            dialog.set_operation()
             if self._shutting_down:
                 dialog.reject()
 

@@ -5,7 +5,9 @@ from ase import Atoms
 from ase2sprkkr import InputParameters
 from dataclasses import replace
 from kkrunner.projects import ProjectRepository
-from kkrunner.files import FileEntry, FileManifest, FileVersion
+from kkrunner.files import FileManifest
+from kkrunner.files.availability import capture_local_manifest
+from kkrunner.runs import RunRecord
 from kkrunner import MemoryRunStore, RunFileState, RunManager, RunState
 from PyQt6.QtWidgets import QApplication, QDialog, QWidget
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
@@ -27,16 +29,11 @@ def _finished_dos_run(tmp_path):
     projects = ProjectRepository(tmp_path / 'projects')
     project = projects.create('Test')
     manager = RunManager(project_repository=projects)
-    files = FileManifest(
-        input=FileEntry(input_path),
-        input_members=(FileEntry(input_path, version=FileVersion.capture(input_path, require_digest=True)),),
-        stdout=FileEntry(output_path, version=FileVersion.capture(output_path, require_digest=True),
-                         availability_state="available"),
-        outputs=(FileEntry(dos_path, version=FileVersion.capture(dos_path, require_digest=True),
-                           availability_state="available"),),
-        captured_at="2026-11-30T00:00:00+00:00",
-    )
-    run = manager.new_record(
+    files = capture_local_manifest(FileManifest.from_declarations(
+        directory=tmp_path, input_file=input_path, output_file=output_path,
+        output_files=(dos_path,),
+    ))
+    run = RunRecord.new(
         directory=tmp_path, project_id=project.id, files=files,
         metadata={"ase2sprkkr": {"task": "DOS", "input_definition": "DOS"}},
         processing_required=True,

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Union
 
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_loading import (
     LoadedResult,
     load_potential_version,
@@ -28,7 +28,7 @@ class NewHistoricalPotential:
 
     atoms: Any
     parent_state: CalculationStateRecord
-    potential_version: PotentialFileVersion
+    potential_version: FileVersion
 
 
 @dataclass(frozen=True)
@@ -52,12 +52,12 @@ def _state_for_result(store: ResultStore, result_id: int) -> CalculationStateRec
 
 
 def _require_source_versions(state: CalculationStateRecord) -> None:
-    for version in state.source_versions:
-        require_potential_version_current(version)
+    for path, version in state.source_versions:
+        require_potential_version_current(path, version)
 
 
 def _load_state_version(
-    version: PotentialFileVersion, state: CalculationStateRecord
+    version: FileVersion, state: CalculationStateRecord
 ) -> Any:
     _require_source_versions(state)
     snapshot = state.structure_snapshot
@@ -66,8 +66,8 @@ def _load_state_version(
         if snapshot is not None else None
     )
     if host is not None:
-        return load_potential_version(version, embedding_host=host)
-    return load_potential_version(version)
+        return load_potential_version(state.potential_path, version, embedding_host=host)
+    return load_potential_version(state.potential_path, version)
 
 
 def _restore_state_atoms(
@@ -83,12 +83,12 @@ def _restore_state_atoms(
         and reusable_loaded.atoms is not None
         and reusable_loaded.potential_error is None
         and reusable_loaded.parsed_potential_version == version
-        and reusable_loaded.potential_path == version.path
+        and reusable_loaded.potential_path == Path(state.potential_path).expanduser().absolute()
         and reusable_loaded.source_versions == state.source_dependencies
     ):
         # The loader verified these atoms against the very same file version.
         # Still reject a modification made after parsing / during publication.
-        require_potential_version_current(version)
+        require_potential_version_current(state.potential_path, version)
         return reusable_loaded.atoms
     if version is not None and version.available:
         return _load_state_version(version, state)
@@ -102,7 +102,7 @@ def resolve_historical_state(
     result_id: int,
     *,
     active_state_id: int | None = None,
-    expected_potential: PotentialFileVersion | None = None,
+    expected_potential: tuple[Path, FileVersion] | None = None,
     reusable_loaded: LoadedResult | None = None,
 ) -> HistoricalStateResolution:
     """Resolve the physical input for a historical result without mutating ``store``.
@@ -123,34 +123,37 @@ def resolve_historical_state(
     if state.potential_path is None:
         raise ValueError("The selected result has no reusable potential.")
     state_path = Path(state.potential_path).expanduser().resolve()
-    if expected_potential.path != state_path:
+    expected_path, expected_version = expected_potential
+    if expected_path != state_path:
         raise ValueError("The approved potential does not belong to this result.")
 
     if active_state_id is not None:
         active = store.state(active_state_id)
         if (
             active.structure_id == state.structure_id
-            and active.potential_version == expected_potential
+            and active.potential_path is not None
+            and Path(active.potential_path).expanduser().resolve() == state_path
+            and active.potential_version == expected_version
             and active.source_dependencies == state.source_dependencies
         ):
-            require_potential_version_current(expected_potential)
+            require_potential_version_current(state_path, expected_version)
             _require_source_versions(active)
             return HistoricalStateAlreadyActive()
 
-    if state.potential_version == expected_potential:
+    if state.potential_version == expected_version:
         target_state = state
     else:
         target_state = store.state_for_potential_version(
-            expected_potential,
+            state_path, expected_version,
             structure_id=state.structure_id,
             source_dependencies=state.source_dependencies,
         )
 
-    atoms = _load_state_version(expected_potential, target_state or state)
+    atoms = _load_state_version(expected_version, target_state or state)
     if target_state is not None:
         return ExistingHistoricalState(atoms=atoms, state=target_state)
     return NewHistoricalPotential(
         atoms=atoms,
         parent_state=state,
-        potential_version=expected_potential,
+        potential_version=expected_version,
     )

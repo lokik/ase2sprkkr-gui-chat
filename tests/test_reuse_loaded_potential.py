@@ -8,7 +8,7 @@ import pytest
 from ase import Atoms
 
 from ase2sprkkr_gui.gui.application import result_loading
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
@@ -74,8 +74,8 @@ def test_host_dependency_checked_on_reuse(tmp_path, monkeypatch):
     controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
     host = tmp_path / "host.pot"
     host.write_text("original host", encoding="utf-8")
-    host_version = PotentialFileVersion.capture(host)
-    loaded = replace(loaded, source_versions=(host_version,))
+    host_version = FileVersion.capture(host)
+    loaded = replace(loaded, source_versions=((host, host_version),))
     # A new import records both the parsed potential and the host dependency.
     new_controller = WorkspaceController()
     new_record = new_controller.adopt_external_result(loaded).record

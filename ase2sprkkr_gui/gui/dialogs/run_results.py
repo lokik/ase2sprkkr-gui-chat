@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushB
 
 from ase2sprkkr_gui.gui.application.result_presentation import present_result
 from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
-from ase2sprkkr_gui.gui.application.result_store import ResultRecord, ResultStore
+from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.dialogs.object_view import execute_value_action
 from ase2sprkkr_gui.gui.dialogs.run_display import (
     MAX_OUTPUT_BLOCKS, create_info_page, has_info_page, info_page_settings,
@@ -194,17 +194,11 @@ class CompletedRunPages(QObject):
         self._plot_timer.timeout.connect(self._render_plot)
         tabs.currentChanged.connect(self._tab_changed)
 
-    def show_result(
-        self,
-        result: Any,
-        *,
-        record: ResultRecord | None = None,
-        store: ResultStore | None = None,
-    ) -> None:
+    def show_result(self, result: Any) -> None:
         # The execution summary must never be filtered to scientific results.
         # It shares both the presenter and the actions widget with the main
         # Results panel, so auxiliary files remain inspectable and exportable.
-        full_presentation = present_result(result, record=record, store=store)
+        full_presentation = present_result(result)
         if full_presentation is not None and full_presentation.values:
             widget = ResultActionsWidget(
                 lambda value, action: execute_value_action(
@@ -220,7 +214,7 @@ class CompletedRunPages(QObject):
             self.execution_widget = widget
             self._tabs.addTab(widget, "Result Overview")
 
-        presentation = present_result(result, result_only=True, record=record, store=store)
+        presentation = present_result(result, result_only=True)
         if presentation is None:
             return
         first_page = None
@@ -266,7 +260,6 @@ class CompletedResultWindow(QDialog):
         *,
         title: str = "Calculation Results",
         record: ResultRecord | None = None,
-        store: ResultStore | None = None,
         saved_output: SavedOutput | None = None,
         task_name: str | None = None,
     ) -> None:
@@ -346,7 +339,7 @@ class CompletedResultWindow(QDialog):
         self._tabs.addTab(self._output, "Output")
 
         self._completed_pages = CompletedRunPages(self._tabs, self)
-        self._completed_pages.show_result(self._result, record=record, store=store)
+        self._completed_pages.show_result(self._result)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         close_button = QPushButton("Close", self)

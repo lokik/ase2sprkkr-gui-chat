@@ -44,7 +44,7 @@ def read_saved_output(
     version = record.output_version if record is not None else None
 
     def verify() -> None:
-        if version is not None and not version.is_current():
+        if version is not None and not version.is_current(path):
             raise OSError("The recorded output was overwritten or removed")
         result.require_current_file(path)
 

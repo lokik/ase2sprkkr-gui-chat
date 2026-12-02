@@ -57,7 +57,7 @@ jobs:
         with:
           repository: lokik/ase2sprkkr-chat
           ref: >-
-            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && '6280eac15446f011e201a228869d3e87424c2fd2'
+            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "refactor/canonical-file-membership", "reduce/result-presentation-provenance", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && '159b90789f5da02c108bc5539f6c97abef03bfda'
                 || (github.head_ref || github.ref_name) == 'feature/preprocessing-session-integration' && 'calculation-preprocessing-plan'
                 || (github.head_ref || github.ref_name) == 'adopt-kkrunner-execution-api' && 'adopt-kkrunner-execution-api'
                 || (github.head_ref || github.ref_name) == 'shared-filesystem-profiles' && 'shared-filesystem-profiles'
@@ -71,11 +71,11 @@ jobs:
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor
-        if: github.repository == 'lokik/ase2sprkkr-gui-chat' && (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name)))
+        if: github.repository == 'lokik/ase2sprkkr-gui-chat' && (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "refactor/canonical-file-membership", "reduce/result-presentation-provenance", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name)))
         uses: actions/checkout@v7
         with:
           repository: lokik/kkrunner-chat
-          ref: 29140179103eaddd3dc700fb345664733c4a304f
+          ref: c03093940d1bbf848d09ac5929ab65945340b967
           path: .ci/kkrunner
 
       - name: Install package and test dependencies

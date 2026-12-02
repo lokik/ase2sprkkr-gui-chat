@@ -219,71 +219,23 @@ def _import_scf_and_dos(
     return store, imported
 
 
-def test_imported_dos_is_nested_under_scf_with_identical_potential_bytes(
-    tmp_path,
-):
-    # Directory imports discover files alphabetically: DOS may arrive first.
-    for reverse in (False, True):
-        store, imported = _import_scf_and_dos(
-            tmp_path / str(reverse), reverse=reverse,
-        )
+def test_imported_results_do_not_infer_execution_lineage(tmp_path):
+    for index, options in enumerate(({}, {"reverse": True},
+                                    {"dos_contents": "different"}, {"second_scf": True})):
+        store, imported = _import_scf_and_dos(tmp_path / str(index), **options)
 
-        _application = QApplication.instance() or QApplication([])
-        widget = _widget()
-        _set_store(widget, store)
-        assert widget._selector.topLevelItemCount() == 1
-        directory = widget._selector.topLevelItem(0)
-        assert directory.childCount() == 1
-        scf_item = widget._find_result_item(imported["scf"].id)
-        dos_item = widget._find_result_item(imported["dos"].id)
-        assert scf_item.parent() is directory
-        assert dos_item.parent() is scf_item
-        widget.close()
+        def tree():
+            return present_result_tree(
+                store, current_structure_id=None, current_state_id=None,
+            ).roots[0]
 
-
-def test_imported_dos_with_unrelated_potential_remains_scf_sibling(tmp_path):
-    store, imported = _import_scf_and_dos(
-        tmp_path, dos_contents="the SCF input, not its output",
-    )
-
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget()
-    _set_store(widget, store)
-    directory = widget._selector.topLevelItem(0)
-    assert directory.childCount() == 2
-    assert widget._find_result_item(imported["dos"].id).parent() is directory
-    widget.close()
-
-
-def test_ambiguous_imported_scf_sources_do_not_guess_dos_parent(tmp_path):
-    store, imported = _import_scf_and_dos(tmp_path, second_scf=True)
-
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget()
-    _set_store(widget, store)
-    directory = widget._selector.topLevelItem(0)
-    assert directory.childCount() == 3
-    assert widget._find_result_item(imported["dos"].id).parent() is directory
-    widget.close()
-
-
-def test_overwritten_imported_scf_potential_is_not_dos_parent(tmp_path):
-    store, imported = _import_scf_and_dos(tmp_path)
-    def tree():
-        return present_result_tree(
-            store, current_structure_id=None, current_state_id=None,
-        ).roots[0]
-
-    before = tree()
-    assert [node.result_id for node in before.children] == [imported["scf"].id]
-    assert [node.result_id for node in before.children[0].children] == [imported["dos"].id]
-    (tmp_path / "New" / "Fe2.pot_new").write_text(
-        "different calculation", encoding="utf-8",
-    )
-    after = tree()
-    assert {node.result_id for node in after.children} == {
-        imported["scf"].id, imported["dos"].id,
-    }
+        before = tree()
+        assert {node.result_id for node in before.children} == {
+            record.id for record in imported.values()
+        }
+        assert all(not node.children for node in before.children)
+        (tmp_path / str(index) / "New" / "Fe2.pot_new").write_text("replacement")
+        assert tree() == before
 
 
 def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):

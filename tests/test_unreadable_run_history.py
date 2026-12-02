@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 from kkrunner import RunFileState, RunManager, RunState, RunStore
+from kkrunner.runs import RunRecord
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 
@@ -14,20 +15,22 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 def test_gui_keeps_unsupported_execution_visible_without_controls(tmp_path, caplog, component, state, make_job_source):
     store = RunStore(tmp_path / "history")
     manager = RunManager(store)
-    for run_id in ("good", "obsolete"):
-        record = manager.new_record(
+    day = RunRecord.new(directory=tmp_path).id.split("-", 1)[0]
+    good, obsolete = day + "-good", day + "-obsolete"
+    for run_id in (good, obsolete):
+        record = RunRecord.new(
             directory=tmp_path / run_id,
             run_id=run_id,
             metadata={"ase2sprkkr": {"task": "SCF"}},
         )
-        if run_id == "obsolete":
+        if run_id == obsolete:
             record = replace(record, state=state,
                              file_state=RunFileState.NEW if state == RunState.NEW else RunFileState.WAITING)
             store.save(record)
         else:
             store.save(record)
 
-    path = store._path(store.get("obsolete"))
+    path = store._path(store.get(obsolete))
     data = json.loads(path.read_text())
     if component == "backend":
         data["execution"]["backend"]["name"] = "process"
@@ -37,8 +40,8 @@ def test_gui_keeps_unsupported_execution_visible_without_controls(tmp_path, capl
     unchanged = path.read_bytes()
 
     source = make_job_source(manager)
-    assert sorted(job.id for job in source.jobs()) == ["good", "obsolete"]
-    job = source.job_changed("obsolete")
+    assert sorted(job.id for job in source.jobs()) == [good, obsolete]
+    job = source.job_changed(obsolete)
     assert job is not None
     assert job.state == state.value
     assert "unavailable" in job.target
@@ -47,8 +50,8 @@ def test_gui_keeps_unsupported_execution_visible_without_controls(tmp_path, capl
     assert "unavailable" in job.reattach_unavailable_reason
     assert "unavailable" in job.cancel_unavailable_reason
 
-    assert sorted(job.id for job in source.reload()) == ["good", "obsolete"]
-    assert sorted(job.id for job in source.refresh()) == ["good", "obsolete"]
+    assert sorted(job.id for job in source.reload()) == [good, obsolete]
+    assert sorted(job.id for job in source.refresh()) == [good, obsolete]
     assert source.history_warning is None
     assert "Skipping unreadable persistent run" not in caplog.text
     assert path.read_bytes() == unchanged
@@ -57,36 +60,38 @@ def test_gui_keeps_unsupported_execution_visible_without_controls(tmp_path, capl
 def test_gui_loads_healthy_runs_and_warns_about_corrupt_record(tmp_path, caplog, make_job_source):
     store = RunStore(tmp_path / "history")
     manager = RunManager(store)
-    for run_id in ("good", "obsolete"):
-        record = manager.new_record(
+    day = RunRecord.new(directory=tmp_path).id.split("-", 1)[0]
+    good, obsolete = day + "-good", day + "-obsolete"
+    for run_id in (good, obsolete):
+        record = RunRecord.new(
             directory=tmp_path / run_id,
             run_id=run_id,
             metadata={"ase2sprkkr": {"task": "SCF"}},
         )
         store.save(record)
 
-    path = store._path(store.get("obsolete"))
+    path = store._path(store.get(obsolete))
     data = json.loads(path.read_text())
     data["state"] = "invalid-state"
     path.write_text(json.dumps(data))
     unchanged = path.read_bytes()
 
     source = make_job_source(manager)
-    assert [job.id for job in source.jobs()] == ["good"]
+    assert [job.id for job in source.jobs()] == [good]
     assert source.history_warning is not None
     assert "1 stored run record" in source.history_warning
     assert "not a valid RunState" in caplog.text
     assert str(path) in caplog.text
     assert path.read_bytes() == unchanged
 
-    assert source.job_changed("obsolete") is None
+    assert source.job_changed(obsolete) is None
     assert source.history_warning is not None
-    assert [job.id for job in source.reload()] == ["good"]
-    assert [job.id for job in source.refresh()] == ["good"]
+    assert [job.id for job in source.reload()] == [good]
+    assert [job.id for job in source.refresh()] == [good]
 
     # Once the invalid record is repaired, both entries become visible,
     # and the warning disappears without restarting the GUI.
     data["state"] = "new"
     path.write_text(json.dumps(data))
-    assert sorted(job.id for job in source.reload()) == ["good", "obsolete"]
+    assert sorted(job.id for job in source.reload()) == [good, obsolete]
     assert source.history_warning is None

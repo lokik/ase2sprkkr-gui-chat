@@ -7,15 +7,12 @@ from ase2sprkkr.outputs import TaskResult
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
-from PyQt6.QtWidgets import QApplication, QToolButton
 
 from kkrunner.files import FileState
 from ase2sprkkr_gui.gui.application.result_presentation import (
     present_result_record,
-    present_result_tree,
 )
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
-from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
 
 
 def _add_result(store: ResultStore, path: Path, context: str):
@@ -51,15 +48,15 @@ def test_result_store_remembers_file_version_after_overwrite(tmp_path):
     path.write_text("historical")
     _store, record, _value = _result_store(path)
 
-    result_file = record.file_version(record.result.files["dos"])
-    assert result_file.path == path.resolve()
-    assert result_file.state() is FileState.CURRENT
+    result_file = record.result.files["dos"].recorded_version
+    assert record.files is record.result.file_manifest
+    assert result_file.state(path) is FileState.CURRENT
 
     path.write_text("new current contents")
-    assert result_file.state() is FileState.OVERWRITTEN
+    assert result_file.state(path) is FileState.OVERWRITTEN
 
     path.unlink()
-    assert result_file.state() is FileState.MISSING
+    assert result_file.state(path) is FileState.MISSING
 
 
 def test_missing_historical_result_file_disables_value_actions(tmp_path):
@@ -84,62 +81,27 @@ def test_missing_historical_result_file_disables_value_actions(tmp_path):
     assert "no longer exists" in value.warning.lower()
 
 
-def test_historical_result_uses_known_current_result_with_clear_warning(tmp_path):
-    _application = QApplication.instance() or QApplication([])
+def test_historical_result_never_substitutes_a_different_calculation(tmp_path):
     path = tmp_path / "Fe.dos"
     path.write_text("historical")
     store, old_record, old_value = _result_store(path)
-    seen = []
-
-    widget = ResultActionsWidget(
-        lambda value, action: seen.append((value, action)),
-        show_values_without_actions=True,
-    )
-    widget.set_model(
-        present_result_tree(
-            store,
-            current_structure_id=old_record.structure_id,
-            current_state_id=old_record.input_state_id,
-            selected_result_id=old_record.id,
-        )
-    )
-    assert widget.selected_result_id == old_record.id
-    assert widget._result_file_warning.isHidden()
-
     path.write_text("new current contents")
     new_record, new_value = _add_result(store, path, "new")
-    assert new_record.file_version(new_value).state() is FileState.CURRENT
-    assert store.current_value_for_result_file(path) is new_value
-    assert new_value is not old_value
 
-    widget.set_model(
-        present_result_tree(
-            store,
-            current_structure_id=old_record.structure_id,
-            current_state_id=old_record.input_state_id,
-            selected_result_id=old_record.id,
+    def present(record):
+        return present_result_record(
+            store, record, current_structure_id=record.structure_id,
+            current_state_id=record.input_state_id,
         )
-    )
-    assert widget.selected_result_id == old_record.id
 
-    assert not widget._result_file_warning.isHidden()
-    warning = widget._result_file_warning.text().lower()
-    assert "historical result" in warning
-    assert "current contents" in warning
-    assert "not the original data" in warning
-
-    name = widget._grid.itemAtPosition(0, 0).widget()
-    assert "⚠" in name.text()
-    assert "overwritten" in name.toolTip().lower()
-
-    buttons = widget._grid.itemAtPosition(0, 1).widget()
-    action_button = buttons.findChild(QToolButton)
-    assert action_button is not None
-    assert "current contents" in action_button.toolTip().lower()
-    action_button.click()
-    assert len(seen) == 1
-    assert seen[0][0] is new_value
-    widget.close()
+    old, = present(old_record).values
+    assert old.value is old_value
+    assert old.actions == ("open_directory",)
+    assert "overwritten" in old.warning
+    new, = present(new_record).values
+    assert new.value is new_value
+    assert new.warning is None
+    assert "open" in new.actions
 
 
 def test_missing_native_output_preserves_only_folder_navigation(tmp_path):
