@@ -37,56 +37,7 @@ def _commands(window):
     )
 
 
-def test_continue_output_activates_state_and_reuses_same_result(tmp_path, monkeypatch, native_output_result):
-    output = tmp_path / "SCF.out"
-    output.write_text("first calculation", encoding="utf-8")
-    loaded = _loaded_scf(output, native_output_result)
-    monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
-
-    def unexpected_warning(_parent, title, message):
-        raise AssertionError(f"Unexpected {title} dialog: {message}")
-
-    monkeypatch.setattr(file_flows.QMessageBox, "warning", unexpected_warning)
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-
-    assert file_flows.continue_output(controller, recent, output, None)
-    assert len(controller.result_store.results) == 1
-    record = controller.result_store.results[0]
-    assert controller.state_id == record.output_state_id
-    assert controller.atoms is not None
-    assert not controller.has_unsaved_structure
-    assert controller.directory == str(tmp_path)
-
-    structure_generation = controller.structure_generation
-    directory_generation = controller.directory_generation
-    assert file_flows.continue_output(controller, recent, output, None)
-    assert len(controller.result_store.results) == 1
-    assert controller.state_id == record.output_state_id
-    assert controller.structure_generation == structure_generation
-    assert controller.directory_generation == directory_generation
-    assert not controller.has_unsaved_structure
-
-
-def test_restart_after_continue_resets_effective_scf_status(tmp_path, monkeypatch, native_output_result):
-    output = tmp_path / "SCF.out"
-    output.write_text("calculation", encoding="utf-8")
-    loaded = _loaded_scf(output, native_output_result)
-    monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
-
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-    assert file_flows.continue_output(controller, recent, output, None)
-
-    controller.use_for_new_calculation(
-        expected_structure_generation=controller.structure_generation
-    )
-
-    assert controller.restarted
-    assert controller.scf_status() == "START"
-
-
-def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(tmp_path, monkeypatch, native_output_result):
+def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkeypatch, native_output_result):
     application = QApplication.instance() or QApplication([])
     # This test checks workflow planning, not the QThread/Working lifecycle.
     # Keep the actual publish logic and GUI signals, but run its synthetic
@@ -119,11 +70,24 @@ def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(tmp_path,
     window._continue_recent("output", str(output))
     application.processEvents()
     assert scf_command in _commands(window)
+    controller = gui.controller
+    record, = controller.result_store.results
+    assert controller.state_id == record.output_state_id
+    assert controller.atoms is not None and not controller.has_unsaved_structure
+    assert controller.directory == str(tmp_path)
+    generations = controller.structure_generation, controller.directory_generation
+
+    assert file_flows.continue_output(controller, gui.recent_files, output, None)
+    assert tuple(controller.result_store.results) == (record,)
+    assert controller.state_id == record.output_state_id
+    assert (controller.structure_generation, controller.directory_generation) == generations
+    assert not controller.has_unsaved_structure
 
     gui.controller.use_for_new_calculation(
         expected_structure_generation=gui.controller.structure_generation,
     )
     application.processEvents()
+    assert controller.restarted and controller.scf_status() == "START"
     assert scf_command in _commands(window)
     window.close()
 
