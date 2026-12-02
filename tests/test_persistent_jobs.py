@@ -7,7 +7,7 @@ import os
 from types import SimpleNamespace
 import pytest
 from kkrunner.runs import RunFileState, RunState, FailurePhase, ExecutionMetadata, WorkingDirectory
-from kkrunner.runs.records import RunRecord
+from kkrunner.runs.records import CorruptRunRecord, RunRecord
 from kkrunner.targets import SshTarget
 from kkrunner.backends import BackendConfig
 from kkrunner.files import FileManifest, FileEntry, FileVersion, OutputFiles
@@ -100,7 +100,7 @@ def test_download_retry_is_explicit_and_independent_of_execution():
     assert not PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.EXECUTION, return_code=1)).can_retry_download
 
 
-def test_source_tracks_authoritative_changes(make_job_source):
+def test_source_tracks_authoritative_changes(make_job_source, tmp_path):
     initial = record()
     store = Store(initial)
     source = make_job_source(SimpleNamespace(store=store))
@@ -109,9 +109,31 @@ def test_source_tracks_authoritative_changes(make_job_source):
     source.subscribe(updates.append)
     store.current = record(RunState.FINISHED)
     source.job_changed(initial.id)
-    assert updates == [initial.id]
+    assert updates == [(initial.id,)]
     assert store.calls == [initial.id]
     assert source.jobs()[0].state == "finished"
+
+    other = record()
+    other.id = "run-2"
+    records, errors = [other], []
+
+    def runs(*, on_error):
+        for error in errors:
+            on_error(error)
+        return tuple(records)
+
+    store.runs = runs
+    source.reload()
+    assert len(updates) == 2 and set(updates[-1]) == {initial.id, other.id}
+    assert source.jobs()[0].id == other.id
+    errors.append(CorruptRunRecord(tmp_path / "unreadable.json", "invalid"))
+    source.reload()
+    assert updates[-1] == () and source.history_warning
+    source.reload()
+    assert len(updates) == 3
+    errors.clear()
+    source.reload()
+    assert updates[-1] == () and source.history_warning is None and len(updates) == 4
 
 
 def test_attach_and_load_delegate_to_backend_api(monkeypatch, make_job_source):
@@ -344,7 +366,7 @@ def test_one_source_routes_equal_run_ids_to_their_own_store(tmp_path, monkeypatc
     record = session.store.update(record, lambda current: replace(current, state=RunState.RUNNING,
                                     updated_at=datetime.now(timezone.utc).isoformat()))
     assert source.job_changed(record).id == f"session/{same}"
-    assert changes == [f"session/{same}"]
+    assert changes == [(f"session/{same}",)]
     assert source.job(same).state == "new"
     calls = []
     monkeypatch.setattr(module, "attach_project_run",

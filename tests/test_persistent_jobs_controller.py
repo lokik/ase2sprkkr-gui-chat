@@ -78,14 +78,14 @@ class _Source:
     def publish(self, job: PersistentJob) -> None:
         self._jobs[job.id] = job
         for listener in tuple(self.listeners):
-            listener(job.id)
+            listener((job.id,))
 
     def job_changed(self, job_id):
         self.job_changed_calls.append(job_id)
         job = self.job(job_id)
         if job is not None:
             for listener in tuple(self.listeners):
-                listener(job_id)
+                listener((job_id,))
         return job
 
     def refresh(self):
@@ -316,18 +316,22 @@ def test_launch_cannot_replace_existing_monitor(monkeypatch, attached):
     assert second.show_calls == 0
 
 
-def test_source_change_upserts_job_in_all_bound_views():
-    source = _Source((_job("first"),))
+def test_source_batch_updates_all_bound_views():
+    source = _Source((_job("first"), _job("second")))
     controller = PersistentJobsController(source)
-    first = _view()
-    second = _view()
-    controller.bind_view(first)
-    controller.bind_view(second)
+    views = (_view(), _view())
+    changes = []
+    for view in views:
+        controller.bind_view(view)
+        view.membershipChanged.connect(lambda: changes.append(True))
 
-    source.publish(_job("second", updated_at="2026-10-14T09:00:00+00:00"))
+    source._jobs = {job.id: job for job in (_job("second", state="finished"), _job("third"))}
+    for listener in source.listeners:
+        listener(("first", "second", "third"))
 
-    assert {job.id for job in first.all_jobs} == {"first", "second"}
-    assert {job.id for job in second.all_jobs} == {"first", "second"}
+    for view in views:
+        assert {job.id: job.state for job in view.all_jobs} == {"second": "finished", "third": "running"}
+    assert changes == [True, True]
 
 
 def test_destroyed_view_is_removed_from_controller_registry():
@@ -465,7 +469,7 @@ def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypa
         calls.append((job_id, force))
         source._jobs.pop(job_id)
         for listener in tuple(source.listeners):
-            listener(job_id)
+            listener((job_id,))
 
     source.forget = forget
     controller = PersistentJobsController(source)
@@ -1089,7 +1093,7 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     assert {job.id for job in view.all_jobs} == {same}
     assert view.all_jobs[0].state == "running"
     assert source.job(f"session/{same}").state == "failed"
-    controller.refresh_view(view)
+    controller.refresh_views(view)
     assert {job.id for job in view.all_jobs} == {same}
     view.close()
 
@@ -1172,9 +1176,9 @@ def test_selected_result_is_invalidated_by_result_revision_not_metadata_refresh(
     monkeypatch.setattr(view.result_widget, "set_result", displayed.append)
     result = ResultPresentation(result_id=None)
     view.set_result(job.id, result)
-    view.update_job(replace(job, updated_at="2026-12-01T10:00:00+00:00"))
+    view.update_jobs({job.id: replace(job, updated_at="2026-12-01T10:00:00+00:00")})
     assert displayed == [result]
-    view.update_job(replace(job, return_code=7))
+    view.update_jobs({job.id: replace(job, return_code=7)})
     assert displayed == [result, None]
     view.set_result(job.id, result)
     view.set_jobs((job,))
