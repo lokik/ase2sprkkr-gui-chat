@@ -51,7 +51,7 @@ def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, de
         assert request.atoms is controller.atoms
         assert request.state_id == controller.state_id
         assert request.directory == (directory or "")
-        assert request.input_parameters is not edited
+        assert request.input_parameters is edited
         assert request.input_parameters is not workspace_input
         assert request.input_parameters.definition_name.upper() == definition
         assert request.input_parameters.task_name.lower() == task

@@ -312,7 +312,7 @@ def _one_off_task_request(
         )
         return None
     try:
-        return controller.create_calculation_request(parameters, restart_scf=restart_scf)
+        return controller.create_calculation_request(owned_parameters=parameters, restart_scf=restart_scf)
     except CalculationNotReady:
         return None
 

@@ -53,7 +53,7 @@ def test_guided_task_keeps_expert_workspace_inputs_untouched(
     assert request.atoms is controller.atoms
     assert request.state_id == controller.state_id
     assert request.input_parameters.task_name.lower() == "dos"
-    assert request.input_parameters is not params
+    assert request.input_parameters is params
     assert controller.input_parameters is expert
     assert controller.input_parameters_generation == baseline
     assert controller.has_unsaved_input_parameters is dirty
@@ -82,7 +82,7 @@ def test_recomputed_guided_result_stays_out_of_workspace(monkeypatch, tmp_path):
             return self.DialogCode.Accepted
 
         def parameters(self):
-            return params
+            return params.copy(copy_values=True)
 
     monkeypatch.setattr(calculation_flow, "GuidedInputParametersDialog", GuidedDialog)
     captured = {}
