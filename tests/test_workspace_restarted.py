@@ -79,16 +79,16 @@ def test_only_active_scf_result_with_new_potential_clears_restart_override():
     new_atoms = _scf_atoms()
 
     for task, atoms in (("SCF", None), ("DOS", new_atoms)):
-        adoption = controller.adopt_calculation_result(_loaded_result(task, atoms), request=request)
+        adoption = controller.adopt_result(_loaded_result(task, atoms), request=request)
         assert not adoption.workspace_updated
         assert controller.restarted
         assert not controller.is_scf_converged()
 
-    adoption = controller.adopt_external_result(_loaded_result("DOS", new_atoms))
+    adoption = controller.adopt_result(_loaded_result("DOS", new_atoms))
     assert not adoption.workspace_updated
     assert controller.restarted
 
-    adoption = controller.adopt_calculation_result(_loaded_result("SCF", new_atoms), request=request)
+    adoption = controller.adopt_result(_loaded_result("SCF", new_atoms), request=request)
     assert adoption.workspace_updated
     assert controller.atoms is new_atoms
     assert not controller.restarted

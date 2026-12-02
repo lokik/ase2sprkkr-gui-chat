@@ -86,7 +86,7 @@ def test_result_loading_uses_only_manifest_stdout(tmp_path):
     result.file_manifest = capture_local_manifest(FileManifest.from_declarations(output_file=output))
     loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.stdout is result.file_manifest.outputs.stdout
-    record = WorkspaceController().adopt_external_result(loaded).record
+    record = WorkspaceController().adopt_result(loaded).record
     assert record.output_path == output
     assert record.directory == str(tmp_path)
 
@@ -110,7 +110,7 @@ def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace
         WorkspaceState(atoms=original_atoms, potential_path="Cu.pot")
     )
 
-    adoption = controller.adopt_external_result(load_result_file(output))
+    adoption = controller.adopt_result(load_result_file(output))
 
     assert adoption.loaded.potential_path == missing.resolve()
     assert isinstance(adoption.loaded.potential_error, OSError)
@@ -200,7 +200,7 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     assert loaded.source_dependencies[0][1] is host_version
 
     controller = WorkspaceController(WorkspaceState())
-    record = controller.adopt_external_result(loaded).record
+    record = controller.adopt_result(loaded).record
     state = controller.result_store.state_for_result(record)
     assert state.potential_path == str(cluster)
     assert state.source_dependencies == loaded.source_dependencies
@@ -336,7 +336,7 @@ def test_import_rejects_structure_changed_after_worker_read(tmp_path, native_out
     )
     controller = WorkspaceController()
     potential.write_text("later version")
-    adoption = controller.adopt_external_result(loaded)
+    adoption = controller.adopt_result(loaded)
     assert adoption.loaded.atoms is None and adoption.loaded.potential_error is not None
     assert controller.result_store.state_for_result(adoption.record) is None
 
@@ -358,7 +358,7 @@ def test_import_preserves_preparsed_potential_version(tmp_path, native_output_re
         parsed_potential_version=version,
     )
     controller = WorkspaceController()
-    adoption = controller.adopt_external_result(loaded)
+    adoption = controller.adopt_result(loaded)
     assert adoption.loaded is loaded
     state = controller.result_store.state_for_result(adoption.record)
     assert state.potential_version is version
@@ -376,7 +376,7 @@ def test_import_uses_manifest_stdout_at_publication(tmp_path, monkeypatch):
     output.write_text("replacement")
     controller = WorkspaceController()
     with pytest.raises(result_loading_module.OutputVersionChanged):
-        controller.adopt_external_result(loaded)
+        controller.adopt_result(loaded)
     assert not controller.result_store.results
 
 
@@ -397,7 +397,7 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
 
     def adopt():
         version = FileVersion.capture(pot)
-        return controller.adopt_external_result(LoadedResult(
+        return controller.adopt_result(LoadedResult(
             result=result, potential_path=pot,
             atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
             potential_error=None

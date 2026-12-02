@@ -64,7 +64,7 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
 
     for result in results:
         request = controller.create_calculation_request()
-        adoption = controller.adopt_calculation_result(_loaded(result), request=request)
+        adoption = controller.adopt_result(_loaded(result), request=request)
         assert not adoption.workspace_updated
 
     controller.replace_input_parameters(_Parameters(2))
@@ -82,7 +82,7 @@ def test_external_result_is_recorded_without_replacing_workspace(tmp_path):
     external_atoms = Atoms("Fe")
     external = _result("scf")
 
-    adoption = controller.adopt_external_result(
+    adoption = controller.adopt_result(
         _loaded(
             external,
             atoms=external_atoms,
@@ -107,7 +107,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
 
     result_b = _result("scf")
     atoms_b = Atoms("Fe")
-    adoption_b = controller.adopt_calculation_result(
+    adoption_b = controller.adopt_result(
         _loaded(result_b, atoms=atoms_b, potential_path=tmp_path / "pb.pot_new"),
         request=request_b,
     )
@@ -117,7 +117,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
     request_c = controller.create_calculation_request()
     result_c = _result("scf")
     atoms_c = Atoms("Fe")
-    adoption_c = controller.adopt_calculation_result(
+    adoption_c = controller.adopt_result(
         _loaded(result_c, atoms=atoms_c, potential_path=tmp_path / "pc.pot_new"),
         request=request_c,
     )
@@ -128,7 +128,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
 
     result_a = _result("scf")
     atoms_a = Atoms("Fe")
-    adoption_a = controller.adopt_calculation_result(
+    adoption_a = controller.adopt_result(
         _loaded(result_a, atoms=atoms_a, potential_path=tmp_path / "pa.pot_new"),
         request=request_a,
     )
@@ -166,7 +166,7 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     assert controller.potential_path == "p0.pot"
 
     late_result = _result("scf")
-    late = controller.adopt_calculation_result(
+    late = controller.adopt_result(
         _loaded(late_result, atoms=Atoms("Fe"), potential_path=tmp_path / "old.pot_new"),
         request=old_request,
     )
@@ -179,7 +179,7 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
 
     new_request = controller.create_calculation_request()
     new_result = _result("scf")
-    new = controller.adopt_calculation_result(
+    new = controller.adopt_result(
         _loaded(new_result, atoms=Atoms("Fe"), potential_path=tmp_path / "new.pot_new"),
         request=new_request,
     )

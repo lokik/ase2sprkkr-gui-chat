@@ -88,7 +88,7 @@ def test_file_backed_calculation_result_and_restoration_are_not_unsaved_edits(tm
     potential = tmp_path / "Fe.pot"
     potential.write_text("available potential", encoding="utf-8")
 
-    adoption = controller.adopt_calculation_result(
+    adoption = controller.adopt_result(
         _calculation_result(Atoms("Fe"), potential), request=request
     )
 

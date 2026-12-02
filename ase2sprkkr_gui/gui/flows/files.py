@@ -303,7 +303,7 @@ def _import_outputs(controller, recent_files, parent, paths, *, cache=None, fold
         with controller.batch_external_results():
             for path, result in loaded:
                 try:
-                    adoption = controller.adopt_external_result(result, select_result=True)
+                    adoption = controller.adopt_result(result, select_result=True)
                 except Exception as exc:  # independent outputs need not block the batch
                     failures.append((path.name, str(exc)))
                     continue
@@ -471,10 +471,10 @@ def _adopt_output(controller, loaded, companion):
     with controller.batch_external_results():
         if companion is not None:
             try:
-                controller.adopt_external_result(companion)
+                controller.adopt_result(companion)
             except Exception:  # optional import never blocks primary result
                 pass
-        return controller.adopt_external_result(loaded, select_result=True)
+        return controller.adopt_result(loaded, select_result=True)
 
 
 def load_output(

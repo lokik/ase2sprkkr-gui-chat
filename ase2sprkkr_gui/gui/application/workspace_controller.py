@@ -810,78 +810,69 @@ class WorkspaceController(QObject):
         elif selected_id is not None:
             self.resultSelectionRequested.emit(selected_id)
 
-    def adopt_external_result(
+    def adopt_result(
         self,
         loaded: LoadedResult,
         *,
+        request: CalculationRequest | None = None,
         select_result: bool = False,
     ) -> ResultAdoption:
-        """Record an imported result without implicitly replacing the workspace."""
-        # Worker and GUI publication are separate phases: neither the
-        # parsed stdout nor its structure dependencies may have changed.
-        stdout = loaded.stdout
-        output_path = Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
-        if stdout is not None and stdout.version is not None:
-            require_output_version_current(output_path, stdout.version)
-        for path, version in (
-            ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_dependencies
-        ):
-            if version is None or loaded.atoms is None:
-                continue
-            try:
-                require_potential_version_current(path, version)
-            except PotentialVersionChanged as exc:
-                # Keep the stdout history, but not a structure assembled from
-                # stale bytes. Do not re-snapshot the now overwritten POTFIL.
-                loaded = replace(loaded, atoms=None, potential_error=exc)
-                break
-        previous_count = len(self._results)
-        record = self._results.add_result(
-            loaded.result,
-            imported=True,
-            input_state_id=None,
-            output_atoms=loaded.atoms,
-            input_parameters=loaded.input_parameters,
-            directory=str(output_path.parent) if output_path is not None else None,
-            potential_path=loaded.potential_path,
-            persistent_ref=loaded.persistent_ref,
-            source_dependencies=loaded.source_dependencies,
-            output_potential_version=loaded.parsed_potential_version,
-        )
-        self._notify_external_result(
-            len(self._results) != previous_count,
-            record.id if select_result else None,
-        )
-        return ResultAdoption(loaded, record)
+        """Publish an imported result or a result with captured launch provenance."""
+        if request is None:
+            # Worker and GUI publication are separate phases: neither the
+            # parsed stdout nor its structure dependencies may have changed.
+            stdout = loaded.stdout
+            output_path = Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
+            if stdout is not None and stdout.version is not None:
+                require_output_version_current(output_path, stdout.version)
+            for path, version in (
+                ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_dependencies
+            ):
+                if version is None or loaded.atoms is None:
+                    continue
+                try:
+                    require_potential_version_current(path, version)
+                except PotentialVersionChanged as exc:
+                    # Keep the stdout history, but not a structure assembled from
+                    # stale bytes. Do not re-snapshot the now overwritten POTFIL.
+                    loaded = replace(loaded, atoms=None, potential_error=exc)
+                    break
+            previous_count = len(self._results)
+            state_id = None
+            parameters = loaded.input_parameters
+            directory = str(output_path.parent) if output_path is not None else None
+        else:
+            state_id = request.state_id
+            if (source := request.file_source) is not None:
+                path, version = source.versions[0]
+                _, state_id = self._results.new_structure_state(
+                    source.potential.atoms,
+                    potential_path=str(path),
+                    potential_version=version,
+                    source_dependencies=source.versions[1:],
+                )
+            parameters = request.input_parameters
+            directory = request.directory
 
-    def adopt_calculation_result(
-        self,
-        loaded: LoadedResult,
-        *,
-        request: CalculationRequest,
-    ) -> ResultAdoption:
-        """Record a launched result against its exact captured provenance."""
-        state_id = request.state_id
-        if (source := request.file_source) is not None:
-            path, version = source.versions[0]
-            _, state_id = self._results.new_structure_state(
-                source.potential.atoms,
-                potential_path=str(path),
-                potential_version=version,
-                source_dependencies=source.versions[1:],
-            )
         record = self._results.add_result(
             loaded.result,
+            imported=request is None,
             input_state_id=state_id,
-            input_parameters=request.input_parameters,
-            directory=request.directory,
+            input_parameters=parameters,
+            directory=directory,
             persistent_ref=loaded.persistent_ref,
-            restart_scf=request.restart_scf,
+            restart_scf=request.restart_scf if request is not None else False,
             potential_path=loaded.potential_path,
             output_atoms=loaded.atoms,
             output_potential_version=loaded.parsed_potential_version,
             source_dependencies=loaded.source_dependencies,
         )
+        if request is None:
+            self._notify_external_result(
+                len(self._results) != previous_count,
+                record.id if select_result else None,
+            )
+            return ResultAdoption(loaded, record)
 
         workspace_updated = False
         current = self.structure_state

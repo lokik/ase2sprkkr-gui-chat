@@ -38,7 +38,7 @@ def test_workspace_restart_is_snapshotted_into_request_and_result(tmp_path):
     request = controller.create_calculation_request()
     assert request.restart_scf is True
 
-    adoption = controller.adopt_calculation_result(
+    adoption = controller.adopt_result(
         LoadedResult(
             result=SimpleNamespace(task_name="DOS", produces_potential=False),
             potential_path=None,

@@ -35,7 +35,7 @@ def _fresh_import(tmp_path, monkeypatch):
     result_loading.ResultLoader().associate_result(result)
     loaded = result_loading.load_result(result, fallback_directory=tmp_path)
     controller = WorkspaceController()
-    record = controller.adopt_external_result(loaded).record
+    record = controller.adopt_result(loaded).record
     assert record is not None
     return controller, record, loaded, potential, reads
 
@@ -71,7 +71,7 @@ def test_host_dependency_checked_on_reuse(tmp_path, monkeypatch):
     loaded = replace(loaded, source_dependencies=((host, host_version),))
     # A new import records both the parsed potential and the host dependency.
     new_controller = WorkspaceController()
-    new_record = new_controller.adopt_external_result(loaded).record
+    new_record = new_controller.adopt_result(loaded).record
     host.write_text("overwritten host with new content", encoding="utf-8")
     with pytest.raises(PotentialVersionChanged, match="changed"):
         new_controller.use_result_state(new_record.id, reusable_loaded=loaded)

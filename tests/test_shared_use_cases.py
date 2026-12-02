@@ -105,7 +105,7 @@ def test_run_calculation_does_not_hide_result_adoption_errors(
 
     monkeypatch.setattr(
         controller,
-        "adopt_calculation_result",
+        "adopt_result",
         broken_adoption,
     )
 
