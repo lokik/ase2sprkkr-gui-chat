@@ -416,8 +416,12 @@ def test_expert_input_supports_independent_save_and_calculation_reason(monkeypat
     assert dialog.save_btn.isEnabled()
     validated = []
     monkeypatch.setattr(expert_input, "validate_setup", validated.append)
-    dialog.session.set_value(("SCF", "MIX"), 0.123)
-    assert validated == [dialog.session.working_parameters]
+    original = dialog.dataset_editor.edit.text()
+    dialog.session.set_value(("CONTROL", "DATASET"), "new-dataset")
+    assert dialog.dataset_editor.edit.text() == "new-dataset"
+    dialog.session.undo_stack.undo()
+    assert dialog.dataset_editor.edit.text() == original
+    assert len(validated) == 2 and validated[-1] is dialog.session.working_parameters
     validated.clear()
     monkeypatch.setattr(dialog, "_commit_pending", lambda: True)
     dialog._on_ok()

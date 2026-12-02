@@ -152,13 +152,13 @@ class _ReplaceParametersCommand(QUndoCommand):
         self._session.historyApplied.emit(paths, self.source_page, indices)
 
     def undo(self) -> None:
-        self._session._install(self._before, self.path, reset=True)
+        self._session._install(self._before, self.changes, reset=True)
         self._notify_navigation()
 
     def redo(self) -> None:
         self._session._install(
             self._after,
-            self.path,
+            self.changes,
             reset=not self._first_redo or self.path is None,
         )
         # QUndoStack.push() calls redo too. Ordinary edits must not navigate.
@@ -170,9 +170,8 @@ class _ReplaceParametersCommand(QUndoCommand):
 class InputParametersSession(QObject):
     """Own an isolated working copy and its undo/redo history."""
 
-    valueChanged = pyqtSignal(object)
-    parametersReplaced = pyqtSignal()
     editApplied = pyqtSignal(object, bool)  # changed paths, discard all drafts
+    parametersReplaced = pyqtSignal()  # after synchronous editor refresh
     modifiedChanged = pyqtSignal(bool)
     historyApplied = pyqtSignal(object, object, object)
 
@@ -440,19 +439,16 @@ class InputParametersSession(QObject):
     def _install(
         self,
         snapshot: _SessionSnapshot,
-        path: InputParameterPath | None,
+        changes: Iterable[InputParameterPath],
         *,
         reset: bool = False,
     ) -> None:
         """Install an immutable-by-convention snapshot and notify all editors."""
         # Snapshots placed on the undo stack are never mutated: every user edit
         # starts from a fresh copy. Reusing the snapshot here is therefore safe.
-        changes = tuple(_changed_values(self._working, snapshot.parameters))
         self._working = snapshot.parameters
         self._dormant = snapshot.dormant
-        self.editApplied.emit(changes, reset)
-        if path is not None:
-            self.valueChanged.emit(path)
+        self.editApplied.emit(tuple(changes), reset)
         self.parametersReplaced.emit()
         modified = self.is_modified()
         if modified != self._modified:
