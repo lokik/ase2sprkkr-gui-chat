@@ -1,7 +1,7 @@
 """Three-pane browser for projects, persistent runs, and results."""
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import Future
 
@@ -69,7 +69,6 @@ class ProjectBrowserDialog(QWidget):
         )
         self._repository = repository
         self._persistent_jobs_controller = persistent_jobs_controller
-        self._projects: tuple[Project, ...] = ()
         self._projects_by_id: dict[str, Project] = {}
         self._selected_project_id: str | None = None
         self._active_project_id = active_project_id
@@ -324,7 +323,6 @@ class ProjectBrowserDialog(QWidget):
             projects = tuple(future.result())
         except BaseException as exc:  # Always settle the loading placeholder.
             error = str(exc)
-            self._projects = ()
             self._projects_by_id = {}
         else:
             error = None
@@ -366,7 +364,6 @@ class ProjectBrowserDialog(QWidget):
         try:
             projects = tuple(self._repository.projects())
         except (ProjectRepositoryError, OSError, ValueError) as exc:
-            self._projects = ()
             self._projects_by_id = {}
             self.project_tree.clear()
             self.project_notice.setText(f"Project repository unavailable: {exc}")
@@ -381,7 +378,6 @@ class ProjectBrowserDialog(QWidget):
         self.set_active_project(self._active_project_id)
 
     def _remember_projects(self, projects: tuple[Project, ...]) -> None:
-        self._projects = projects
         self._projects_by_id = {project.id: project for project in projects}
         if (
             self._active_project_id is not None
@@ -391,16 +387,22 @@ class ProjectBrowserDialog(QWidget):
             self.activeProjectRequested.emit(None)
 
     def _refresh_project_projection(self) -> None:
-        self._populate_project_tree()
-        self._apply_project_selection()
+        members = self._project_members()
+        self._populate_project_tree(members)
+        self._apply_project_selection(members)
         self._refresh_action_availability()
 
-    def _populate_project_tree(self) -> None:
+    def _project_members(self):
+        members = defaultdict(list)
+        for job in self.jobs.all_jobs:
+            project_id = job.project_id if job.project_id in self._projects_by_id else _UNASSIGNED
+            members[project_id].append(job.id)
+        return members
+
+    def _populate_project_tree(self, members) -> None:
         previous = self._selected_project_id
-        counts = Counter(job.project_id if job.project_id in self._projects_by_id else _UNASSIGNED
-                         for job in self.jobs.all_jobs)
         children: dict[str | None, list[Project]] = defaultdict(list)
-        for project in self._projects:
+        for project in self._projects_by_id.values():
             children[project.parent_id].append(project)
         for siblings in children.values():
             siblings.sort(key=lambda project: project.name.casefold())
@@ -412,7 +414,7 @@ class ProjectBrowserDialog(QWidget):
 
             def add_project(project: Project, parent: QTreeWidgetItem | None) -> None:
                 nonlocal selected_item
-                item = QTreeWidgetItem([project.name, str(counts[project.id])])
+                item = QTreeWidgetItem([project.name, str(len(members.get(project.id, ())))])
                 item.setData(0, _PROJECT_ID_ROLE, project.id)
                 item.setToolTip(0, project.id)
                 if parent is None:
@@ -427,8 +429,8 @@ class ProjectBrowserDialog(QWidget):
             for project in children.get(None, ()):
                 add_project(project, None)
 
-            if counts[_UNASSIGNED]:
-                item = QTreeWidgetItem(["Unassigned", str(counts[_UNASSIGNED])])
+            if _UNASSIGNED in members:
+                item = QTreeWidgetItem(["Unassigned", str(len(members[_UNASSIGNED]))])
                 item.setData(0, _PROJECT_ID_ROLE, _UNASSIGNED)
                 self.project_tree.addTopLevelItem(item)
                 if previous == _UNASSIGNED:
@@ -454,28 +456,13 @@ class ProjectBrowserDialog(QWidget):
     ) -> None:
         value = None if current is None else current.data(0, _PROJECT_ID_ROLE)
         self._selected_project_id = None if value is None else str(value)
-        self._apply_project_selection()
+        self._apply_project_selection(self._project_members())
         self._refresh_action_availability()
 
-    def _apply_project_selection(self) -> None:
-        if self._closed:
-            return
-        project_id = self._selected_project_id
-        if project_id is None:
-            refs = ()
-        elif project_id == _UNASSIGNED:
-            refs = tuple(
-                job.id for job in self.jobs.all_jobs
-                if job.project_id not in self._projects_by_id
-            )
-        else:
-            project = self._projects_by_id.get(project_id)
-            refs = tuple(
-                job.id for job in self.jobs.all_jobs
-                if project is not None and job.project_id == project.id
-            )
-        self.jobs.set_visible_refs(refs)
-        self.project_notice.hide()
+    def _apply_project_selection(self, members) -> None:
+        if not self._closed:
+            self.jobs.set_visible_refs(members.get(self._selected_project_id, ()))
+            self.project_notice.hide()
 
     def _selected_project(self) -> Project | None:
         project_id = self._selected_project_id
@@ -569,7 +556,7 @@ class ProjectBrowserDialog(QWidget):
         project = self._selected_project()
         if project is None:
             return
-        candidates = [item for item in self._projects if item.id != project.id]
+        candidates = [item for item in self._projects_by_id.values() if item.id != project.id]
         labels = ["(root)"] + [
             f"{item.name} [{item.id[:8]}]" for item in candidates
         ]
