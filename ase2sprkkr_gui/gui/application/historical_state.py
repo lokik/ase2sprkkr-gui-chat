@@ -23,21 +23,28 @@ class HistoricalStateResolution:
     new_potential_version: FileVersion | None = None
 
 
-def _state_for_result(store: ResultStore, result_id: int) -> CalculationStateRecord:
-    state = store.state_for_result(store.result(result_id))
-    if state is None:
-        raise ValueError("The selected result has no reusable calculation input.")
-    return state
-
-
 def _require_source_dependencies(state: CalculationStateRecord) -> None:
     for path, version in state.source_dependencies:
         require_potential_version_current(path, version)
 
 
 def _load_state_version(
-    version: FileVersion, state: CalculationStateRecord
+    version: FileVersion, state: CalculationStateRecord, *,
+    reusable_loaded: LoadedResult | None = None,
 ) -> Any:
+    if (
+        version.available
+        and reusable_loaded is not None
+        and reusable_loaded.atoms is not None
+        and reusable_loaded.potential_error is None
+        and reusable_loaded.parsed_potential_version == version
+        and reusable_loaded.potential_path == Path(state.potential_path).expanduser().absolute()
+        and reusable_loaded.source_dependencies == state.source_dependencies
+    ):
+        # Revalidate the exact source at the activation boundary.
+        require_potential_version_current(state.potential_path, version)
+        _require_source_dependencies(state)
+        return reusable_loaded.atoms
     if state.source_dependencies:
         (host_path, host_version), = state.source_dependencies
         host = load_potential_version(host_path, host_version).potential
@@ -47,34 +54,6 @@ def _load_state_version(
     if host is not None:
         return load_potential_version(state.potential_path, version, embedding_host=host)
     return load_potential_version(state.potential_path, version)
-
-
-def _restore_state_atoms(
-    state: CalculationStateRecord, *,
-    reusable_loaded: LoadedResult | None = None,
-) -> Any:
-    version = state.potential_version
-    if (
-        version is not None
-        and version.available
-        and reusable_loaded is not None
-        and reusable_loaded.atoms is not None
-        and reusable_loaded.potential_error is None
-        and reusable_loaded.parsed_potential_version == version
-        and reusable_loaded.potential_path == Path(state.potential_path).expanduser().absolute()
-        and reusable_loaded.source_dependencies == state.source_dependencies
-    ):
-        # The loader verified these atoms against the very same file version.
-        # Still reject a modification made after parsing / during publication.
-        require_potential_version_current(state.potential_path, version)
-        _require_source_dependencies(state)
-        return reusable_loaded.atoms
-    if version is not None and version.available:
-        return _load_state_version(version, state)
-    if state.structure_snapshot is not None:
-        _require_source_dependencies(state)
-        return state.structure_snapshot.to_atoms()
-    raise ValueError("The selected result no longer has a reusable calculation input.")
 
 
 def resolve_historical_state(
@@ -93,12 +72,19 @@ def resolve_historical_state(
     supplies its new version for child creation at the controller's mutation
     boundary. None means the approved input is already active.
     """
-    state = _state_for_result(store, result_id)
+    state = store.state_for_result(store.result(result_id))
+    if state is None:
+        raise ValueError("The selected result has no reusable calculation input.")
     if expected_potential is None:
-        return HistoricalStateResolution(
-            atoms=_restore_state_atoms(state, reusable_loaded=reusable_loaded),
-            state=state,
-        )
+        version = state.potential_version
+        if version is not None and version.available:
+            atoms = _load_state_version(version, state, reusable_loaded=reusable_loaded)
+        elif state.structure_snapshot is not None:
+            _require_source_dependencies(state)
+            atoms = state.structure_snapshot.to_atoms()
+        else:
+            raise ValueError("The selected result no longer has a reusable calculation input.")
+        return HistoricalStateResolution(atoms, state)
 
     if state.potential_path is None:
         raise ValueError("The selected result has no reusable potential.")
@@ -124,7 +110,7 @@ def resolve_historical_state(
             source_dependencies=state.source_dependencies,
         )
 
-    atoms = _load_state_version(expected_version, target_state or state)
+    atoms = _load_state_version(expected_version, target_state or state, reusable_loaded=reusable_loaded)
     return HistoricalStateResolution(
         atoms=atoms,
         state=target_state or state,
