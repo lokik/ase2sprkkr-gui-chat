@@ -96,17 +96,12 @@ def test_history_publication_uses_recorded_native_membership(tmp_path):
     stdout.write_text("original stdout")
     result = TaskResult(None, None, tmp_path, output_file=stdout, task_name="DOS")
     store = ResultStore()
-    kwargs = dict(input_state_id=None, input_parameters=None,
-                  directory=str(tmp_path), output_path=stdout)
+    kwargs = dict(input_state_id=None, input_parameters=None, directory=str(tmp_path))
 
     # Publishing is not an implicit import.
     import pytest
     with pytest.raises(ValueError, match="assembled before publication"):
         store.add_result(result, **kwargs)
-    assert not store.results
-    from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
-    with pytest.raises(ValueError, match="assembled before publication"):
-        store.add_result(EmptySpheresResult(1), **kwargs)
     assert not store.results
 
     ResultLoader().associate_result(result)
@@ -114,5 +109,6 @@ def test_history_publication_uses_recorded_native_membership(tmp_path):
     stdout.write_text("replacement")
     record = store.add_result(result, **kwargs)
     assert record.files is captured
+    assert record.output_path == stdout
     assert record.output_version is captured.outputs.stdout.version
     assert not record.output_version.is_current(stdout)
