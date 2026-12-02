@@ -109,16 +109,12 @@ class StructureState:
 
     def scf_status(self) -> str | None:
         """Return the effective SCFSTATUS of the active structure state."""
-        atoms = self.atoms
-        if atoms is None:
-            return None
-        if self.restarted:
+        if self.atoms is not None and self.restarted:
             return "START"
-        if not isinstance(atoms, SPRKKRAtoms):
+        potential = self.potential
+        if potential is None:
             return None
-        if not atoms.has_potential():
-            return None
-        status = atoms.potential.SCF_INFO.SCFSTATUS()
+        status = potential.SCF_INFO.SCFSTATUS()
         if status is None:
             return None
         status = str(status).strip().upper()
@@ -126,12 +122,8 @@ class StructureState:
 
     def is_scf_converged(self) -> bool:
         """Return convergence of the active structure potential only."""
-        if self.restarted:
-            return False
-        atoms = self.atoms
-        if atoms is None:
-            return False
-        return isinstance(atoms, SPRKKRAtoms) and atoms.sprkkr_is_scf_converged()
+        return (not self.restarted and isinstance(self.atoms, SPRKKRAtoms)
+                and self.atoms.sprkkr_is_scf_converged())
 
     def has_vacuum_sites(self) -> bool:
         if self.atoms is None:

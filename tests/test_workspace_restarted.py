@@ -8,7 +8,7 @@ from ase2sprkkr import Potential, SPRKKRAtoms
 from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr_gui.gui.application.workspace import StructureState, WorkspaceState
+from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import (
     DocumentChange,
     WorkspaceController,
@@ -60,6 +60,7 @@ def test_restart_or_structure_edit_overrides_native_convergence(edit):
     controller = WorkspaceController(WorkspaceState(atoms=atoms))
     assert controller.scf_status() == "CONVERGED"
     assert controller.is_scf_converged()
+    assert controller.structure_change_requires_scf_restart()
     previous_state_id = controller.state_id
     generation = controller.structure_generation
     if edit:
@@ -72,6 +73,7 @@ def test_restart_or_structure_edit_overrides_native_convergence(edit):
     assert controller.restarted
     assert controller.scf_status() == "START"
     assert not controller.is_scf_converged()
+    assert not controller.structure_change_requires_scf_restart()
     assert controller.state_id != previous_state_id
 
 
@@ -94,7 +96,7 @@ def test_only_active_scf_result_with_new_potential_clears_restart_override(tmp_p
         assert adoption.record.potential_path == Path("Fe.pot")
         assert controller.atoms is original_atoms
         assert controller.state_id == original_state
-        assert adoption.record in controller.result_store.results_for_state(original_state)
+        assert controller.result_store.latest_result_for_state(original_state) is adoption.record
         assert not adoption.workspace_updated
         assert adoption.record.restart_scf is True
         assert controller.restarted

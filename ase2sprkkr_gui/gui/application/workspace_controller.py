@@ -389,11 +389,7 @@ class WorkspaceController(QObject):
         return _EmptySpheresAction.ADD
 
     def structure_change_requires_scf_restart(self) -> bool:
-        if self.atoms is None or self.restarted:
-            return False
-        if self.is_scf_converged():
-            return True
-        return self.scf_status() not in (None, "START")
+        return self.is_scf_converged() or self.scf_status() not in (None, "START")
 
     def reusable_potential_version(self) -> tuple[Path, FileVersion] | None:
         """Return an exact POTFIL source only for an unedited, file-backed state.
