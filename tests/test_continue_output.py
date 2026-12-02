@@ -233,7 +233,7 @@ def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monk
         events.append(label)
 
     monkeypatch.setattr(file_flows, "load_result_file", read)
-    controller.resultChanged.connect(lambda *_args: check("result"))
+    controller.resultViewChanged.connect(lambda *_args: check("result"))
     controller.structureChanged.connect(lambda *_args: check("structure"))
     recent.changed.connect(lambda: check("history"))
 
