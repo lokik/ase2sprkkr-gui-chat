@@ -331,14 +331,20 @@ class PersistentJobsController(QObject):
 
     def _watch_monitor_window(self, monitor_window: RunMonitorWindow) -> None:
         monitor_window.destroyed.connect(lambda: self._monitor_windows.pop(monitor_window, None))
-        monitor_window.resultReady.connect(lambda result: self._monitor_result(monitor_window, result))
+        monitor_window.resultReady.connect(self._publish_native_result)
         monitor_window.workerSettled.connect(self._resume_previews)
 
-    def _monitor_result(self, window, result):
-        job_id = self._monitor_windows.get(window) or self._runner_job_id(window.runner)
-        job = self._source.job(job_id) if job_id is not None else None
-        if _can_load_result(job):
-            self._publish_result(job, result)
+    @pyqtSlot(object)
+    def _publish_native_result(self, result) -> bool:
+        """Use the producer's record, not the current history to label its result."""
+        if result.run_record is None:
+            return False
+        produced = PersistentJob.from_run_record(result.run_record)
+        current = self._source.job(produced.id)
+        if not _can_load_result(current) or current.result_version != produced.result_version:
+            return False
+        self._publish_result(produced, result)
+        return True
 
     def _resume_previews(self):
         for job_id in {view.selected_persistent_ref for view in self._live_views()
@@ -674,12 +680,11 @@ class PersistentJobsController(QObject):
                 view, lambda: self._source.retry_postprocessing(job.id),
                 title="Retrying Postprocessing", label="Reading preserved calculation results…",
             )
+            if not self._publish_native_result(result):
+                raise RuntimeError("Calculation changed while processing its result.")
         except Exception as exc:  # noqa: BLE001 - application result boundary
             QMessageBox.warning(view, "Postprocessing Failed", str(exc))
             return False
-        current = self._source.job(job.id)
-        if _can_load_result(current):
-            self._publish_result(current, result)
         self._adopt_result(job.id, result, select_result=False)
         return True
 

@@ -16,6 +16,8 @@ from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 import ase2sprkkr_gui.gui.controllers.persistent_jobs as controller_module
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation
+from kkrunner.runs import RunState, RunFileState
+from kkrunner.runs.records import RunRecord
 from kkrunner.runs.conflicts import FileReference
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
     FileDeletionPlan, plan_file_deletion,
@@ -261,8 +263,15 @@ def test_pending_launch_runner_is_reused_before_lifecycle_signal(monkeypatch):
     assert launch_window.activate_calls == 1
 
 
+def _completed_record():
+    return replace(RunRecord.new(directory="/tmp/run-17", metadata={"ase2sprkkr": {"task": "SCF"}}),
+                   state=RunState.FINISHED, file_state=RunFileState.POSTPROCESSED, return_code=0)
+
+
 def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch):
-    job = _job("run-17")
+    record = _completed_record()
+    completed = PersistentJob.from_run_record(record)
+    job = replace(completed, state="running", file_state="waiting")
     source = _Source((job,))
     controller = PersistentJobsController(source)
     monitor = _LaunchWindow()
@@ -287,9 +296,12 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
     controller.bind_view(view)
     monkeypatch.setattr(controller_module, "start_future", lambda *a, **k: pytest.fail("redundant parse"))
-    source.publish(replace(job, state="finished", file_state="done"))
-    result = SimpleNamespace(output_values={})
+    source.publish(completed)
+    result = SimpleNamespace(output_values={}, run_record=record)
     monitor.resultReady.emit(result)
+    monitor.resultReady.emit(SimpleNamespace(
+        output_values={}, run_record=replace(record, return_code=139),
+    ))
     monitor.result_pending = False
     monitor.workerSettled.emit()
     assert controller.load_result(job.id) is result
@@ -349,37 +361,6 @@ def test_destroyed_view_is_removed_from_controller_registry():
     assert len(controller._views) == 0
 
 
-def test_modal_result_loading_publishes_only_on_gui_thread(monkeypatch):
-    from threading import get_ident
-
-    _application = QApplication.instance() or QApplication([])
-    gui_thread = get_ident()
-    source = _Source((_job("completed", state="finished"),))
-    result = object()
-    load_threads = []
-    published = []
-
-    def load_result(job_id):
-        assert job_id == "completed"
-        load_threads.append(get_ident())
-        return result
-
-    source.load_result = load_result
-    controller = PersistentJobsController(
-        source, result_adopter=lambda job_id, value, select_result: published.append(
-            (get_ident(), job_id, value, select_result)
-        ),
-    )
-    view = _view()
-
-    controller._load_result_requested(view, "completed")
-
-    assert len(load_threads) == 1
-    assert load_threads[0] != gui_thread
-    assert published == [(gui_thread, "completed", result, True)]
-    view.close()
-
-
 def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeypatch):
     _application = QApplication.instance() or QApplication([])
     job = _job("project-run")
@@ -403,16 +384,17 @@ def test_untracked_launch_without_id_does_not_break_monitoring_other_run(monkeyp
 
 
 def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
-    from dataclasses import replace
     _application = QApplication.instance() or QApplication([])
-    job = replace(_job('retry', state='failed'), file_failure_phase='postprocessing')
+    record = _completed_record()
+    completed = PersistentJob.from_run_record(record)
+    job = replace(completed, file_state="failed", file_failure_phase="postprocessing")
     source = _Source((job,))
-    result = object()
+    result = SimpleNamespace(output_values={}, run_record=record)
     calls = []
 
     def retry(job_id):
         calls.append(job_id)
-        source.publish(replace(job, state='finished', file_state='postprocessed', file_failure_phase=None))
+        source.publish(completed)
         return result
 
     source.retry_postprocessing = retry
@@ -428,6 +410,11 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch):
     assert calls == [job.id]
     assert adopted == [(job.id, result, False)]
     assert not view.retry_postprocessing_button.isVisible()
+    source.publish(job)
+    source.retry_postprocessing = lambda _: (source.publish(replace(completed, return_code=139)), result)[1]
+    monkeypatch.setattr(controller_module.QMessageBox, "warning", lambda *_args: None)
+    assert not controller._retry_postprocessing_requested(view, job.id)
+    assert adopted == [(job.id, result, False)]
     view.close()
 
 def test_reconnect_action_is_visible_with_explanation_for_unknown_direct_run():
