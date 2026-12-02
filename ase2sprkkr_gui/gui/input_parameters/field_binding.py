@@ -51,16 +51,9 @@ class _SessionBindingBase:
         field_index: int | None = None,
     ) -> Any:
         """Transform the model value in one candidate-copy session transaction."""
-        def operation(candidate: Any) -> None:
-            old_value = self.model_value_from(candidate)
-            self.replace_in(candidate, transform(old_value))
-
-        return self.session.mutate(
-            operation,
-            source_page=self.page_id,
-            path=self.path,
-            field_index=field_index,
-            text=text,
+        return self.mutate(
+            lambda candidate: self._transform_in(candidate, transform),
+            field_index=field_index, text=text,
         )
 
     def value_at(self, path: InputParameterPath) -> Any:
@@ -132,7 +125,7 @@ class SessionFieldBinding(_SessionBindingBase):
     def read(self) -> FieldValue:
         """Return the field value to display without mutating session state."""
         option = self.option
-        complete_value = self.session.value(self.path)
+        complete_value = option(all_values=True)
         explicit = option.is_set()
         return FieldValue(
             complete_value,
@@ -145,9 +138,9 @@ class SessionFieldBinding(_SessionBindingBase):
         """Return this option's logical model value from a parameter snapshot."""
         return resolve_option(parameters, self.path)(all_values=True)
 
-    def replace_in(self, parameters: Any, value: Any) -> None:
-        """Replace this option in a candidate snapshot without opening a transaction."""
-        resolve_option(parameters, self.path).set(value)
+    def _transform_in(self, parameters: Any, transform: Callable[[Any], Any]) -> None:
+        option = resolve_option(parameters, self.path)
+        option.set(transform(option(all_values=True)))
 
 
 class ProjectedFieldBinding(_SessionBindingBase):
@@ -204,10 +197,11 @@ class ProjectedFieldBinding(_SessionBindingBase):
     def model_value_from(self, parameters: Any) -> Any:
         return self._project_value(self.parent.model_value_from(parameters))
 
-    def replace_in(self, parameters: Any, value: Any) -> None:
-        parent_value = self.parent.model_value_from(parameters)
-        replacement = self._replace_value(parent_value, value)
-        self.parent.replace_in(parameters, replacement)
+    def _transform_in(self, parameters: Any, transform: Callable[[Any], Any]) -> None:
+        self.parent._transform_in(
+            parameters,
+            lambda value: self._replace_value(value, transform(self._project_value(value))),
+        )
 
     def read(self) -> FieldValue:
         parent_state = self.parent.read()
@@ -298,9 +292,7 @@ class DraftFieldBinding:
 
 def _copied_sequence(value: Any) -> list[Any]:
     if isinstance(value, np.ndarray):
-        return value.copy().tolist()
-    if isinstance(value, (list, tuple)):
-        return list(value)
+        return value.tolist()
     return list(value)
 
 
@@ -355,7 +347,6 @@ def array_item_binding(
         allows_unset=allows_unset,
         allow_empty=allow_empty,
         read_only=read_only,
-        project_default=lambda value: _project_index(value, index),
     )
 
 
@@ -427,7 +418,7 @@ def sequence_item_binding(
         allows_unset=allows_unset,
         allow_empty=allow_empty,
         read_only=read_only,
-        project_default=project_default or (lambda value: _project_index(value, index)),
+        project_default=project_default,
     )
 
 
@@ -553,7 +544,7 @@ class IndexedFieldBinding(SessionFieldBinding):
 
     def read(self) -> FieldValue:
         option = self.option
-        complete_value = self.session.value(self.path)
+        complete_value = option(all_values=True)
         explicit = option.is_set()
         return FieldValue(
             self.session.display_value(self.path, self.index),
