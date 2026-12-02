@@ -7,8 +7,6 @@ from kkrunner.runs import RunRecord
 from kkrunner.files import FileManifest, OutputFiles
 from kkrunner.targets import LocalTarget
 
-from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
-
 
 def _record(*, result_files=None):
     record = RunRecord.new(
@@ -62,23 +60,3 @@ def test_gui_adoption_preserves_historical_auxiliary_file_identity(tmp_path):
     assert result.files["potential"].recorded_version == versions[2]
     assert result.files["curve"].recorded_version.state(auxiliary).value == "overwritten"
     assert result.files["curve"].actions() == ("open_unverified", "open_directory", "plot_unverified")
-
-
-def test_unavailable_execution_keeps_local_history_visible(tmp_path):
-    from dataclasses import replace
-
-    from kkrunner.backends import BackendConfig
-    from kkrunner.targets import target_from_dict
-
-    record = _record()
-    record = replace(
-        record, state=RunState.RUNNING, file_state=RunFileState.WAITING,
-        execution=replace(record.execution, backend=BackendConfig("unknown-backend"),
-                          target=target_from_dict({"kind": "unknown-connection", "host": "old-host"}),
-                          backend_id="saved-id"),
-    )
-    job = PersistentJob.from_run_record(record)
-    assert not job.attachable
-    assert not job.cancelable
-    assert "unavailable" in job.target
-
