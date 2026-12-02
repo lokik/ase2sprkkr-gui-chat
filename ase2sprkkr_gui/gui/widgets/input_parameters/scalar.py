@@ -107,6 +107,10 @@ class _ScalarValueEditor(ParameterValueEditor):
     def validationChanged(self):
         return self._commit.validationChanged
 
+    @property
+    def error(self) -> str:
+        return self._commit.error
+
     def refresh(self) -> None:
         with QSignalBlocker(self):
             self._show_state(self._read_state())
