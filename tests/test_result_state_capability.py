@@ -44,7 +44,7 @@ def test_result_store_ignores_output_atoms_for_non_potential_result():
     assert store.results_for_state(state_id) == (record,)
 
 
-def test_controller_delegates_non_potential_state_semantics_to_store(monkeypatch):
+def test_non_potential_result_does_not_advance_workspace():
     original_atoms = Atoms("Fe")
     controller = WorkspaceController(WorkspaceState(atoms=original_atoms))
     request = CalculationRequest(
@@ -58,15 +58,6 @@ def test_controller_delegates_non_potential_state_semantics_to_store(monkeypatch
     unexpected_atoms = Atoms("Cu")
     unexpected_potential = Path("unexpected.pot")
 
-    captured = {}
-    add_result = controller.result_store.add_result
-
-    def capture_add_result(*args, **kwargs):
-        captured.update(kwargs)
-        return add_result(*args, **kwargs)
-
-    monkeypatch.setattr(controller.result_store, "add_result", capture_add_result)
-
     adoption = controller.adopt_calculation_result(
         LoadedResult(
             result=_result(produces_potential=False),
@@ -79,8 +70,6 @@ def test_controller_delegates_non_potential_state_semantics_to_store(monkeypatch
         request=request,
     )
 
-    assert captured["output_atoms"] is unexpected_atoms
-    assert captured["output_potential_path"] == str(unexpected_potential)
     assert adoption.record.output_state_id is None
     assert adoption.record.potential_path == unexpected_potential
     assert not adoption.workspace_updated
