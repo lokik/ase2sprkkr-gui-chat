@@ -282,13 +282,17 @@ class InputParametersSession(QObject):
         without installing the candidate; an unchanged candidate adds no command.
         Return whether a command was added. Page/path/index identify the field
         to reveal on undo or redo, not a separate store of parameter values.
-        Full replacement starts with empty dormant state.
+        Full replacement starts with empty dormant state and skips edit plugins.
         """
         candidate = self.result()
         callback(candidate)
-        dormant = {} if reset_dormant else deepcopy(self._snapshot.dormant)
+        dormant = {}
+        if not reset_dormant:
+            dormant = deepcopy(self._snapshot.dormant)
+            for plugin in self._plugins:
+                plugin.apply(self._snapshot.parameters, candidate, dormant)
         return self._push_snapshot(
-            self._prepare_snapshot(candidate, dormant),
+            _SessionSnapshot(candidate, dormant),
             text=text, source_page=source_page, path=path,
             field_index=field_index,
         )
@@ -305,14 +309,14 @@ class InputParametersSession(QObject):
         The effective task may change when one schema represents a task family
         (currently BSFEK/BSFKK). Dormant values are session-only editing state and
         therefore do not belong to a newly loaded/reparsed ``InputParameters``
-        object. A full replacement starts with empty dormant state; undo still
-        restores the complete previous snapshot. Use :meth:`replace_from_session`
+        object. A full replacement preserves the input as supplied, without
+        edit plugins or dormant values; undo restores the previous snapshot. Use :meth:`replace_from_session`
         when importing another editing session whose dormant state is intentionally
         part of the transfer.
         """
         self._check_schema(parameters)
         return self._push_snapshot(
-            self._prepare_snapshot(parameters.copy(copy_values=True), {}),
+            _SessionSnapshot(parameters.copy(copy_values=True), {}),
             text=text, source_page=source_page, path=None,
         )
 
@@ -344,12 +348,6 @@ class InputParametersSession(QObject):
                 f"Expected {expected.upper()} input-parameter schema, "
                 f"got {actual.upper()}."
             )
-
-    def _prepare_snapshot(self, candidate: InputParameters, dormant: dict[DormantKey, Any]) -> _SessionSnapshot:
-        """Apply plugins to owned drafts before publishing an immutable snapshot."""
-        for plugin in self._plugins:
-            plugin.apply(self._snapshot.parameters, candidate, dormant)
-        return _SessionSnapshot(candidate, dormant)
 
     def _push_snapshot(
         self,
