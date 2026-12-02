@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
+from ase import Atoms
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtWidgets import QApplication
 
@@ -30,20 +31,17 @@ def test_commit_pending_applies_unfinished_text_draft(application):
     dialog.close()
 
 
-def test_commit_pending_does_not_materialize_implicit_defaults(application):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    option = dialog.session.option(("SCF", "MIX"))
-    assert not option.is_set()
+def test_untouched_guided_dialog_preserves_defaults_and_leaves_run_identifiers_to_launch(application):
+    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"),
+                                         atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
+    assert not dialog.session.option(("SCF", "MIX")).is_set()
+    assert dialog.session.value(("SCF", "QIONSCL")) is None
 
     assert dialog._commit_pending()
-
     assert not dialog.session.option(("SCF", "MIX")).is_set()
+    assert dialog.session.value(("SCF", "QIONSCL")) is None
     assert not dialog.session.is_modified()
-    dialog.close()
-
-
-def test_guided_dialog_leaves_run_identifiers_to_the_launch_dialog(application):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
+    assert dialog.session.undo_stack.count() == 0
     assert not hasattr(dialog, "dataset_editor")
     assert not dialog.editors_for(("CONTROL", "DATASET"))
     assert not dialog.editors_for(("CONTROL", "ADSI"))
