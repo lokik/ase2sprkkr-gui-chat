@@ -159,12 +159,14 @@ def test_add_result_snapshot_failure_does_not_commit_state_or_result(failing_par
     assert store.result(record.id) is record
 
 
-def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_parameters):
+@pytest.mark.parametrize("produces_potential", (False, True))
+def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_parameters, produces_potential):
     store = ResultStore()
+    result = _result("scf" if produces_potential else "dos", produces_potential=produces_potential)
 
     with pytest.raises(ValueError, match="parameter snapshot failed"):
         store.add_external_result(
-            _result("dos"),
+            result,
             atoms=Atoms("Fe"),
             input_parameters=failing_parameters,
             directory=None,
@@ -176,7 +178,7 @@ def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_
     assert len(store) == 0
 
     record = store.add_external_result(
-        _result("dos"),
+        result,
         atoms=Atoms("Fe"),
         input_parameters=None,
         directory=None,
@@ -185,7 +187,12 @@ def test_add_external_result_snapshot_failure_does_not_commit_structure(failing_
     )
     assert record.id == 1
     assert record.structure_id == 1
-    assert record.input_state_id == 1
+    state = store.state_for_result(record)
+    assert state.id == 1
+    assert state.produced_by_result_id == (record.id if produces_potential else None)
+    assert (record.input_state_id, record.output_state_id) == (
+        (None, 1) if produces_potential else (1, None)
+    )
     assert record.imported
     assert store.imported_results(None) == (record,)
 

@@ -167,10 +167,7 @@ class ResultStore:
     @property
     def results(self) -> tuple[ResultRecord, ...]:
         """Return results newest first."""
-        return tuple(
-            self._results[result_id]
-            for result_id in sorted(self._results, reverse=True)
-        )
+        return tuple(reversed(self._results.values()))
 
     @property
     def structures(self) -> tuple[StructureRecord, ...]:
@@ -199,7 +196,7 @@ class ResultStore:
         """Return native results for one structure in recording order."""
         return tuple(
             record
-            for record in sorted(self._results.values(), key=lambda item: item.id)
+            for record in self._results.values()
             if record.structure_id == structure_id and not record.imported
         )
 
@@ -213,7 +210,7 @@ class ResultStore:
         return self._results[result_id]
 
     def result_for_persistent_ref(self, persistent_ref):
-        return next((record for record in self.results
+        return next((record for record in reversed(self._results.values())
                      if record.persistent_ref == persistent_ref), None)
 
     def state_for_result(self, record: ResultRecord) -> CalculationStateRecord | None:
@@ -268,16 +265,10 @@ class ResultStore:
     ) -> tuple[ResultRecord, ...]:
         """Return one branch in calculation order."""
         return tuple(
-            sorted(
-                (
-                    record
-                    for record in self._results.values()
-                    if record.structure_id == structure_id
-                    and not record.imported
-                    and self.branch_id_for_result(record) == branch_id
-                ),
-                key=lambda record: record.id,
-            )
+            record for record in self._results.values()
+            if record.structure_id == structure_id
+            and not record.imported
+            and self.branch_id_for_result(record) == branch_id
         )
 
     def results_for_state(self, state_id: int) -> tuple[ResultRecord, ...]:
@@ -502,31 +493,18 @@ class ResultStore:
                 "Prepared result no longer matches the store result counter."
             )
         if prepared_state is not None:
-            self._validate_prepared_state(prepared_state)
-            if prepared_state.state.id not in (
-                record.input_state_id,
-                record.output_state_id,
-            ):
-                raise AssertionError(
-                    "Prepared result does not reference its prepared state."
-                )
-
-        if prepared_state is not None:
+            if prepared_state.state.id not in (record.input_state_id, record.output_state_id):
+                raise AssertionError("Prepared result does not reference its prepared state.")
             self._commit_prepared_state(prepared_state)
         self._results[record.id] = record
         self._next_result_id += 1
 
         state_id = record.output_state_id or record.input_state_id
         if record.imported:
-            imported_ids = self._imported_result_ids_by_directory.setdefault(
-                record.directory, []
-            )
-            imported_ids.append(record.id)
+            self._imported_result_ids_by_directory.setdefault(record.directory, []).append(record.id)
         elif state_id is None:
             self._unstructured_result_ids.append(record.id)
-        else:
-            self._result_ids_by_state.setdefault(state_id, []).append(record.id)
-        if record.imported and state_id is not None:
+        if state_id is not None:
             self._result_ids_by_state.setdefault(state_id, []).append(record.id)
 
     def _prepare_result_record(
@@ -648,13 +626,8 @@ class ResultStore:
         produces_state = (
             result.produces_potential and output_atoms is not None
         ) or output_empty_spheres is not _KEEP_EMPTY_SPHERES
-        if produces_state:
-            if structure_id is None:
-                root_empty_spheres = (
-                    None
-                    if output_empty_spheres is _KEEP_EMPTY_SPHERES
-                    else output_empty_spheres
-                )
+        if produces_state or (imported and output_atoms is not None):
+            if input_state is None:
                 if output_atoms is None:
                     raise ValueError("A new structure state requires atoms.")
                 prepared_state = self._prepare_structure_state(
@@ -662,15 +635,12 @@ class ResultStore:
                     potential_path=output_potential_path,
                     potential_version=output_potential_version,
                     source_dependencies=source_dependencies or (),
-                    empty_spheres=root_empty_spheres,
-                    produced_by_result_id=result_id,
+                    empty_spheres=None if output_empty_spheres is _KEEP_EMPTY_SPHERES else output_empty_spheres,
+                    produced_by_result_id=result_id if produces_state else None,
                     potential_source_result_id=potential_source_result_id,
                 )
-                assert prepared_state.structure is not None
-                structure_id = prepared_state.structure.id
+                structure_id = prepared_state.state.structure_id
             else:
-                if input_state is None:
-                    raise ValueError("A derived result requires an input state.")
                 child_potential: str | None | object = output_potential_path
                 if (
                     output_atoms is None
@@ -691,7 +661,10 @@ class ResultStore:
                     produced_by_result_id=result_id,
                     potential_source_result_id=potential_source_result_id,
                 )
-            output_state_id = prepared_state.state.id
+            if produces_state:
+                output_state_id = prepared_state.state.id
+            else:
+                input_state_id = prepared_state.state.id
 
         record = self._prepare_result_record(
             result,
@@ -743,58 +716,21 @@ class ResultStore:
                             files.outputs, captured_at=record.files.outputs.captured_at)):
                         return record
 
-        if atoms is None:
-            return self._add_result(
-                result,
-                structure_id=None,
-                input_state_id=None,
-                input_parameters=input_parameters,
-                directory=directory,
-                persistent_ref=persistent_ref,
-                output_path=output_path,
-                potential_path=potential_path,
-                imported=True,
-            )
-
-        if result.produces_potential:
-            return self._add_result(
-                result,
-                structure_id=None,
-                input_state_id=None,
-                input_parameters=input_parameters,
-                directory=directory,
-                persistent_ref=persistent_ref,
-                output_path=output_path,
-                potential_path=potential_path,
-                output_atoms=atoms,
-                output_potential_path=(str(potential_path) if potential_path else None),
-                output_potential_version=parsed_potential_version,
-                source_dependencies=source_dependencies,
-                imported=True,
-            )
-
-        prepared_state = self._prepare_structure_state(
-            atoms,
-            potential_path=(str(potential_path) if potential_path else None),
-            potential_version=parsed_potential_version,
-            source_dependencies=source_dependencies,
-        )
-        assert prepared_state.structure is not None
-        record = self._prepare_result_record(
+        return self._add_result(
             result,
-            structure_id=prepared_state.structure.id,
-            input_state_id=prepared_state.state.id,
-            output_state_id=None,
+            structure_id=None,
+            input_state_id=None,
             input_parameters=input_parameters,
             directory=directory,
             persistent_ref=persistent_ref,
-            restart_scf=False,
             output_path=output_path,
             potential_path=potential_path,
+            output_atoms=atoms,
+            output_potential_path=str(potential_path) if potential_path is not None else None,
+            output_potential_version=parsed_potential_version,
+            source_dependencies=source_dependencies,
             imported=True,
         )
-        self._commit_result(record, prepared_state=prepared_state)
-        return record
 
     def branch_path(self, record: ResultRecord) -> tuple[int, ...]:
         if record.structure_id is None:
