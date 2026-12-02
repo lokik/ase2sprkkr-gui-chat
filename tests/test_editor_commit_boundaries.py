@@ -18,42 +18,25 @@ def application():
     return QApplication.instance() or QApplication([])
 
 
-def test_editor_commit_reports_explicit_validation_error(application):
+@pytest.mark.parametrize("user_error", [False, True])
+def test_editor_commit_reports_validation_but_propagates_programming_errors(application, user_error):
     widget = QWidget()
     value = {"current": "old"}
 
-    def read_value():
-        return value["current"]
-
     def apply_value(_draft):
-        raise EditorValidationError("invalid user value")
-
-    commit = EditorCommit(widget, read_value, apply_value)
-    value["current"] = "draft"
-
-    assert not commit.commit()
-    assert commit.error == "invalid user value"
-    assert widget.toolTip() == "invalid user value"
-
-
-def test_editor_commit_does_not_hide_apply_programming_error(application):
-    widget = QWidget()
-    value = {"current": "old"}
-
-    def read_value():
-        return value["current"]
-
-    def apply_value(_draft):
+        if user_error:
+            raise EditorValidationError("invalid user value")
         raise RuntimeError("session invariant")
 
-    commit = EditorCommit(widget, read_value, apply_value)
+    commit = EditorCommit(widget, lambda: value["current"], apply_value)
     value["current"] = "draft"
-
-    with pytest.raises(RuntimeError, match="session invariant"):
-        commit.commit()
-
-    assert commit.error == ""
-    assert widget.toolTip() == ""
+    if user_error:
+        assert not commit.commit()
+        assert commit.error == widget.toolTip() == "invalid user value"
+    else:
+        with pytest.raises(RuntimeError, match="session invariant"):
+            commit.commit()
+        assert commit.error == widget.toolTip() == ""
 
 
 def test_editor_commit_does_not_retain_bound_callback_target(application):

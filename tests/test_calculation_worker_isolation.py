@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from ase import Atoms
 from ase2sprkkr.sprkkr.sprkkr_atoms import SPRKKRAtoms
 
@@ -21,51 +23,25 @@ class _Cancellation:
         return True
 
 
-def test_execution_retains_plain_workspace_atoms_without_implicit_promotion(tmp_path):
-    atoms = Atoms("Fe")
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-        )
-    )
+@pytest.mark.parametrize("promoted", [False, True])
+def test_execution_preserves_authoritative_workspace_atoms(tmp_path, promoted):
+    if promoted:
+        atoms = SPRKKRAtoms("Fe2", positions=((0, 0, 0), (1, 0, 0)), symmetry=False)
+        atoms.sites[1].site_type = atoms.sites[0].site_type
+        original_site_type = atoms.sites[0].site_type
+    else:
+        atoms = Atoms("Fe")
+    controller = WorkspaceController(WorkspaceState(atoms=atoms, input_parameters=_Parameters(),
+                                                    directory=str(tmp_path)))
     request = controller.create_calculation_request()
-
     execution = SprkkrExecution(request, _Cancellation())
-    execution_atoms = execution.request.atoms
-
-    assert request.atoms is atoms
-    assert controller.atoms is atoms
     assert execution.request is request
-    assert execution_atoms is atoms
+    assert request.atoms is controller.atoms is atoms
+    if promoted:
+        assert atoms.sites[0].site_type is atoms.sites[1].site_type is original_site_type
+        assert original_site_type.atoms is atoms
+    else:
+        assert type(atoms) is Atoms
+        assert SPRKKRAtoms.sites_array_name not in atoms.arrays
 
-    # Execution is read-only with respect to the published structure;
-    # promotion or detachment belongs to an explicit editing operation.
-    assert type(controller.atoms) is Atoms
-    assert SPRKKRAtoms.sites_array_name not in controller.atoms.arrays
 
-
-def test_execution_retains_authoritative_sprkkr_site_state(tmp_path):
-    atoms = SPRKKRAtoms("Fe2", positions=((0, 0, 0), (1, 0, 0)), symmetry=False)
-    atoms.sites[1].site_type = atoms.sites[0].site_type
-    original_site_type = atoms.sites[0].site_type
-
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-        )
-    )
-    execution = SprkkrExecution(
-        controller.create_calculation_request(),
-        _Cancellation(),
-    )
-    execution_atoms = execution.request.atoms
-
-    assert execution_atoms is atoms
-    assert execution_atoms.sites[0].site_type is execution_atoms.sites[1].site_type
-    assert execution_atoms.sites[0].site_type is original_site_type
-    assert execution_atoms.sites[0].site_type.atoms is atoms
-    assert original_site_type.atoms is atoms

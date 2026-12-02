@@ -1745,6 +1745,13 @@ def test_multiselection_occupation_restore_and_include_exclude_keep_all_rows():
     dialog.occupation.restore_btn.click()
     assert dialog.draft.entries[HostSite(0, (0, 0, 0))].occupation == {"Cu": 1.}
     assert dialog.draft.entries[HostSite(1, (0, 0, 0))].occupation == {"Ni": 1.}
+    dialog._undo()
+    assert all(entry.occupation == {"Co": 1.} for entry in dialog.draft.entries.values())
+    assert dialog._selected_sites == selected
+    dialog._undo()
+    assert not dialog.draft.entries
+    assert len(dialog.sites.selectionModel().selectedRows()) == 2
+    dialog._include()
     dialog._exclude()
     assert not dialog.draft.entries
     assert dialog._selected_sites == selected

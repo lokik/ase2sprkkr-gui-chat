@@ -36,6 +36,8 @@ def test_commit_pending_does_not_materialize_implicit_defaults(application):
         "scf", InputParameters.create("scf"),
         atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
     )
+    assert not dialog.editors_for(("CONTROL", "DATASET"))
+    assert not dialog.editors_for(("CONTROL", "ADSI"))
     assert dialog.session.value(("SCF", "QIONSCL")) is None
     option = dialog.session.option(("SCF", "MIX"))
     assert not option.is_set()
@@ -48,8 +50,3 @@ def test_commit_pending_does_not_materialize_implicit_defaults(application):
     dialog.close()
 
 
-def test_guided_dialog_leaves_run_identifiers_to_the_launch_dialog(application):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    assert not dialog.editors_for(("CONTROL", "DATASET"))
-    assert not dialog.editors_for(("CONTROL", "ADSI"))
-    dialog.close()

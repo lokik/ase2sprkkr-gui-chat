@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from io import BytesIO
 import pickle
-from threading import Event, Thread
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -37,12 +37,8 @@ def test_top_level_mapping_reports_ready_once():
     window.emit_map(window)
     window.emit_map(window)
     assert notifications == [True]
-
-
-def test_already_mapped_window_reports_ready():
-    window = FakeWindow(mapped=True)
-    notifications = []
-    ase_gui._notify_when_mapped(window, lambda: notifications.append(True))
+    notifications.clear()
+    ase_gui._notify_when_mapped(FakeWindow(mapped=True), lambda: notifications.append(True))
     assert notifications == [True]
 
 
@@ -54,9 +50,6 @@ class CapturedStdin(BytesIO):
 
 def test_launch_uses_stdin_and_waits_for_child_mapping(monkeypatch):
     started = Event()
-    signal = Event()
-    finished = Event()
-    received = []
 
     class FakePopen:
         def __init__(self, argv, *, stdin, stdout):
@@ -86,27 +79,19 @@ def test_launch_uses_stdin_and_waits_for_child_mapping(monkeypatch):
     assert pickle.loads(instances[0].stdin.payload).get_chemical_symbols() == ["Fe"]
 
 
-def test_launch_reports_startup_error(monkeypatch):
+@pytest.mark.parametrize("startup_error", [False, True])
+def test_launch_reports_startup_error_or_child_crash(monkeypatch, startup_error):
     class FakePopen:
         def __init__(self, *args, **kwargs):
             self.stdin = CapturedStdin()
-            self.stdout = BytesIO((ase_gui._ERROR + "TclError: no display\n").encode())
+            message = ase_gui._ERROR + "TclError: no display\n" if startup_error else ""
+            self.stdout = BytesIO(message.encode())
+
         def wait(self):
-            return 1
+            return 1 if startup_error else -11
 
     monkeypatch.setattr(ase_gui.subprocess, "Popen", FakePopen)
-    with pytest.raises(RuntimeError, match="TclError: no display"):
+    with pytest.raises(RuntimeError, match="TclError: no display" if startup_error else "exit status -11"):
         ase_gui.launch_ase_gui(Atoms("Fe"))
 
 
-def test_launch_reports_child_crash_before_map(monkeypatch):
-    class FakePopen:
-        def __init__(self, *args, **kwargs):
-            self.stdin = CapturedStdin()
-            self.stdout = BytesIO()
-        def wait(self):
-            return -11
-
-    monkeypatch.setattr(ase_gui.subprocess, "Popen", FakePopen)
-    with pytest.raises(RuntimeError, match="exit status -11"):
-        ase_gui.launch_ase_gui(Atoms("Fe"))

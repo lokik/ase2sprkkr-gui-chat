@@ -152,29 +152,6 @@ def test_embedded_page_edits_host_and_hides_shared_preview():
     dialog.close()
 
 
-def test_discard_cluster_is_a_transform_and_retains_host(monkeypatch):
-    cluster = _cluster()
-    host = cluster.embedding_host
-    dialog = _dialog(cluster)
-    assert dialog.cluster_actions.title() == "Embedded cluster"
-    assert not dialog.cluster_actions.isHidden()
-    dialog.tabs.setCurrentWidget(dialog._transform_page)
-    monkeypatch.setattr(
-        editor_module.QMessageBox, "question",
-        lambda *_args, **_kwargs: editor_module.QMessageBox.StandardButton.Yes,
-    )
-    dialog.discard_cluster_button.click()
-    assert dialog._working_atoms is host
-    assert dialog.tabs.currentWidget() is dialog.overview
-    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
-        "Overview", "Sites", "Lattice", "Transform"
-    ]
-    assert dialog.cluster_actions.isHidden()
-    assert dialog._result is None
-    assert "sprkkr_embedding" in cluster.arrays
-    editor_module.QDialog.reject(dialog)
-
-
 @pytest.mark.parametrize("edit", [False, True])
 def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatch, edit):
     from ase2sprkkr.potentials.potential_base import Potential
@@ -186,7 +163,14 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
     dialog = _dialog(cluster)
     monkeypatch.setattr(editor_module.QMessageBox, "question",
                         lambda *a, **kw: editor_module.QMessageBox.StandardButton.Yes)
+    assert not dialog.cluster_actions.isHidden()
+    dialog.tabs.setCurrentWidget(dialog._transform_page)
     dialog.discard_cluster_button.click()
+    assert dialog.tabs.currentWidget() is dialog.overview
+    assert dialog._embedded_editor is None
+    assert dialog.cluster_actions.isHidden()
+    assert dialog._result is None
+    assert "sprkkr_embedding" in cluster.arrays
     assert cluster.embedding_host is host
     assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
     if edit:

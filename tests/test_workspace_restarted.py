@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -53,44 +54,21 @@ def _controller(*, restarted=True):
     )
 
 
-def test_restarted_overrides_atoms_convergence_but_keeps_auto_detection_default():
-    atoms = _scf_atoms()
-
-    state = StructureState(atoms=atoms)
-    assert state.scf_status() == "CONVERGED"
-    assert state.is_scf_converged()
-
-    restarted = StructureState(atoms=atoms, restarted=True)
-    assert restarted.scf_status() == "START"
-    assert not restarted.is_scf_converged()
-
-
-def test_confirmed_structure_edit_marks_workspace_restarted():
+@pytest.mark.parametrize("edit", [False, True])
+def test_restart_or_structure_edit_overrides_native_convergence(edit):
     atoms = _scf_atoms()
     controller = WorkspaceController(WorkspaceState(atoms=atoms))
-
-    change = controller.apply_structure_edit(
-        lambda current: current,
-        expected_structure_generation=controller.structure_generation,
-    )
-
-    assert change is DocumentChange.APPLIED
-    assert controller.restarted
-    assert not controller.is_scf_converged()
-
-
-def test_use_for_new_calculation_marks_restart_without_touching_atoms():
-    atoms = _scf_atoms()
-    controller = WorkspaceController(WorkspaceState(atoms=atoms))
+    assert controller.scf_status() == "CONVERGED"
+    assert controller.is_scf_converged()
     previous_state_id = controller.state_id
-
-    change = controller.use_for_new_calculation(
-        expected_structure_generation=controller.structure_generation
-    )
-
+    generation = controller.structure_generation
+    if edit:
+        change = controller.apply_structure_edit(lambda current: current, expected_structure_generation=generation)
+    else:
+        change = controller.use_for_new_calculation(expected_structure_generation=generation)
+        assert controller.atoms is atoms
+        assert atoms.sprkkr_is_scf_converged()
     assert change is DocumentChange.APPLIED
-    assert controller.atoms is atoms
-    assert atoms.sprkkr_is_scf_converged()
     assert controller.restarted
     assert controller.scf_status() == "START"
     assert not controller.is_scf_converged()

@@ -31,16 +31,6 @@ def test_fixed_array_shape_tracks_missing_children_not_scalar_values():
     assert not complete.contains_draft
 
 
-def test_nested_shape_propagates_presentation_drafts():
-    grammar = Sequence(Integer(), Array(Real(), length=2))
-
-    complete = grammar.convert([1, [2.0, 3.0]])
-    nested = describe_value(grammar.types[1], [2.0])
-
-    assert not describe_value(grammar, complete).contains_draft
-    assert nested.contains_draft
-
-
 def test_sequence_shape_is_recursive():
     grammar = Sequence(Integer(), Array(Real(), length=2))
 
@@ -48,6 +38,8 @@ def test_sequence_shape_is_recursive():
     second = grammar.convert([9, [8.0, 7.0]])
 
     assert describe_value(grammar, first) == describe_value(grammar, second)
+    assert not describe_value(grammar, first).contains_draft
+    assert describe_value(grammar.types[1], [2.0]).contains_draft
     assert describe_value(grammar, None) == ValueShape("sequence-leaf")
 
 
@@ -65,25 +57,12 @@ def test_table_shape_tracks_rows_and_cell_shapes():
 def test_repeated_dict_shape_tracks_keys_without_promoting_append_draft():
     grammar = Array(Real(), length=2)
 
-    first = describe_repeated(
-        grammar,
-        {"def": [1.0, 2.0], 2: [3.0, 4.0]},
-        is_dict=True,
-        default_value=[0.0, 0.0],
-    )
-    scalar_change = describe_repeated(
-        grammar,
-        {"def": [9.0, 8.0], 2: [7.0, 6.0]},
-        is_dict=True,
-        default_value=[0.0, 0.0],
-    )
-    extra_key = describe_repeated(
-        grammar,
-        {"def": [9.0, 8.0], 2: [7.0, 6.0], 3: [5.0, 4.0]},
-        is_dict=True,
-        default_value=[0.0, 0.0],
-    )
+    def shape(values):
+        return describe_repeated(grammar, values, is_dict=True, default_value=[0.0, 0.0])
 
+    first = shape({"def": [1.0, 2.0], 2: [3.0, 4.0]})
+    scalar_change = shape({"def": [9.0, 8.0], 2: [7.0, 6.0]})
+    extra_key = shape({"def": [9.0, 8.0], 2: [7.0, 6.0], 3: [5.0, 4.0]})
     assert first == scalar_change
     assert first != extra_key
     # The empty append occurrence is presentation-only.  It must not mark the
