@@ -163,13 +163,10 @@ class PersistentJobsController(QObject):
 
     @staticmethod
     def _result_current(job, result):
-        if job.native_version is not None:
-            return (isinstance(result, TaskResult)
-                    and result.native_result_version == job.native_version
+        if isinstance(result, TaskResult):
+            return (result.native_result_version == job.native_version
                     and result.captured_sources_are_current())
-        # Keep the original auxiliary observations of a loose import.
-        return (not isinstance(result, TaskResult) or
-                ("output" in result.files and result.files["output"].is_current()))
+        return job.native_version is None and job.imported_key is None
 
     def _cached_result(self, job, *, inspect=True):
         found, result = self._result_cache.lookup(job.id, job.result_version)

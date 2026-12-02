@@ -213,14 +213,18 @@ def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, ma
     project = projects.create("Project")
     output = tmp_path / "saved::result.out"
     output.write_text("run")
-    assign(projects, [SimpleNamespace(output_path=output, output_version=None)], project.id)
-    run = _record("run", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output)),), stdout_index=0)))
+    auxiliary = tmp_path / "saved.agr"
+    auxiliary.write_text("curve")
+    from kkrunner.files.availability import capture_local_manifest
+    spec = FileManifest.from_declarations(directory=tmp_path, output_file=output, output_files=(auxiliary,))
+    assign(projects, [SimpleNamespace(files=capture_local_manifest(spec))], project.id)
+    run = _record("run", tmp_path, spec)
     source, _ = _source(make_job_source, run, projects=projects)
     imported = next(job for job in source.jobs() if job.imported_path is not None)
 
     tracked_plan = source.referenced_file_deletion(run.id)
     imported_plan = source.referenced_file_deletion(imported.id)
-    assert tracked_plan.referrers(str(output)) == (f"Imported result (project {project.id})",)
+    assert tracked_plan.referrers(str(output)) == tracked_plan.referrers(str(auxiliary)) == (f"Imported result (project {project.id})",)
     assert _paths(imported_plan, shared=True) == (str(output),)
     source.forget(run.id)
     assert output.exists()

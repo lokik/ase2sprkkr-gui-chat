@@ -273,7 +273,7 @@ def test_source_cancel_and_forget_delegate_to_manager(make_job_source):
 def test_file_only_results_join_project_history_without_fake_run(tmp_path, monkeypatch, make_job_source):
     from kkrunner import RunManager
     from kkrunner.projects import ProjectRepository
-    from ase2sprkkr_gui.gui.application.imported_project_results import assign
+    from ase2sprkkr_gui.gui.application.imported_project_results import assign, assignments, result_key, remove_reference
 
     projects = ProjectRepository(tmp_path / "projects")
     first = projects.create("First")
@@ -282,9 +282,17 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     output.write_text("external calculation")
     finished = datetime(2025, 7, 18, 13, 42, 25, tzinfo=timezone.utc)
     os.utime(output, (finished.timestamp(), finished.timestamp()))
-    assert assign(
-        projects, [SimpleNamespace(output_path=output, output_version=FileVersion.capture(output))], first.id
-    ) == 1
+    from kkrunner.files.availability import capture_local_manifest
+    from ase2sprkkr.outputs.task_result import TaskResult
+
+    auxiliary, input_file = tmp_path / "curve.agr", tmp_path / "run.inp"
+    auxiliary.write_text("original curve")
+    input_file.write_text("original input")
+    spec = FileManifest.from_declarations(
+        directory=tmp_path, input_file=input_file, output_file=output, output_files=(auxiliary,))
+    manifest = capture_local_manifest(spec)
+    original = SimpleNamespace(files=manifest)
+    assert assign(projects, [original], first.id) == 1
 
     manager = RunManager(projects.run_store)
     native = manager.store.save(RunRecord.new(directory=tmp_path, project_id=first.id,
@@ -302,21 +310,33 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert not imported.attachable
     assert not imported.cancelable
 
-    def parsed_result():
-        entry = FileEntry(local_path=str(output), availability_state="available",
-                          version=FileVersion.capture(output))
-        return SimpleNamespace(
-            run_record=None, file_manifest=FileManifest(outputs=OutputFiles(
-                declarations=None, members=(entry,), stdout_index=0, captured_at=finished.isoformat()
-            ))
-        )
+    def parse(_cls, path, *, file_manifest, input_file):
+        assert file_manifest == manifest
+        result = TaskResult(None, None, tmp_path, output_file=path, input_file=input_file, task_name="DOS")
+        result.file_manifest = file_manifest
+        result._imported_manifest = True
+        result.files.add_file("curve", auxiliary, "agr")
+        return result
 
-    expected_result = parsed_result()
-    monkeypatch.setattr(module.ResultLoader, "load_file", lambda self, path: expected_result)
-    assert source.load_result(imported.id) is expected_result
+    monkeypatch.setattr(TaskResult, "_parse_file", classmethod(parse))
+    monkeypatch.setattr(module.ResultLoader, "load_file",
+                        lambda *_: pytest.fail("Historical import must not rediscover files"))
+    auxiliary.write_text("replacement curve")
+    newer = SimpleNamespace(files=capture_local_manifest(spec))
+    assign(projects, [newer, original], first.id)
+    assert len(assignments(projects)) == 2
+    assert assignments(projects)[result_key(original)][1] == manifest
+    remove_reference(projects, result_key(newer))
+    restored = source.load_result(imported.id)
+    assert restored.file_manifest == manifest
+    assert restored.files["curve"].actions() == ("open_unverified", "open_directory", "plot_unverified")
+    from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
+    assert PersistentJobsController._result_current(imported, restored)
+    input_file.write_text("replacement input")
+    assert not PersistentJobsController._result_current(imported, restored)
     output.write_text("changed calculation")
-    monkeypatch.setattr(module.ResultLoader, "load_file", lambda self, path: parsed_result())
-    with pytest.raises(RuntimeError, match="changed since it was assigned"):
+    from kkrunner.runs.processing import CapturedResultUnavailable
+    with pytest.raises(CapturedResultUnavailable, match="historical output"):
         source.load_result(imported.id)
 
     changes = []
@@ -332,12 +352,13 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
 
     source.forget(imported.id)
     assert source.job(imported.id) is None and output.exists()
-    assign(projects, [SimpleNamespace(output_path=output, output_version=None)], first.id)
+    assign(projects, [SimpleNamespace(files=capture_local_manifest(
+        FileManifest.from_declarations(directory=tmp_path, output_file=output)))], first.id)
     output.unlink()
     source.reload_imports()
     missing = source.job(changes[-1][0])
     assert len(source.jobs()) == 2 and missing.imported_path == str(output)
-    assert missing.result_files_state == "missing" and missing.finished_at is None and missing.is_final
+    assert missing.result_files_state == "missing" and missing.is_final
     source.forget(missing.id)
     assert source.jobs() == (source.job(native.id),)
 
