@@ -170,6 +170,13 @@ def test_sequence_nested_array_append_updates_rows_and_one_transaction(applicati
     array_item = item.child(1)
     existing_editor = dialog.tree_editor.tree.itemWidget(array_item.child(0), 2)
     assert isinstance(existing_editor, RealEditor)
+    existing_editor.setValue(4.0)
+    application.processEvents()
+    assert dialog.tree_editor.tree.itemWidget(array_item.child(0), 2) is existing_editor
+    assert dialog.session.value(path).values[0] == 4.0
+    dialog.session.undo_stack.undo()
+    application.processEvents()
+    array_item = _option(dialog, path).child(1)
     append_editor = dialog.tree_editor.tree.itemWidget(array_item.child(1), 2)
     append_editor.setFocus(Qt.FocusReason.OtherFocusReason)
     application.processEvents()
@@ -194,29 +201,14 @@ def test_sequence_nested_array_append_updates_rows_and_one_transaction(applicati
     dialog.close()
 
 
-def test_invalid_complete_sequence_uses_whole_value_editor(application, monkeypatch):
+@pytest.mark.parametrize("invalid", [False, True])
+def test_incomplete_or_invalid_sequence_uses_whole_value_editor_until_complete(application, monkeypatch, invalid):
     parameters = InputParameters.create("scf")
     option = parameters.SCF.NITER
     sequence_type = Sequence(Integer(), Real(), names=("count", "energy"))
     monkeypatch.setattr(option._definition, "type", sequence_type)
     monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
-    option._value = sequence_type.value_type(3, "not-a-real")
-
-    dialog = InputParametersDialog(parameters)
-    item = _option(dialog, ("SCF", "NITER"))
-
-    assert isinstance(dialog.tree_editor.tree.itemWidget(item, 2), TextEditor)
-    assert item.childCount() == 0
-    dialog.close()
-
-
-def test_missing_sequence_uses_whole_value_editor_until_complete(application, monkeypatch):
-    parameters = InputParameters.create("scf")
-    option = parameters.SCF.NITER
-    sequence_type = Sequence(Integer(), Real(), names=("count", "energy"))
-    monkeypatch.setattr(option._definition, "type", sequence_type)
-    monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
-    option._value = None
+    option._value = sequence_type.value_type(3, "not-a-real") if invalid else None
 
     dialog = InputParametersDialog(parameters)
     path = ("SCF", "NITER")
@@ -227,6 +219,9 @@ def test_missing_sequence_uses_whole_value_editor_until_complete(application, mo
     assert isinstance(editor, TextEditor)
     assert item.childCount() == 0
 
+    if invalid:
+        dialog.close()
+        return
     editor.setText("(3, 2.5)")
     assert editor.commit()
     application.processEvents()
@@ -238,24 +233,6 @@ def test_missing_sequence_uses_whole_value_editor_until_complete(application, mo
     result = dialog.session.value(path)
     assert result.count == 3 and result.energy == 2.5
     assert dialog.session.undo_stack.count() == 1
-    dialog.close()
-
-
-def test_nested_scalar_change_preserves_existing_editor_widget(application, monkeypatch):
-    parameters = InputParameters.create("scf")
-    option = parameters.SCF.NITER
-    _inner, sequence_type = _install_sequence_array(option, monkeypatch)
-    option.set(sequence_type.convert([1, np.array([2.0])]))
-    dialog = InputParametersDialog(parameters)
-    item = _option(dialog, ("SCF", "NITER"))
-    array_item = item.child(1)
-    leaf = dialog.tree_editor.tree.itemWidget(array_item.child(0), 2)
-
-    leaf.setValue(4.0)
-    application.processEvents()
-
-    assert dialog.tree_editor.tree.itemWidget(array_item.child(0), 2) is leaf
-    assert dialog.session.value(("SCF", "NITER")).values[0] == 4.0
     dialog.close()
 
 
