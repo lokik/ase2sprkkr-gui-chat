@@ -25,6 +25,7 @@ from .shared import (
     beyond_dft_group,
     cpa_group,
     kkr_groups,
+    kpoint_fields,
     magnetism_group,
     orientation_group,
     relativistic_scaling_group,
@@ -68,7 +69,7 @@ def _bsf_pages(is_2d: bool) -> tuple[PageSpec, PageSpec]:
         beyond_dft_group(),
         relativistic_scaling_group(),
     ), MODEL_COLOR)
-    kkr = PageSpec("kkr", "KKR & integration", kkr_groups(is_2d) + (cpa_group(),), GEOMETRY_COLOR)
+    kkr = PageSpec("kkr", "KKR & integration", kkr_groups(kpoint_fields(is_2d)) + (cpa_group(),), GEOMETRY_COLOR)
     return physical, kkr
 
 
