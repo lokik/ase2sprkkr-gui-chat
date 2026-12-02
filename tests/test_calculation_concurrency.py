@@ -114,7 +114,6 @@ def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path):
     assert request.input_parameters is not parameters
     assert request.input_parameters.value == 7
     assert parameters.copy_calls == [True]
-    assert request.structure_id == controller.structure_id
     assert request.state_id == controller.state_id
 
 
@@ -218,7 +217,7 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path):
     assert not adoption.workspace_updated
     assert controller.atoms is replacement
     assert controller.result_store.results[0].result is result
-    assert controller.result_store.results[0].structure_id == request.structure_id
+    assert controller.result_store.results[0].input_state_id == request.state_id
 
     change = controller.apply_structure_edit(
         lambda atoms: draft.apply(atoms),

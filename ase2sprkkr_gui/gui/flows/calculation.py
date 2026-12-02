@@ -196,7 +196,7 @@ def run_calculation(
         # execution setup must not change the workspace.
         if request_override is None and (
             controller.atoms is None or controller.input_parameters is None
-            or controller.structure_id is None or controller.state_id is None
+            or controller.state_id is None
         ):
             return None
         directory_generation = controller.directory_generation
@@ -376,7 +376,6 @@ def _one_off_task_request(
         atoms=controller.atoms,
         input_parameters=parameters.copy(copy_values=True),
         directory=controller.directory or "",
-        structure_id=controller.structure_id,
         state_id=controller.state_id,
         restart_scf=controller.restarted or restart_scf,
         reusable_potential_version=controller.reusable_potential_version(),
@@ -504,7 +503,6 @@ def configure_and_run_host_scf(
         potential=host,
         input_parameters=parameters,
         directory=controller.directory or "",
-        structure_id=controller.structure_id,
         state_id=controller.state_id,
         restart_scf=restart_host_scf,
     )

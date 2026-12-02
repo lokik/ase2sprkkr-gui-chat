@@ -44,7 +44,7 @@ def _conflict(tmp_path, *, count=1):
 def _request(tmp_path):
     return CalculationRequest(
         atoms=Atoms("Fe"), input_parameters=InputParameters.for_task("DOS"),
-        directory=str(tmp_path), structure_id=None, state_id=None,
+        directory=str(tmp_path), state_id=None,
     )
 
 

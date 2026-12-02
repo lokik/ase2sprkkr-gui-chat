@@ -46,7 +46,6 @@ def _assert_detached_request(calls, controller, recent_files, parent, edited,
 
     request = options["request_override"]
     assert request.atoms is controller.atoms
-    assert request.structure_id == controller.structure_id
     assert request.state_id == controller.state_id
     assert request.directory == (controller.directory or "")
     assert request.restart_scf == controller.restarted

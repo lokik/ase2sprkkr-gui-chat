@@ -140,7 +140,6 @@ def edit_custom_parameters(
             atoms=source.potential.atoms,
             input_parameters=parameters,
             directory=str(source_directory),
-            structure_id=None,
             state_id=None,
             potential=False,
             file_source=source,
