@@ -16,6 +16,7 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog, RunIdentification
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
+from ase2sprkkr_gui.gui.input_parameters.dataset import dataset_value
 
 
 def _Parameters(dataset="original", adsi="SCF"):
@@ -86,6 +87,8 @@ def test_run_dialog_accepts_native_identifiers(application, tmp_path, dataset, a
     assert dialog.identification() == RunIdentification(dataset or None, adsi)
     assert parameters.CONTROL.DATASET() == "original"
     assert parameters.CONTROL.ADSI() == "SCF"
+    assert dialog.input_parameters is not parameters
+    assert (dataset_value(dialog.input_parameters), dialog.input_parameters.CONTROL.ADSI() or "") == (dataset or None, adsi)
 
 
 def test_run_dialog_displays_option_validation_error(application, monkeypatch, tmp_path):
@@ -111,20 +114,18 @@ def test_run_dialog_displays_option_validation_error(application, monkeypatch, t
     assert dialog.result() == dialog.DialogCode.Rejected
 
 
-def test_accepted_run_identification_overrides_only_request(application, monkeypatch, tmp_path):
+@pytest.mark.parametrize("retry_accepted", [False, True])
+def test_accepted_run_identification_overrides_only_launch_snapshot(application, monkeypatch, tmp_path, retry_accepted):
     parameters = _Parameters()
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=parameters,
-            directory=str(tmp_path),
-        )
-    )
-    captured = {}
+    controller = WorkspaceController(WorkspaceState(
+        atoms=Atoms("Fe"), input_parameters=parameters, directory=str(tmp_path),
+    ))
+    original = controller.create_calculation_request()
+    launched, selected = [], []
 
     class Window:
         def __init__(self, **kwargs):
-            captured.update(kwargs)
+            launched.append(kwargs)
 
         def show(self):
             pass
@@ -132,31 +133,47 @@ def test_accepted_run_identification_overrides_only_request(application, monkeyp
         def start(self):
             pass
 
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(
-        calculation_flow,
-        "_select_profile",
-        lambda _parent, **_kwargs: (
-            True, None, RunIdentification("new_dataset", "new_label"), str(tmp_path), None, False, False
-        ),
-    )
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
+    def select(_parent, **kwargs):
+        selected.append(kwargs)
+        if len(selected) == 1:
+            assert kwargs["input_parameters"] is original.input_parameters
+            draft = _Parameters("new_dataset", "new_label")
+        else:
+            assert kwargs["input_parameters"] is launched[0]["request"].input_parameters
+            assert kwargs["selected_profile_name"] == "remote-profile"
+            assert kwargs["directory"] == str(tmp_path)
+            assert kwargs["active_project_id"] == "project-1"
+            assert kwargs["directory_is_explicit"]
+            if not retry_accepted:
+                return False, None, None, None, None, False, False
+            draft = _Parameters("retry_dataset", "retry_label")
+        return True, "remote-profile", draft, str(tmp_path), "project-1", False, False
 
-    generation = controller.input_parameters_generation
+    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
+    monkeypatch.setattr(calculation_flow, "_select_profile", select)
+    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
     recent = RecentFiles(tmp_path / "recent.json")
+    generation = controller.input_parameters_generation
     with monkeypatch.context() as patch:
         patch.setattr(calculation_flow, "_select_profile", lambda *a, **kw: (False, None, None, None, None, False, False))
-        assert calculation_flow.run_calculation(controller, recent, object()) is None
-        assert not captured
-        assert controller.input_parameters is parameters
-        assert controller.input_parameters_generation == generation
-    assert calculation_flow.run_calculation(controller, recent, object()) is not None
-    launched = captured["request"].input_parameters
-    assert launched is not parameters
-    assert launched.CONTROL.DATASET() == "new_dataset"
-    assert launched.CONTROL.ADSI() == "new_label"
-    assert controller.input_parameters.CONTROL.DATASET() == "original"
-    assert controller.input_parameters.CONTROL.ADSI() == "SCF"
+        assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is None
+        assert not launched
+    assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is not None
+    controller.change_directory(str(tmp_path / "other"))
+    controller.set_active_project("other-project")
+    launched[0]["on_back_to_setup"]()
+    assert len(launched) == (2 if retry_accepted else 1)
+    assert len(selected) == 2
+    assert launched[0]["request"].input_parameters.CONTROL.DATASET() == "new_dataset"
+    assert launched[0]["request"].input_parameters.CONTROL.ADSI() == "new_label"
+    if retry_accepted:
+        assert launched[1]["request"].input_parameters.CONTROL.DATASET() == "retry_dataset"
+        assert launched[1]["request"].atoms is original.atoms
+        assert launched[1]["request"].state_id == original.state_id
+    assert original.input_parameters.CONTROL.DATASET() == parameters.CONTROL.DATASET() == "original"
+    assert original.input_parameters.CONTROL.ADSI() == parameters.CONTROL.ADSI() == "SCF"
+    assert controller.input_parameters is parameters
+    assert controller.input_parameters_generation == generation
 
 
 @pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "before_submission_ack", "after_submission_ack", "override"])
@@ -198,7 +215,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
         if edit_timing == "during_setup":
             controller.replace_input_parameters(_Parameters(dataset="changed_in_setup"))
             controller.replace_structure(Atoms("Cu"))
-        return True, None, None, str(tmp_path), None, False, False
+        return True, None, kwargs["input_parameters"], str(tmp_path), None, False, False
 
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
     recent = RecentFiles(tmp_path / "recent.json")
@@ -249,8 +266,8 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
     ))
     monkeypatch.setattr(
         calculation_flow, "_select_profile",
-        lambda *_args, **_kwargs: (
-            True, None, None, str(tmp_path), None, True, False,
+        lambda *_args, **kwargs: (
+            True, None, kwargs["input_parameters"], str(tmp_path), None, True, False,
         ),
     )
     monkeypatch.setattr(
