@@ -92,44 +92,30 @@ def test_attached_execution_honors_cancellation_before_registration():
     assert source.changed == ["run-1"]
 
 
-def test_attached_execution_preserves_wait_failure_after_stop_request():
+@pytest.mark.parametrize("failure", ["attach", "wait", "cancelled"])
+def test_attached_execution_distinguishes_backend_failure_from_cancellation(failure):
     cancellation = _Cancellation()
 
     class Runner:
         def wait(self):
-            cancellation.requested = True
-            raise RuntimeError("backend stopped")
-
-        def cancel(self):
-            pass
-
-    with pytest.raises(RuntimeError, match="backend stopped"):
-        AttachedRunExecution(_Source(Runner()), "run-1", cancellation).run()
-
-
-def test_attached_execution_propagates_backend_failure_when_not_cancelled():
-    class Runner:
-        def wait(self):
+            cancellation.requested = failure == "cancelled"
             raise RuntimeError("backend failed")
 
         def cancel(self):
             pass
 
     source = _Source(Runner())
-    with pytest.raises(RuntimeError, match="backend failed"):
-        AttachedRunExecution(source, "run-1", _Cancellation()).run()
-    assert source.changed == ["run-1"]
-
-
-def test_failed_attach_refreshes_metadata_without_masking_original_error():
-    source = _Source(None)
-
-    def attach(*args, **kwargs):
-        raise OSError("connection lost")
-
-    source.attach = attach
-    with pytest.raises(OSError, match="connection lost"):
-        AttachedRunExecution(source, "run-1", _Cancellation()).run()
+    if failure == "attach":
+        def attach(*args, **kwargs):
+            raise OSError("connection lost")
+        source.attach = attach
+    error, message = {
+        "attach": (OSError, "connection lost"),
+        "wait": (RuntimeError, "backend failed"),
+        "cancelled": (RuntimeError, "backend failed"),
+    }[failure]
+    with pytest.raises(error, match=message):
+        AttachedRunExecution(source, "run-1", cancellation).run()
     assert source.changed == ["run-1"]
 
 

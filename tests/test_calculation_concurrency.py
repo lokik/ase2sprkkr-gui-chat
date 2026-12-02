@@ -5,6 +5,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 from ase import Atoms
+from ase2sprkkr import SPRKKRAtoms
 import pytest
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -91,12 +92,18 @@ def test_failed_structure_edit_leaves_published_atoms_untouched():
     assert controller.structure_generation == generation
 
 
-def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path):
+@pytest.mark.parametrize("promoted", [False, True])
+def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path, promoted):
     class UncopyableAtoms(Atoms):
         def copy(self):  # pragma: no cover - request creation must not copy Atoms
             raise AssertionError("calculation request must not copy Atoms")
 
-    atoms = UncopyableAtoms("Fe")
+    if promoted:
+        atoms = SPRKKRAtoms("Fe2", positions=((0, 0, 0), (1, 0, 0)), symmetry=False)
+        atoms.sites[1].site_type = atoms.sites[0].site_type
+        original_site_type = atoms.sites[0].site_type
+    else:
+        atoms = UncopyableAtoms("Fe")
     parameters = _Parameters(7)
     controller = WorkspaceController(
         WorkspaceState(
@@ -107,6 +114,14 @@ def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path):
     )
 
     request = controller.create_calculation_request()
+    execution = SprkkrExecution(request, _Cancellation())
+    assert execution.request is request
+    assert request.atoms is controller.atoms is atoms
+    if promoted:
+        assert atoms.sites[0].site_type is atoms.sites[1].site_type is original_site_type
+        assert original_site_type.atoms is atoms
+    else:
+        assert SPRKKRAtoms.sites_array_name not in atoms.arrays
     parameters.value = 11
 
     assert request.atoms is atoms
@@ -252,59 +267,32 @@ def test_reset_advances_each_changed_revision_independently():
     assert controller.active_project_id == "project"
 
 
-def test_structure_file_load_ignores_intervening_input_parameter_change(
-    monkeypatch, tmp_path
-):
+@pytest.mark.parametrize("structure_changed", [False, True])
+def test_structure_file_load_checks_only_its_own_revision(monkeypatch, tmp_path, structure_changed):
     loaded_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
-    history = RecentFiles(tmp_path / "structure-recent.json")
-
-    def read_structure(_path):
-        controller.replace_input_parameters(object())
-        return loaded_atoms
-
-    monkeypatch.setattr(file_flows, "ase_read", read_structure)
-    monkeypatch.setattr(
-        file_flows,
-        "document_change_applied",
-        lambda _parent, change: change is DocumentChange.APPLIED,
-    )
-
-    assert file_flows.load_structure(
-        controller,
-        history,
-        tmp_path / "Fe.cif",
-        object(),
-    )
-    assert controller.atoms is loaded_atoms
-    assert history.paths("structure") == (str((tmp_path / "Fe.cif").resolve()),)
-
-
-def test_structure_file_load_rejects_intervening_structure_change(monkeypatch, tmp_path):
-    loaded_atoms = Atoms("Fe")
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
     newer = Atoms("Ni")
-    history = RecentFiles(tmp_path / "structure-recent.json")
+    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
+    history = RecentFiles(tmp_path / "recent.json")
+    path = (tmp_path / "Fe.cif").resolve()
+    reads = []
 
-    def read_structure(_path):
-        controller.replace_structure(newer)
+    def read_structure(filename):
+        reads.append(filename)
+        if structure_changed:
+            controller.replace_structure(newer)
+        else:
+            controller.replace_input_parameters(object())
         return loaded_atoms
 
     monkeypatch.setattr(file_flows, "ase_read", read_structure)
-    monkeypatch.setattr(
-        file_flows,
-        "document_change_applied",
-        lambda _parent, change: change is DocumentChange.APPLIED,
-    )
-
-    assert not file_flows.load_structure(
-        controller,
-        history,
-        tmp_path / "Fe.cif",
-        object(),
-    )
-    assert controller.atoms is newer
-    assert history.paths("structure") == ()
+    monkeypatch.setattr(file_flows, "document_change_applied",
+                        lambda _parent, change: change is DocumentChange.APPLIED)
+    parent = QWidget()
+    assert bool(file_flows.load_structure(controller, history, path, parent)) is not structure_changed
+    assert reads == [path]
+    assert controller.atoms is (newer if structure_changed else loaded_atoms)
+    assert history.paths("structure") == (() if structure_changed else (str(path),))
+    parent.close()
 
 
 def test_external_result_load_survives_intervening_workspace_change(monkeypatch, tmp_path, native_output_result):
@@ -354,29 +342,3 @@ def test_directory_change_does_not_discard_completed_calculation_result(tmp_path
     assert adoption.record.directory == str(original_directory)
 
 
-def test_structure_file_is_parsed_before_structure_revision_checked(monkeypatch, tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    parent = QWidget()
-    atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    reads = []
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
-    history = RecentFiles(tmp_path / "recent.json")
-
-    def read(path):
-        reads.append(path)
-        controller.replace_structure(Atoms("Ni"))
-        return atoms
-
-    monkeypatch.setattr(file_flows, "ase_read", read)
-    monkeypatch.setattr(
-        file_flows,
-        "document_change_applied",
-        lambda _parent, change: change is DocumentChange.APPLIED,
-    )
-
-    assert not file_flows.load_structure(
-        controller, history, tmp_path / "Fe.cif", parent
-    )
-    assert reads == [(tmp_path / "Fe.cif").resolve()]
-    assert history.paths("structure") == ()
-    parent.close()

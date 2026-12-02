@@ -256,7 +256,7 @@ def test_execution_passes_captured_request_and_manager(monkeypatch, tmp_path, pr
     from kkrunner.runs import MpiNotFoundWarning
 
     manager = RunManager(MemoryRunStore() if project is None else RunStore(tmp_path / "history"))
-    request = _request(tmp_path, clear_cache=clear_cache)
+    request = _request(tmp_path, clear_cache=clear_cache, restart_scf=True)
     captured, seen = {}, []
     backend_result, loaded_result = object(), object()
     monkeypatch.setattr(request.atoms, "copy", lambda: pytest.fail("Do not copy authoritative structure"))
@@ -290,6 +290,7 @@ def test_execution_passes_captured_request_and_manager(monkeypatch, tmp_path, pr
     assert captured["project"] == project
     assert captured["execution_manager"] is manager
     assert captured["clear_cache"] is clear_cache
+    assert captured["restart_scf"] is True
     assert captured["print_output"] is captured["empty_spheres"] is False
     assert captured["atoms"] is request.atoms
     assert captured["input_parameters"] is request.input_parameters
