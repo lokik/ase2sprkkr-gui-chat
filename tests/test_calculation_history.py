@@ -110,8 +110,17 @@ def _view(dialog):
 
 
 def test_history_groups_jobs_and_shows_selected_metadata():
-    _application = QApplication.instance() or QApplication([])
-    source = _Source(
+    application = QApplication.instance() or QApplication([])
+    from dataclasses import replace
+
+    class Source(_Source):
+        checked = []
+        def check_result_files(self, job_id):
+            self.checked.append(job_id)
+            return replace(self.job(job_id), result_files_state="overwritten",
+                           result_files_verified=True)
+
+    source = Source(
         (
             _job(
                 "newer-running",
@@ -160,46 +169,18 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     assert view.tree.topLevelItem(1).text(0) == "2026-10-12"
     header.sectionClicked.emit(4)  # Task
     assert view.tree.topLevelItem(0).text(0) == "SCF"
-    dialog.close()
-
-
-def test_selected_final_job_verifies_result_files():
-    _application = QApplication.instance() or QApplication([])
-    job = _job(
-        "finished-overwritten",
-        state="finished",
-        task="DOS",
-        dataset="Fe-DOS",
-        created_at="2026-10-13T08:00:00+00:00",
-        finished_at="2026-10-13T08:37:00+00:00",
-    )
-
-    class Source(_Source):
-
-        def __init__(self, jobs):
-            super().__init__(jobs)
-            self.checked = []
-
-        def check_result_files(self, job_id):
-            self.checked.append(job_id)
-            return _job(
-                job_id,
-                state="finished",
-                task="DOS",
-                dataset="Fe-DOS",
-                created_at="2026-10-13T08:00:00+00:00",
-                finished_at="2026-10-13T08:37:00+00:00",
-                result_files_state="overwritten",
-                result_files_verified=True,
-            )
-
-    source = Source((job,))
-    dialog = _dialog(source)
-    view = _view(dialog)
-
-    assert source.checked == [job.id]
+    running = source.job("newer-running")
+    source.replace_job(replace(running, attachable=False))
+    application.processEvents()
+    assert not view.monitor_button.isHidden()
+    assert not view.monitor_button.isEnabled()
+    assert view.monitor_button.toolTip() == "Reattachment is not available for this calculation."
+    assert source.checked == []
+    view.tree.setCurrentItem(view.tree.topLevelItem(1).child(0))
+    application.processEvents()
+    assert source.checked == ["older-dos"]
     assert view.result_files_value.text() == "Overwritten"
-    assert view._jobs_by_id[job.id].result_files_verified
+    assert view._jobs_by_id["older-dos"].result_files_verified
     dialog.close()
 
 
@@ -238,28 +219,6 @@ def test_source_change_rebuilds_view_without_widget_owned_recovery():
     assert not hasattr(view, "_recovery")
     view.load_result_button.click()
     assert source.loaded == [finished.id]
-    dialog.close()
-
-
-def test_nonattachable_active_job_explains_why_monitor_is_unavailable():
-    _application = QApplication.instance() or QApplication([])
-    source = _Source(
-        (
-            _job(
-                "legacy-local",
-                state="running",
-                task="SCF",
-                dataset="Fe-SCF",
-                created_at="2026-10-13T08:00:00+00:00",
-                attachable=False,
-            ),
-        )
-    )
-    dialog = _dialog(source)
-    monitor = _view(dialog).monitor_button
-    assert not monitor.isHidden()
-    assert not monitor.isEnabled()
-    assert monitor.toolTip() == "Reattachment is not available for this calculation."
     dialog.close()
 
 

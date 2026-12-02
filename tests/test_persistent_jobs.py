@@ -50,17 +50,16 @@ def test_record_metadata_maps_canonical_backend_contract():
     assert job.attachable
     assert not job.is_final
     item = record()
+    item.metadata["ase2sprkkr"]["profile"] = "deleted-cluster"
+    assert PersistentJob.from_run_record(item).profile == "deleted-cluster"
+    item.metadata["ase2sprkkr"]["profile"] = None
+    assert PersistentJob.from_run_record(item).profile is None
+    item.metadata["ase2sprkkr"].pop("profile")
+    assert PersistentJob.from_run_record(item).profile is None
     item.execution = replace(item.execution, backend=BackendConfig("kkrunner"))
     supervised = PersistentJob.from_run_record(item)
     assert supervised.target == "SSH · cluster · supervised"
     assert supervised.attachable and not supervised.is_final
-
-
-@pytest.mark.parametrize("state", (RunState.FINISHED, RunState.FAILED, RunState.CANCELLED))
-def test_terminal_runs_cannot_be_attached(state):
-    job = PersistentJob.from_run_record(record(state))
-    assert job.is_final
-    assert not job.attachable
 
 
 def test_download_retry_is_explicit_and_requires_successful_execution():
@@ -76,7 +75,10 @@ def test_download_retry_is_explicit_and_requires_successful_execution():
     assert not execution_failure.can_retry_postprocessing
     ready = PersistentJob.from_run_record(record(RunState.FAILED, failure_phase=FailurePhase.POSTPROCESSING, return_code=0))
     assert ready.can_retry_postprocessing
-    assert not PersistentJob.from_run_record(record(RunState.FINISHED)).can_retry_postprocessing
+    for state in (RunState.FINISHED, RunState.FAILED, RunState.CANCELLED):
+        final = PersistentJob.from_run_record(record(state))
+        assert final.is_final and not final.attachable
+        assert not final.can_retry_postprocessing
 
 
 def test_source_tracks_authoritative_changes_without_implicit_recovery(make_job_source, monkeypatch):
@@ -103,7 +105,10 @@ def test_source_tracks_authoritative_changes_without_implicit_recovery(make_job_
     manager = SimpleNamespace(store=store, refresh=refresh, recover_submitting=unexpected_recovery)
     monkeypatch.setattr(module, "attach_project_run", unexpected_recovery)
     source = make_job_source(manager)
-    assert source.jobs()[0].state == "submitting"
+    submitting = source.jobs()[0]
+    assert submitting.state == "submitting"
+    assert not submitting.attachable
+    assert "Refresh statuses" in submitting.reattach_unavailable_reason
     assert source.reload()[0].state == "submitting"
     jobs = source.refresh()
     assert calls == [RunState.SUBMITTING]
@@ -185,26 +190,6 @@ def test_unknown_ssh_run_explains_backend_reattachment_capability(backend):
         assert "no saved output" in restored.reattach_unavailable_reason.lower()
         assert not restored.cancelable
         assert "verified PID" in restored.cancel_unavailable_reason
-
-
-def test_submitting_run_explains_missing_backend_identity():
-    restored = PersistentJob.from_run_record(
-        record(RunState.SUBMITTING, backend_id=None)
-    )
-    assert not restored.attachable
-    assert "Refresh statuses" in restored.reattach_unavailable_reason
-
-
-def test_profile_comes_from_ase2sprkkr_metadata():
-    item = record()
-    item.metadata["ase2sprkkr"]["profile"] = "deleted-cluster"
-    assert PersistentJob.from_run_record(item).profile == "deleted-cluster"
-
-    # Explicitly unnamed profiles and legacy records have the same representation.
-    item.metadata["ase2sprkkr"]["profile"] = None
-    assert PersistentJob.from_run_record(item).profile is None
-    item.metadata["ase2sprkkr"].pop("profile")
-    assert PersistentJob.from_run_record(item).profile is None
 
 
 def test_direct_run_with_saved_output_can_monitor_and_safely_cancel():
@@ -295,26 +280,13 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert source.job(imported.id) is None
     assert output.exists()
 
-
-def test_missing_imported_file_remains_visible_for_removal(tmp_path, make_job_source):
-    from kkrunner.projects import ProjectRepository
-    from ase2sprkkr_gui.gui.application.imported_project_results import assign
-
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    path = tmp_path / "missing.out"
-    path.write_text("temporary")
-    assign(projects, [SimpleNamespace(output_path=path, output_version=None)], project.id)
-    path.unlink()
-
-    source = make_job_source(
-        SimpleNamespace(store=Store(record(RunState.FINISHED))), projects=projects,
-    )
-    imported = next(job for job in source.jobs() if job.imported_path is not None)
-    assert imported.result_files_state == "missing"
-    assert imported.finished_at is None
-    assert imported.is_final
-    source.forget(imported.id)
+    assign(projects, [SimpleNamespace(output_path=output, output_version=None)], second.id)
+    output.unlink()
+    source.reload()
+    missing = next(job for job in source.jobs() if job.imported_path is not None)
+    assert missing.result_files_state == "missing"
+    assert missing.finished_at is None and missing.is_final
+    source.forget(missing.id)
     assert all(job.imported_path is None for job in source.jobs())
 
 
