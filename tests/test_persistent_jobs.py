@@ -20,7 +20,7 @@ def record(state=RunState.RUNNING, *, backend_id="pid-42", failure_phase=None, r
     if file_state is None:
         file_state = RunFileState.DONE if state.is_terminal else RunFileState.WAITING
     return SimpleNamespace(
-        id="run-1", state=state, file_state=file_state, store=None, project_id=None,
+        id="run-1", key=(None, "run-1"), state=state, file_state=file_state, store=None, project_id=None,
         is_active=not file_state.is_terminal, file_failure_phase=file_failure_phase, file_message=None,
         created_at="2026-10-19T10:00:00+00:00",
         updated_at="2026-10-19T11:00:00+00:00", finished_at=None,
@@ -76,7 +76,7 @@ def test_persistent_job_projects_validated_run_record(tmp_path):
     job = PersistentJob.from_run_record(item)
     assert job.state == "finished"
     assert job.file_state == "failed"
-    assert job.result_files_state == "current"
+    assert job.result_files_state == "pending"
     assert job.file_failure_phase == "download"
     assert job.target == "SSH · cluster · PSI/J slurm"
     assert job.can_retry_download
@@ -497,25 +497,25 @@ def test_direct_history_disables_cancel_for_backend_rejected_identity(identity):
     assert job.cancel_unavailable_reason
 
 
-def test_result_revision_distinguishes_native_captured_content_without_metadata_change(tmp_path):
+def test_history_projection_uses_capture_identity_without_observing_files(tmp_path, monkeypatch):
     path = tmp_path / "run.out"
+    path.write_text("captured result")
     item = record(RunState.FINISHED)
-
-    def publish(content):
-        path.write_text(content)
-        entry = FileEntry(local_path=str(path), availability_state="available",
-                          version=FileVersion.capture(path))
-        item.files = FileManifest(outputs=OutputFiles(
-            declarations=None, members=(entry,), stdout_index=0, captured_at=item.updated_at
-        ))
-        return PersistentJob.from_run_record(item)
-
-    first = publish("first")
-    second = publish("second")
-    assert first.result_files_state == second.result_files_state == "current"
-    assert first.updated_at == second.updated_at
-    assert first.result_version != second.result_version
+    entry = FileEntry(local_path=str(path), availability_state="available", version=FileVersion.capture(path))
+    item.files = FileManifest(outputs=OutputFiles(
+        declarations=None, members=(entry,), stdout_index=0, captured_at=item.updated_at))
+    monkeypatch.setattr(OutputFiles, "state", property(lambda _: pytest.fail("History must not observe files")))
+    first = PersistentJob.from_run_record(item)
+    path.unlink()
+    assert PersistentJob.from_run_record(item) == first
     item.files = replace(item.files, outputs=item.files.outputs.publish_results({
         str(path): {"availability": ("failed", "transfer diagnostic")},
     }))
-    assert PersistentJob.from_run_record(item).result_version == second.result_version
+    restored = PersistentJob.from_run_record(item)
+    assert restored.result_files_state == "failed" and first.result_files_state == "available"
+    assert restored.result_version == first.result_version
+    item.file_state = RunFileState.POSTPROCESSING
+    assert PersistentJob.from_run_record(item).result_version != first.result_version
+    item.file_state = RunFileState.POSTPROCESSED
+    item.return_code = 7
+    assert PersistentJob.from_run_record(item).native_version != first.native_version

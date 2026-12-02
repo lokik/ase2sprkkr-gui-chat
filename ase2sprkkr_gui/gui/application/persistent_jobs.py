@@ -150,11 +150,11 @@ class PersistentJob:
 
     @property
     def result_version(self) -> tuple[Any, ...]:
-        """Native parse identity is independent of auxiliary-file availability."""
-        return self.native_version or (
-            self.result_files_state, self.imported_key, self.finished_at,
-            self.state, self.file_state, self.return_code,
-        )
+        """Read eligibility is separate from the immutable native parse identity."""
+        if self.native_version is not None:
+            return self.native_version + (self.is_final, self.can_retry_download)
+        return (self.result_files_state, self.imported_key, self.finished_at,
+                self.state, self.file_state, self.return_code)
 
     @property
     def started_at(self) -> str:
@@ -184,7 +184,6 @@ class PersistentJob:
     @classmethod
     def from_run_record(cls, record: RunRecord) -> "PersistentJob":
         state = record.state.value
-        result_files_state = record.files.outputs.state.value
         finished_at = record.finished_at
         metadata = record.metadata.get("ase2sprkkr", {})
         attachable, reattach_unavailable_reason = _attachment_availability(record)
@@ -203,7 +202,7 @@ class PersistentJob:
             file_state=record.file_state.value,
             file_failure_phase=None if record.file_failure_phase is None else record.file_failure_phase.value,
             file_message=record.file_message,
-            result_files_state=result_files_state,
+            result_files_state=record.files.outputs.availability_state,
             finished_at=None if finished_at is None else str(finished_at),
             attachable=attachable,
             reattach_unavailable_reason=reattach_unavailable_reason,

@@ -259,6 +259,7 @@ class PersistentJobsWidget(QWidget):
         self.updated_value = QLabel("—", details)
         self.return_code_value = QLabel("—", details)
         self.result_files_value = QLabel("—", details)
+        self.result_files_value.setToolTip("Last recorded availability, not a check of today's file contents.")
         for label, widget in (
             ("Calculation", self.status_value),
             ("File processing", self.file_state_value),
@@ -271,7 +272,7 @@ class PersistentJobsWidget(QWidget):
             ("Finished", self.finished_value),
             ("Last update", self.updated_value),
             ("Return code", self.return_code_value),
-            ("Result files", self.result_files_value),
+            ("Recorded file status", self.result_files_value),
         ):
             self.detail_form.addRow(f"{label}:", widget)
         detail_contents.addLayout(self.detail_form)
