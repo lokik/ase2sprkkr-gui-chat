@@ -1,7 +1,6 @@
 """BSF guided setup pages."""
 from dataclasses import replace
 
-from ase2sprkkr_gui.gui.input_parameters.bindings import resolve_option
 from ase2sprkkr_gui.gui.input_parameters.bsf import EK, bsf_mode
 
 from .schema import (
@@ -39,11 +38,6 @@ def ek_mode(context: PresentationContext) -> bool:
 
 def kk_mode(context: PresentationContext) -> bool:
     return not ek_mode(context)
-
-
-def geometry_required(context: PresentationContext, path) -> bool:
-    option = resolve_option(context.parameters, path)
-    return not option._definition.is_optional_for(option)
 
 
 def vectors_visible(context: PresentationContext) -> bool:
@@ -102,9 +96,9 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
     nk = field("TASK", "NK", "Total points along path:", "integer", maximum=100000,
                step=10, visible_when=ek_mode)
     nk1 = field("TASK", "NK1", "Points along K1:", "integer", maximum=100000,
-                visible_when=kk_mode, required_when=geometry_required)
+                visible_when=kk_mode)
     nk2 = field("TASK", "NK2", "Points along K2:", "integer", maximum=100000,
-                visible_when=kk_mode, required_when=geometry_required)
+                visible_when=kk_mode)
     physical, kkr = _bsf_pages(is_2d)
     return TaskDialogSpec("BSF Calculation Setup", (
         PageSpec("quick", "Quick setup", (GroupSpec("Common BSF settings", (
@@ -123,11 +117,11 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
             GroupSpec("Explicit k-vectors", (
                 field("TASK", "KA", "Path segments / plane origin:", editor="bsf_vectors",
                       related_paths=(("TASK", "KE"),), label_when=vectors_label,
-                      enabled_when=vectors_visible, required_when=geometry_required),
+                      enabled_when=vectors_visible),
                 field("TASK", "K1", "First spanning vector (2π/a):", "vector",
-                      visible_when=kk_mode, required_when=geometry_required), nk1,
+                      visible_when=kk_mode), nk1,
                 field("TASK", "K2", "Second spanning vector (2π/a):", "vector",
-                      visible_when=kk_mode, required_when=geometry_required), nk2,
+                      visible_when=kk_mode), nk2,
             ), id="vectors", visible_when=vectors_visible, title_when=vectors_title),
         ), SPECIAL_COLOR),
         physical,

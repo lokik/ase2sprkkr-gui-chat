@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ase2sprkkr import InputParameters
+from ase2sprkkr.common.warnings import DataValidityError
 from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QIcon
 from PyQt6.QtWidgets import (
@@ -43,10 +44,6 @@ from ase2sprkkr_gui.gui.input_parameters.specs.schema import (
 )
 from ase2sprkkr_gui.gui.input_parameters.specs.shared import with_file_source_page
 from ase2sprkkr_gui.gui.input_parameters.tasks import guided_task_definition
-from ase2sprkkr_gui.gui.input_parameters.validation import (
-    InputParametersValidationError,
-    validate_setup,
-)
 from ase2sprkkr_gui.gui.misc.resources import icon_path
 from ase2sprkkr_gui.gui.presentation import structure_kind_label
 from ase2sprkkr_gui.gui.style import (
@@ -386,15 +383,18 @@ class GuidedInputParametersDialog(QDialog):
             self.form.update_changed(self._changed_paths)
         changed = self._changed_paths
         errors = self.form.errors
+        model_errors = self._update_calculation_availability(bool(errors))
         primary = self.form.primary_pages
+        error_paths = set(errors)
+        error_paths.update(issue.path[:2] for issue in model_errors if issue.path and issue.path[:2] in primary)
         changed_pages = {primary[path] for path in changed}
-        error_counts = Counter(primary[path] for path in errors)
+        error_counts = Counter(primary[path] for path in error_paths)
 
         for page in self.spec.pages:
             if page.quick:
                 suffix = f"  ({len(changed)} changed)" if changed else ""
-                if errors:
-                    suffix += f"  ⚠ {len(errors)}"
+                if error_paths:
+                    suffix += f"  ⚠ {len(error_paths)}"
             else:
                 suffix = "  •" if page.id in changed_pages else ""
                 if count := error_counts[page.id]:
@@ -403,9 +403,8 @@ class GuidedInputParametersDialog(QDialog):
             navigation = self._navigation[page.id]
             navigation.item.setText(text)
             navigation.label.setText(text)
-        self._update_calculation_availability(bool(errors))
 
-    def _update_calculation_availability(self, has_errors: bool | None = None) -> InputParametersValidationError | None:
+    def _update_calculation_availability(self, has_errors: bool | None = None) -> list[DataValidityError]:
         """Explain why the edited input cannot currently be submitted.
 
         A standalone input-file entry point can supply additional constraints
@@ -417,9 +416,9 @@ class GuidedInputParametersDialog(QDialog):
         if self._preset_scope is not None:
             self.calculate_button.setEnabled(not has_errors)
             self.calculate_button.setToolTip("Save the edited parameter preset")
-            return None
+            return []
         parameters = self.session.working_parameters
-        model_error = None
+        model_errors = []
         actual_task = InputParameters.is_task_name(parameters.task_name)
         if not actual_task or not guided_task_definition(self.task).accepts_backend_task(actual_task):
             expected = "/".join(name.upper() for name in self._compatible_backend_tasks)
@@ -430,11 +429,12 @@ class GuidedInputParametersDialog(QDialog):
         elif has_errors:
             reason = "Correct the highlighted input values before calculating."
         else:
-            try:
-                validate_setup(parameters)
-            except InputParametersValidationError as error:
-                model_error = error
-                reason = f"Invalid calculation input: {error}"
+            model_errors = [
+                issue for issue in parameters.validate("setup", report_invalid="ignore")
+                if isinstance(issue, DataValidityError)
+            ]
+            if model_errors:
+                reason = "Invalid calculation input: " + "\n".join(map(str, model_errors))
             else:
                 reason = (
                     self._calculation_unavailable_reason(parameters)
@@ -445,7 +445,7 @@ class GuidedInputParametersDialog(QDialog):
         self.calculate_button.setToolTip(
             reason or "Run a calculation with the edited SPR-KKR input"
         )
-        return model_error
+        return model_errors
 
     def group_note(self, group_id: str) -> QLabel:
         """Return a group's note widget for UI tests and accessibility checks."""
@@ -486,9 +486,9 @@ class GuidedInputParametersDialog(QDialog):
             if preset_flows.save_preset(self.session, self, scope=self._preset_scope):
                 self.accept()
             return
-        error = self._update_calculation_availability()
-        if error is not None:
-            self._show_model_error(error)
+        errors = self._update_calculation_availability()
+        if errors:
+            self._show_model_error(errors)
             return
         if not self.calculate_button.isEnabled():
             QMessageBox.information(
@@ -497,12 +497,18 @@ class GuidedInputParametersDialog(QDialog):
             return
         self.accept()
 
-    def _show_model_error(self, exception: InputParametersValidationError) -> None:
-        if exception.path is not None:
-            page_id = self.form.primary_pages.get(exception.path)
-            if page_id is not None:
-                self.select_page(page_id)
-        QMessageBox.critical(self, "Invalid Settings", str(exception))
+    def _show_model_error(self, errors: list[DataValidityError]) -> None:
+        for error in errors:
+            if not error.path:
+                continue
+            path = error.path[:2]
+            index = error.path[2] if len(error.path) > 2 else None
+            if location := self.form.history_view((path,), None, {path: index}):
+                view, path, index = location
+                self.select_page(view.page_id)
+                view.reveal(path, index)
+                break
+        QMessageBox.critical(self, "Invalid Settings", "\n".join(map(str, errors)))
 
     def _open_expert_settings(self) -> None:
         """Edit an isolated Expert draft and import it as one undoable change."""

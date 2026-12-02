@@ -67,8 +67,6 @@ class FieldPlacement:
     enabled_when: Predicate | None = None
     label_when: TextRule | None = None
     disabled_reason_when: TextRule | None = None
-    required_when: Callable[[PresentationContext, InputParameterPath], bool] | None = None
-    required_message: str | None = None
 
     @property
     def paths(self):

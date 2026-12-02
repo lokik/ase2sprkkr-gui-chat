@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ase2sprkkr import InputParameters
+from ase2sprkkr.common.warnings import DataValidityError
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -32,10 +33,6 @@ from ase2sprkkr_gui.gui.input_parameters.session import (
 )
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import TaskDialogSpec
 from ase2sprkkr_gui.gui.input_parameters.specs.shared import file_source_page
-from ase2sprkkr_gui.gui.input_parameters.validation import (
-    InputParametersValidationError,
-    validate_setup,
-)
 from ase2sprkkr_gui.gui.widgets.input_parameters.dataset import DatasetEditor
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree import ExpertInputTreeEditor
 from ase2sprkkr_gui.gui.widgets.input_parameters.form import GuidedFormRenderer
@@ -62,7 +59,9 @@ class InputParametersDialog(QDialog):
         super().__init__(parent)
         self.recent_files = recent_files
         self._preset_scope = preset_scope
-        self._allow_incomplete = allow_incomplete
+        self._allow_incomplete = not calculation_mode and (
+            allow_incomplete or isinstance(parameters, InputParametersSession)
+        )
         self.atoms = atoms
         self.directory = directory or file_source_directory
         self._calculation_mode = calculation_mode
@@ -153,6 +152,12 @@ class InputParametersDialog(QDialog):
             self.session.parametersReplaced.connect(self._update_calculation_availability)
         self._update_calculation_availability()
 
+    def _setup_error(self) -> str | None:
+        return "\n".join(
+            str(issue) for issue in self.session.working_parameters.validate("setup", report_invalid="ignore")
+            if isinstance(issue, DataValidityError)
+        ) or None
+
     def _update_calculation_availability(self, *_args) -> str | None:
         if not self._calculation_mode:
             return
@@ -161,12 +166,10 @@ class InputParametersDialog(QDialog):
             reason = "Correct the highlighted input values before calculating."
         else:
             try:
-                validate_setup(parameters)
-                reason = (
-                    self._calculation_unavailable_reason(parameters)
-                    if self._calculation_unavailable_reason is not None else None
-                )
-            except ValueError as error:
+                reason = self._setup_error()
+                if not reason and self._calculation_unavailable_reason is not None:
+                    reason = self._calculation_unavailable_reason(parameters)
+            except (ValueError, DataValidityError) as error:
                 reason = str(error)
         self.ok_btn.setEnabled(not reason)
         self.ok_btn.setToolTip(
@@ -228,11 +231,8 @@ class InputParametersDialog(QDialog):
         if self._allow_incomplete:
             self.accept()
             return
-        try:
-            reason = (self._update_calculation_availability() if self._calculation_mode
-                      else validate_setup(self.session.working_parameters))
-        except InputParametersValidationError as error:
-            reason = str(error)
+        reason = (self._update_calculation_availability() if self._calculation_mode
+                  else self._setup_error())
         if reason:
             self._validation_error.setText(reason)
             self._validation_error.show()

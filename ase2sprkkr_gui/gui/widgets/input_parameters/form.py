@@ -139,7 +139,6 @@ class GuidedFormRenderer(QObject):
         self.field_views: list[FieldView] = []
         self._views_by_path: dict[InputParameterPath, list[FieldView]] = defaultdict(list)
         self._group_notes: dict[str, QLabel] = {}
-        self._rule_errors: dict[InputParameterPath, tuple[FieldView, str]] = {}
 
         self._validate_paths()
         for page in spec.pages:
@@ -158,8 +157,6 @@ class GuidedFormRenderer(QObject):
         for view in self.field_views:
             if message := view.editor.error:
                 yield view.editor.path, view, message
-        for path, (view, message) in self._rule_errors.items():
-            yield path, view, message
 
     def commit_pending(self) -> bool:
         for view in self.field_views:
@@ -386,35 +383,9 @@ class GuidedFormRenderer(QObject):
         self._update_field_tooltip(view)
         self.statusChanged.emit(False)
 
-    @staticmethod
-    def _missing(value: Any) -> bool:
-        if value is None:
-            return True
-        if isinstance(value, str):
-            return not value.strip()
-        try:
-            return len(value) == 0
-        except TypeError:
-            return False
-
-    def _placement_value(
-        self,
-        placement: FieldPlacement,
-        path: InputParameterPath,
-    ) -> Any:
-        value = self.session.value(path)
-        index = placement.index if path == placement.path else None
-        if index is None:
-            return value
-        try:
-            return value[index]
-        except (IndexError, TypeError):
-            return None
-
     def apply_presentation(self, *, emit: bool = True) -> None:
         """Apply rules to views without mutating parameters or undo history."""
         context = PresentationContext(self.session.working_parameters, self.atoms)
-        rule_errors: dict[InputParameterPath, tuple[FieldView, str]] = {}
         for group in self._group_views:
             group.apply_presentation(context)
 
@@ -432,15 +403,7 @@ class GuidedFormRenderer(QObject):
             if placement.label_when:
                 view.set_label(placement.label_when(context))
             self._update_field_tooltip(view)
-            if placement.required_when and placement.role is FieldRole.PRIMARY:
-                for path in placement.paths:
-                    if (placement.required_when(context, path)
-                            and self._missing(self._placement_value(placement, path))):
-                        rule_errors.setdefault(path, (view, placement.required_message or
-                            f"{'.'.join(path)} is required for the selected settings."
-                        ))
 
-        self._rule_errors = rule_errors
         if emit:
             self.statusChanged.emit(True)
 

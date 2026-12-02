@@ -212,16 +212,14 @@ def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, fac
 
 def test_relative_fixed_energy_and_missing_geometry_validation(application):
     dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfkk"))
-    assert not dialog._commit_pending()
-    assert {("TASK", name) for name in ("K1", "K2", "NK1", "NK2")} <= dialog.form.errors.keys()
+    assert not dialog.calculate_button.isEnabled()
     emin = dialog.editors_for(("ENERGY", "EMIN"))
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
     with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-EK, although BSF-KK was requested"):
         switch(dialog, "EK")
-    assert not dialog.form.errors
     assert {editor.accessibleName() for editor in emin} == {"Minimum energy"}
     dialog.session.undo_stack.undo()
-    assert ("TASK", "K1") in dialog.form.errors
+    assert not dialog.calculate_button.isEnabled()
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
     dialog.session.replace_parameters(kk_parameters())
     assert dialog._commit_pending()
@@ -370,10 +368,9 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     for column in range(3):
         vector.table.item(0, column).setData(Qt.ItemDataRole.EditRole, "")
     assert dialog.session.value(("TASK", "K1")) is None
-    assert not dialog._commit_pending()
-    assert ("TASK", "K1") in dialog.form.errors
+    assert not dialog.calculate_button.isEnabled()
     dialog.session.undo_stack.undo()
-    assert dialog._commit_pending()
+    assert dialog.calculate_button.isEnabled()
     cpa = dialog.editors_for(("CPA", "NITER"))[0]
     cpa.control.setValue(40)
     assert cpa.commit()
