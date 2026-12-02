@@ -618,6 +618,7 @@ def test_saved_dos_replay_matches_live_monitor_with_mpi_energy_total(_qt_applica
         lambda _: object(), task_name="DOS",
         **info_page_settings("DOS", parameters), autostart=False,
     )
+    assert [live._tabs.tabText(i) for i in range(2)] == ["INFO", "Output"]
     live._append_output(chunks[0], "stdout")
     assert live._info_page.progress.value() == 0
     assert live._info_page.progress.format() == "≈%p%"
