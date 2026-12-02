@@ -1004,7 +1004,8 @@ def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp
     source = _Source((job,))
     output = tmp_path / "Fe_SCF.out"
     output.write_text("native SCF stdout\n", encoding="utf-8")
-    result = SimpleNamespace(output_values={}, result_values={}, output_file=output)
+    result = SimpleNamespace(output_values={}, result_values={}, output_file=output,
+                             files={}, require_current_file=lambda path: None)
     loads = []
     source.load_result = lambda job_id: (loads.append(job_id), result)[1]
     controller = PersistentJobsController(source)
@@ -1016,10 +1017,10 @@ def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp
     created = []
 
     class ResultWindow(_MonitorWindow):
-        def __init__(self, value, *, title, saved_output=None, task_name=None):
+        def __init__(self, value, *, title, record=None, saved_output=None, task_name=None):
             super().__init__()
             assert value is result
-            assert "Fe-SCF" in title
+            assert title == ("Results — Fe-SCF" if record is None else "Results — SCF")
             assert task_name == "SCF"
             assert saved_output.warning is None
             assert saved_output.text == "native SCF stdout\n"
@@ -1040,6 +1041,12 @@ def test_completed_job_can_reopen_result_window_without_restart(monkeypatch, tmp
     assert created[0].raise_calls == 2
     assert controller._result_windows[job.id] is created[0]
     assert controller._monitor_windows == {}
+    record = SimpleNamespace(id=1, result=result, task_name="SCF", output_path=output, output_version=None)
+    controller.open_result_window(record.id, view, record=record)
+    controller.open_result_window(record.id, view, record=record)
+    assert loads == [job.id]
+    assert len(created) == 2
+    assert created[-1].show_calls == 2
     app.processEvents()
 
 
@@ -1086,7 +1093,7 @@ def test_closed_result_window_can_be_created_again(monkeypatch):
     app = QApplication.instance() or QApplication([])
     job = _job("finished-run", state="finished")
     source = _Source((job,))
-    result = SimpleNamespace(output_values={}, result_values={})
+    result = SimpleNamespace(output_values={}, result_values={}, files={}, output_file=None)
     source.load_result = lambda _job_id: result
     controller = PersistentJobsController(source)
     parent = _view()
@@ -1095,7 +1102,7 @@ def test_closed_result_window_can_be_created_again(monkeypatch):
     created = []
 
     class ResultWindow(QWidget):
-        def __init__(self, value, *, title, saved_output=None, task_name=None):
+        def __init__(self, value, *, title, record=None, saved_output=None, task_name=None):
             super().__init__()
             assert value is result
             assert task_name == "SCF"
