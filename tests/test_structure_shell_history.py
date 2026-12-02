@@ -110,10 +110,15 @@ def test_persistent_commands_are_restored_without_execution(tmp_path):
     _enter(first, "x = 42")
     assert history.load() == ["x = 42"]
     assert repl.load() == ["x = 42"]
+    _enter(first, "raise ValueError('bad')")
+    assert history.load() == ["x = 42", "raise ValueError('bad')"]
     first.reject()
+    assert history.load() == repl.load()
 
     second, _, _ = _dialog(tmp_path)
     assert "x" not in second.console.interpreter.locals
+    QTest.keyClick(second.console.edit, Qt.Key.Key_Up)
+    assert second.console.input_buffer() == "raise ValueError('bad')"
     QTest.keyClick(second.console.edit, Qt.Key.Key_Up)
     assert second.console.input_buffer() == "x = 42"
     assert "x" not in second.console.interpreter.locals
@@ -130,15 +135,6 @@ def test_last_use_command_is_saved_after_dialog_acceptance(tmp_path):
     expected = ["atoms = Atoms('Fe')", "use(atoms)"]
     assert history.load() == expected
     assert repl.load() == expected
-
-
-def test_history_is_saved_on_cancel_and_exceptions(tmp_path):
-    _app()
-    dialog, history, repl = _dialog(tmp_path)
-    _enter(dialog, "raise ValueError('bad')")
-    assert history.load() == ["raise ValueError('bad')"]
-    dialog.reject()
-    assert history.load() == repl.load()
 
 
 def test_sharing_disabled_still_restores_and_saves_ase2sprkkr_gui_history(tmp_path):

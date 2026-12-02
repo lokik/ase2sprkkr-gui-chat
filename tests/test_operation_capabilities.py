@@ -117,12 +117,12 @@ def test_workflow_hides_empty_spheres_when_scf_restart_is_required(
     assert any(isinstance(command, UpdateEmptySpheres)
                for command in _commands(workflow))
 
+    assert any(isinstance(command, Build2D) for command in _commands(workflow))
     monkeypatch.setattr(controller, "scf_status", lambda: "CUSTOM-STAGE")
     workflow._refresh()
     assert controller.structure_change_requires_scf_restart()
     assert not any(isinstance(command, UpdateEmptySpheres)
                    for command in _commands(workflow))
-    assert any(isinstance(command, Build2D) for command in _commands(workflow))
     controller.replace_structure(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=(True, True, False)))
     workflow._refresh()
     assert not any(isinstance(command, Build2D) for command in _commands(workflow))

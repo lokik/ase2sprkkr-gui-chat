@@ -147,30 +147,6 @@ def test_load_result_control_is_independent_of_assignment_controls():
     widget.close()
 
 
-def test_show_all_values_toggle_preserves_result_and_restores_summary_filter():
-    _application = QApplication.instance() or QApplication([])
-    widget = _widget(show_values_without_actions=False)
-    result = _Result({"ordinary": _Value(), "summary": EmptySpheresCount(7)})
-    widget.set_result(result)
-    assert not widget.show_all_values_checkbox.isChecked()
-    assert widget._row_count == 1
-    initial_presentation = widget._current_presentation
-
-    widget.show_all_values_checkbox.setChecked(True)
-    assert widget._row_count == 2
-    assert widget._current_presentation is initial_presentation
-
-    widget.show_all_values_checkbox.setChecked(False)
-    assert widget._row_count == 1
-    assert widget._current_presentation is initial_presentation
-
-    widget.set_status("Parsing a different output…")
-    widget.show_all_values_checkbox.setChecked(True)
-    assert widget._empty_label.text() == "Parsing a different output…"
-    assert widget._row_count == 0
-    widget.close()
-
-
 def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
     _application = QApplication.instance() or QApplication([])
     widget = _widget(show_values_without_actions=False)
@@ -199,8 +175,14 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
     assert checkbox.isEnabled()
     assert widget._row_count == len(already_visible)
 
+    initial = widget._current_presentation
     checkbox.setChecked(True)
     assert widget._row_count == len(with_extra)
+    assert widget._current_presentation is initial
+    checkbox.setChecked(False)
+    assert widget._row_count == len(already_visible)
+    assert widget._current_presentation is initial
+    checkbox.setChecked(True)
     widget.set_result(ResultPresentation(result_id=1, values=already_visible))
     assert not checkbox.isEnabled()
     assert checkbox.isChecked()  # Preserve the preference between results.
@@ -210,6 +192,10 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
     assert widget._row_count == len(with_extra)
     widget.set_result(None)
     assert not checkbox.isEnabled()
+    widget.set_status("Parsing a different output…")
+    checkbox.setChecked(False)
+    assert widget._empty_label.text() == "Parsing a different output…"
+    assert widget._row_count == 0
     widget.close()
 
 
@@ -278,40 +264,36 @@ def test_broken_actions_keep_value_visible_without_buttons(caplog):
     widget.close()
 
 
-def test_result_from_other_structure_offers_structure_reuse():
-    _application = QApplication.instance() or QApplication([])
+@pytest.mark.parametrize("same_structure", [False, True])
+def test_result_offers_reuse_of_historical_structure_or_potential(tmp_path, same_structure):
+    p0, p1, p2 = (tmp_path / name for name in ("p0", "p1", "p2"))
+    for path in (p0, p1, p2):
+        path.write_text(path.name)
     store = ResultStore()
-    first_structure, first_state = store.new_structure_state(
-        Atoms("Fe"), potential_path="Fe.pot"
-    )
-    current_structure, current_state = store.new_structure_state(
-        Atoms("Cu"), potential_path="Cu.pot"
-    )
-    result = _record_result("dos")
+    structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=str(p0))
+    if same_structure:
+        current_structure = structure_id
+        historical_state = store.new_child_state(root, potential_path=str(p1))
+        current_state = store.new_child_state(historical_state, potential_path=str(p2))
+    else:
+        historical_state = root
+        current_structure, current_state = store.new_structure_state(Atoms("Cu"), potential_path=str(p2))
     record = store.add_result(
-        result,
-        structure_id=first_structure,
-        input_state_id=first_state,
-        input_parameters=object(),
-        directory=None,
+        _record_result("dos"), structure_id=structure_id, input_state_id=historical_state,
+        input_parameters=object(), directory=None,
     )
     widget = _widget()
-    _set_store(
-        widget,
-        store,
-        structure_id=current_structure,
-        state_id=current_state,
-        selected_result_id=record.id,
-    )
-
+    _set_store(widget, store, structure_id=current_structure,
+               state_id=current_state, selected_result_id=record.id)
+    kind = "potential" if same_structure else "structure"
     assert widget.selected_result_id == record.id
     assert not widget._record_actions.isHidden()
     assert widget._use_state_button.isEnabled()
-    assert widget._use_state_button.text() == "Use this structure"
+    assert widget._use_state_button.text() == f"Use this {kind}"
     assert not widget._bottom_controls.isHidden()
     assert not widget._recompute_button.isHidden()
     assert widget._recompute_button.text() == "Recompute"
-    assert widget._recompute_button.toolTip() == "Recompute on current structure"
+    assert widget._recompute_button.toolTip() == f"Recompute on current {kind}"
     widget.close()
 
 
@@ -344,42 +326,6 @@ def test_recompute_availability_is_independent_of_show_all_values():
     assert widget._recompute_button.isVisible()
     assert not widget._recompute_button.isEnabled()
     assert widget.show_all_values_checkbox.isVisible()
-    widget.close()
-
-
-def test_result_from_other_state_of_same_structure_offers_potential_reuse(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    p0 = tmp_path / "p0"
-    p1 = tmp_path / "p1"
-    p2 = tmp_path / "p2"
-    for path in (p0, p1, p2):
-        path.write_text(path.name)
-
-    store = ResultStore()
-    structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=str(p0))
-    historical_state = store.new_child_state(root, potential_path=str(p1))
-    current_state = store.new_child_state(historical_state, potential_path=str(p2))
-    result = _record_result("dos")
-    record = store.add_result(
-        result,
-        structure_id=structure_id,
-        input_state_id=historical_state,
-        input_parameters=object(),
-        directory=None,
-    )
-    widget = _widget()
-    _set_store(
-        widget,
-        store,
-        structure_id=structure_id,
-        state_id=current_state,
-        selected_result_id=record.id,
-    )
-
-    assert widget._use_state_button.isEnabled()
-    assert widget._use_state_button.text() == "Use this potential"
-    assert widget._recompute_button.text() == "Recompute"
-    assert widget._recompute_button.toolTip() == "Recompute on current potential"
     widget.close()
 
 
