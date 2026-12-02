@@ -137,9 +137,9 @@ def test_settings_has_independent_frame_tabs(tmp_path):
     )
     assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
         "General", "Preferred tasks", "Run configurations", "Ase2sprkkr",
-        "Optional dependencies",
+        "Optional dependencies", "Presets",
     ]
-    assert all(isinstance(dialog.tabs.widget(i), QFrame) for i in range(5))
+    assert all(isinstance(dialog.tabs.widget(i), QFrame) for i in range(dialog.tabs.count()))
     assert isinstance(dialog.preferred_tasks_page, PreferredTasksPage)
     assert isinstance(dialog.general_page, GeneralSettingsPage)
     assert isinstance(dialog.run_configurations_page, RunConfigurationsPage)

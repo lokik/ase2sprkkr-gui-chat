@@ -334,3 +334,55 @@ def test_preset_labels_single_task_scope_stays_short():
         "task:arpes.default": "default",
         "task:arpes.high_resolution": "high_resolution",
     }
+
+
+def test_manage_presets_without_structure(tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QDialog, QInputDialog, QMessageBox
+    from ase2sprkkr.input_parameters import presets
+    from ase2sprkkr_gui.gui.widgets.settings.presets import PresetsSettingsPage
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(presets, "user_preferences_directory", lambda: tmp_path)
+    store = presets.PresetStore()
+    names = iter(("first", "first", "copy"))
+    monkeypatch.setattr(QInputDialog, "getItem",
+                        lambda *_args, **_kwargs: ("task:dos", True))
+    monkeypatch.setattr(QInputDialog, "getText",
+                        lambda *_args, **_kwargs: (next(names), True))
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        lambda *_args: warnings.append(_args[-1]))
+
+    def edit(dialog):
+        if not store.list():
+            dialog.session.set_value(("ENERGY", "NE"), 471)
+            dialog.session.set_value(("CONTROL", "DATASET"), "template")
+        else:
+            assert int(dialog.parameters().ENERGY.NE()[0]) == 471
+            assert dialog.parameters().CONTROL.DATASET() == "template"
+            dialog.session.set_value(("ENERGY", "NE"), 472)
+            dialog.ok_btn.click()
+            assert dialog.result() != QDialog.DialogCode.Accepted
+            assert store.list() == ("task:dos.first",)
+        dialog.ok_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(InputParametersDialog, "exec", edit)
+    page = PresetsSettingsPage()
+    page.add_button.click()
+    assert store.list() == ("task:dos.first",)
+    page.copy_button.click()
+    assert len(warnings) == 1
+    assert store.list() == ("task:dos.copy", "task:dos.first")
+    for identifier, ne in (("task:dos.first", 471), ("task:dos.copy", 472)):
+        parameters = InputParameters.for_task("DOS")
+        parameters.load_preset(identifier, load_structural_info=True, store=store)
+        assert int(parameters.ENERGY.NE()[0]) == ne
+        assert parameters.CONTROL.DATASET() == "template"
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.No)
+    page.remove_button.click()
+    assert len(store.list()) == 2
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    page.remove_button.click()
+    assert len(store.list()) == 1
+    page.close()

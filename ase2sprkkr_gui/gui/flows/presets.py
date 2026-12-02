@@ -140,7 +140,7 @@ def load_preset(
     return True
 
 
-def save_preset(session: InputParametersSession, parent: QWidget | None) -> bool:
+def save_preset(session: InputParametersSession, parent: QWidget | None, *, scope=None) -> bool:
     """Save explicit values, choosing task scope automatically where needed.
 
     Qualified names let users force a particular scope, including in shared
@@ -149,18 +149,22 @@ def save_preset(session: InputParametersSession, parent: QWidget | None) -> bool
     store = PresetStore()
     schema = session.working_parameters.definition_name
     task = session.working_parameters.task_name
-    name, ok = QInputDialog.getText(
-        parent, "Save as preset",
-        f"Preset name (or input_parameters:{schema}.name"
-        + (f" / task:{task.lower()}.name" if task else "")
-        + "):",
-    )
+    prompt = (f"Preset name for {scope}:" if scope else
+              f"Preset name (or input_parameters:{schema}.name"
+              + (f" / task:{task.lower()}.name" if task else "") + "):")
+    name, ok = QInputDialog.getText(parent, "Save as preset", prompt)
     if not ok or not name.strip():
         return False
     name = name.strip()
+    if scope is not None:
+        name = f"{scope}.{name}"
+    parameters = session.result()
     try:
-        session.result().save_preset(name, store=store)
-    except FileExistsError:
+        parameters.save_preset(name, store=store)
+    except FileExistsError as exc:
+        if scope is not None:
+            QMessageBox.warning(parent, "Preset already exists", str(exc))
+            return False
         reply = QMessageBox.question(
             parent, "Replace preset?",
             f"A preset named {name!r} already exists in the selected scope. Replace it?",
@@ -170,7 +174,7 @@ def save_preset(session: InputParametersSession, parent: QWidget | None) -> bool
         if reply != QMessageBox.StandardButton.Yes:
             return False
         try:
-            session.result().save_preset(name, overwrite=True, store=store)
+            parameters.save_preset(name, overwrite=True, store=store)
         except Exception as exc:
             QMessageBox.critical(parent, "Save preset failed", str(exc))
             return False

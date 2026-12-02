@@ -56,9 +56,11 @@ class InputParametersDialog(QDialog):
         file_source_directory=None,
         directory: str | Path | None = None,
         recent_files: RecentFiles | None = None,
+        preset_scope: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.recent_files = recent_files
+        self._preset_scope = preset_scope
         self.atoms = atoms
         self.directory = directory or file_source_directory
         self._calculation_mode = calculation_mode
@@ -68,7 +70,7 @@ class InputParametersDialog(QDialog):
         else:
             self.session = create_input_parameters_session(parameters, self)
 
-        self.setWindowTitle('Edit Input Parameters')
+        self.setWindowTitle('Create preset' if preset_scope else 'Edit Input Parameters')
         manage_window_geometry(
             self,
             "expert-input",
@@ -135,12 +137,14 @@ class InputParametersDialog(QDialog):
         self.replace_preset_menu.aboutToShow.connect(self._refresh_preset_menus)
         self.merge_preset_menu.aboutToShow.connect(self._refresh_preset_menus)
         self.save_preset_btn = add_button('Save as preset…', self._save_preset)
+        self.save_preset_btn.setVisible(preset_scope is None)
         self._refresh_preset_menus()
         self.edit_input_btn = add_button('Edit input file…', self._edit_input_file)
         file_actions.addStretch(1)
         self.cancel_btn = add_button('Cancel', self.reject, finish=True)
         self.ok_btn = add_button(
-            'Calculate' if calculation_mode else 'OK', self._on_ok, finish=True
+            'Save preset' if preset_scope else 'Calculate' if calculation_mode else 'OK',
+            self._on_ok, finish=True
         )
         self.calculate_button = self.ok_btn if calculation_mode else None
         if self.file_source_form is None:
@@ -214,6 +218,10 @@ class InputParametersDialog(QDialog):
     def _on_ok(self) -> None:
         self._validation_error.hide()
         if not self._commit_pending():
+            return
+        if self._preset_scope is not None:
+            if preset_flows.save_preset(self.session, self, scope=self._preset_scope):
+                self.accept()
             return
         try:
             reason = (self._update_calculation_availability() if self._calculation_mode
