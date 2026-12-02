@@ -37,6 +37,7 @@ class _Profiles:
     ("dataset_edit", "-3"), ("dataset_edit", "Fe$(id)"),
     ("dataset_edit", "Fe;id"), ("adsi_edit", "bad#name"),
     ("dataset_edit", " Fe "), ("adsi_edit", "bad$(id)"), ("adsi_edit", "bad name"),
+    ("dataset_edit", "absolute-hyphen"),
 ])
 def test_run_dialog_rejects_unsafe_identifiers(application, monkeypatch, tmp_path, field, value):
     from ase2sprkkr_gui.gui.dialogs import profiles
@@ -46,9 +47,12 @@ def test_run_dialog_rejects_unsafe_identifiers(application, monkeypatch, tmp_pat
     )
     warnings = []
     monkeypatch.setattr(profiles.QMessageBox, "warning", lambda *_args: warnings.append(_args))
-    getattr(dialog, field).setText(value)
+    getattr(dialog, field).setText(str(tmp_path / "-3") if value == "absolute-hyphen" else value)
     dialog.accept()
     assert warnings
+    if value == "absolute-hyphen":
+        assert warnings[0][1] == "Invalid CONTROL.DATASET"
+        assert "hyphen" in warnings[0][2]
     assert dialog.result() == dialog.DialogCode.Rejected
     dialog.close()
 
@@ -74,21 +78,6 @@ def test_run_dialog_accepts_native_identifiers(application, tmp_path, dataset, a
     assert dialog.identification() == RunIdentification(dataset or None, adsi)
     assert parameters.CONTROL.DATASET() == "original"
     assert parameters.CONTROL.ADSI() == "SCF"
-
-
-def test_run_dialog_validates_dataset_relative_to_run_directory(application, monkeypatch, tmp_path):
-    from ase2sprkkr_gui.gui.dialogs import profiles
-
-    warnings = []
-    monkeypatch.setattr(profiles.QMessageBox, "warning", lambda *args: warnings.append(args))
-    dialog = ProfileSelectionDialog(
-        input_parameters=_Parameters(), store=_Profiles(), directory=str(tmp_path),
-    )
-    dialog.dataset_edit.setText(str(tmp_path / "-3"))
-    dialog.accept()
-    assert warnings[0][1] == "Invalid CONTROL.DATASET"
-    assert "hyphen" in warnings[0][2]
-    assert dialog.result() == dialog.DialogCode.Rejected
 
 
 def test_run_dialog_displays_option_validation_error(application, monkeypatch, tmp_path):

@@ -130,7 +130,6 @@ def _scf_action(plan):
 def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
     history = RecentSnapshot(
         structures=("/tmp/Fe.cif",),
-        inputs=("/tmp/first.inp", "/tmp/second.inp"),
         outputs=("/tmp/scf.out", "/tmp/older.out"),
         last_kind="output",
     )
@@ -187,7 +186,6 @@ def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
         for group in continue_action.menu
         for item in group.items
     )
-
 
     empty = WorkflowPlanner().initial_plan(RecentSnapshot(structures=("/tmp/Fe.cif",), last_kind="structure"))
     menu = empty.group(WorkflowSection.LOAD).actions[-1].menu

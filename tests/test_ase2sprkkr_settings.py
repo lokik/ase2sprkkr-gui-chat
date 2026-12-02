@@ -186,19 +186,10 @@ def test_existing_nomad_token_is_masked_and_preserved(monkeypatch):
 
     assert configuration.nomad.token() == "already-configured"
     assert len(saved) == 1
-    page.close()
-
-
-def test_nomad_token_can_be_explicitly_removed(monkeypatch):
-    _application = _app()
-    configuration = _configuration()
-    configuration.nomad.token.set("already-configured")
-    saved = _capture_saves(monkeypatch, configuration)
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
     page.remove_token.setChecked(True)
     page.save()
     assert configuration.nomad.token() is None
-    assert len(saved) == 1
+    assert len(saved) == 2
     page.close()
 
 

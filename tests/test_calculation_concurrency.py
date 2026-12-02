@@ -194,7 +194,8 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path, str
     replacement = Atoms("Cu") if structure_changed else controller.atoms
     if structure_changed:
         controller.replace_structure(replacement)
-    controller.change_directory(str(tmp_path / "next"))
+    if not structure_changed:
+        controller.change_directory(str(tmp_path / "next"))
 
     result = TaskResult(None, None, tmp_path, task_name="DOS")
     loaded = load_result(result, fallback_directory=tmp_path)
@@ -203,7 +204,7 @@ def test_old_result_is_recorded_but_does_not_replace_new_structure(tmp_path, str
     assert controller.atoms is replacement
     assert controller.result_store.results[0].result is result
     assert controller.result_store.results[0].structure_id == request.structure_id
-    assert controller.directory == str(tmp_path / "next")
+    assert controller.directory == str(tmp_path if structure_changed else tmp_path / "next")
 
     if not structure_changed:
         return

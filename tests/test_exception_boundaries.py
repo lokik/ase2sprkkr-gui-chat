@@ -43,9 +43,10 @@ def test_input_load_reports_user_errors_but_propagates_session_errors(monkeypatc
         assert not messages
     else:
         assert not input_parameter_flows.load_input_parameters(session, path, None)
-        assert messages == [("Failed to load input parameters:\nbroken input" if failure == "parse"
-                             else messages[0])]
-        if failure == "schema":
+        assert len(messages) == 1
+        if failure == "parse":
+            assert messages == ["Failed to load input parameters:\nbroken input"]
+        else:
             assert "Expected SCF input-parameter schema, got DOS." in messages[0]
 
 

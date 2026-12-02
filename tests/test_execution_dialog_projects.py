@@ -98,7 +98,7 @@ def test_project_creation_error_does_not_close_execution_dialog(
     dialog.new_project_button.click()
     assert dialog.project_id() == current.id
     assert dialog.project_selector.count() == 2
-    assert repository.projects() == (current,) or list(repository.projects()) == [current]
+    assert [project.name for project in repository.projects()] == ["Current"]
     monkeypatch.setattr(
         ProjectEditDialog, "exec",
         lambda self: (self.name_edit.setText("Invalid") or self.DialogCode.Accepted),
@@ -328,6 +328,18 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
     assert dialog.assign_directory_checkbox.isChecked()
     assert dialog.directory_name() == directory
     assert repository.project(project.id).directory is None
+    dialog.reject()
+    assert repository.project(project.id).directory is None
+    dialog.close()
+
+    dialog = ProfileSelectionDialog(project_repository=repository, directory=directory)
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    dialog.accept()
+    assert repository.project(project.id).directory is None
+    dialog.close()
+
+    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=project.id, directory=directory)
+    assert dialog.assign_directory_checkbox.isChecked()
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     assert repository.project(project.id).directory == directory
@@ -352,29 +364,6 @@ def test_explicit_directory_assignment_controls_project_update(
     assert dialog.result() == dialog.DialogCode.Accepted
     assert dialog.directory_name() == manual
     assert repository.project(project.id).directory == (manual if assign else str(tmp_path / "project"))
-    dialog.close()
-
-
-def test_assignment_only_happens_on_accept_and_never_for_unassigned(
-    application, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Empty")
-    directory = str(tmp_path / "workspace")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id, directory=directory,
-    )
-    dialog.reject()
-    assert repository.project(project.id).directory is None
-    dialog.close()
-
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, directory=directory,
-    )
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    assert repository.project(project.id).directory is None
     dialog.close()
 
 
