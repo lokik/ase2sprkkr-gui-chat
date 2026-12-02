@@ -36,7 +36,7 @@ def test_potential_loader_delegates_stable_read_to_ase2sprkkr(tmp_path, monkeypa
     potential = SimpleNamespace(atoms=atoms)
     calls = []
 
-    def parse(value, *, check_file_unchanged=False):
+    def parse(value, *, host=None, check_file_unchanged=False):
         calls.append((value, check_file_unchanged))
         return potential
 
@@ -58,8 +58,9 @@ def test_exact_potential_loader_translates_backend_change(tmp_path, monkeypatch)
     path.write_text("stable")
     version = FileVersion.capture(path)
 
-    def changed(_path, *, embedding_host=None):
-        raise PotentialFileChanged("changed")
+    def changed(_path, *, embedding_host=None, check_file_unchanged):
+        assert check_file_unchanged == version.fingerprint
+        raise PotentialFileChanged("Potential file changed while it was being read")
 
     monkeypatch.setattr(result_loading, "load_potential_atoms", changed)
 

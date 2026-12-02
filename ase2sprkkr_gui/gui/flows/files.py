@@ -19,7 +19,6 @@ from ase2sprkkr_gui.gui.application.recent_files import RecentFiles, RecentKind
 from ase2sprkkr_gui.gui.application.result_loading import (
     LoadedResult,
     PotentialVersionChanged,
-    load_potential_atoms,
     load_result_file,
     load_companion_scf_result,
 )

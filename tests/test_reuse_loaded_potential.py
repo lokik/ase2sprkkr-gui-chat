@@ -21,15 +21,17 @@ def _fresh_import(tmp_path, monkeypatch):
     parsed_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
     reads = []
 
-    def read(path, *, embedding_host=None):
+    def read(path, *, embedding_host=None, check_file_unchanged=True):
         reads.append(path)
         return parsed_atoms
 
     monkeypatch.setattr(result_loading, "load_potential_atoms", read)
     result = TaskResult(None, None, tmp_path, task_name="DOS")
     result.files.add_file("potential", potential)
-    monkeypatch.setattr(result, "_read_potential",
-                        lambda path: SimpleNamespace(atoms=read(Path(path))))
+    # The result property may have been cached before the source was replaced.
+    result.__dict__["potential"] = SimpleNamespace(atoms=Atoms("Cu"))
+    monkeypatch.setattr(result_loading.ResultLoader, "potential",
+                        lambda self, path, **kwargs: SimpleNamespace(atoms=read(Path(path))))
     loaded = result_loading.load_result(result, fallback_directory=tmp_path)
     controller = WorkspaceController()
     record = controller.adopt_external_result(loaded).record
@@ -42,6 +44,7 @@ def test_fresh_import_reuses_verified_atoms(tmp_path, monkeypatch):
     state = controller.result_store.state_for_result(record)
     assert loaded.parsed_potential_version == state.potential_version
     assert reads == [potential.resolve()]
+    assert loaded.atoms.get_chemical_formula() == "Fe"
 
     controller.use_result_state(record.id, reusable_loaded=loaded)
     assert controller.atoms is loaded.atoms

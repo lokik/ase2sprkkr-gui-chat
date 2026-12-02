@@ -55,30 +55,25 @@ class LoadedResult:
         return stdout.version if stdout is not None else None
 
 
-def load_potential_atoms(file_path: str | Path, *, embedding_host=None) -> Any:
-    """Read a periodic POTFIL or CLUPOT, preserving native radial information."""
+def load_potential_atoms(file_path: str | Path, *, embedding_host=None, check_file_unchanged=True) -> Any:
+    """Read a native potential, using the parser's own format dispatch."""
     path = Path(file_path).resolve()
-    if Potential.is_cluster_file(path):
-        if embedding_host is None:
-            raise ValueError(
-                f"Embedded cluster {path} requires a host SPR-KKR Potential"
-            )
-        from ase2sprkkr import ClusterPotential
-        potential = ClusterPotential.from_file(path, host=embedding_host)
-    else:
-        potential = Potential.from_file(str(path), check_file_unchanged=True)
+    potential = Potential.from_file(str(path), host=embedding_host,
+                                    check_file_unchanged=check_file_unchanged)
     atoms = potential.atoms
     if atoms is None:
-        raise ValueError(f"Potential file contains no structure: {path}")
+        raise ValueError(f"Potential contains no structure: {path} (a CLUPOT requires a host POTFIL)")
     return atoms
 
 
-def require_potential_version_current(path: str | Path, version: FileVersion) -> None:
-    """Reject a POTFIL path that no longer contains ``version``."""
-    if not version.available or not version.is_current(path):
-        raise PotentialVersionChanged(
-            f"Potential file changed after it was presented: {path}"
-        )
+def require_potential_version_current(path: str | Path, version: FileVersion) -> FileVersion:
+    """Verify the approved content and return the current filesystem evidence."""
+    if version.available:
+        try:
+            return FileVersion.capture(path, expected=version)
+        except OSError:
+            pass
+    raise PotentialVersionChanged(f"Potential file changed after it was presented: {path}")
 
 
 def require_output_version_current(path: str | Path, version: FileVersion) -> None:
@@ -99,18 +94,12 @@ def load_potential_version(
     path: str | Path, version: FileVersion, *, embedding_host=None
 ) -> Any:
     """Load a versioned POTFIL or CLUPOT, rejecting pre/read/post races."""
-    require_potential_version_current(path, version)
+    observed = require_potential_version_current(path, version)
     try:
-        atoms = load_potential_atoms(
-            path, embedding_host=embedding_host
-        )
+        return load_potential_atoms(path, embedding_host=embedding_host,
+                                    check_file_unchanged=observed.fingerprint)
     except PotentialFileChanged as exc:
-        raise PotentialVersionChanged(
-            f"Potential file changed while it was being read: {path}"
-        ) from exc
-
-    require_potential_version_current(path, version)
-    return atoms
+        raise PotentialVersionChanged(str(exc)) from exc
 
 
 def load_result_file(
@@ -177,8 +166,7 @@ def load_result(
         # The native result owns scientific interpretation and provenance.
         # ResultLoader shares raw parses without changing that interpretation.
         try:
-            loader = import_cache if manifest is None else (import_cache or ResultLoader())
-            atoms = result.get_atoms(loader=loader)
+            atoms = result.get_atoms(loader=import_cache or ResultLoader())
             if atoms is None:
                 raise ValueError(f"Potential contains no structure: {potential}")
         except Exception as exc:  # noqa: BLE001 - corrupted native file
