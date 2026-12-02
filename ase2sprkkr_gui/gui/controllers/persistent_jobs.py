@@ -22,7 +22,7 @@ from ase2sprkkr_gui.gui.dialogs.delete_run_record import DeleteRunRecordDialog
 from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
 from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-from ase2sprkkr_gui.gui.misc.background_task import run_future, start_future
+from ase2sprkkr_gui.gui.misc.background_task import resolve_operation, run_future, start_future
 from ase2sprkkr_gui.gui.misc.modal_task import run_modal_task
 from ase2sprkkr_gui.gui.widgets.persistent_jobs import PersistentJobsWidget
 
@@ -187,7 +187,7 @@ class PersistentJobsController(QObject):
                 f"Persistent job {job_id} requires download retry before loading"
             )
         _cached, operation = self._result_operation(job, job_id)
-        result = operation()
+        result = resolve_operation(operation)
         self._ensure_current_result(job_id, job)
         self._publish_result(job_id, result, select_result=select_result)
         return result
@@ -207,7 +207,7 @@ class PersistentJobsController(QObject):
         key = (job_id, version)
         future = self._loads.get(key)
         if future is not None and (not future.done() or future.exception() is None):
-            return future.result
+            return future
 
         future = Future()
         self._loads[key] = future
@@ -222,7 +222,7 @@ class PersistentJobsController(QObject):
         operation = partial(self._source.load_result, job_id)
         if preview:
             start_future(future, operation, name="ase2sprkkr_gui-result")
-            return future.result
+            return future
 
         def read():
             run_future(future, operation)
@@ -747,7 +747,7 @@ class PersistentJobsController(QObject):
             cached, operation = self._result_operation(job, job_id)
 
             def load_with_output():
-                result = operation()
+                result = resolve_operation(operation)
                 return result, read_saved_output(result)
 
             run_modal_task(

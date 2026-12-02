@@ -7,6 +7,7 @@ from threading import Event, get_ident
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
+from ase2sprkkr_gui.gui.misc.background_task import resolve_operation
 from ase2sprkkr_gui.gui.misc.modal_task import _ModalTaskDialog
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
@@ -136,8 +137,8 @@ def test_background_errors_are_not_cached_and_manual_loading_can_retry(monkeypat
     monkeypatch.setattr(
         "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
         lambda _view, operation, **kwargs: (
-            kwargs["on_success"](operation())
-            if "on_success" in kwargs else operation()
+            kwargs["on_success"](resolve_operation(operation))
+            if "on_success" in kwargs else resolve_operation(operation)
         ),
     )
     published = []
@@ -166,8 +167,8 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     monkeypatch.setattr(
         "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
         lambda _view, operation, **kwargs: (
-            kwargs["on_success"](operation())
-            if "on_success" in kwargs else operation()
+            kwargs["on_success"](resolve_operation(operation))
+            if "on_success" in kwargs else resolve_operation(operation)
         ),
     )
     opened = []

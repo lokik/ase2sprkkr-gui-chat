@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
-from ase2sprkkr_gui.gui.misc.background_task import start_future
+from ase2sprkkr_gui.gui.misc.background_task import resolve_operation, start_future
 
 _T = TypeVar("_T")
 _MISSING = object()
@@ -78,7 +78,7 @@ def active_modal_task():
 
 def run_modal_task(
     parent: QWidget | None,
-    operation: Callable[[], _T],
+    operation: Callable[[], _T] | Future[_T],
     *,
     title: str = "Please Wait",
     label: str = "Working…",
@@ -87,12 +87,12 @@ def run_modal_task(
 ) -> Any:
     """Wait with a responsive GUI. Generic operations cannot be cancelled safely."""
     if parent is None or not isinstance(parent, QWidget):
-        result = operation()
+        result = resolve_operation(operation)
         return on_success(result) if on_success else result
 
     dialog = _ModalTaskDialog(parent, title, label, on_success)
     dialog.setWindowModality(modality)
-    future = Future()
+    future = operation if isinstance(operation, Future) else Future()
 
     def notify(completed):
         try:
@@ -101,7 +101,8 @@ def run_modal_task(
             pass  # The application may already have shut down.
 
     future.add_done_callback(notify)
-    start_future(future, operation, name="ase2sprkkr_gui-modal-task")
+    if future is not operation:
+        start_future(future, operation, name="ase2sprkkr_gui-modal-task")
     dialog.exec()
 
     if dialog.error is not None:
