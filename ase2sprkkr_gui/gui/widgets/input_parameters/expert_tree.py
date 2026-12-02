@@ -208,13 +208,13 @@ class ExpertInputTreeEditor(QWidget):
         rendered = set()
         styled = set()
         for path in changed_paths:
-            item = self._runtime.option_item(path)
-            if item is None:
+            row = self._runtime.option_row(path)
+            if row is None:
                 continue
+            item, old_shape = row
             option = resolve_option(self.parameters, path)
             spec = self._field_specs.get(path)
             shape = self._renderer.option_shape(option, spec)
-            old_shape = self._runtime.option_shape(path)
             if shape != old_shape or (old_shape is not None and old_shape.contains_draft):
                 append_container = self._focused_append_container_path(item)
                 self._renderer.render_option(
