@@ -182,8 +182,12 @@ def test_expert_repeated_structure_restores_through_undo_and_redo(application):
         0,
     )
 
+    editor = tree.itemWidget(item.child(1), 2)
+    editor.setText("{not valid")
+    assert not editor.commit() and dialog.tree_editor.has_errors
     tree.itemWidget(item.child(1), 3).click()
     application.processEvents()
+    assert not dialog.tree_editor.has_errors and not dialog.tree_editor.error_text
     assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
     assert [item.child(index).text(0) for index in range(item.childCount())] == [
         "Default items", "[1]",
