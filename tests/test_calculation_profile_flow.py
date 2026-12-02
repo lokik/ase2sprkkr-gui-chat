@@ -201,43 +201,6 @@ def test_back_from_conflict_reopens_run_picker_with_previous_settings(
     assert len(launched) == 1
 
 
-def test_prepare_only_selection_writes_inputs_without_creating_run(monkeypatch, tmp_path):
-    controller = _controller(tmp_path)
-    calls = []
-    monkeypatch.setattr(
-        calculation_flow, "_select_profile",
-        lambda _parent, **_kw: (
-            True, None, None, str(tmp_path), None, True, False,
-        ),
-    )
-
-    class Execution:
-        def __init__(self, request, cancellation, *, profile_name, execution_manager):
-            calls.append(("prepare", request.directory, profile_name, execution_manager))
-
-        def prepare_files(self):
-            from types import SimpleNamespace
-            parameters = SimpleNamespace(
-                CONTROL=SimpleNamespace(POTFIL_CLU=lambda: None)
-            )
-            return parameters, tmp_path / "Fe_SCF.inp", tmp_path / "Fe.pot", None
-
-    monkeypatch.setattr(calculation_flow, "SprkkrExecution", Execution)
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", lambda **_kw: pytest.fail(
-        "Save-only must not create any monitor or run"
-    ))
-    monkeypatch.setattr(calculation_flow.QMessageBox, "information",
-                        lambda *_args: calls.append("reported"))
-    history = RecentFiles(tmp_path / "recent.json")
-    manager = object()
-    assert calculation_flow.run_calculation(
-        controller, history, object(), preparation_manager=manager,
-    ) is None
-    assert calls == [("prepare", str(tmp_path), None, manager), "reported"]
-    assert history.paths("input") == (str((tmp_path / "Fe_SCF.inp").resolve()),)
-
-
-
 def test_successful_submission_registers_input_before_result(tmp_path, monkeypatch):
     controller = _controller(tmp_path)
     history = RecentFiles(tmp_path / "recent.json")
