@@ -1,10 +1,8 @@
 """Tests for the result-summary widget's presentation contract."""
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from ase import Atoms
@@ -93,7 +91,7 @@ def _set_store(
 
 
 def test_results_toolbar_actions_without_selection():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     widget = _widget()
     loaded = []
     widget.loadResultRequested.connect(lambda: loaded.append("load"))
@@ -135,7 +133,6 @@ def test_results_toolbar_actions_without_selection():
 
 
 def test_load_result_control_is_independent_of_assignment_controls():
-    application = QApplication.instance() or QApplication([])
     widget = ResultActionsWidget(
         lambda _value, _action: None,
         show_values_without_actions=False,
@@ -148,7 +145,6 @@ def test_load_result_control_is_independent_of_assignment_controls():
 
 
 def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
-    _application = QApplication.instance() or QApplication([])
     widget = _widget(show_values_without_actions=False)
     checkbox = widget.show_all_values_checkbox
     assert not checkbox.isEnabled()
@@ -200,7 +196,6 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
 
 
 def test_result_actions_render_task_result():
-    _application = QApplication.instance() or QApplication([])
     widget = _widget()
     result = TaskResult(None, None, None, output_file="result.out")
 
@@ -218,7 +213,6 @@ def test_result_actions_render_task_result():
     ),
 )
 def test_result_collection_failure_becomes_one_error_row(result, error, caplog):
-    _application = QApplication.instance() or QApplication([])
     widget = _widget()
 
     widget.set_result(result)
@@ -232,7 +226,6 @@ def test_result_collection_failure_becomes_one_error_row(result, error, caplog):
 
 
 def test_broken_output_value_does_not_hide_other_rows(caplog):
-    _application = QApplication.instance() or QApplication([])
     widget = _widget()
     result = _Result({"good": _Value(), "bad": _Value(broken_label=True)})
 
@@ -248,7 +241,6 @@ def test_broken_output_value_does_not_hide_other_rows(caplog):
 
 
 def test_broken_actions_keep_value_visible_without_buttons(caplog):
-    _application = QApplication.instance() or QApplication([])
     widget = _widget(show_values_without_actions=False)
 
     widget.set_result(_Result({"bad": _Value(broken_actions=True)}))
@@ -299,7 +291,7 @@ def test_result_offers_reuse_of_historical_structure_or_potential(tmp_path, same
 
 
 def test_recompute_availability_is_independent_of_show_all_values():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     store = ResultStore()
     structure_id, state_id = store.new_structure_state(
         Atoms("Fe"), potential_path="Fe.pot"
@@ -331,7 +323,6 @@ def test_recompute_availability_is_independent_of_show_all_values():
 
 
 def test_empty_spheres_is_not_presented_as_recomputable_task():
-    _application = QApplication.instance() or QApplication([])
     store = ResultStore()
     structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path=None)
     record = store.add_result(
@@ -361,7 +352,6 @@ def test_empty_spheres_is_not_presented_as_recomputable_task():
 
 
 def test_file_without_available_actions_is_still_shown_in_main_result_list(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     result = TaskResult(None, None, tmp_path, task_name="DOS")
     missing = result.files.add_file("auxiliary", "missing/Fe.pot_new")
     assert missing.actions() == ()
@@ -376,7 +366,6 @@ def test_file_without_available_actions_is_still_shown_in_main_result_list(tmp_p
 def test_selected_workspace_result_can_request_standalone_window():
     from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation
 
-    _application = QApplication.instance() or QApplication([])
     widget = _widget()
     requested = []
     widget.openResultWindowRequested.connect(requested.append)

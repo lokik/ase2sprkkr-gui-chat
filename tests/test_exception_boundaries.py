@@ -1,13 +1,9 @@
-import os
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import pytest
 from ase import Atoms
 from types import SimpleNamespace
 from ase2sprkkr.common.warnings import DataValidityError
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.dialogs import guided_input
@@ -19,11 +15,6 @@ from ase2sprkkr_gui.gui.input_parameters.validation import (
     InputParametersValidationError,
     validate_setup,
 )
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def _raise(error):

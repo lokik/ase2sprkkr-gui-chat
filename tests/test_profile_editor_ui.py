@@ -1,21 +1,13 @@
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
 from ase2sprkkr_gui.gui.widgets.execution_profiles import MpiEditor, ProfileForm
 
 
-def _app():
-    return QApplication.instance() or QApplication([])
-
-
 def test_profile_form_serializes_and_explains_each_execution_type():
-    _application = _app()
     form = ProfileForm()
     cases = (
         ("local", "Local computer", "Run directly on this computer."),
@@ -56,7 +48,6 @@ def test_profile_form_serializes_and_explains_each_execution_type():
 
 
 def test_mpi_editor_supports_all_modes():
-    _application = _app()
     editor = MpiEditor()
 
     assert not hasattr(editor, "setText")
@@ -82,7 +73,6 @@ def test_mpi_editor_supports_all_modes():
 
 
 def test_mpi_editor_loads_existing_typed_values():
-    _application = _app()
     editor = MpiEditor()
 
     for value, mode in (
@@ -101,7 +91,6 @@ def test_mpi_editor_loads_existing_typed_values():
 
 
 def test_mpi_warning_is_visible_only_for_autodetection_and_is_preserved():
-    _application = _app()
     form = ProfileForm()
 
     assert form.mpi_warning.isHidden()
@@ -127,7 +116,6 @@ def test_mpi_warning_is_visible_only_for_autodetection_and_is_preserved():
 
 
 def test_profile_form_defaults_to_simple_with_only_common_settings():
-    _application = _app()
     form = ProfileForm()
     assert form.mode.currentData() == "simple"
     assert not form.kind.isHidden()
@@ -167,7 +155,6 @@ def test_profile_form_defaults_to_simple_with_only_common_settings():
 
 
 def test_simple_mode_preserves_advanced_values_when_editing_common_settings():
-    _application = _app()
     form = ProfileForm()
     configured = {
         "executor": "ssh",
@@ -201,7 +188,6 @@ def test_simple_mode_preserves_advanced_values_when_editing_common_settings():
 
 
 def test_supervision_is_available_for_local_and_ssh_in_simple_mode():
-    _application = _app()
     form = ProfileForm()
     assert not form.supervised.isHidden()
     assert not form.supervised.isChecked()
@@ -232,7 +218,6 @@ def test_supervision_is_available_for_local_and_ssh_in_simple_mode():
 def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     from ase2sprkkr.sprkkr.profile import SPRKKRProfile
 
-    _application = _app()
     form = ProfileForm()
     for executor, supervised in (
         ("local", True), ("local", False),
@@ -261,7 +246,6 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
 def test_explicit_kkrunner_backend_is_not_misidentified_as_ssh_psij():
     from ase2sprkkr_gui.gui.application.execution_profiles import draft_kind
 
-    _application = _app()
     form = ProfileForm()
     values = {
         "executor": "ssh", "host": "example.org", "backend": "kkrunner",
@@ -277,7 +261,6 @@ def test_explicit_kkrunner_backend_is_not_misidentified_as_ssh_psij():
 
 
 def test_kkrunner_supervisor_text_distinguishes_execution_from_persistence():
-    _application = _app()
     form = ProfileForm()
     assert form.supervised.text() == "KKRunner supervisor"
     tooltip = form.supervised.toolTip()
@@ -302,7 +285,6 @@ def test_kkrunner_supervisor_text_distinguishes_execution_from_persistence():
 
 
 def test_detached_is_a_direct_execution_option_for_local_and_ssh():
-    _application = _app()
     form = ProfileForm()
     for kind in ("local", "ssh"):
         form.load(ProfileDraft("direct", {"executor": kind, "backend": "direct",

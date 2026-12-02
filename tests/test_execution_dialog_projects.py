@@ -1,23 +1,15 @@
 """Project selection and directory handling in the execution setup dialog."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtWidgets import QApplication
 from kkrunner.projects import ProjectRepository
 
 from ase2sprkkr_gui.gui.dialogs import profiles as profiles_module
 from ase2sprkkr_gui.gui.dialogs import project_edit as project_edit_module
 from ase2sprkkr_gui.gui.dialogs.project_edit import ProjectEditDialog
 from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def test_execution_dialog_lists_projects_and_preselects_active(application, tmp_path):

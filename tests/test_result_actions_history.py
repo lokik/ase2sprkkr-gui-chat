@@ -2,13 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_tree
 from ase2sprkkr_gui.gui.application.result_store import ResultStore

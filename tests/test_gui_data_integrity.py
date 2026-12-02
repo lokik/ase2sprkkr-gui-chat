@@ -1,9 +1,6 @@
 """Data integrity and validation regressions found in the GUI review."""
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
 
 
 import numpy as np

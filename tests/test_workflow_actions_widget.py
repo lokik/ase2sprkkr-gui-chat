@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QPalette
@@ -22,10 +20,6 @@ from ase2sprkkr_gui.gui.workflow.model import (
     WorkflowPlan,
     WorkflowSection,
 )
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
 
 
 def _single_action_plan(*, group="Group", title="Action", category="neutral"):
@@ -50,7 +44,6 @@ def _single_action_plan(*, group="Group", title="Action", category="neutral"):
 
 
 def test_renderer_preserves_plan_group_order_and_presentation():
-    _app()
     widget = WorkflowActionsWidget()
     first = AvailableAction(
         StartOver(),
@@ -92,7 +85,6 @@ def test_renderer_preserves_plan_group_order_and_presentation():
 
 
 def test_action_shortcuts_follow_typed_commands():
-    _app()
     from ase2sprkkr_gui.gui.workflow.model import (
         CreateStructure, CreateStructureKind, EditStructure, Load, LoadKind,
         SaveStructure,
@@ -125,7 +117,6 @@ def test_action_shortcuts_follow_typed_commands():
 
 
 def test_renderer_emits_typed_command_instead_of_interpreting_title():
-    _app()
     widget = WorkflowActionsWidget()
     command = StartOver()
     widget.set_plan(
@@ -160,7 +151,7 @@ def test_renderer_emits_typed_command_instead_of_interpreting_title():
 
 
 def test_renderer_continue_routes_recent_menu_commands():
-    app = _app()
+    app = QApplication.instance()
     primary = ContinueRecent("output", "/tmp/SCF.out")
     structure = ContinueRecent("structure", "/tmp/Fe.cif")
     widget = WorkflowActionsWidget()
@@ -222,7 +213,7 @@ def test_renderer_continue_routes_recent_menu_commands():
 
 
 def test_recent_results_menu_has_separated_load_all_footer():
-    app = _app()
+    app = QApplication.instance()
     result = ContinueRecent("output", "/tmp/scf.out")
     widget = WorkflowActionsWidget()
     widget.set_plan(WorkflowPlan(
@@ -256,7 +247,6 @@ def test_recent_results_menu_has_separated_load_all_footer():
 
 
 def test_single_recent_input_group_opens_flat_menu():
-    _app()
     command = RepeatRecentInput("/tmp/first.inp")
     widget = WorkflowActionsWidget()
     widget.set_plan(WorkflowPlan(
@@ -279,7 +269,7 @@ def test_single_recent_input_group_opens_flat_menu():
     assert card is not None
     widget.resize(350, 200)
     widget.show()
-    _app().processEvents()
+    QApplication.instance().processEvents()
     button = card.findChild(QToolButton, "repeatCalculationMenuButton")
     assert button is not None
     assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
@@ -293,7 +283,7 @@ def test_single_recent_input_group_opens_flat_menu():
 
 
 def test_group_labels_follow_application_palette():
-    application = _app()
+    application = QApplication.instance()
     original_palette = application.palette()
     try:
         for window_color, text_color in (
@@ -316,7 +306,7 @@ def test_group_labels_follow_application_palette():
 
 
 def test_replacing_plan_retires_old_groups():
-    application = _app()
+    application = QApplication.instance()
     widget = WorkflowActionsWidget()
     widget.set_plan(_single_action_plan(group="Old", title="Old action"))
 

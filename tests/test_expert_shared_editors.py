@@ -1,7 +1,4 @@
-import os
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
 
 import numpy as np
 import pytest
@@ -9,7 +6,7 @@ from ase2sprkkr.common.grammar_types import Array, Integer, Keyword, Real, Seque
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QToolButton
+from PyQt6.QtWidgets import QDialog, QToolButton
 
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.input_file import InputFileEditor
@@ -27,11 +24,6 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import (
     RealEditor,
     TextEditor,
 )
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def scaling(dialog, name='SOC'):

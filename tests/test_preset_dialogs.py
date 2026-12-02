@@ -1,9 +1,6 @@
 """Guided and Expert share the YAML input preset workflow."""
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 from ase2sprkkr import InputParameters
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
@@ -14,7 +11,6 @@ def test_expert_has_preset_buttons(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
 
     monkeypatch.setattr(preset_flows, "PresetStore", lambda: PresetStore(tmp_path))
-    app = QApplication.instance() or QApplication([])
     dialog = InputParametersDialog(InputParameters.for_task("DOS"))
     assert dialog.load_preset_btn.text() == "Replace by preset"
     assert dialog.merge_preset_btn.text() == "Load preset"
@@ -28,7 +24,6 @@ def test_guided_has_preset_menu(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
 
     monkeypatch.setattr(preset_flows, "PresetStore", lambda: PresetStore(tmp_path))
-    app = QApplication.instance() or QApplication([])
     dialog = GuidedInputParametersDialog("dos", InputParameters.for_task("DOS"))
     assert dialog.presets_btn.text() == "Presets…"
     assert [a.text() for a in dialog.presets_menu.actions()] == [
@@ -44,7 +39,6 @@ def test_replace_preset_resets_settings_but_preserves_dataset(tmp_path, monkeypa
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
     from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     source = InputParameters.for_task("DOS")
     source.ENERGY.NE.set(402)
@@ -75,7 +69,6 @@ def test_merge_preset_keeps_unmentioned_settings(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
     from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     source = InputParameters.for_task("DOS")
     source.ENERGY.NE.set(451)
@@ -99,7 +92,6 @@ def test_save_preset_does_not_change_editor_history(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
     from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     original = InputParameters.for_task("DOS")
     original.ENERGY.NE.set(471)
@@ -119,7 +111,6 @@ def test_merge_and_resave_preserves_explicit_false_at_default(tmp_path, monkeypa
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
     from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     source = InputParameters.for_task("DOS")
     source.CONTROL.NOSYM = False
@@ -143,7 +134,6 @@ def test_guided_bsf_preset_can_switch_task_on_replace(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
     from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     source = InputParameters.for_task("BSFEK")
     source.ENERGY.NE.set([270])
@@ -166,7 +156,6 @@ def test_expert_schema_editor_discovers_both_bsf_tasks(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
     from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     ek = InputParameters.for_task("BSFEK")
     ek.ENERGY.NE.set([250])
@@ -192,7 +181,6 @@ def test_guided_hides_task_presets_outside_supported_family(tmp_path, monkeypatc
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
     from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     source = InputParameters.for_task("BSFEK")
     source.ENERGY.NE.set([220])
@@ -211,7 +199,6 @@ def test_expert_buttons_dispatch_replace_and_merge(tmp_path, monkeypatch):
     from ase2sprkkr.input_parameters.presets import PresetStore
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     source = InputParameters.for_task("DOS")
     source.ENERGY.NE.set([251])
@@ -240,7 +227,6 @@ def test_guided_menu_dispatches_replace_and_merge(tmp_path, monkeypatch):
     from ase2sprkkr.input_parameters.presets import PresetStore
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     source = InputParameters.for_task("DOS")
     source.ENERGY.NE.set([252])
@@ -270,7 +256,6 @@ def test_multiple_presets_and_incompatible_merge_action(tmp_path, monkeypatch):
     from ase2sprkkr.input_parameters.presets import PresetStore
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     for task, name, ne in (("BSFEK", "ek", 250), ("BSFKK", "kk", 1)):
         source = InputParameters.for_task(task)
@@ -294,7 +279,6 @@ def test_preset_save_refreshes_choices(tmp_path, monkeypatch):
     from ase2sprkkr.input_parameters.presets import PresetStore
     from ase2sprkkr_gui.gui.flows import presets as preset_flows
 
-    app = QApplication.instance() or QApplication([])
     store = PresetStore(tmp_path)
     monkeypatch.setattr(preset_flows, "PresetStore", lambda: store)
     dialog = InputParametersDialog(InputParameters.for_task("DOS"))

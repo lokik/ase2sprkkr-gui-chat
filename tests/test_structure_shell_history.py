@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from PyQt6.QtCore import Qt
@@ -20,15 +18,11 @@ from ase2sprkkr_gui.gui.application.shell_history import (
 from ase2sprkkr_gui.gui.dialogs.structures.shell import StructureShellDialog
 
 
-def _app():
-    return QApplication.instance() or QApplication([])
-
-
 def _enter(dialog, source):
     dialog.console.insert_input_text(source)
     QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
     for _ in range(10):
-        _app().processEvents()
+        QApplication.instance().processEvents()
 
 
 def _settings(tmp_path, shared=True):
@@ -105,7 +99,6 @@ def test_python_history_legacy_editline_import_and_append(tmp_path):
 
 
 def test_persistent_commands_are_restored_without_execution(tmp_path):
-    _app()
     first, history, repl = _dialog(tmp_path)
     _enter(first, "x = 42")
     assert history.load() == ["x = 42"]
@@ -126,7 +119,6 @@ def test_persistent_commands_are_restored_without_execution(tmp_path):
 
 
 def test_last_use_command_is_saved_after_dialog_acceptance(tmp_path):
-    _app()
     dialog, history, repl = _dialog(tmp_path)
     _enter(dialog, "atoms = Atoms('Fe')")
     _enter(dialog, "use(atoms)")
@@ -138,7 +130,6 @@ def test_last_use_command_is_saved_after_dialog_acceptance(tmp_path):
 
 
 def test_sharing_disabled_still_restores_and_saves_ase2sprkkr_gui_history(tmp_path):
-    _app()
     history = ShellHistory(tmp_path / "own.json")
     repl = PythonReplHistory(tmp_path / "python_history")
     history.save(["own = 12"])
@@ -161,7 +152,6 @@ def test_sharing_disabled_still_restores_and_saves_ase2sprkkr_gui_history(tmp_pa
 
 
 def test_shared_python_commands_load_but_are_not_copied_to_private_store(tmp_path):
-    _app()
     own = ShellHistory(tmp_path / "own.json")
     repl = PythonReplHistory(tmp_path / "python_history")
     own.save(["own_only = 1"])
@@ -180,7 +170,6 @@ def test_shared_python_commands_load_but_are_not_copied_to_private_store(tmp_pat
 
 
 def test_multiline_shell_input_is_shared_as_one_command(tmp_path):
-    _app()
     dialog, own, repl = _dialog(tmp_path)
     block = "if True:\n    x = 5\nprint(x)"
     _enter(dialog, block)

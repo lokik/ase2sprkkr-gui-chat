@@ -11,21 +11,21 @@ from ase2sprkkr_gui.gui.flows import files as file_flows
 from ase2sprkkr_gui.gui.flows import structures as structure_flows
 
 
-@pytest.mark.parametrize("suffix", [".pot", ".pot_new"])
+@pytest.mark.parametrize("suffix", [".pot", ".pot_new", ".xyz"])
 def test_structure_flow_loads_potential_and_document_metadata(tmp_path, monkeypatch, suffix):
     atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
     path = tmp_path / f"Fe{suffix}"
     reads = []
     monkeypatch.setattr(file_flows, "ase_read", lambda value: reads.append(value) or atoms)
     parameters = object()
-    controller = WorkspaceController(WorkspaceState(input_parameters=parameters))
+    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Ni"), potential_path="Ni.pot", input_parameters=parameters))
     history = RecentFiles(tmp_path / "recent.json")
 
     assert file_flows.load_structure(controller, history, path, object())
     assert reads == [path.resolve()]
     assert controller.atoms is atoms
     assert controller.directory == str(tmp_path.resolve())
-    assert controller.potential_path == str(path.resolve())
+    assert controller.potential_path == (None if suffix == ".xyz" else str(path.resolve()))
     assert not controller.has_unsaved_structure
     assert controller.input_parameters is parameters
     assert history.paths("structure") == (str(path),)
@@ -60,24 +60,6 @@ def test_periodic_potential_from_recent_file_is_probed_and_parsed_once(tmp_path,
     assert file_flows.load_structure(controller, history, path, None)
     assert calls == [("probe", path.resolve()), ("read", str(path.resolve()))]
     assert controller.atoms is atoms
-
-
-def test_loading_nonpotential_structure_drops_old_potential_source(tmp_path, monkeypatch):
-    atoms = Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True)
-    path = tmp_path / "Cu.xyz"
-    monkeypatch.setattr(file_flows, "ase_read", lambda _path: atoms)
-    controller = WorkspaceController(
-        WorkspaceState(atoms=Atoms("Fe"), potential_path="Fe.pot")
-    )
-
-    assert file_flows.load_structure(
-        controller,
-        RecentFiles(tmp_path / "recent.json"),
-        path,
-        object(),
-    )
-    assert controller.atoms is atoms
-    assert controller.potential_path is None
 
 
 def test_input_flow_keeps_independent_structure_change(tmp_path, monkeypatch):

@@ -106,12 +106,15 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
 def test_run_cleanup_keeps_files_referenced_by_other_runs(tmp_path, make_job_source):
     own = tmp_path / "own.dos"
     shared = tmp_path / "shared.pot"
+    unselected = tmp_path / "unselected.pot"
+    unselected.write_text("unselected")
     own.write_text("own")
     shared.write_text("shared")
     first = _record(
         "first", tmp_path,
         FileManifest(
             inputs=(FileEntry(local_path=str(shared)),),
+            outputs=(FileEntry(local_path=str(unselected)),),
             stdout=FileEntry(local_path=str(own), remote_path="/remote/own.dos"),
         ),
     )
@@ -121,16 +124,17 @@ def test_run_cleanup_keeps_files_referenced_by_other_runs(tmp_path, make_job_sou
     )
     source, store = _source(make_job_source, first, second)
     plan = source.referenced_file_deletion("first")
-    assert plan.files == (str(own),)
+    assert set(plan.files) == {str(own), str(unselected)}
     assert plan.shared == (str(shared),)
     assert "/remote/own.dos" in plan.remote
 
     source.forget(
-        "first", delete_files=True, expected_files=plan.files,
-        expected_file_snapshots=plan.snapshots,
+        "first", delete_files=True, expected_files=(str(own),),
+        expected_file_snapshots=tuple(snapshot for snapshot in plan.snapshots if snapshot.path == str(own)),
     )
     assert not own.exists()
     assert shared.exists()
+    assert unselected.exists()
     assert "first" not in store.records
     assert source.job("first") is None
 
@@ -196,44 +200,27 @@ def test_run_record_only_keeps_referenced_files(tmp_path, make_job_source):
     assert "first" not in store.records
 
 
-def test_imported_result_can_delete_its_file_but_not_other_references(tmp_path, make_job_source):
+@pytest.mark.parametrize("shared", [False, True])
+def test_imported_result_can_delete_only_unshared_output(tmp_path, make_job_source, shared):
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Project")
     output = tmp_path / "old.out"
     output.write_text("imported")
-    assign(
-        projects, [SimpleNamespace(output_path=output, output_version=None)],
-        project.id,
-    )
-    source, _store = _source(make_job_source, projects=projects)
+    assign(projects, [SimpleNamespace(output_path=output, output_version=None)], project.id)
+    runs = [_record("run", tmp_path, FileManifest(stdout=FileEntry(local_path=str(output))))] if shared else []
+    source, _store = _source(make_job_source, *runs, projects=projects)
     imported = next(job for job in source.jobs() if job.imported_path is not None)
     plan = source.referenced_file_deletion(imported.id)
-    assert plan.files == (str(output),)
-    source.forget(
-        imported.id, delete_files=True, expected_files=plan.files,
-        expected_file_snapshots=plan.snapshots,
-    )
-    assert not output.exists()
+    if shared:
+        assert plan.files == ()
+        assert plan.shared == (str(output),)
+        source.forget(imported.id)
+    else:
+        assert plan.files == (str(output),)
+        source.forget(imported.id, delete_files=True, expected_files=plan.files,
+                      expected_file_snapshots=plan.snapshots)
+    assert output.exists() is shared
     assert source.job(imported.id) is None
-
-
-def test_imported_reference_cannot_delete_a_tracked_runs_file(tmp_path, make_job_source):
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    output = tmp_path / "saved.out"
-    output.write_text("run")
-    assign(
-        projects, [SimpleNamespace(output_path=output, output_version=None)],
-        project.id,
-    )
-    run = _record("run", tmp_path, FileManifest(stdout=FileEntry(local_path=str(output))))
-    source, _store = _source(make_job_source, run, projects=projects)
-    imported = next(job for job in source.jobs() if job.imported_path is not None)
-    plan = source.referenced_file_deletion(imported.id)
-    assert plan.files == ()
-    assert plan.shared == (str(output),)
-    source.forget(imported.id)
-    assert output.exists()
 
 
 @pytest.mark.parametrize("directory", [False, True])
@@ -259,33 +246,6 @@ def test_changed_file_or_directory_requires_new_confirmation(tmp_path, make_job_
         )
     assert changed.read_text() == "contents replaced after dialog opened"
     assert "run" in store.records
-
-
-def test_partial_selection_removes_only_checked_files(tmp_path, make_job_source):
-    one = tmp_path / "one.dos"
-    two = tmp_path / "two.pot"
-    for file in (one, two):
-        file.write_text(file.name)
-    run = _record(
-        "run", tmp_path,
-        FileManifest(outputs=(
-            FileEntry(local_path=str(one)), FileEntry(local_path=str(two)),
-        )),
-    )
-    source, store = _source(make_job_source, run)
-    plan = source.referenced_file_deletion(run.id)
-    selected = (str(one),)
-    source.forget(
-        run.id,
-        delete_files=True,
-        expected_files=selected,
-        expected_file_snapshots=tuple(
-            snapshot for snapshot in plan.snapshots if snapshot.path in selected
-        ),
-    )
-    assert not one.exists()
-    assert two.exists()
-    assert "run" not in store.records
 
 
 def test_shared_file_requires_explicit_override_and_matching_references(tmp_path, make_job_source):

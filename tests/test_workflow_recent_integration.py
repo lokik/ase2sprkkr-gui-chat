@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
@@ -11,7 +9,7 @@ from ase2sprkkr_gui.main import GuiApplication
 
 
 def test_recent_history_change_refreshes_guided_plan(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     window = gui.create_workflow_window()
 
@@ -61,7 +59,7 @@ def test_recent_history_change_refreshes_guided_plan(tmp_path, monkeypatch):
 
 def test_recent_input_is_opened_with_standalone_editor(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.flows import custom_calculation
-    _app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance()
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     window = gui.create_workflow_window()
     path = tmp_path / "original.inp"
@@ -94,7 +92,7 @@ def test_background_cleanup_replaces_initial_recent_menus_once(tmp_path):
     import time
     from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     recent_path = tmp_path / "recent.json"
     history = RecentFiles(recent_path)
     missing = tmp_path / "deleted.cif"
