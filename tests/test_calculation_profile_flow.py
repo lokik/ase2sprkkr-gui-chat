@@ -30,6 +30,8 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
     controller = _controller(tmp_path)
     parent = object()
     events = []
+    recent = RecentFiles(tmp_path / "recent.json")
+    input_path = tmp_path / "Fe_SCF.inp"
 
     def step(name):
         events.append(name)
@@ -41,12 +43,16 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
             assert kwargs["parent"] is (None if tracked else parent)
             assert kwargs["profile_name"] == "cluster"
             assert kwargs["profile_fields"] == (("Profile", "profile:cluster"),)
+            self.on_submitted = kwargs["on_submitted"]
 
         def show(self):
             step("show")
 
         def start(self):
             step("start")
+            self.on_submitted(str(input_path))
+            assert recent.paths("input") == (str(input_path.resolve()),)
+            assert recent.paths("output") == ()
 
         def close(self):
             step("close")
@@ -59,7 +65,7 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
 
     def launch():
         return calculation_flow.run_calculation(
-            controller, RecentFiles(tmp_path / "recent.json"), parent,
+            controller, recent, parent,
             track_launch_monitor=(lambda _: step("track")) if tracked else None,
         )
 
@@ -71,6 +77,8 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
     else:
         assert isinstance(launch(), Window)
     assert events == expected
+    if failure:
+        assert recent.paths("input") == ()
 
 
 @pytest.mark.parametrize("has_directory, accepted, project, stale", [
@@ -127,30 +135,3 @@ def test_execution_setup_publishes_only_current_accepted_context(
         assert controller.directory == initial_directory
         assert controller.directory_generation == generation
         assert controller.active_project_id == ("concurrent" if stale else "active-project")
-
-
-
-def test_successful_submission_registers_input_before_result(tmp_path, monkeypatch):
-    controller = _controller(tmp_path)
-    history = RecentFiles(tmp_path / "recent.json")
-    received = []
-    input_path = tmp_path / "Fe_SCF.inp"
-
-    class Window:
-        def __init__(self, **kwargs):
-            self.on_submitted = kwargs["on_submitted"]
-
-        def show(self):
-            pass
-
-        def start(self):
-            self.on_submitted(str(input_path))
-            received.extend(history.paths("input"))
-
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-    assert calculation_flow.run_calculation(
-        controller, history, object(), select_profile=False,
-    ) is not None
-    assert received == [str(input_path.resolve())]
-    assert history.paths("output") == ()
