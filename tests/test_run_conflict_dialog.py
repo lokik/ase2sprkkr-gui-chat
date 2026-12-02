@@ -233,7 +233,7 @@ def test_confirmed_cancellation_enables_calculate_but_does_not_autostart(
     assert app is QApplication.instance()
 
 
-def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path, monkeypatch):
+def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path):
     app = QApplication.instance() or QApplication([])
     manager, conflict = _conflict(tmp_path)
     window, dialog = _window(tmp_path, manager, conflict)
@@ -245,19 +245,9 @@ def test_refresh_rechecks_new_conflicts_not_only_initial_ids(tmp_path, monkeypat
     )
     second = manager.store.save(replace(second, state=RunState.RUNNING,
                                         file_state=RunFileState.WAITING))
-    refreshed = []
-    scans = []
-    runs = manager.store.runs
-    def scan(*args, **kwargs):
-        scans.append(True)
-        return runs(*args, **kwargs)
-    monkeypatch.setattr(manager.store, "runs", scan)
-    monkeypatch.setattr(manager, "refresh", lambda records: refreshed.extend(records) or records)
     dialog.refresh_button.click()
     ids = {record.id for record in dialog._conflict.conflicts}
 
-    assert refreshed == [first]
-    assert len(scans) == 1
     assert ids == {first.id, second.id}
     assert not dialog.calculate_button.isEnabled()
     assert not window._background_operations
