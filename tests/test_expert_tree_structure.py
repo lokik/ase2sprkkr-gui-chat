@@ -31,23 +31,14 @@ def test_fixed_array_shape_tracks_missing_children_not_scalar_values():
     assert not complete.contains_draft
 
 
-def test_nested_shape_propagates_presentation_drafts():
-    grammar = Sequence(Integer(), Array(Real(), length=2))
-
-    complete = grammar.convert([1, [2.0, 3.0]])
-    nested = describe_value(grammar.types[1], [2.0])
-
-    assert not describe_value(grammar, complete).contains_draft
-    assert nested.contains_draft
-
-
 def test_sequence_shape_is_recursive():
     grammar = Sequence(Integer(), Array(Real(), length=2))
 
     first = grammar.convert([1, [2.0, 3.0]])
     second = grammar.convert([9, [8.0, 7.0]])
 
-    assert describe_value(grammar, first) == describe_value(grammar, second)
+    shape = describe_value(grammar, first)
+    assert shape == describe_value(grammar, second) and not shape.contains_draft
     assert describe_value(grammar, None) == ValueShape("sequence-leaf")
 
 
