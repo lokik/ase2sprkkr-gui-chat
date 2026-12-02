@@ -71,20 +71,24 @@ def test_result_loading_keeps_input_parameter_parse_failure_nonfatal(tmp_path):
     assert loaded.input_parameters_error is error
 
 
-def test_result_loading_requires_manifest_and_keeps_recorded_output_path(tmp_path):
-    output = tmp_path / "metadata.out"
-    result = TaskResult(None, None, tmp_path, output_file=output.name, task_name="DOS")
+def test_result_loading_uses_only_manifest_stdout(tmp_path):
+    from kkrunner.files.availability import capture_local_manifest
 
+    result = TaskResult(None, None, tmp_path, output_file="metadata.out", task_name="DOS")
     with pytest.raises(ValueError, match="captured file manifest"):
         load_result(result, fallback_directory=tmp_path)
 
     result.file_manifest = FileManifest()
-    loaded = load_result(
-        result, fallback_directory=tmp_path, output_fallback=tmp_path / "external.out",
-    )
+    loaded = load_result(result, fallback_directory=tmp_path)
+    assert loaded.output_path is loaded.output_version is loaded.directory is None
+
+    output = tmp_path / "captured.out"
+    output.touch()
+    result.file_manifest = capture_local_manifest(FileManifest.from_declarations(output_file=output))
+    loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.output_path == output
     assert loaded.directory == str(tmp_path)
-    assert loaded.potential_error is None
+    assert loaded.output_version is result.file_manifest.outputs.stdout.version
 
 
 def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace(

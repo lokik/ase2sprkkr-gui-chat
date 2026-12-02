@@ -110,7 +110,7 @@ def load_result_file(
     loader = cache if cache is not None else ResultLoader()
     return load_result(
         loader.load_file(path), fallback_directory=path.parent,
-        output_fallback=path, import_cache=loader,
+        import_cache=loader,
     )
 
 
@@ -118,18 +118,19 @@ def load_result(
     result: TaskResult,
     *,
     fallback_directory: str | Path | None,
-    output_fallback: str | Path | None = None,
     persistent_ref: str | None = None,
     import_cache: ResultLoader | None = None,
 ) -> LoadedResult:
     """Resolve result files for an already constructed calculation result."""
-    output, potential = _result_files(result, fallback_directory)
     manifest = result_file_manifest(result)
-    if output is None and output_fallback is not None:
-        output = Path(output_fallback).resolve()
-
     if manifest is None:
         raise ValueError("A native result must have a captured file manifest before loading.")
+    stdout = manifest.outputs.stdout
+    output = Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
+    try:
+        potential = _resolve_path(result.potential_filename, result, fallback_directory)
+    except (KeyError, ValueError):
+        potential = None
 
     atoms, potential_error = None, None
     potential_version = None
@@ -153,7 +154,7 @@ def load_result(
         and potential_version.available else None
     )
     input_parameters, input_parameters_error = _load_input_parameters(result)
-    directory = str(output.parent.resolve()) if output is not None else None
+    directory = str(output.parent) if output is not None else None
     return LoadedResult(
         result=result,
         output_path=output,
@@ -179,11 +180,7 @@ def load_companion_scf_result(
     result = loader.companion_scf(loaded.result)
     if result is None:
         return None
-    path = Path(result.path_to("output")).resolve()
-    return load_result(
-        result, fallback_directory=path.parent, output_fallback=path,
-        import_cache=loader,
-    )
+    return load_result(result, fallback_directory=loaded.directory, import_cache=loader)
 
 
 def _load_input_parameters(result: TaskResult) -> tuple[Any | None, Exception | None]:
@@ -206,18 +203,3 @@ def _resolve_path(
         if base:
             resolved = Path(base) / resolved
     return resolved.resolve()
-
-
-def _result_files(
-    result: TaskResult,
-    fallback_directory: str | Path | None,
-) -> tuple[Path | None, Path | None]:
-    """Resolve paths supplied by the result without reinterpreting its task."""
-    output = result.path_to("output") if "output" in result.files else result.output_file
-    output = _resolve_path(output, result, fallback_directory)
-
-    try:
-        potential = result.potential_filename
-    except (KeyError, ValueError):
-        potential = None
-    return output, _resolve_path(potential, result, fallback_directory)
