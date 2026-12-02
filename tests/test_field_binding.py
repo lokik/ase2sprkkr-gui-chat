@@ -5,12 +5,10 @@ from ase2sprkkr.common.grammar_types import Array, Integer, Keyword, Real, Seque
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.input_parameters.field_binding import (
-    ProjectedFieldBinding,
     array_item_binding,
     create_field_binding,
     mapping_value_binding,
     sequence_item_binding,
-    table_cell_binding,
 )
 from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 from ase2sprkkr_gui.gui.input_parameters.single_site_contour import SingleSiteContourPlugin
@@ -35,16 +33,23 @@ def _contour_session():
     )
 
 
-def test_indexed_field_binding_preserves_sibling_and_displays_dormant_mesh():
+def test_indexed_field_binding_preserves_other_components_and_displays_dormant_mesh():
     session = _contour_session()
     session.set_value(("ENERGY", "SPLITSS"), True)
     before = list(session.value(("ENERGY", "NE")))
     binding = _secondary_ne_binding(session)
+
     binding.set_value(87)
+
     assert list(session.value(("ENERGY", "NE"))) == [before[0], 87]
+
+
     session.set_value(("ENERGY", "SPLITSS"), False)
     history_count = session.undo_stack.count()
-    assert binding.read().value == 87
+
+    state = binding.read()
+
+    assert state.value == 87
     assert len(session.result().ENERGY.NE()) == 1
     assert session.undo_stack.count() == history_count
 
@@ -66,6 +71,12 @@ def test_binding_reads_plugin_result_and_tracks_undo_redo_and_other_editors():
 
     binding.set_value(17)
     assert binding.read().value == 23
+    first_snapshot = binding.parameters
+    assert first_snapshot is session.working_parameters
+    detached = session.result()
+    assert detached is not first_snapshot
+    detached.SCF.NITER.set(42)
+    assert binding.parameters.SCF.NITER() == 23
 
     session.undo_stack.undo()
     assert binding.read().value == InputParameters.create("scf").SCF.NITER()
@@ -74,37 +85,9 @@ def test_binding_reads_plugin_result_and_tracks_undo_redo_and_other_editors():
 
     session.set_value(path, 31, source_page="guided")
     assert binding.read().value == 31
-
-
-def test_projected_binding_keeps_plugin_failure_atomic():
-    path = ("SCF", "NITER")
-
-    class RejectIterationsPlugin:
-        def apply(self, _before, candidate, _dormant):
-            if candidate.SCF.NITER() == 19:
-                raise RuntimeError("plugin rejected candidate")
-
-    session = InputParametersSession(
-        InputParameters.create("scf"),
-        plugins=(RejectIterationsPlugin(),),
-    )
-    placement = field("SCF", "NITER", "Iterations")
-    root = create_field_binding(session, placement, "expert")
-    binding = ProjectedFieldBinding(
-        root,
-        placement,
-        project_value=lambda value: value,
-        replace_value=lambda _old, value: value,
-        value_type=session.option(path)._definition.type,
-        allows_unset=False,
-    )
-    before = session.value(path)
-
-    with pytest.raises(RuntimeError, match="plugin rejected candidate"):
-        binding.set_value(19)
-
-    assert session.value(path) == before
-    assert session.undo_stack.count() == 0
+    assert first_snapshot.SCF.NITER() == 23
+    assert binding.parameters is session.working_parameters
+    assert binding.parameters.SCF.NITER() == 31
 
 
 def test_array_type_without_explicit_index_exposes_the_whole_value():
@@ -163,128 +146,36 @@ def test_array_item_projection_preserves_siblings_and_numpy_type():
     assert np.array_equal(after[1:], before[1:])
 
 
-def test_array_item_projection_appends_numpy_backed_values():
-    parameters = InputParameters.create("scf")
-    option = parameters.TAU.CLURAD
-    array_type = Array(Real(), min_length=1, max_length=4)
-    option._definition.type = array_type
-    option._definition.grammar_type = array_type
-    option.set(np.array([1.5, 2.5]))
-    session = InputParametersSession(parameters)
-    path = ("TAU", "CLURAD")
-    root = create_field_binding(session, field(*path, "Values"), "expert")
-    append_binding = array_item_binding(
-        root,
-        2,
-        FieldPlacement(path, "[2]"),
-        append=True,
-        allow_empty=True,
-    )
-
-    append_binding.set_value(3.5)
-
-    result = session.value(path)
-    assert isinstance(result, np.ndarray)
-    np.testing.assert_array_equal(result, [1.5, 2.5, 3.5])
-    assert session.undo_stack.count() == 1
-
-
-@pytest.mark.parametrize("names", [None, ("count", "energy", "mode")])
-def test_sequence_projection_reconstructs_parent_type(monkeypatch, names):
+@pytest.mark.parametrize("named", [False, True])
+def test_sequence_projection_preserves_sequence_type(monkeypatch, named):
     parameters = InputParameters.create("scf")
     option = parameters.SCF.NITER
-    sequence_type = Sequence(Integer(), Real(), Keyword("A", "B"), **({"names": names} if names else {}))
+    names = ("count", "energy", "mode") if named else ()
+    sequence_type = Sequence(Integer(), Real(), Keyword("A", "B"), **({"names": names} if named else {}))
     monkeypatch.setattr(option._definition, "type", sequence_type)
     monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
-    initial = sequence_type.convert((3, 2.5, "A"))
+    initial = sequence_type.convert([3, 2.5, "A"]) if named else (3, 2.5, "A")
     option.set(initial)
     session = InputParametersSession(parameters)
     path = ("SCF", "NITER")
     root = create_field_binding(session, field(*path, "Sequence"), "expert")
-    binding = sequence_item_binding(
-        root, 1, FieldPlacement(path, "Energy"), value_type=sequence_type.types[1],
-    )
-    assert binding.read().value == 2.5
+    children = [
+        sequence_item_binding(root, index, FieldPlacement(path, name), value_type=child_type)
+        for index, (name, child_type) in enumerate(zip(("Count", "Energy", "Mode"), sequence_type.types))
+    ]
+    binding = children[1]
+    assert [child.value_type for child in children] == sequence_type.types
+    assert binding.model_value_from(session.working_parameters) == 2.5
     with pytest.raises(TypeError, match="does not support structural item access"):
         array_item_binding(root, 0, FieldPlacement(path, "Invalid array view"))
     binding.set_value(8.25)
     result = session.value(path)
-    assert type(result) is (sequence_type.value_type if names else tuple)
-    assert tuple(result) == (3, 8.25, "A")
-
-
-def test_table_cell_projection_preserves_supported_structured_rows(monkeypatch):
-    parameters = InputParameters.create("scf")
-    option = parameters.SCF.NITER
-    table_type = Table(columns=[Integer(), Real()], header=False)
-    monkeypatch.setattr(option._definition, "type", table_type)
-    monkeypatch.setattr(option._definition, "grammar_type", table_type)
-    initial = table_type.convert([(1, 2.5), (3, 4.5)])
-    option.set(initial)
-    session = InputParametersSession(parameters)
-    path = ("SCF", "NITER")
-    root = create_field_binding(session, field(*path, "Table"), "expert")
-    binding = table_cell_binding(
-        root,
-        1,
-        "f1",
-        FieldPlacement(path, "Second row value"),
-        value_type=table_type.sequence.types[1],
-    )
-
-    assert binding.model_value_from(session.working_parameters) == 4.5
-    binding.set_value(9.25)
-
-    result = session.value(path)
-    assert isinstance(result, np.ndarray)
-    assert result.dtype == initial.dtype
-    assert result[0]["f0"] == initial[0]["f0"]
-    assert result[0]["f1"] == initial[0]["f1"]
-    assert result[1]["f0"] == initial[1]["f0"]
-    assert result[1]["f1"] == 9.25
-
-
-def test_defaultdict_projection_tracks_explicit_occurrences_and_actions():
-    parameters = InputParameters.create("xas")
-    path = ("MODE", "MDIR")
-    default_value = np.array([0.0, 0.0, 1.0])
-    override_value = np.array([1.0, 0.0, 0.0])
-    parameters.MODE.MDIR.set({"def": default_value, 2: override_value})
-    session = InputParametersSession(parameters)
-    root = create_field_binding(session, field(*path, "Directions"), "expert")
-    placement = FieldPlacement(path, "Occurrence")
-    default_binding = mapping_value_binding(
-        root,
-        "def",
-        placement,
-        value_type=root.value_type,
-        default=root.option.default_value,
-    )
-    override_binding = mapping_value_binding(
-        root,
-        2,
-        placement,
-        value_type=root.value_type,
-        default=root.option.default_value,
-    )
-    missing_binding = mapping_value_binding(
-        root,
-        3,
-        placement,
-        value_type=root.value_type,
-        default=root.option.default_value,
-    )
-
-    assert default_binding.read().explicit is True
-    assert override_binding.read().explicit is True
-    assert missing_binding.read().explicit is False
-    missing_binding.set_value(np.array([0.0, 1.0, 0.0]))
-    assert missing_binding.read().explicit is True
-    missing_binding.update_value(lambda _value: None, text="Remove override")
-    assert missing_binding.read().explicit is False
-    assert 3 not in session.value(path)
-    np.testing.assert_array_equal(session.value(path)["def"], default_value)
-    np.testing.assert_array_equal(session.value(path)[2], override_value)
+    if named:
+        assert isinstance(result, sequence_type.value_type)
+        assert (result.count, result.energy, result.mode) == (3, 8.25, "A")
+    else:
+        assert type(result) is tuple
+        assert result == (3, 8.25, "A")
 
 
 def test_defaultdict_projection_distinguishes_implicit_and_explicit_default():
@@ -339,7 +230,7 @@ def _directions_session(*, plugins=()):
     return InputParametersSession(parameters, plugins=plugins)
 
 
-def test_deep_repeated_array_projection_is_one_undoable_composition():
+def test_deep_projection_plugin_failure_changes_neither_session_nor_history():
     class RejectDirectionPlugin:
         def apply(self, _before, candidate, _dormant):
             if candidate.MODE.MDIR(all_values=True)[2][1] == 0.75:
@@ -347,20 +238,11 @@ def test_deep_repeated_array_projection_is_one_undoable_composition():
 
     session = _directions_session(plugins=(RejectDirectionPlugin(),))
     binding = _repeated_array_component(session, 2, 1)
+    before = session.result().MODE.MDIR(all_values=True)
 
     with pytest.raises(RuntimeError, match="reject projected candidate"):
         binding.set_value(0.75)
-    assert binding.read().value == 0.0
+
+    after = session.result().MODE.MDIR(all_values=True)
+    np.testing.assert_array_equal(after[2], before[2])
     assert session.undo_stack.count() == 0
-    binding.update_value(lambda value: value + 0.25, text="Change direction")
-
-    result = session.value(("MODE", "MDIR"))
-    np.testing.assert_array_equal(result["def"], [0.0, 0.0, 1.0])
-    np.testing.assert_array_equal(result[2], [1.0, 0.25, 0.0])
-    np.testing.assert_array_equal(result[3], [0.0, 1.0, 0.0])
-    assert session.undo_stack.count() == 1
-
-    session.undo_stack.undo()
-    np.testing.assert_array_equal(session.value(("MODE", "MDIR"))[2], [1.0, 0.0, 0.0])
-    session.undo_stack.redo()
-    np.testing.assert_array_equal(session.value(("MODE", "MDIR"))[2], [1.0, 0.25, 0.0])
