@@ -57,7 +57,7 @@ jobs:
         with:
           repository: lokik/ase2sprkkr-chat
           ref: >-
-            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "refactor/canonical-file-membership", "reduce/native-source-reuse", "reduce/result-presentation-provenance", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && 'd0ec01abeb257f1e4ced61c635b9cd414c477e3b'
+            ${{ (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "reduce/publish-assembled-results", "refactor/canonical-file-membership", "reduce/native-source-reuse", "reduce/result-presentation-provenance", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name))) && '9ab6f7302025057421e6b1cea48ba337fbe5deab'
                 || (github.head_ref || github.ref_name) == 'feature/preprocessing-session-integration' && 'calculation-preprocessing-plan'
                 || (github.head_ref || github.ref_name) == 'adopt-kkrunner-execution-api' && 'adopt-kkrunner-execution-api'
                 || (github.head_ref || github.ref_name) == 'shared-filesystem-profiles' && 'shared-filesystem-profiles'
@@ -71,7 +71,7 @@ jobs:
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor
-        if: github.repository == 'lokik/ase2sprkkr-gui-chat' && (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "refactor/canonical-file-membership", "reduce/native-source-reuse", "reduce/result-presentation-provenance", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name)))
+        if: github.repository == 'lokik/ase2sprkkr-gui-chat' && (github.base_ref == 'refactor-independent-run-states' || contains(fromJSON('["refactor-independent-run-states", "reduce/publish-assembled-results", "refactor/canonical-file-membership", "reduce/native-source-reuse", "reduce/result-presentation-provenance", "audit/project-and-scoped-reservation-integration", "audit8-current-kkrunner-ci"]'), (github.head_ref || github.ref_name)))
         uses: actions/checkout@v7
         with:
           repository: lokik/kkrunner-chat

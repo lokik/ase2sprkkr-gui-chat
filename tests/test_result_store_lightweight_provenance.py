@@ -94,31 +94,26 @@ def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms(
     assert controller.atoms.info["occupancy"]["0"] == {"Fe": 0.75, "Co": 0.25}
 
 
-def test_output_file_version_reuses_already_captured_digest(tmp_path, monkeypatch):
+def test_history_publication_uses_recorded_native_membership(tmp_path):
+    from ase2sprkkr.outputs import ResultLoader, TaskResult
+
     stdout = tmp_path / "Fe_SCF.out"
-    stdout.write_text("some stdout")
-    from ase2sprkkr.outputs import TaskResult
+    stdout.write_text("original stdout")
     result = TaskResult(None, None, tmp_path, output_file=stdout, task_name="DOS")
-    from kkrunner.files import FileVersion
-    capture = FileVersion.capture
-    calls = []
-
-    def counted(path, **kwargs):
-        calls.append(path)
-        return capture(path, **kwargs)
-
-    monkeypatch.setattr(FileVersion, "capture", counted)
     store = ResultStore()
-    record = store.add_result(
-        result,
-        structure_id=None,
-        input_state_id=None,
-        input_parameters=None,
-        directory=str(tmp_path),
-        output_path=stdout,
-    )
-    assert record.files is result.file_manifest
-    assert record.output_version is result.files["output"].recorded_version
-    assert record.output_version is record.files.outputs.stdout.version
-    assert calls == [stdout]
-    assert record.output_version.is_current(record.output_path)
+    kwargs = dict(structure_id=None, input_state_id=None, input_parameters=None,
+                  directory=str(tmp_path), output_path=stdout)
+
+    # Publishing is not an implicit import.
+    import pytest
+    with pytest.raises(ValueError, match="assembled before publication"):
+        store.add_result(result, **kwargs)
+    assert not store.results
+
+    ResultLoader().associate_result(result)
+    captured = result.file_manifest
+    stdout.write_text("replacement")
+    record = store.add_result(result, **kwargs)
+    assert record.files is captured
+    assert record.output_version is captured.outputs.stdout.version
+    assert not record.output_version.is_current(stdout)

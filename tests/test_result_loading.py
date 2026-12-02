@@ -701,7 +701,7 @@ def test_import_uses_manifest_stdout_at_publication(tmp_path, monkeypatch):
     output = tmp_path / "Fe.out"
     output.write_text("original stdout")
     result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
-    result.to_file_manifest()
+    ResultLoader().associate_result(result)
     monkeypatch.setattr(ResultLoader, "load_file", lambda self, path: result)
     loaded = load_result_file(output)
     assert loaded.output_version is result.file_manifest.outputs.stdout.version
