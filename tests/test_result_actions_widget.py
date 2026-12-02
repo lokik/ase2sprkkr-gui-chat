@@ -212,7 +212,9 @@ def test_result_collection_failure_becomes_one_error_row(result, error, caplog):
 
 def test_broken_output_value_does_not_hide_other_rows(caplog):
     widget = _widget(show_values_without_actions=False)
-    result = _Result({"good": _Value(), "bad": _Value(broken_label=True),
+    good = _Value()
+    good.actions = lambda: ("open",)
+    result = _Result({"good": good, "bad": _Value(broken_label=True),
                       "bad_actions": _Value(broken_actions=True)})
 
     widget.set_result(result)
