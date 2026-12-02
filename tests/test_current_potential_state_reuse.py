@@ -244,7 +244,19 @@ def test_continue_with_approved_primary_version_preserves_host_dependency(tmp_pa
     monkeypatch.setattr(result_loading, "load_potential_atoms",
                         lambda path, **kwargs: SimpleNamespace(potential=object()) if path == host else atoms)
 
-    resolution = resolve_historical_state(store, record.id, expected_potential=approved)
+    # Equal primary contents do not identify a state using a different host.
+    different_host = tmp_path / "different-host.pot"
+    different_host.write_text("different host")
+    active_id = store.new_child_state(
+        state.id, potential_path=str(primary), potential_version=approved[1],
+        source_dependencies=((different_host, FileVersion.capture(different_host)),),
+    )
+    from ase2sprkkr_gui.gui.application.result_action_policy import result_action_availability
+    actions = result_action_availability(store, record, current_structure_id=state.structure_id,
+                                         current_state_id=active_id)
+    assert actions.use_state.expected_potential == approved
+    resolution = resolve_historical_state(store, record.id, active_state_id=active_id,
+                                         expected_potential=approved)
     assert isinstance(resolution, NewHistoricalPotential)
     assert resolution.potential_version == approved[1]
 

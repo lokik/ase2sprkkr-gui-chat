@@ -44,11 +44,10 @@ HistoricalStateResolution = Union[
 
 
 def _state_for_result(store: ResultStore, result_id: int) -> CalculationStateRecord:
-    record = store.result(result_id)
-    state_id = record.output_state_id or record.input_state_id
-    if state_id is None:
+    state = store.state_for_result(store.result(result_id))
+    if state is None:
         raise ValueError("The selected result has no reusable calculation input.")
-    return store.state(state_id)
+    return state
 
 
 def _require_source_dependencies(state: CalculationStateRecord) -> None:
@@ -130,13 +129,8 @@ def resolve_historical_state(
 
     if active_state_id is not None:
         active = store.state(active_state_id)
-        if (
-            active.structure_id == state.structure_id
-            and active.potential_path is not None
-            and Path(active.potential_path).expanduser().resolve() == state_path
-            and active.potential_version == expected_version
-            and active.source_dependencies == state.source_dependencies
-        ):
+        if active.matches_potential(state_path, expected_version, structure_id=state.structure_id,
+                                    source_dependencies=state.source_dependencies):
             require_potential_version_current(state_path, expected_version)
             _require_source_dependencies(active)
             return HistoricalStateAlreadyActive()
