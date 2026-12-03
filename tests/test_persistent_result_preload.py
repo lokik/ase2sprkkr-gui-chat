@@ -146,7 +146,7 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
     view.close()
 
 
-def test_background_errors_are_cached_per_revision_but_manual_loading_can_retry(monkeypatch):
+def test_cached_errors_and_manual_refresh_follow_result_revision(monkeypatch):
     from dataclasses import replace
 
     app = QApplication.instance()
@@ -161,7 +161,8 @@ def test_background_errors_are_cached_per_revision_but_manual_loading_can_retry(
         return {"ok": job_id}
 
     source.load_result = flaky
-    controller = PersistentJobsController(source)
+    adopted = []
+    controller = PersistentJobsController(source, result_adopter=lambda *args: adopted.append(args))
     view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
     controller.bind_view(view)
     _spin_until(app, lambda: "invalid output" in view.result_widget._empty_label.text())
@@ -174,36 +175,6 @@ def test_background_errors_are_cached_per_revision_but_manual_loading_can_retry(
     source.metadata["first"] = replace(source.metadata["first"], return_code=139)
     controller._source_changed(("first",))
     _spin_until(app, lambda: len(attempts) == 2 and not controller._loads)
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
-        lambda _view, operation, **kwargs: (
-            kwargs["on_success"](resolve_operation(operation))
-            if "on_success" in kwargs else resolve_operation(operation)
-        ),
-    )
-    controller._load_result_requested(view, "first")
-    assert controller.load_result("first") == {"ok": "first"}
-    assert attempts == ["first", "first", "first"]
-    controller.unbind_view(view)
-    _spin_until(app, lambda: not controller._loads)
-    view.close()
-
-
-def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(monkeypatch):
-    app = QApplication.instance()
-    source = _Source()
-    source.release.set()
-    adopted = []
-    parsed = []
-    source.load_result = lambda job_id: parsed.append(job_id) or {"name": job_id}
-    controller = PersistentJobsController(
-        source, result_adopter=lambda *args: adopted.append(args)
-    )
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
-    controller.bind_view(view)
-    _spin_until(app, lambda: not controller._loads)
-    shown = []
-    monkeypatch.setattr(view.result_widget, "set_result", shown.append)
     evict = False
 
     def modal(_view, operation, **kwargs):
@@ -217,19 +188,30 @@ def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(mo
     opened = []
     controller.resultOpened.connect(opened.append)
 
+    controller._load_result_requested(view, "first")
+    assert controller.load_result("first") == {"ok": "first"}
+    assert attempts == ["first", "first", "first"]
+
+    assert adopted == [("first", {"ok": "first"}, True)]
+    adopted.clear()
+    opened.clear()
+    parsed = []
+    source.load_result = lambda job_id: parsed.append(job_id) or {"name": job_id}
+    shown = []
+    monkeypatch.setattr(view.result_widget, "set_result", shown.append)
     controller._load_result_requested(view, "first", refresh=True)
-    assert parsed == ["first", "first"]
+    assert parsed == ["first"]
     assert any(p is not None and p.values[0].value == {"name": "first"} for p in shown)
     assert not adopted and not opened
     controller._load_result_requested(view, "first")
-    assert parsed == ["first", "first"]  # Load uses already-parsed result.
+    assert parsed == ["first"]  # Load uses already-parsed result.
     assert adopted == [("first", {"name": "first"}, True)]
     assert opened == ["first"]
 
     controller._result_cache.clear()
     evict = True
     controller._load_result_requested(view, "first")
-    assert parsed == ["first", "first", "first"] and len(adopted) == 2
+    assert parsed == ["first", "first"] and len(adopted) == 2
 
     def fail_read(_job_id):
         raise ValueError("file changed")
