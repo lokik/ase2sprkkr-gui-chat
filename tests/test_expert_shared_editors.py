@@ -26,11 +26,11 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import (
     TextEditor,
 )
 
+from gui_test_support import expert_row, install_grammar
 
 def scaling(dialog, name='SOC'):
-    tree = dialog.tree_editor.tree
-    item, = tree.findItems(name, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0)
-    return tree.itemWidget(item, 2), item
+    item, editor = expert_row(dialog, name)
+    return editor, item
 
 
 def backend_task(task):
@@ -71,12 +71,7 @@ def test_expert_tree_refreshes_energy_bound_dependencies_from_session(applicatio
     parameters = InputParameters.create("dos")
     parameters.ENERGY.EMIN.set(0.5)
     dialog = InputParametersDialog(parameters)
-    item, = dialog.tree_editor.tree.findItems(
-        "EMIN / EMINEV",
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-    editor = dialog.tree_editor.tree.itemWidget(item, 2)
+    _, editor = expert_row(dialog, "EMIN / EMINEV")
 
     def change_bound(candidate):
         set_bound_energy(candidate, "EMIN", -5.0, "eV", True)
@@ -102,12 +97,7 @@ def test_expert_tree_refreshes_plugin_changed_energy_mesh_rows(application):
     tree = dialog.tree_editor.tree
     mesh_editors = {}
     for name in ("NE", "GRID"):
-        item, = tree.findItems(
-            name,
-            Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-            0,
-        )
-        mesh_editors[name] = tree.itemWidget(item, 2)
+        _, mesh_editors[name] = expert_row(dialog, name)
         assert isinstance(mesh_editors[name], TextEditor)
 
     dialog.session.set_value(("ENERGY", "NE"), [41])
@@ -119,12 +109,7 @@ def test_expert_tree_refreshes_plugin_changed_energy_mesh_rows(application):
     assert list(dialog.parameters().ENERGY.GRID()) == ["5", "5"]
     refreshed_editors = {}
     for name in ("NE", "GRID"):
-        item, = tree.findItems(
-            name,
-            Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-            0,
-        )
-        refreshed_editors[name] = tree.itemWidget(item, 2)
+        _, refreshed_editors[name] = expert_row(dialog, name)
     assert refreshed_editors["NE"].text().count("41") == 2
     assert refreshed_editors["GRID"].text().count("5") == 2
     dialog.close()
@@ -134,8 +119,7 @@ def test_incomplete_fixed_array_is_presentation_draft_only(application, monkeypa
     parameters = InputParameters.create("scf")
     option = parameters.TAU.CLURAD
     fixed_array = Array(Real(), length=3)
-    monkeypatch.setattr(option._definition, "type", fixed_array)
-    monkeypatch.setattr(option._definition, "grammar_type", fixed_array)
+    install_grammar(monkeypatch, option, fixed_array)
     dialog = InputParametersDialog(parameters)
     path = ("TAU", "CLURAD")
     item = dialog.tree_editor.option_item(path)

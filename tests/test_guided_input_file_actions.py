@@ -13,7 +13,7 @@ from ase2sprkkr_gui.gui.flows import input_parameters as input_flows
 
 
 def _dialog(**kwargs):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     return app, GuidedInputParametersDialog(
         "scf", InputParameters.create("scf"), **kwargs
     )

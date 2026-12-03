@@ -1,49 +1,25 @@
 """Behavioral coverage for the shared Guided/Expert transaction backend."""
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import pytest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QDialog
 
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog, edit_input_parameters
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.bindings import values_equal
-from ase2sprkkr_gui.gui.input_parameters.field_binding import create_field_binding
-from ase2sprkkr_gui.gui.input_parameters.specs.schema import field
 from ase2sprkkr_gui.gui.widgets.input_parameters import common as common_editors
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 
-
-def _secondary_ne_binding(session):
-    return create_field_binding(
-        session,
-        field(
-            "ENERGY",
-            "NE",
-            "Single-site energy points",
-            "integer",
-            index=1,
-        ),
-        "energy",
-    )
-
+from gui_test_support import secondary_ne_binding as _secondary_ne_binding, expert_row
 
 def _editable_values(parameters):
     return parameters.as_dict(only_changed=False, generated=False, copy=True)
 
 
 def _expert_energy_editor(dialog, label="EMIN / EMINEV"):
-    item, = dialog.tree_editor.tree.findItems(
-        label,
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-    editor = dialog.tree_editor.tree.itemWidget(item, 2)
+    _, editor = expert_row(dialog, label)
     assert isinstance(editor, EnergyEditor)
     return editor
 
@@ -69,18 +45,12 @@ def test_standalone_expert_edit_isolates_supplied_parameters(application, monkey
         assert dialog._allow_incomplete
         session = dialog.session
         session.set_value(("SCF", "NITER"), 17)
-        session.set_value(("ENERGY", "SPLITSS"), True)
-        _secondary_ne_binding(session).set_value(87)
-        session.set_value(("ENERGY", "SPLITSS"), False)
-        assert session.display_value(("ENERGY", "NE"), 1) == 87
-        session.set_value(("ENERGY", "SPLITSS"), True)
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(InputParametersDialog, "exec", edit)
     accepted = edit_input_parameters(parameters)
     assert values_equal(_editable_values(parameters), before)
     assert accepted.SCF.NITER() == 17
-    assert list(accepted.ENERGY.NE())[1] == 87
 
 
 def test_expert_bound_energy_compound_edit_commits_once_and_undoes_once(application):

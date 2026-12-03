@@ -11,27 +11,9 @@ from ase2sprkkr_gui.gui.input_parameters.field_binding import (
     sequence_item_binding,
 )
 from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
-from ase2sprkkr_gui.gui.input_parameters.single_site_contour import SingleSiteContourPlugin
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldPlacement, field
 
-
-def _secondary_ne_binding(session):
-    placement = field(
-        "ENERGY",
-        "NE",
-        "Single-site energy points",
-        "integer",
-        index=1,
-    )
-    return create_field_binding(session, placement, "energy")
-
-
-def _contour_session():
-    return InputParametersSession(
-        InputParameters.create("scf"),
-        plugins=(SingleSiteContourPlugin(),),
-    )
-
+from gui_test_support import contour_session as _contour_session, secondary_ne_binding as _secondary_ne_binding, install_grammar
 
 def test_indexed_field_binding_preserves_other_components_and_displays_dormant_mesh():
     session = _contour_session()
@@ -152,8 +134,7 @@ def test_sequence_projection_preserves_sequence_type(monkeypatch, named):
     option = parameters.SCF.NITER
     names = ("count", "energy", "mode") if named else ()
     sequence_type = Sequence(Integer(), Real(), Keyword("A", "B"), **({"names": names} if named else {}))
-    monkeypatch.setattr(option._definition, "type", sequence_type)
-    monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
+    install_grammar(monkeypatch, option, sequence_type)
     initial = sequence_type.convert([3, 2.5, "A"]) if named else (3, 2.5, "A")
     option.set(initial)
     session = InputParametersSession(parameters)

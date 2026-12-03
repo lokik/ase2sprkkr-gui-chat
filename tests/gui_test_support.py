@@ -177,3 +177,25 @@ def expert_row(dialog, name):
     tree = dialog.tree_editor.tree
     item, = tree.findItems(name, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0)
     return item, tree.itemWidget(item, 2)
+
+
+def contour_session(task="scf"):
+    from ase2sprkkr import InputParameters
+    from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
+    from ase2sprkkr_gui.gui.input_parameters.single_site_contour import SingleSiteContourPlugin
+
+    return InputParametersSession(InputParameters.create("bsfkk" if task == "bsf" else task),
+                                  plugins=(SingleSiteContourPlugin(),))
+
+
+def secondary_ne_binding(session):
+    from ase2sprkkr_gui.gui.input_parameters.field_binding import create_field_binding
+    from ase2sprkkr_gui.gui.input_parameters.specs.schema import field
+
+    return create_field_binding(session, field("ENERGY", "NE", "Single-site energy points",
+                                               "integer", index=1), "energy")
+
+
+def install_grammar(monkeypatch, option, grammar):
+    monkeypatch.setattr(option._definition, "type", grammar)
+    monkeypatch.setattr(option._definition, "grammar_type", grammar)

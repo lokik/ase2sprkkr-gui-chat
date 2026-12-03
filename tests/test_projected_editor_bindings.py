@@ -1,7 +1,5 @@
 """Generic value editors consume projected bindings without option proxies."""
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
