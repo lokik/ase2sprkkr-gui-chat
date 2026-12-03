@@ -20,8 +20,6 @@ from ase2sprkkr_gui.ase.embedding import (
     EmbeddingDraft,
     GUI_CLUSTER_CENTER,
     cell_ring_offsets,
-    cluster_center,
-    reset_cluster_center,
     set_cluster_center,
     embedding_source,
     occupation_label,
@@ -71,41 +69,6 @@ def test_occupation_input_is_exact_and_not_silently_renormalized():
     for value in ("Fe:0.2", "Cu:-0.1", "Yy", "Fe:0.5, Fe:0.5", ""):
         with pytest.raises(ValueError):
             parse_occupation(value)
-
-
-def test_explicit_centre_survives_apply_copy_and_reopening_without_rebuild():
-    from ase2sprkkr import SPRKKRAtoms
-
-    parent = host()
-    original = SPRKKRAtoms.from_embedding(parent, [
-        (0, (-2, 0, 0), "Cu"),
-        (0, (0, 0, 0), "Cu"),
-        (0, (1, 0, 0), "Cu"),
-    ])
-    draft = EmbeddingDraft(parent, original)
-    assert draft.center == HostSite(0, (0, 0, 0))
-    assert GUI_CLUSTER_CENTER not in original.info
-    selected = HostSite(0, (1, 0, 0))
-    draft.set_center(selected)
-    assert not draft.is_unchanged()
-    assert not draft.would_discard_radial_data()
-    result = draft.to_atoms()
-    assert result is not original
-    assert GUI_CLUSTER_CENTER not in original.info
-    assert result.info[GUI_CLUSTER_CENTER] == (0, 1, 0, 0, 0, 0)
-    reopened = EmbeddingDraft(parent, result.copy())
-    assert reopened.center == selected
-    assert reopened.is_unchanged()
-    assert result.embedding_host is parent
-
-    replacement = SPRKKRAtoms.from_embedding(parent, [
-        (0, (-2, 0, 0), "Cu"), (0, (0, 0, 0), "Cu"),
-    ])
-    assert GUI_CLUSTER_CENTER not in replacement.info
-    assert EmbeddingDraft(parent, replacement).center == HostSite(0, (-2, 0, 0))
-    reset_cluster_center(result)
-    assert result.info[GUI_CLUSTER_CENTER] == (0, 0, 0, 0, 0, 0)
-    assert EmbeddingDraft(parent, result).center == HostSite(0, (0, 0, 0))
 
 
 def test_snapshot_restores_embedded_occupations_positions_and_host_reference():
@@ -1026,6 +989,24 @@ def test_cell_map_keeps_zoom_when_site_table_selection_is_cleared():
     view.canvas.draw()
     assert (view.axes.get_xlim(), view.axes.get_ylim()) == expected
 
+    dialog._render()
+    preview = dialog.local_preview
+    preview.canvas.draw()
+    preview.set_view(35, 20)
+    x, y = preview.axes.transData.transform((0, 0))
+    before = preview.axes.get_xlim()
+    event = MouseEvent("scroll_event", preview.canvas, x, y, button="up", step=2)
+    preview.canvas.callbacks.process("scroll_event", event)
+    zoomed = preview.axes.get_xlim()
+    assert np.ptp(zoomed) < np.ptp(before)
+    dialog.occupation.rows[0]["elem"].setText("Ni")
+    dialog._render_local()
+    assert preview.axes.get_xlim() == zoomed
+    assert preview.view_angles == (35, 20)
+
+    view.canvas.draw()
+    assert (view.axes.get_xlim(), view.axes.get_ylim()) == expected
+
     # Changing the actual cell grid is allowed to fit the new geometry.
     dialog.cell_rings.stepUp()
     view.canvas.draw()
@@ -1129,24 +1110,6 @@ def test_2d_detail_fit_excludes_lead_positions_and_vacuum():
     dialog.global_scope.setCurrentIndex(1)
     assert len(dialog._rendered_sites) == 2 * 13
     assert {site.original_site for site in dialog._rendered_sites} == {1, 2}
-
-
-def test_preview_keeps_zoom_and_orientation_when_editing_occupation():
-    dialog = BuildEmbeddingDialog(host())
-    dialog._render()
-    preview = dialog.local_preview
-    preview.canvas.draw()
-    preview.set_view(35, 20)
-    x, y = preview.axes.transData.transform((0, 0))
-    before = preview.axes.get_xlim()
-    event = MouseEvent("scroll_event", preview.canvas, x, y, button="up", step=2)
-    preview.canvas.callbacks.process("scroll_event", event)
-    zoomed = preview.axes.get_xlim()
-    assert np.ptp(zoomed) < np.ptp(before)
-    dialog.occupation.rows[0]["elem"].setText("Ni")
-    dialog._render_local()
-    assert preview.axes.get_xlim() == zoomed
-    assert preview.view_angles == (35, 20)
 
 
 @pytest.fixture
@@ -1341,6 +1304,15 @@ def test_multiselection_occupation_restore_and_include_exclude_keep_all_rows():
     dialog._include()
     assert set(dialog.draft.entries) == selected
 
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    select_table_rows(dialog, (0,))
+    item = dialog.sites.item(2, 0)
+    QTest.mouseClick(dialog.sites.viewport(), Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.ShiftModifier, dialog.sites.visualItemRect(item).center())
+    assert dialog._selected_sites == set(dialog._site_rows)
+    assert dialog._selected_site == dialog._site_rows[2]
+
 
 @pytest.mark.parametrize("selected_rows", [(0,), (0, 1)])
 def test_multiselection_pending_displacement_applies_before_selecting_other_row(
@@ -1361,19 +1333,6 @@ def test_multiselection_pending_displacement_applies_before_selecting_other_row(
                                    [.12, 0, 0])
     assert HostSite(2, (0, 0, 0)) not in dialog.draft.entries
     assert not unexpected_embedding_warnings
-
-
-def test_shift_selection_keeps_range_and_uses_clicked_site_as_active():
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtTest import QTest
-
-    dialog = BuildEmbeddingDialog(three_site_host())
-    select_table_rows(dialog, (0,))
-    item = dialog.sites.item(2, 0)
-    QTest.mouseClick(dialog.sites.viewport(), Qt.MouseButton.LeftButton,
-                     Qt.KeyboardModifier.ShiftModifier, dialog.sites.visualItemRect(item).center())
-    assert dialog._selected_sites == set(dialog._site_rows)
-    assert dialog._selected_site == dialog._site_rows[2]
 
 
 def test_symmetry_displacement_rejects_conflicting_orbits_atomically():

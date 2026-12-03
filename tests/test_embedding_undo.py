@@ -17,7 +17,7 @@ pytest.importorskip("ase2sprkkr.sprkkr.embedding_geometry")
 
 from ase2sprkkr.sprkkr.embedding_geometry import HostSite
 
-from ase2sprkkr_gui.ase.embedding import EmbeddingDraft
+from ase2sprkkr_gui.ase.embedding import EmbeddingDraft, GUI_CLUSTER_CENTER, reset_cluster_center
 from ase2sprkkr_gui.gui.dialogs.structures.embedding import BuildEmbeddingDialog
 from ase2sprkkr_gui.gui.dialogs.structures.embedding_history import EmbeddingUndoStack
 
@@ -318,9 +318,12 @@ def test_selection_change_and_new_branch_do_not_merge_visits_to_one_site():
 
 
 def test_centre_only_change_is_undoable_and_committed_on_accept(atoms):
-    draft = EmbeddingDraft(atoms)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
+    from ase2sprkkr import SPRKKRAtoms
+
+    cluster = SPRKKRAtoms.from_embedding(atoms, [
+        (0, (-2, 0, 0), "Cu"), (0, (0, 0, 0), "Cu"), (0, (1, 0, 0), "Cu"),
+    ])
+    assert GUI_CLUSTER_CENTER not in cluster.info
     dialog = BuildEmbeddingDialog(cluster)
     original = dialog.draft.center
     alternative = HostSite(0, (1, 0, 0))
@@ -329,6 +332,8 @@ def test_centre_only_change_is_undoable_and_committed_on_accept(atoms):
     dialog._set_centre()
     assert dialog.draft.center == alternative
     assert dialog.has_unapplied_changes()
+    assert not dialog.draft.is_unchanged()
+    assert not dialog.draft.would_discard_radial_data()
     dialog._undo()
     assert dialog.draft.snapshot() == before
     assert "in cell (0, 0, 0)" in dialog.centre_label.text()
@@ -337,8 +342,21 @@ def test_centre_only_change_is_undoable_and_committed_on_accept(atoms):
     np.testing.assert_array_equal(atoms.positions, [[0, 0, 0]])
     dialog._accept()
     assert dialog.result_atoms is not cluster
-    assert EmbeddingDraft(atoms, dialog.result_atoms).center == alternative
+    result = dialog.result_atoms
+    assert result.info[GUI_CLUSTER_CENTER] == (0, 1, 0, 0, 0, 0)
+    assert GUI_CLUSTER_CENTER not in cluster.info
+    reopened = EmbeddingDraft(atoms, result.copy())
+    assert reopened.center == alternative and reopened.is_unchanged()
+    assert result.embedding_host is atoms
     assert EmbeddingDraft(atoms, cluster).center == original
+    replacement = SPRKKRAtoms.from_embedding(atoms, [
+        (0, (-2, 0, 0), "Cu"), (0, (0, 0, 0), "Cu"),
+    ])
+    assert GUI_CLUSTER_CENTER not in replacement.info
+    assert EmbeddingDraft(atoms, replacement).center == HostSite(0, (-2, 0, 0))
+    reset_cluster_center(result)
+    assert result.info[GUI_CLUSTER_CENTER] == (0, 0, 0, 0, 0, 0)
+    assert EmbeddingDraft(atoms, result).center == original
 
 
 def test_undo_to_original_cluster_preserves_unchanged_acceptance(atoms):
