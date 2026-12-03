@@ -43,7 +43,13 @@ def test_kpath_editor_parent_and_atomic_history(application, monkeypatch, select
     atoms = Atoms("Fe", cell=[2.8, 2.8, 2.8], pbc=True)
     original = ek_parameters()
     dialog = GuidedInputParametersDialog("bsf", original, atoms=atoms)
-    editor = dialog.editors_for(("TASK", "KPATH"))[0]
+    path = ("TASK", "KPATH")
+    help_text = "Predefined path in k-space"
+    assert_parameter_tooltips(dialog, path, help_text)
+    for view in dialog.editors_for(path):
+        assert help_text in view.control.path_combo.toolTip()
+        assert help_text in view.control.path_summary.toolTip()
+    editor = dialog.editors_for(path)[0]
     calls = []
     result = {"NKDIR": 1, "NK": 42, "KA": [[0., 0., 0.]], "KE": [[0., .5, .5]]}
 
@@ -182,16 +188,11 @@ def test_kpath_choices_use_type_metadata_without_probing_values(application, mon
 
     monkeypatch.setattr(editors, "set_energy_points", unexpected_mode_switch)
     dialog = GuidedInputParametersDialog("bsf", kk_parameters())
-    path = ("TASK", "KPATH")
-    help_text = "Predefined path in k-space"
-    assert_parameter_tooltips(dialog, path, help_text)
-    option = dialog.session.option(path)
+    option = dialog.session.option(("TASK", "KPATH"))
     expected = {option._definition.type.convert(value) for value, _ in option._definition.type.items()}
     for editor in dialog.editors_for(("TASK", "KPATH")):
         combo = editor.control.path_combo
         assert {combo.itemData(i) for i in range(1, combo.count())} == expected
-        assert help_text in combo.toolTip()
-        assert help_text in editor.control.path_summary.toolTip()
     assert not dialog.session.is_modified()
     assert bsf_mode(dialog.session.working_parameters) == "KK"
     dialog.close()

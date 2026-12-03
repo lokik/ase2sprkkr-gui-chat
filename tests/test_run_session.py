@@ -22,7 +22,8 @@ def _submitted(store, directory, *, detached=True, state=RunState.RUNNING, file_
 
 def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     path = tmp_path / "runstore.json"
-    old = RunManager(MemoryRunStore()).store
+    manager = RunManager(MemoryRunStore())
+    old = manager.store
     record, hidden, attached = (_submitted(old, tmp_path, detached=detached)
                                 for detached in (True, True, False))
     old.save(RunRecord.new(directory=tmp_path, detached=True))
@@ -67,7 +68,8 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path, finalizi
     from ase2sprkkr_gui.main import GuiApplication
 
     path = tmp_path / "session.json"
-    old = RunManager(MemoryRunStore()).store
+    manager = RunManager(MemoryRunStore())
+    old = manager.store
     visible = _submitted(old, tmp_path,
                          state=RunState.FINISHED if finalizing else RunState.RUNNING,
                          file_state=RunFileState.FINALIZING if finalizing else RunFileState.WAITING)
