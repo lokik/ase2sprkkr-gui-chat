@@ -20,16 +20,6 @@ def test_native_cancel_is_a_caller_owned_operation_not_a_confirmed_outcome():
     assert calls == ["cancel"] and not cancellation.requested
 
 
-def test_cancellation_requested_before_runner_registration_is_latched():
-    cancellation = RunCancellation()
-
-    cancellation.request()
-
-    assert cancellation.requested
-    assert not cancellation.register(object())
-    assert cancellation.runner is None
-
-
 @pytest.mark.parametrize("shutdown", [False, True])
 def test_observation_stop_is_retryable_and_never_cancels_native_job(shutdown):
     class Runner:

@@ -99,27 +99,31 @@ def test_temporary_file_reservation_can_be_forcibly_forgotten(tmp_path, monkeypa
         assert len(warnings) == 1
 
 
-def test_worker_routes_duplicate_submission_to_conflict_not_error(monkeypatch, tmp_path):
+@pytest.mark.parametrize("conflicting", [False, True])
+def test_worker_routes_conflicts_and_execution_errors_to_distinct_signals(monkeypatch, tmp_path, conflicting):
     _manager, conflict = _conflict(tmp_path)
+    error = RuntimeError("SCF failed after starting")
 
-    class FakeExecution:
+    class Execution:
         def __init__(self, *_args, **_kwargs):
             pass
 
         def run(self):
-            raise conflict
+            raise conflict if conflicting else error
 
-    monkeypatch.setattr(calculation, "SprkkrExecution", FakeExecution)
+    monkeypatch.setattr(calculation, "SprkkrExecution", Execution)
     worker = calculation._SprkkrRunWorker(object(), RunCancellation())
-    seen, errors, ended = [], [], []
+    seen, errors, ended, rejected = [], [], [], []
     worker.conflict.connect(seen.append)
     worker.error.connect(errors.append)
     worker.cancelled.connect(lambda: ended.append(True))
+    worker.submissionRejected.connect(rejected.append)
     worker.run()
 
-    assert seen == [conflict]
-    assert errors == []
-    assert ended == [True]
+    assert seen == ([conflict] if conflicting else [])
+    assert errors == ([] if conflicting else [str(error)])
+    assert ended == ([True] if conflicting else [])
+    assert not rejected
 
 
 def test_refresh_and_delete_only_selected_conflicts(monkeypatch, tmp_path):
