@@ -43,6 +43,19 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     hosts = []
     if source_kind == "python_bulk":
         revision = controller.structure_generation
+        def fail_host(_atoms):
+            raise ValueError("Cannot create host")
+
+        warnings = []
+        with monkeypatch.context() as patch:
+            patch.setattr(Potential, "from_atoms", fail_host)
+            patch.setattr(embedding_dialog, "select_build_embedding_structure",
+                          lambda *a: pytest.fail("The editor cannot open before its native host exists"))
+            patch.setattr(structures.QMessageBox, "warning",
+                          lambda _parent, _title, message: warnings.append(message))
+            assert structures.build_embedding_structure(controller, None) is None
+        assert warnings == ["Cannot create host"]
+        assert controller.atoms is source and controller.structure_generation == revision
         with monkeypatch.context() as patch:
             patch.setattr(embedding_dialog, "select_build_embedding_structure", lambda *a: None)
             assert structures.build_embedding_structure(controller, None) is None
@@ -238,27 +251,6 @@ def test_embedded_iteration_allows_post_scf_without_changing_native_status(
         assert workspace.atoms.potential.SCF_INFO.SCFSTATUS() == cluster_status
         assert host.SCF_INFO.SCFSTATUS() == host_status
 
-
-def test_failed_host_creation_never_opens_embedding_editor(monkeypatch):
-    source = bulk("Fe", "bcc", a=2.87, cubic=True)
-    controller = WorkspaceController(WorkspaceState(atoms=source))
-    generation = controller.structure_generation
-
-    def fail_host(_atoms):
-        raise ValueError("Cannot create host")
-
-    def unexpected_editor(*_args):
-        pytest.fail("The editor cannot open before its native host exists")
-
-    messages = []
-    monkeypatch.setattr(Potential, "from_atoms", fail_host)
-    monkeypatch.setattr(embedding_dialog, "select_build_embedding_structure", unexpected_editor)
-    monkeypatch.setattr(structures.QMessageBox, "warning",
-                        lambda _parent, _title, message: messages.append(message))
-    assert structures.build_embedding_structure(controller, None) is None
-    assert messages == ["Cannot create host"]
-    assert controller.atoms is source
-    assert controller.structure_generation == generation
 
 def test_host_scf_result_updates_a_cluster_edited_while_host_was_running(monkeypatch, tmp_path):
     from types import SimpleNamespace

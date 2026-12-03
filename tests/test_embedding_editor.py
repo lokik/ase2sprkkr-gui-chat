@@ -1092,6 +1092,12 @@ def test_gete_navigation_keeps_native_geometry_and_complete_symmetry_surrounding
         xvalues = sorted(x for x, row in cells if row == y)
         assert xvalues == list(range(min(xvalues), max(xvalues) + 1))
 
+    focus_embedding_control(dialog, dialog.radius)
+    assert dialog._expansion_sites == set(dialog.draft.sites_within_radius(5.))
+    assert all(site.original_site in dialog.draft.allowed for site in dialog._expansion_sites)
+    assert dialog._expansion_sites <= set(dialog._rendered_sites)
+    assert not dialog.draft.entries
+
 
 def test_oblique_cell_map_preserves_angles_lengths_and_click_coordinates():
     dialog = BuildEmbeddingDialog(Atoms(
@@ -1409,15 +1415,6 @@ def test_expansion_preview_tracks_mode_value_centre_errors_and_focus(monkeypatch
     assert not dialog._expansion_sites
     assert "Cannot preview expansion" in dialog.expansion_info.text()
     assert not warnings and not dialog.draft.entries
-
-
-def test_expansion_preview_uses_only_the_gete_transition_region(gete_host):
-    dialog = BuildEmbeddingDialog(gete_host)
-    focus_embedding_control(dialog, dialog.radius)
-    assert dialog._expansion_sites == set(dialog.draft.sites_within_radius(5.))
-    assert all(site.original_site in dialog.draft.allowed for site in dialog._expansion_sites)
-    assert dialog._expansion_sites <= set(dialog._rendered_sites)
-    assert not dialog.draft.entries
 
 
 @pytest.mark.parametrize("edit", ["center", "displacement"])

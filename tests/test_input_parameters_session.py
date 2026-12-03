@@ -86,11 +86,12 @@ def test_every_mirror_has_one_primary_location():
             assert all(path in primary for path in mirrors)
 
 
+@pytest.mark.parametrize("task", ["scf", "bsf"])
 @pytest.mark.parametrize("layered", [False, True])
-def test_scf_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(layered):
+def test_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(task, layered):
     atoms = (semiinfinite_system(bulk("Cu", "sc", a=2.0), (0, 0)) if layered
-             else Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, False)))
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"), atoms=atoms)
+             else Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, task == "bsf")))
+    dialog = GuidedInputParametersDialog(task, InputParameters.create(_backend_task(task)), atoms=atoms)
     assert bool(dialog.editors_for(("TAU", "NKTAB"))) is not layered
     for name in ("NKTAB2D", "NKTAB3D"):
         assert bool(dialog.editors_for(("TAU", name))) is layered

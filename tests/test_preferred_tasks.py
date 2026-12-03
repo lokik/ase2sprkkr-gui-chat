@@ -281,25 +281,14 @@ def test_task_icons_use_separate_unlabelled_columns_on_both_task_lists(
     page = PreferredTasksPage(ApplicationSettings(tmp_path / "settings.json"))
     assert page.available.horizontalHeaderItem(0).text() == ""
     assert page.available.horizontalHeaderItem(1).text() == "Name"
-    available_names = [
-        page.available.item(row, 1).text()
-        for row in range(page.available.rowCount())
-    ]
-    assert "SCF" not in available_names
-    row = available_names.index("DOS")
-    assert page.available.item(row, 0).text() == ""
-    assert not page.available.item(row, 0).icon().isNull()
-    assert page.available.item(row, 1).icon().isNull()
-
     assert page.preferred.horizontalHeader().isHidden()
-    right_names = [
-        page.preferred.item(row, 1).text()
-        for row in range(page.preferred.rowCount())
-    ]
-    row = right_names.index("DOS")
-    assert page.preferred.item(row, 0).text() == ""
-    assert not page.preferred.item(row, 0).icon().isNull()
-    assert page.preferred.item(row, 1).icon().isNull()
+    for table in (page.available, page.preferred):
+        names = [table.item(row, 1).text() for row in range(table.rowCount())]
+        assert "SCF" not in names
+        row = names.index("DOS")
+        assert table.item(row, 0).text() == ""
+        assert not table.item(row, 0).icon().isNull()
+        assert table.item(row, 1).icon().isNull()
     page.preferred.setCurrentCell(row, 1)
     page.remove_button.click()
     assert "DOS" not in page.selection()
