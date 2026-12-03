@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
-
 from ase import Atoms
 from ase2sprkkr import SPRKKRAtoms
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
@@ -26,9 +23,7 @@ def _scf_atoms(status="CONVERGED"):
         Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
         symmetry=False,
     )
-    atoms._potential = SimpleNamespace(
-        SCF_INFO=SimpleNamespace(SCFSTATUS=lambda: status)
-    )
+    atoms.sprkkr_scf["SCFSTATUS"] = status
     return atoms
 
 

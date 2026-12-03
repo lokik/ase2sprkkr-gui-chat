@@ -111,14 +111,9 @@ class StructureState:
         """Return the effective SCFSTATUS of the active structure state."""
         if self.atoms is not None and self.restarted:
             return "START"
-        potential = self.potential
-        if potential is None:
+        if not isinstance(self.atoms, SPRKKRAtoms):
             return None
-        status = potential.SCF_INFO.SCFSTATUS()
-        if status is None:
-            return None
-        status = str(status).strip().upper()
-        return status or None
+        return self.atoms.info.get("sprkkr_scf", {}).get("SCFSTATUS", "START")
 
     def is_scf_converged(self) -> bool:
         """Return convergence of the active structure potential only."""

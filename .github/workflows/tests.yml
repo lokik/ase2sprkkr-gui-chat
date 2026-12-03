@@ -54,8 +54,8 @@ jobs:
         with:
           repository: lokik/ase2sprkkr-chat
           # Keep the integration snapshot independent of the GUI branch name.
-          # Merged ASE2SPRKKR #345 plus parser ownership fixes #604 and #612.
-          ref: ${{ github.repository == 'lokik/ase2sprkkr-gui-chat' && '8f6cfbc828a0747d9a75fdbee74b5df30dfbb782' || 'develop' }}
+          # Merged ASE2SPRKKR #648: authoritative atom SCF state.
+          ref: ${{ github.repository == 'lokik/ase2sprkkr-gui-chat' && 'aaf8001489229bad37c0d4e3d3c4afbdc61cf98d' || 'develop' }}
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor

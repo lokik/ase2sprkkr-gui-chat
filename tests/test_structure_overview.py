@@ -50,7 +50,7 @@ def test_periodicity_and_cell_data_are_physical_properties():
 
 def test_overview_shows_separate_host_and_cluster_information(application, monkeypatch):
     host = SPRKKRAtoms.promote_ase_atoms(bulk("Fe", "bcc", a=2.87)).potential
-    host.SCF_INFO.SCFSTATUS = "ITR"
+    host.atoms.sprkkr_scf["SCFSTATUS"] = "ITR"
     draft = EmbeddingDraft(host)
     draft.include([draft.center])
     cluster = draft.to_atoms()

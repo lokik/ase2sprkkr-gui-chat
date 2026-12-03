@@ -894,11 +894,10 @@ class StructureEditorDialog(ElementAssignmentDialog):
             old_host = self._original_atoms.embedding_host
             has_results = (
                 isinstance(old_host, PeriodicPotential)
-                and str(old_host.SCF_INFO.SCFSTATUS()).upper() not in ("START", "NONE", "")
+                and old_host.atoms.sprkkr_scf.get("SCFSTATUS", "START") != "START"
             )
             if not has_results:
-                old_status = self._original_atoms.info.get("sprkkr_embedding_scf_status")
-                has_results = str(old_status).upper() not in ("NONE", "START", "")
+                has_results = self._original_atoms.sprkkr_scf.get("SCFSTATUS", "START") != "START"
             if has_results:
                 answer = QMessageBox.warning(
                     self,

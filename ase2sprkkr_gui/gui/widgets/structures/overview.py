@@ -41,8 +41,7 @@ _CELL_CORNERS = np.array(
 def _host_status(host) -> str | None:
     if not isinstance(host, PeriodicPotential):
         return None
-    status = host.SCF_INFO.SCFSTATUS()
-    return str(status).strip().upper() if status is not None else None
+    return host.atoms.sprkkr_scf.get("SCFSTATUS", "START")
 
 
 def _periodicity(atoms) -> str:

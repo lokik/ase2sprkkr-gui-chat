@@ -145,8 +145,7 @@ def run_calculation(
             QMessageBox.warning(parent, "Host Potential Required",
                                 "Attach a periodic SPR-KKR host potential before running an embedded calculation.")
             return None
-        status = host.SCF_INFO.SCFSTATUS()
-        host_status = str(status).strip().upper() if status is not None else None
+        host_status = host.atoms.sprkkr_scf.get("SCFSTATUS", "START")
         if host_status == "START":
             QMessageBox.information(
                 parent, "Host SCF Required",
