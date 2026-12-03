@@ -36,26 +36,16 @@ def _job(job_id: str, updated: str = "2026-11-13T10:00:00+00:00") -> PersistentJ
     )
 
 
-class _Source:
-    history_warning = None
+from gui_test_support import JobSource
 
+
+class _Source(JobSource):
     def __init__(self):
-        self.metadata = {"first": _job("first"), "second": _job("second", "2026-11-12T10:00:00+00:00")}
+        super().__init__((_job("first"), _job("second", "2026-11-12T10:00:00+00:00")))
+        self.metadata = self._jobs
         self.started = Event()
         self.release = Event()
         self.calls = []
-        self.listeners = []
-
-    def subscribe(self, listener):
-        self.listeners.append(listener)
-        return lambda: self.listeners.remove(listener)
-
-    def jobs(self):
-        return tuple(self.metadata.values())
-
-    def job(self, job_id):
-        return self.metadata.get(job_id)
-
     def load_result(self, job_id):
         self.calls.append((job_id, get_ident()))
         self.started.set()

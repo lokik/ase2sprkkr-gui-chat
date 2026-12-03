@@ -12,10 +12,7 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-class _Parameters:
-    def copy(self, *, copy_values: bool):
-        assert copy_values
-        return _Parameters()
+from gui_test_support import Parameters as _Parameters
 
 
 def _controller(tmp_path):

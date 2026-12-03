@@ -16,10 +16,7 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-class _Parameters:
-    def copy(self, *, copy_values: bool):
-        assert copy_values
-        return self
+from gui_test_support import ImmutableParameters as _Parameters
 
 
 def _atoms_with_potential(marker: str, *, x: float = 0.0):

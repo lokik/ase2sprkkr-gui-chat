@@ -7,10 +7,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceControl
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 
 
-class _Parameters:
-    def copy(self, *, copy_values: bool):
-        assert copy_values
-        return self
+from gui_test_support import ImmutableParameters as _Parameters
 
 
 def _controller(tmp_path):

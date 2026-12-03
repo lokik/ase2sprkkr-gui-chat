@@ -12,13 +12,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 )
 
 
-class _Parameters:
-    def __init__(self, value=None):
-        self.value = value
-
-    def copy(self, *, copy_values: bool):
-        assert copy_values
-        return _Parameters(self.value)
+from gui_test_support import Parameters as _Parameters
 
 
 def _result(task_name, *, produces_potential=False):

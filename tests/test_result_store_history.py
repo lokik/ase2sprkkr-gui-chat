@@ -12,13 +12,7 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-class _Parameters:
-    def __init__(self, value=0):
-        self.value = value
-
-    def copy(self, *, copy_values: bool):
-        assert copy_values
-        return _Parameters(self.value)
+from gui_test_support import Parameters as _Parameters
 
 
 def _result(task_name: str):
@@ -48,7 +42,7 @@ def _controller(tmp_path, atoms=None, potential_path=None):
     return WorkspaceController(
         WorkspaceState(
             atoms=atoms or Atoms("Fe"),
-            input_parameters=_Parameters(),
+            input_parameters=_Parameters(0),
             directory=str(tmp_path),
             potential_path=potential_path,
         )
