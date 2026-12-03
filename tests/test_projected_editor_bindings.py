@@ -5,7 +5,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.input_parameters.field_binding import (
     ProjectedFieldBinding,
@@ -20,11 +19,6 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import (
     RealEditor,
     TextEditor,
 )
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def test_generic_scalar_editors_accept_optionless_projected_bindings(application):

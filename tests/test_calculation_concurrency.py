@@ -23,14 +23,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 from ase2sprkkr_gui.gui.flows import files as file_flows
 
 
-class _Parameters:
-    def __init__(self, value: int):
-        self.value = value
-        self.copy_calls: list[bool] = []
-
-    def copy(self, *, copy_values: bool):
-        self.copy_calls.append(copy_values)
-        return _Parameters(self.value)
+from gui_test_support import Parameters as _Parameters
 
 
 class _Cancellation:

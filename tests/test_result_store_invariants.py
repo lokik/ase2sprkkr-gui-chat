@@ -14,14 +14,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 )
 
 
-class _Parameters:
-    def __init__(self, task_name="dos", value=1):
-        self.task_name = task_name
-        self.value = value
-
-    def copy(self, *, copy_values: bool):
-        assert copy_values
-        return _Parameters(self.task_name, self.value)
+from gui_test_support import Parameters as _Parameters
 
 
 @pytest.fixture

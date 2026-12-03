@@ -54,47 +54,7 @@ def _job(
     )
 
 
-class _Source:
-    history_warning = None
-
-    def __init__(self, jobs: tuple[PersistentJob, ...]) -> None:
-        self._jobs = {job.id: job for job in jobs}
-        self.listeners = []
-        self.subscribe_calls = 0
-        self.job_changed_calls = []
-
-    def subscribe(self, listener):
-        self.subscribe_calls += 1
-        self.listeners.append(listener)
-        return lambda: self.listeners.remove(listener) if listener in self.listeners else None
-
-    def jobs(self):
-        return tuple(self._jobs.values())
-
-    def job(self, job_id):
-        return self._jobs.get(job_id)
-
-    def referenced_file_deletion(self, job_id):
-        return FileDeletionPlan()
-
-    def publish(self, job: PersistentJob) -> None:
-        self._jobs[job.id] = job
-        for listener in tuple(self.listeners):
-            listener((job.id,))
-
-    def job_changed(self, job_id):
-        self.job_changed_calls.append(job_id)
-        job = self.job(job_id)
-        if job is not None:
-            for listener in tuple(self.listeners):
-                listener((job_id,))
-        return job
-
-    def refresh(self):
-        return self.jobs()
-
-    def load_result(self, job_id):
-        raise OSError(f"No result fixture for {job_id}")
+from gui_test_support import JobSource as _Source
 
 
 class _MonitorWindow(QWidget):

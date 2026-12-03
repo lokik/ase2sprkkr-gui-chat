@@ -36,38 +36,7 @@ def _job(job_id: str, *, dataset: str, project_id=None, profile=None) -> Persist
     )
 
 
-class _JobSource:
-    history_warning = None
-
-    def __init__(self, jobs):
-        self._jobs = tuple(jobs)
-        self._listeners = []
-
-    def subscribe(self, listener):
-        self._listeners.append(listener)
-        return lambda: self._listeners.remove(listener) if listener in self._listeners else None
-
-    def jobs(self):
-        return self._jobs
-
-    def job(self, job_id):
-        return next((job for job in self._jobs if job.id == job_id), None)
-
-    def replace_jobs(self, jobs, changed_id):
-        self._jobs = tuple(jobs)
-        for listener in tuple(self._listeners):
-            listener((changed_id,))
-
-    def refresh(self):
-        return self._jobs
-
-    def load_result(self, job_id):
-        raise OSError(f"No result fixture for {job_id}")
-
-    def job_changed(self, job_id):
-        for listener in tuple(self._listeners):
-            listener((job_id,))
-        return self.job(job_id)
+from gui_test_support import JobSource as _JobSource
 
 
 def _await_initial_load(dialog: ProjectBrowserDialog) -> None:
@@ -330,11 +299,11 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
 
         def reassign_runs(self, destination, *, expected_project_ids):
             self.calls.append((destination, expected_project_ids))
-            self._jobs = tuple(
-                replace(job, project_id=destination) if job.id in expected_project_ids else job
-                for job in self._jobs
-            )
-            for listener in tuple(self._listeners):
+            self._jobs = {
+                job.id: replace(job, project_id=destination) if job.id in expected_project_ids else job
+                for job in self.jobs()
+            }
+            for listener in tuple(self.listeners):
                 listener(tuple(expected_project_ids))
 
     source = MovingSource((
