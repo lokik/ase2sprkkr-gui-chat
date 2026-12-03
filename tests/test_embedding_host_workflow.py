@@ -187,7 +187,7 @@ def test_completed_embedded_scf_output_unlocks_post_scf_tasks_when_clupot_still_
     assert not cluster.sprkkr_is_scf_converged()
     assert native_cluster.SCF_INFO.SCFSTATUS() == "ITERATING"
     assert loaded.atoms.sprkkr_is_scf_converged()
-    assert loaded.atoms.info["sprkkr_embedding_scf_status"] == "CONVERGED"
+    assert loaded.atoms.potential.SCF_INFO.SCFSTATUS() == "CONVERGED"
     assert loaded.atoms.embedding_host is host
 
     workspace = WorkspaceController(WorkspaceState(atoms=loaded.atoms))
