@@ -32,7 +32,8 @@ def test_startup_target_uses_existing_file_flows(
         path.mkdir()
     elif expected != "job":
         path.touch()
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    gui = GuiApplication(recent_files_path=tmp_path / "recent.json",
+                         settings_path=tmp_path / "settings.json")
     parent = QWidget()
     monkeypatch.setattr(gui, "create_workflow_window", lambda: parent)
     called = []
@@ -76,7 +77,8 @@ def test_startup_target_uses_existing_file_flows(
 def test_open_last_selects_latest_existing_structure_not_latest_output(
     tmp_path, monkeypatch
 ):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    gui = GuiApplication(recent_files_path=tmp_path / "recent.json",
+                         settings_path=tmp_path / "settings.json")
     parent = QWidget()
     monkeypatch.setattr(gui, "create_workflow_window", lambda: parent)
     present = tmp_path / "Fe.cif"
