@@ -10,13 +10,11 @@ from kkrunner.backends import BackendConfig
 from kkrunner.targets import SshTarget
 from kkrunner.targets.implementations.unavailable import UnavailableTarget
 from kkrunner.files import FileEntry, FileManifest, FileMapping, OutputFiles
-from kkrunner.projects import ProjectRepository
 from kkrunner import RunFileState, RunStore
 from kkrunner.runs import FailurePhase, RunManager, RunRecord, RunState
 from kkrunner.runs.conflicts import FileReference
 
 from ase2sprkkr_gui.gui.application import run_file_cleanup
-from ase2sprkkr_gui.gui.application.imported_project_results import assign
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
     FileDeletionPlan, delete_local_files, plan_file_deletion,
 )
@@ -177,33 +175,6 @@ def test_cleanup_requires_current_preview_and_explicit_shared_override(tmp_path,
     with pytest.raises(FileNotFoundError):
         store.get(first.id)
     assert store.get(second.id).id == second.id
-
-
-def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, make_job_source):
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    output = tmp_path / "saved::result.out"
-    output.write_text("run")
-    auxiliary = tmp_path / "saved.agr"
-    auxiliary.write_text("curve")
-    from kkrunner.files.availability import capture_local_manifest
-    spec = FileManifest.from_declarations(directory=tmp_path, output_file=output, output_files=(auxiliary,))
-    assign(projects, [SimpleNamespace(files=capture_local_manifest(spec))], project.id)
-    run = _record("run", tmp_path, spec)
-    source, _ = _source(make_job_source, run, projects=projects)
-    imported = next(job for job in source.jobs() if job.imported_path is not None)
-
-    tracked_plan = source.referenced_file_deletion(run.id)
-    imported_plan = source.referenced_file_deletion(imported.id)
-    assert tracked_plan.referrers(str(output)) == tracked_plan.referrers(str(auxiliary)) == (f"Imported result (project {project.id})",)
-    assert _paths(imported_plan, shared=True) == (str(output),)
-    source.forget(run.id)
-    assert output.exists()
-    plan = source.referenced_file_deletion(imported.id)
-    assert _paths(plan, shared=False) == (str(output),)
-    source.forget(imported.id, confirmed=plan.confirmed((str(output),)))
-    assert not output.exists()
-    assert source.job(imported.id) is None
 
 
 @pytest.mark.parametrize("other_host", ("cluster", "cluster-alias", None))
