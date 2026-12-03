@@ -25,9 +25,10 @@ def test_persisted_result_enters_application_history_and_recompute(tmp_path, mon
     loaded = gui.persistent_jobs_controller.load_result(run.id)
     assert loaded.task_name.lower() == 'dos'
     assert loaded.input_parameters.task_name.lower() == 'dos'
-    record = gui.controller.result_store.result_for_external_source(tmp_path / 'persistent-application.out', persistent_ref=run.id)
+    record = gui.controller.result_store.result_for_persistent_ref(run.id)
     assert record is not None
     assert record.persistent_ref == run.id
+    assert record.output_path == tmp_path / 'persistent-application.out'
     assert record.task_name == 'dos'
     assert record.input_parameters.task_name.lower() == 'dos'
     from ase2sprkkr_gui import main as gui_main
@@ -37,7 +38,7 @@ def test_persisted_result_enters_application_history_and_recompute(tmp_path, mon
 
     monkeypatch.setattr(gui_main, 'interpret_result', should_not_reinterpret)
     gui.persistent_jobs_controller.load_result(run.id)
-    assert gui.controller.result_store.result_for_external_source(None, persistent_ref=run.id) is record
+    assert gui.controller.result_store.result_for_persistent_ref(run.id) is record
     assert len(gui.controller.result_store.results) == 1
     parent = QWidget()
     original_parameters = gui.controller.input_parameters
