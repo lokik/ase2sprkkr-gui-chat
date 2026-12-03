@@ -9,6 +9,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDialog, QToolButton
 
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
+from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.input_file import InputFileEditor
 from ase2sprkkr_gui.gui.input_parameters.expert_fields import EXPERT_FIELDS
 from ase2sprkkr_gui.gui.input_parameters.energy import convert_energy, set_bound_energy
@@ -247,39 +248,56 @@ def test_invalid_modal_scaling_stays_isolated(application, monkeypatch):
     dialog.close()
 
 
-def test_text_editor_rebuilds_tree_and_rebinds_scaling(application, monkeypatch):
-    dialog = InputParametersDialog(InputParameters.create('scf'))
-
-    before = dialog.parameters().to_string(validate=False)
+@pytest.mark.parametrize("guided", [False, True])
+def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, monkeypatch, guided):
+    parameters = InputParameters.create("scf")
+    dialog = GuidedInputParametersDialog("scf", parameters) if guided else InputParametersDialog(parameters)
+    button = dialog.edit_input_button if guided else dialog.edit_input_btn
+    stack = dialog.session.undo_stack
+    before = dialog.session.working_parameters.to_string(validate=False)
 
     def cancel(editor):
         editor.editor.setPlainText("not an input file")
         editor.reject()
-        return QDialog.DialogCode.Rejected
+        assert editor.parameters is None
+        return editor.result()
 
     monkeypatch.setattr(InputFileEditor, "exec", cancel)
-    dialog.edit_input_btn.click()
-    assert dialog.parameters().to_string(validate=False) == before
-    assert isinstance(scaling(dialog)[0], RealEditor)
+    button.click()
+    assert dialog.session.working_parameters.to_string(validate=False) == before
+    assert stack.count() == 0 and not dialog.session.is_modified()
+    if not guided:
+        assert isinstance(scaling(dialog)[0], RealEditor)
 
     def edit(editor):
-        editor.editor.setPlainText(editor.editor.toPlainText().replace('NITER=200', 'NITER=135')
-                                  + '\nMODE SOC=0.7 SOC2=0.4\n')
+        source = editor.editor.toPlainText().replace("NITER=200", "NITER=135").replace("NKTAB=250", "NKTAB=500")
+        if not guided:
+            source += '\nMODE SOC=0.7 SOC2=0.4\n'
+        editor.editor.setPlainText(source)
         editor.accept()
         assert editor.parameters is not None, editor.error_label.text()
-        return QDialog.DialogCode.Accepted
+        return editor.result()
 
-    monkeypatch.setattr(InputFileEditor, 'exec', edit)
-    dialog.edit_input_btn.click()
-    assert dialog.parameters().SCF.NITER() == 135
-    control, item = scaling(dialog)
-    assert isinstance(control, RealEditor)
-    assert control.value() == .7
-    assert item.childCount() == 2
-    child = dialog.tree_editor.tree.itemWidget(item.child(0), 2)
-    assert child.value() == .4
-    child.setValue(.3)
-    assert dialog.parameters().MODE.SOC(all_values=True) == {'def': .7, 2: .3}
+    monkeypatch.setattr(InputFileEditor, "exec", edit)
+    button.click()
+    assert stack.count() == 1
+    command = stack.command(0)
+    assert command.text() == "Edit input file" and command.source_page == "input_file"
+    assert dialog.session.value(("SCF", "NITER")) == 135
+    assert dialog.session.value(("TAU", "NKTAB")) == 500
+    (dialog.undo_button.click if guided else stack.undo)()
+    assert not dialog.session.is_modified()
+    assert dialog.session.value(("SCF", "NITER")) == 200
+    (dialog.redo_button.click if guided else stack.redo)()
+    assert dialog.session.value(("SCF", "NITER")) == 135
+    if not guided:
+        control, item = scaling(dialog)
+        assert isinstance(control, RealEditor)
+        assert control.value() == .7 and item.childCount() == 2
+        child = dialog.tree_editor.tree.itemWidget(item.child(0), 2)
+        assert child.value() == .4
+        child.setValue(.3)
+        assert dialog.parameters().MODE.SOC(all_values=True) == {'def': .7, 2: .3}
     dialog.close()
 
 

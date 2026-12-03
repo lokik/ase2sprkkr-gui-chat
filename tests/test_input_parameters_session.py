@@ -263,6 +263,19 @@ def test_history_tooltips_describe_next_change_and_its_direction():
     dialog.redo_button.click()
     application.processEvents()
     assert dialog.redo_button.toolTip() == "Nothing to redo"
+    dialog.undo_button.click()
+    dialog.undo_button.click()
+    assert not dialog.session.is_modified()
+    candidate = dialog.session.result()
+    candidate.SCF.NITER.set(250)
+    candidate.SCF.TOL.set(.001)
+    dialog.session.replace_parameters(candidate, text="Apply expert settings", source_page="expert")
+    assert all(text in dialog.undo_button.toolTip() for text in
+               ("Apply expert settings", "SCF.NITER", "SCF.TOL"))
+    dialog.session.undo_stack.undo()
+    application.processEvents()
+    assert dialog.navigation.currentRow() == dialog._page_indexes["convergence"]
+    assert not dialog.session.is_modified()
     dialog.close()
 
 
@@ -352,23 +365,6 @@ def test_history_expands_and_scrolls_to_changed_detail_without_navigating_on_edi
     assert 0 <= top_left.y() < scroll.viewport().height() - editor.height()
     assert not dialog.session.is_modified()
     assert dialog.session.undo_stack.count() == 1
-    dialog.close()
-
-
-def test_bulk_history_describes_changes_and_finds_a_guided_field():
-    application = QApplication.instance()
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    candidate = dialog.session.result()
-    candidate.SCF.NITER.set(250)
-    candidate.SCF.TOL.set(.001)
-    dialog.session.replace_parameters(candidate, text="Apply expert settings", source_page="expert")
-    assert "Apply expert settings" in dialog.undo_button.toolTip()
-    assert "SCF.NITER" in dialog.undo_button.toolTip()
-    assert "SCF.TOL" in dialog.undo_button.toolTip()
-    dialog.session.undo_stack.undo()
-    application.processEvents()
-    assert dialog.navigation.currentRow() == dialog._page_indexes["convergence"]
-    assert not dialog.session.is_modified()
     dialog.close()
 
 

@@ -176,11 +176,21 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
         (
             _job("parent-run", dataset="Parent", project_id=root.id),
             _job("child-run", dataset="Child", project_id=child.id),
-            _job("free", dataset="Free"),
+            _job("free", dataset="Free", profile="remote-cluster"),
         )
     )
 
-    dialog = _dialog(repository, source)
+    controller = PersistentJobsController(source)
+    parent = QWidget()
+    parent.show()
+    dialog = ProjectBrowserDialog(repository, controller, parent=parent)
+    dialog.show()
+    _await_initial_load(dialog)
+    assert dialog.isWindow() and not isinstance(dialog, QDialog)
+    assert dialog.windowModality() == Qt.WindowModality.NonModal
+    assert QApplication.activeModalWidget() is None
+    assert parent.isVisible() and parent.isEnabled() and dialog.isVisible()
+    assert any(reference() is dialog.jobs for reference in controller._views)
 
     root_item = _find_project_item(dialog, "Root")
     assert root_item.child(0).text(0) == "Child"
@@ -199,6 +209,8 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     assert unassigned.text(1) == "1"
     dialog.project_tree.setCurrentItem(unassigned)
     assert [job.id for job in dialog.jobs.visible_jobs] == ["free"]
+    assert dialog.jobs.tree.headerItem().text(6) == "Profile"
+    assert dialog.jobs.profile_value.text() == "remote-cluster"
     assert not dialog.jobs.add_result_button.isEnabled()
     source.replace_jobs(source.jobs() + (_job("free-2", dataset="Second"),), "free-2")
     QApplication.instance().processEvents()
@@ -214,7 +226,12 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     dialog.project_tree.clearSelection()
     dialog.project_tree.setCurrentItem(None)
     assert not dialog.jobs.add_result_button.isEnabled()
+    dialog.project_tree.setCurrentItem(unassigned)
     dialog.close()
+    assert dialog._closed
+    assert not any(reference() is dialog.jobs for reference in controller._views)
+    assert controller._preload_ids == () and controller._selected_preload_id is None
+    parent.close()
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -428,29 +445,3 @@ def test_imported_result_groups_by_estimated_finish_time(tmp_path):
     assert jobs.finished_value.text() == item.text(3)
     assert jobs.finished_value.toolTip() == item.toolTip(3)
     browser.close()
-
-
-def test_non_modal_browser_unbinds_its_shared_controller_on_close(tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Project")
-    source = _JobSource((_job("one", dataset="One", project_id=project.id),))
-    controller = PersistentJobsController(source)
-    parent = QWidget()
-    parent.show()
-    browser = ProjectBrowserDialog(repository, controller, parent=parent)
-    browser.show()
-    _await_initial_load(browser)
-    assert browser.isWindow()
-    assert not isinstance(browser, QDialog)
-    assert browser.windowModality() == Qt.WindowModality.NonModal
-    assert QApplication.activeModalWidget() is None
-    assert parent.isVisible() and parent.isEnabled()
-    assert browser.isVisible()
-    assert any(reference() is browser.jobs for reference in controller._views)
-
-    browser.close()
-    assert browser._closed
-    assert not any(reference() is browser.jobs for reference in controller._views)
-    assert controller._preload_ids == ()
-    assert controller._selected_preload_id is None
-    parent.close()
