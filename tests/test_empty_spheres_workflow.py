@@ -14,7 +14,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 from ase2sprkkr_gui.gui.workspace_semantics import EmptySpheresAction
 
 
-def test_empty_sphere_search_without_geometry_change_is_repeatable_and_restorable():
+def test_empty_sphere_search_without_geometry_change_is_repeatable_and_restorable(monkeypatch):
     atoms = Atoms("Fe")
     controller = WorkspaceController(WorkspaceState(atoms=atoms, potential_path="Fe.pot"))
     assert controller.empty_spheres_action() is EmptySpheresAction.ADD
@@ -41,6 +41,13 @@ def test_empty_sphere_search_without_geometry_change_is_repeatable_and_restorabl
         assert controller.empty_spheres_added == 0
         assert controller.empty_spheres_action() is EmptySpheresAction.RECALCULATE
     assert len(controller.result_store.results) == 2
+
+    from ase2sprkkr_gui.gui.flows import structures
+    seen = []
+    monkeypatch.setattr(structures, "select_empty_spheres_parameters",
+                        lambda *, initial, parent: seen.append(dict(initial)))
+    assert not structures.update_empty_spheres(controller, None)
+    assert seen == [search_parameters]
 
     request = CalculationRequest(atoms, object(), "", controller.state_id)
     controller.replace_input_parameters(object())
@@ -98,31 +105,6 @@ def test_empty_sphere_update_publishes_found_count_and_new_state():
     assert published == [None]
     assert controller.potential_path is None
     assert controller.structure_generation == generation.next()
-
-
-def test_empty_sphere_flow_prefills_parameters_from_workspace_state(monkeypatch):
-    from ase2sprkkr_gui.gui.flows import structures
-
-    search_parameters = {"max_radius": 1.4, "mesh": (18, 20, 22)}
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            empty_spheres=EmptySpheresState(0, search_parameters),
-        )
-    )
-    seen = []
-
-    def select_parameters(*, initial, parent):
-        seen.append(initial)
-        return None
-
-    monkeypatch.setattr(
-        structures, "select_empty_spheres_parameters", select_parameters
-    )
-
-    assert not structures.update_empty_spheres(controller, None)
-    assert len(seen) == 1
-    assert dict(seen[0]) == search_parameters
 
 
 def test_use_for_new_calculation_keeps_density_and_assigns_new_state():

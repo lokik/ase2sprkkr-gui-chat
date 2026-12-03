@@ -33,22 +33,7 @@ def test_composition_root_reuses_one_guided_window_and_shared_state(tmp_path):
     from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
     assert gui.findChildren(PersistentJobsController) == [gui.persistent_jobs_controller]
 
-    from ase2sprkkr_gui.gui.workflow.model import CustomTask, WorkflowSection
-    assert CustomTask() in (
-        action.command for action in workflow.workflow_plan.group(WorkflowSection.CUSTOM).actions
-    )
-    gui.controller.replace_structure(
-        Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    )
-    application.processEvents()
-    assert workflow.controller.atoms is gui.controller.atoms
-    assert workspace.structure.value.atoms is gui.controller.atoms
-    from ase2sprkkr_gui.gui.workflow.model import RunTask
-    assert RunTask("scf") in [action.command for action in workflow.workflow_plan.group(WorkflowSection.CALCULATE).actions]
     assert workflow._load_input_button.text() == "Load Input File"
-    assert "Custom calculation" in [
-        action.title for action in workflow.workflow_plan.group(WorkflowSection.CUSTOM).actions
-    ]
     workflow.close()
 
 

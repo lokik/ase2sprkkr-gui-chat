@@ -130,6 +130,7 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monke
     application.processEvents()
 
     assert window._structure_title.text() == "Structure"
+    assert window.controller.atoms is _gui.controller.atoms
     assert RunTask("scf") in _commands(window)
     assert CreateStructure(CreateStructureKind.THREE_D) not in _commands(window)
     assert not inspector.isHidden()

@@ -36,6 +36,13 @@ def test_recent_files_canonicalize_saved_and_legacy_paths_and_ignore_corruption(
 
     monkeypatch.chdir(work)
     history.remember("structure", "Fe.cif")
+    alias = work / "alias.cif"
+    try:
+        alias.symlink_to(target)
+    except OSError:
+        pass  # Still exercise relative paths on systems without symlink support.
+    else:
+        history.remember("structure", alias)
     history.remember("structure", target)
 
     assert history.paths("structure") == (str(target.resolve()),)
@@ -75,22 +82,6 @@ def test_recent_files_snapshot_captures_paths_and_last_kind_together(tmp_path):
     assert current.last_kind == "output"
 
 
-def test_recent_files_resolve_symlink_duplicates(tmp_path):
-    target = tmp_path / "Fe.cif"
-    target.touch()
-    alias = tmp_path / "alias.cif"
-    try:
-        alias.symlink_to(target)
-    except OSError:
-        pytest.skip("symlinks are unavailable on this platform")
-
-    history = RecentFiles(tmp_path / "recent.json")
-    history.remember("structure", alias)
-    history.remember("structure", target)
-
-    assert history.paths("structure") == (str(target.resolve()),)
-
-
 def test_recent_file_save_failure_is_logged_but_model_changes(tmp_path, caplog):
     history = RecentFiles(tmp_path / "recent.json")
     history.path = tmp_path  # writing text to a directory fails
@@ -104,7 +95,7 @@ def test_recent_file_save_failure_is_logged_but_model_changes(tmp_path, caplog):
     assert "Failed to save recent files" in caplog.text
 
 
-def test_recent_path_label_is_relative_only_below_base(tmp_path):
+def test_recent_path_label_is_relative_only_below_base(tmp_path, monkeypatch):
     base = tmp_path / "work"
     inside = base / "results" / "Fe.out"
     outside = tmp_path / "other" / "Cu.out"
@@ -112,13 +103,10 @@ def test_recent_path_label_is_relative_only_below_base(tmp_path):
     assert recent_path_label(inside, base) == str(Path("results") / "Fe.out")
     assert recent_path_label(outside, base) == str(outside.resolve())
     assert not recent_path_label(outside, base).startswith("..")
+    base.mkdir()
+    monkeypatch.chdir(base)
+    assert recent_path_label(inside) == str(Path("results") / "Fe.out")
 
-
-def test_recent_path_label_defaults_to_current_directory(tmp_path, monkeypatch):
-    target = tmp_path / "results" / "Fe.out"
-    monkeypatch.chdir(tmp_path)
-
-    assert recent_path_label(target) == str(Path("results") / "Fe.out")
 
 def test_recent_menu_labels_do_not_touch_filesystem(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.recent_presentation import recent_menu_items

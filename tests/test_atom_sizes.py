@@ -20,8 +20,10 @@ def _with_meshes(radii, status):
     return atoms
 
 
-def test_static_wsr_and_quadratic_scale():
-    atoms = Atoms("CAu")
+def test_static_wsr_and_quadratic_scale_without_initializing_potential():
+    atoms = SPRKKRAtoms("CAu", positions=[[0, 0, 0], [1, 1, 1]],
+                        cell=[3, 3, 3], pbc=True)
+    assert not atoms.are_sites_inited() and not atoms.has_potential()
     sizes = marker_areas(atoms, appearance=AtomAppearance())
     assert np.isclose(sizes[1] / sizes[0], (2.98 / 1.66) ** 2)
     assert np.allclose(
@@ -32,6 +34,7 @@ def test_static_wsr_and_quadratic_scale():
         marker_areas(atoms, appearance=AtomAppearance(relative_sizes=False)),
         [48, 48],
     )
+    assert not atoms.are_sites_inited() and not atoms.has_potential()
 
 
 def test_potential_requires_post_start_state_and_enabled_checkbox():
@@ -47,25 +50,9 @@ def test_potential_requires_post_start_state_and_enabled_checkbox():
     )
     atoms.potential.SCF_INFO.SCFSTATUS = "CONVERGED"
     assert np.allclose(marker_areas(atoms), from_potential)
-
-
-def test_invalid_mesh_radius_falls_back_per_site():
-    atoms = _with_meshes([0.0, float("nan")], "CONVERGED")
-    sizes = marker_areas(atoms)
-    assert np.isclose(sizes[1] / sizes[0], (2.98 / 1.66) ** 2)
-
-
-def test_preview_does_not_initialize_sites_or_potential():
-    atoms = SPRKKRAtoms(
-        "CAu", positions=[[0, 0, 0], [1, 1, 1]],
-        cell=[3, 3, 3], pbc=True,
-    )
-    assert not atoms.are_sites_inited()
-    assert not atoms.has_potential()
-    sizes = marker_areas(atoms)
-    assert np.isclose(sizes[1] / sizes[0], (2.98 / 1.66) ** 2)
-    assert not atoms.are_sites_inited()
-    assert not atoms.has_potential()
+    for site, radius in zip(atoms.sites, (0.0, float("nan"))):
+        site.mesh.rws = radius
+    assert np.allclose(marker_areas(atoms), static)
 
 
 def test_shared_preference_does_not_modify_structure():
