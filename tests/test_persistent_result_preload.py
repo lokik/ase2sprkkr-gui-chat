@@ -188,10 +188,10 @@ def test_cached_errors_and_manual_refresh_follow_result_revision(monkeypatch):
     controller.resultOpened.connect(opened.append)
 
     controller._load_result_requested(view, "first")
+    assert adopted == [("first", {"ok": "first"}, True)]
     assert controller.load_result("first") == {"ok": "first"}
     assert attempts == ["first", "first", "first"]
-
-    assert adopted == [("first", {"ok": "first"}, True)]
+    assert adopted == [("first", {"ok": "first"}, True)] * 2
     adopted.clear()
     opened.clear()
     parsed = []
