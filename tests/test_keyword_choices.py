@@ -234,10 +234,12 @@ def test_unsupported_lattice_switches_to_custom_path(application):
     path = dialog.editors_for(("TASK", "KPATH"))[0]
     assert choices(path.control.path_combo) == {None}
     assert path.control.path_edit.isEnabled()
-    # No predefined path exists; the custom geometry has backend defaults.
+    # Committing editor drafts does not invent a custom path. Calculation
+    # remains unavailable until the required geometry is provided.
     assert dialog._commit_pending()
-    assert dialog.session.value(("TASK", "KA")) is not None
-    assert dialog.session.value(("TASK", "KE")) is not None
+    assert dialog.session.value(("TASK", "KA")) is None
+    assert dialog.session.value(("TASK", "KE")) is None
+    assert not dialog.calculate_button.isEnabled()
     dialog.close()
 
 
