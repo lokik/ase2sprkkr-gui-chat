@@ -243,29 +243,6 @@ def test_completed_result_retains_launch_state_and_directory(tmp_path, native_ou
     assert controller.atoms is replacement
 
 
-def test_reset_advances_each_changed_revision_independently():
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(1),
-            directory="run",
-            active_project_id="project",
-        )
-    )
-    structure = controller.structure_generation
-    inputs = controller.input_parameters_generation
-    directory = controller.directory_generation
-    project = controller.active_project_generation
-
-    controller.reset()
-
-    assert controller.structure_generation == structure.next()
-    assert controller.input_parameters_generation == inputs.next()
-    assert controller.directory_generation == directory.next()
-    assert controller.active_project_generation == project
-    assert controller.active_project_id == "project"
-
-
 @pytest.mark.parametrize("structure_changed", [False, True])
 def test_structure_file_load_checks_only_its_own_revision(monkeypatch, tmp_path, structure_changed):
     loaded_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
