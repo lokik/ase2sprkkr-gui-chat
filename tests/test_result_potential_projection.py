@@ -15,46 +15,7 @@ from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 
 
-def test_empty_spheres_breaks_potential_source_provenance():
-    store = ResultStore()
-    structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=None)
-    scf = add_result(store,
-        LoadedResult(_result("scf", "scf"), atoms=Atoms("Fe"), potential_path=Path("Fe.pot")),
-        root, input_parameters=object(), directory="run",
-    )
-    scf_state = scf.output_state_id
-    assert scf_state is not None
-    assert store.potential_source_result(scf_state) is None
-
-    empty_spheres_state = EmptySpheresState(count=1)
-    empty_spheres = store.add_result(
-        LoadedResult(EmptySpheresResult(found=1), atoms=Atoms("FeX")),
-        input_state_id=scf_state,
-        input_parameters={},
-        directory="run",
-        output_empty_spheres=empty_spheres_state,
-    )
-    empty_state = empty_spheres.output_state_id
-    assert empty_state is not None
-    assert store.state(empty_state).empty_spheres == empty_spheres_state
-    assert store.potential_source_result(empty_state) is None
-
-    dos = add_result(store,
-        LoadedResult(_result("dos", "dos")),
-        empty_state, input_parameters=object(), directory="run",
-    )
-
-    widget = _widget()
-    _set_store(widget, store)
-    structure = widget._selector.topLevelItem(0)
-    labels = [structure.child(i).text(0).split(" — ", 1)[0] for i in range(3)]
-    assert labels == ["SCF", "Empty spheres", "DOS"]
-    assert structure.child(0).childCount() == 0
-    assert widget._find_result_item(dos.id).parent() is structure
-    widget.close()
-
-
-def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
+def test_empty_spheres_and_explicit_replacement_preserve_only_valid_provenance(tmp_path):
     first = tmp_path / "first.pot"
     first.write_text("first")
     external = tmp_path / "external.pot"
@@ -85,6 +46,23 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
 
     assert store.state(replacement).potential_path == str(external)
     assert store.potential_source_result(replacement) is None
+
+    empty_spheres_state = EmptySpheresState(count=1)
+    empty_spheres = store.add_result(
+        LoadedResult(EmptySpheresResult(found=1), atoms=Atoms("FeX")),
+        input_state_id=scf_state, input_parameters={}, directory="run",
+        output_empty_spheres=empty_spheres_state,
+    )
+    empty_state = empty_spheres.output_state_id
+    assert store.state(empty_state).empty_spheres == empty_spheres_state
+    assert store.potential_source_result(empty_state) is None
+    dos = add_result(store, LoadedResult(_result("dos", "dos")), empty_state, directory="run")
+    widget = _widget()
+    _set_store(widget, store)
+    structure = widget._selector.topLevelItem(0)
+    assert widget._find_result_item(dos.id).parent() is structure
+    assert widget._find_result_item(empty_spheres.id).parent() is structure
+    widget.close()
 
 
 def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path):

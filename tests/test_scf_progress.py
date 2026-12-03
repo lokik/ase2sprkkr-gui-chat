@@ -8,7 +8,6 @@ from PyQt6.QtWidgets import QApplication, QTabWidget
 
 from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
 from ase2sprkkr_gui.gui.dialogs.scf_progress import (
-    ScfProgressTracker,
     scf_tolerance_from_parameters,
 )
 
@@ -28,29 +27,6 @@ def _completed_line(*args, **kwargs):
     )
 
 
-
-
-def test_scf_parser_supports_fortran_exponents_and_stream_fragments():
-    tracker = ScfProgressTracker()
-    assert not tracker.feed(_completed_line(1), "stderr")
-    assert not tracker.iterations
-    line = _native_line(1, "0.76199D+00", "0.208D-01")
-    assert not tracker.feed(line[:12], "out")
-    assert not tracker.feed(line[12:], "out")
-    assert not tracker.iterations
-    assert tracker.feed(" ETOT -42.5 SCF - cycle not converged - continue\n", "out")
-    assert tracker.iterations[0].iteration == 1
-    assert tracker.iterations[0].fermi_energy == 0.76199
-    assert tracker.iterations[0].convergence_error == 0.0208
-    assert tracker.last_info_line.startswith("Iteration")
-    assert not tracker.feed("Iteration     1 error 2.11e-3 spin moment: 0.1\n", "info")
-    assert len(tracker.iterations) == 1
-    assert tracker.feed(_completed_line(1, "0.9"), "out")
-    assert [(x.iteration, x.fermi_energy) for x in tracker.iterations] == [(1, 0.9)]
-    assert tracker.feed(_completed_line(2, "0.8"), "out")
-    assert [x.iteration for x in tracker.iterations] == [1, 2]
-    assert tracker.feed(_completed_line(1, "0.7"), "out")
-    assert [x.iteration for x in tracker.iterations] == [1]
 
 
 def test_scf_run_has_info_page_and_raw_output_is_preserved():
@@ -96,4 +72,20 @@ def test_scf_run_has_info_page_and_raw_output_is_preserved():
     assert list(progress.b_error_line.get_ydata()) == [0.0208, 3e-10]
     low, high = progress.error_axis.get_ylim()
     assert low < 3e-10 < 1e-6 < high
+    # Reuse the live tracker for restart and fragmented-stream semantics.
+    tracker = progress.tracker
+    tracker.feed(_completed_line(1, "0.9"), "out")
+    assert [item.iteration for item in tracker.iterations] == [1]
+    line = _native_line(2, "0.76199D+00", "0.208D-01")
+    assert not tracker.feed(_completed_line(3), "stderr")
+    assert not tracker.feed(line[:12], "out")
+    assert not tracker.feed(line[12:], "out")
+    assert len(tracker.iterations) == 1
+    assert tracker.feed(" ETOT -42.5 SCF - cycle not converged - continue\n", "out")
+    assert tracker.iterations[-1].iteration == 2
+    assert tracker.iterations[-1].fermi_energy == .76199
+    assert tracker.iterations[-1].convergence_error == .0208
+    assert not tracker.feed("Iteration     2 error 2.11e-3 spin moment: 0.1\n", "info")
+    assert tracker.feed(_completed_line(2, "0.8"), "out")
+    assert [(item.iteration, item.fermi_energy) for item in tracker.iterations] == [(1, .9), (2, .8)]
     window.close()

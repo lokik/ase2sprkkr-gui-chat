@@ -5,21 +5,6 @@ import pytest
 from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
 
 
-def test_native_cancel_is_a_caller_owned_operation_not_a_confirmed_outcome():
-    calls = []
-
-    class Runner:
-        def cancel(self):
-            calls.append("cancel")
-
-    cancellation = RunCancellation()
-    assert cancellation.register(Runner())
-    operation = cancellation.request()
-    assert not calls and not cancellation.requested
-    operation()
-    assert calls == ["cancel"] and not cancellation.requested
-
-
 @pytest.mark.parametrize("shutdown", [False, True])
 def test_observation_stop_is_retryable_and_never_cancels_native_job(shutdown):
     class Runner:

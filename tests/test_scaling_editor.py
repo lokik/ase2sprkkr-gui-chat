@@ -7,7 +7,7 @@ from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 
 
-@pytest.mark.parametrize("task,name", [("scf", "C"), ("bsf", "SOC")])
+@pytest.mark.parametrize("task,name", [("scf", "C"), ("scf", "SOC"), ("bsf", "SOC")])
 def test_scaling_default_and_type_rows_undo_redo(application, task, name):
     backend_task = "bsfkk" if task == "bsf" else task
     parameters = InputParameters.create(backend_task)

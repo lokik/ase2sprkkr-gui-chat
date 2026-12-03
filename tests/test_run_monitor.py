@@ -564,12 +564,14 @@ def test_failed_stop_uses_monitor_operation_and_can_be_retried(_qt_application):
     window._thread = SimpleNamespace(isRunning=lambda: True)
     window._stop_btn.click()
     assert len(pending) == 1 and not window._stop_btn.isEnabled()
+    assert not calls and not window._cancellation.requested
     pending.pop()()
     assert window._stop_btn.isEnabled()
     assert "connection lost" in window._output.toPlainText()
     window._stop_btn.click()
     pending.pop()()
     assert calls == ["cancel", "cancel"]
+    assert not window._cancellation.requested
     assert window._stop_btn.isEnabled()
     window._thread = None
     window.close()

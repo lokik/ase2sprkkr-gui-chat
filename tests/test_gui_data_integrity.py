@@ -18,24 +18,6 @@ from ase2sprkkr_gui.gui.input_parameters.specs import bsf, scf
 from gui_test_support import expert_row as tree_editor
 
 
-@pytest.mark.parametrize('path,value', [(('SCF', 'MIX'), .1234567), (('SCF', 'NITER'), 5000)])
-def test_focus_without_edit_preserves_raw_numeric_value(application, path, value):
-    p = InputParameters.create('scf')
-    p[path[0]][path[1]].set(value)
-    d = GuidedInputParametersDialog('scf', p)
-    editor = d.editors_for(path)[-1]
-    d.select_page(editor.page_id)
-    d.show()
-    editor.control.setFocus()
-    application.processEvents()
-    d.navigation.setFocus()
-    application.processEvents()
-    assert editor.commit()
-    assert d.session.value(path) == value
-    assert d.session.undo_stack.count() == 0
-    d.close()
-
-
 def test_multi_valued_cutoffs_are_visible_and_preserved(application):
     p = InputParameters.create('dos')
     p.SITES.NL = [3, 4]
@@ -117,6 +99,19 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(applica
         assert p.to_string(validate=False) == before
         d.reject()
         assert p.to_string(validate=False) == before
+    else:
+        for path, value in ((("SCF", "MIX"), .1234567), (("SCF", "NITER"), 5000)):
+            d.session.set_value(path, value)
+            count = d.session.undo_stack.count()
+            editor = d.editors_for(path)[-1]
+            d.select_page(editor.page_id)
+            editor.control.setFocus()
+            application.processEvents()
+            d.navigation.setFocus()
+            application.processEvents()
+            assert editor.commit()
+            assert d.session.value(path) == value
+            assert d.session.undo_stack.count() == count
     d.close()
 
 

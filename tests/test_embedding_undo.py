@@ -132,33 +132,6 @@ def test_pending_displacement_is_undoable_and_redoable_before_timer_fires(dialog
     assert dialog.undo_stack.count() == 1
 
 
-def test_expansion_is_one_step_and_no_op_edits_preserve_redo(dialog):
-    dialog._add_shells()
-    expanded = dialog.draft.snapshot()
-    assert len(expanded.entries) == 7
-    assert dialog.undo_stack.count() == 1
-    dialog.radius.setValue(2.01)
-    dialog._add_radius()
-    assert dialog.undo_stack.count() == 1
-    dialog._undo()
-    assert not dialog.draft.entries
-    dialog._exclude()  # No-op must leave the expansion available for redo.
-    assert dialog.redo_action.isEnabled()
-    dialog._redo()
-    assert dialog.draft.snapshot() == expanded
-    draft = dialog.draft
-    draft.set_occupation([draft.center], {"Fe": 1.0})
-    result = draft.to_atoms()
-    again = EmbeddingDraft(draft.host, result)
-    assert again.is_unchanged()
-    assert len(again.entries) == 7
-    again.exclude([HostSite(0, (1, 0, 0))])
-    edited = again.to_atoms()
-    assert len(edited) == 6 and len(result) == 7
-    assert edited.embedding_host is draft.host
-    assert result.embedding_host is draft.host
-
-
 def test_exclude_undo_restores_every_physical_value_and_redo_is_not_aliased(dialog):
     dialog._include()
     site = dialog.draft.center

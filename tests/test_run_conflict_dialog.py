@@ -55,14 +55,7 @@ def _window(tmp_path, manager, conflict):
     window._conflict_dialog = dialog
     dialog.actionRequested.connect(window._on_conflict_action)
 
-    class ImmediateThread:
-        def __init__(self, *, target, **_kwargs):
-            self._target = target
-
-        def start(self):
-            self._target()
-
-    window._background_thread_factory = ImmediateThread
+    window._background_thread_factory = deferred_thread(lambda target: target())
     return window, dialog
 
 

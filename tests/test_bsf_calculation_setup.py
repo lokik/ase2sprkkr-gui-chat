@@ -220,7 +220,7 @@ def test_keyword_path_selection_roundtrip_and_undo(application, path, tmp_path):
     dialog.close()
 
 
-def test_bsf_xband_groups_and_quick_sampling(application):
+def test_bsf_dependencies_follow_model_and_kkr_choices(application):
     dialog = GuidedInputParametersDialog("bsf", ek_parameters())
     assert [page.id for page in dialog.spec.pages] == ["quick", "energy", "path", "physical", "kkr", "output"]
     primary = dialog.spec.primary_pages()
@@ -228,16 +228,10 @@ def test_bsf_xband_groups_and_quick_sampling(application):
     assert primary[("CPA", "NITER")] == primary[("STRCONST", "ETA")] == "kkr"
     quick, detail = dialog.editors_for(("TASK", "NK"))
     quick.control.setValue(321)
-    assert quick.commit()
-    assert detail.control.value() == 321
+    assert quick.commit() and detail.control.value() == 321
     dialog.session.undo_stack.undo()
     assert detail.control.value() == 250
     assert dialog.session.value(("ENERGY", "NE"))[0] == 200
-    dialog.close()
-
-
-def test_bsf_dependencies_follow_model_and_kkr_choices(application):
-    dialog = GuidedInputParametersDialog("bsf", ek_parameters())
 
     def enabled(section, name):
         return dialog.editors_for((section, name))[0].control.isEnabled()

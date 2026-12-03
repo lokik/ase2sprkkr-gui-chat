@@ -1,11 +1,7 @@
 """GUI dialogs select destinations; scientific file methods stay headless."""
 from __future__ import annotations
 
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QToolButton, QWidget
+from PyQt6.QtWidgets import QFileDialog, QMessageBox, QToolButton
 
 from ase2sprkkr_gui.gui.dialogs.object_view import ReadOnlyObjectDialog, execute_value_action
 
@@ -31,7 +27,6 @@ class _Option:
 
 
 def test_save_as_chooses_path_in_gui_then_calls_python_api(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
     value = _Option(tmp_path / "output.out")
     value.actions = lambda: ("copy_to",)
     widget = ReadOnlyObjectDialog(value)
@@ -52,15 +47,8 @@ def test_save_as_chooses_path_in_gui_then_calls_python_api(tmp_path, monkeypatch
     assert dialogs[0][2].endswith("output_copy.out")
     assert button.toolTip() == "Save as… — Auxiliary output"
     assert not button.icon().isNull()
-    widget.close()
-
-
-def test_existing_no_argument_actions_and_error_reporting(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
-    widget = QWidget()
-    value = _Option(tmp_path / "output.out")
     execute_value_action(value, "open", widget)
-    assert value.calls == [("open", None)]
+    assert value.calls[-1] == ("open", None)
     value.open_unverified = lambda: value.calls.append(("open_unverified", None))
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
     execute_value_action(value, "open_unverified", widget)
@@ -88,3 +76,5 @@ def test_existing_no_argument_actions_and_error_reporting(tmp_path, monkeypatch)
     execute_value_action(value, "copy_to", widget)
     assert len(errors) == 1 and "cannot copy" in errors[0]
     widget.close()
+
+

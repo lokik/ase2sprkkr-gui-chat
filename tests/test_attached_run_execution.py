@@ -3,17 +3,7 @@ from __future__ import annotations
 import pytest
 
 from ase2sprkkr_gui.gui.application.attached_run_execution import AttachedRunExecution
-from ase2sprkkr_gui.gui.application.execution_cancellation import ExecutionCancelled
-
-
-class _Cancellation:
-    def __init__(self, *, requested: bool = False):
-        self.requested = requested
-        self.runner = None
-
-    def register(self, runner):
-        self.runner = runner
-        return not self.requested
+from ase2sprkkr_gui.gui.application.execution_cancellation import ExecutionCancelled, RunCancellation
 
 
 class _Source:
@@ -44,13 +34,13 @@ def test_attached_execution_honors_cancellation_before_registration():
         def cancel(self):
             raise AssertionError("An attached observer must not kill the job")
 
-    cancellation = _Cancellation()
+    cancellation = RunCancellation(observation_only=True)
     source = _Source(Runner())
     attach = source.attach
 
     def request_during_attach(*args, **kwargs):
         runner = attach(*args, **kwargs)
-        cancellation.requested = True
+        cancellation.request()
         return runner
 
     source.attach = request_during_attach
@@ -63,14 +53,15 @@ def test_attached_execution_honors_cancellation_before_registration():
 
 @pytest.mark.parametrize("failure", ["attach", "wait", "cancelled"])
 def test_attached_execution_distinguishes_backend_failure_from_cancellation(failure):
-    cancellation = _Cancellation()
+    cancellation = RunCancellation(observation_only=True)
 
     class Runner:
         def wait(self):
-            cancellation.requested = failure == "cancelled"
+            if failure == "cancelled":
+                cancellation.request()()
             raise RuntimeError("backend failed")
 
-        def cancel(self):
+        def stop_observation(self):
             pass
 
     source = _Source(Runner())
@@ -88,24 +79,6 @@ def test_attached_execution_distinguishes_backend_failure_from_cancellation(fail
     assert source.changed == ["run-1"]
 
 
-def test_file_only_recovery_does_not_create_runner():
-    source = _Source(None)
-    result = object()
-    calls = []
-
-    def finish_files(job_id):
-        calls.append(job_id)
-        return result
-
-    source.finish_files = finish_files
-    cancellation = _Cancellation()
-    assert AttachedRunExecution(source, "run-1", cancellation, files_only=True).run() is result
-    assert calls == ["run-1"]
-    assert source.calls == []
-    assert cancellation.runner is None
-
-
-
 @pytest.mark.parametrize("files_only", [False, True])
 def test_pre_cancelled_worker_does_not_open_or_refresh_run(files_only):
     source = _Source(None)
@@ -114,7 +87,14 @@ def test_pre_cancelled_worker_does_not_open_or_refresh_run(files_only):
         pytest.fail("A stopped worker must not acquire file or observation ownership")
 
     source.attach = source.finish_files = source.job_changed = unexpected
+    if files_only:
+        result, calls = object(), []
+        source.finish_files = lambda job_id: calls.append(job_id) or result
+        cancellation = RunCancellation(observation_only=True)
+        assert AttachedRunExecution(source, "run-1", cancellation, files_only=True).run() is result
+        assert calls == ["run-1"] and cancellation.runner is None
+        source.finish_files = unexpected
+    cancellation = RunCancellation(observation_only=True)
+    cancellation.request()
     with pytest.raises(ExecutionCancelled):
-        AttachedRunExecution(
-            source, "run-1", _Cancellation(requested=True), files_only=files_only,
-        ).run()
+        AttachedRunExecution(source, "run-1", cancellation, files_only=files_only).run()

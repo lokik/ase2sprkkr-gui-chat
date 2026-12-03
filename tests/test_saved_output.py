@@ -47,9 +47,5 @@ def test_saved_output_replays_native_and_record_versions_and_rejects_replacement
     assert "changed" in replay.warning
     native = read_saved_output(result)
     assert not native.text and native.warning
-
-
-def test_saved_output_without_path_reports_unavailable():
     replay = read_saved_output(EmptySpheresResult(1))
-    assert replay.text == ""
-    assert "No saved" in replay.warning
+    assert replay.text == "" and "No saved" in replay.warning

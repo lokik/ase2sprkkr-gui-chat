@@ -18,19 +18,16 @@ def test_split_preserves_each_positions_origin_and_output_order():
     )
     state = ElementAssignmentDraft(atoms)
     assert state.is_unchanged()
-    state.set_cell_component(0, 0, 2.0)
-    assert not state.is_unchanged()
-    state.set_cell_component(0, 0, 1.0)
-    assert state.is_unchanged()
     first = state.sites[0]
-    state.set_position_component(first, 0, 0, 0.25)
-    assert not state.is_unchanged()
-    state.set_position_component(first, 0, 0, 0.0)
-    assert state.is_unchanged()
-    state.set_occupancy_value(first, first.occupancies[0], 0.8)
-    assert not state.is_unchanged()
-    state.set_occupancy_value(first, first.occupancies[0], 1.0)
-    assert state.is_unchanged()
+    for setter, changed, initial in (
+        (lambda value: state.set_cell_component(0, 0, value), 2., 1.),
+        (lambda value: state.set_position_component(first, 0, 0, value), .25, 0.),
+        (lambda value: state.set_occupancy_value(first, first.occupancies[0], value), .8, 1.),
+    ):
+        setter(changed)
+        assert not state.is_unchanged()
+        setter(initial)
+        assert state.is_unchanged()
 
     unchanged = state.apply()
     assert unchanged is not atoms
