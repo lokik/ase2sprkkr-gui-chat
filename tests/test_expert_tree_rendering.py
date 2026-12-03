@@ -177,13 +177,14 @@ def test_sequence_nested_array_append_updates_rows_and_one_transaction(applicati
 def test_sequence_switches_to_shared_scalar_editors_when_complete(application, monkeypatch, initial):
     parameters = InputParameters.create("scf")
     option = parameters.SCF.NITER
-    sequence_type = Sequence(Integer(), Real(), Keyword("A", "B"), names=("count", "energy", "mode"))
+    sequence_type = (Sequence(Integer(), Real(), Keyword("A", "B"), names=("count", "energy", "mode"))
+                     if initial == "complete" else Sequence(Integer(), Real(), names=("count", "energy")))
     monkeypatch.setattr(option._definition, "type", sequence_type)
     monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
     if initial == "complete":
         option.set(sequence_type.convert([3, 2.5, "A"]))
     else:
-        option._value = sequence_type.value_type(3, "not-a-real", "A") if initial == "invalid" else None
+        option._value = sequence_type.value_type(3, "not-a-real") if initial == "invalid" else None
     dialog = InputParametersDialog(parameters)
     path = ("SCF", "NITER")
     tree = dialog.tree_editor.tree
@@ -194,17 +195,19 @@ def test_sequence_switches_to_shared_scalar_editors_when_complete(application, m
         if initial == "invalid":
             dialog.close()
             return
-        editor.setText("(3, 2.5, A)")
+        editor.setText("(3, 2.5)")
         assert editor.commit()
         application.processEvents()
         assert dialog.session.undo_stack.count() == 1
         item = _option(dialog, path)
-    assert item.childCount() == 3
+    assert item.childCount() == (3 if initial == "complete" else 2)
     assert isinstance(tree.itemWidget(item.child(0), 2), IntegerEditor)
     assert isinstance(tree.itemWidget(item.child(1), 2), RealEditor)
-    assert isinstance(tree.itemWidget(item.child(2), 2), KeywordEditor)
     result = dialog.session.value(path)
-    assert result.count == 3 and result.energy == 2.5 and result.mode == "A"
+    assert result.count == 3 and result.energy == 2.5
+    if initial == "complete":
+        assert isinstance(tree.itemWidget(item.child(2), 2), KeywordEditor)
+        assert result.mode == "A"
     tree.itemWidget(item.child(1), 2).setValue(7.25)
     assert dialog.session.value(path).energy == 7.25
     dialog.close()

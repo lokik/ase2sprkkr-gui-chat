@@ -208,15 +208,15 @@ def test_renderer_continue_routes_recent_menu_commands():
             ),
         ),
     ))
-    card = widget.findChild(QPushButton)
-    assert card is not None
     app.processEvents()
-    button = card.findChild(QToolButton, "repeatCalculationMenuButton")
+    button = widget.findChild(QToolButton, "repeatCalculationMenuButton")
     assert button is not None
     assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
     assert [a.text() for a in button.menu().actions()] == ["first.inp"]
     emitted.clear()
     button.menu().actions()[0].trigger()
+    card = next(card for card in widget.findChildren(QPushButton)
+                if card.findChild(QToolButton, "repeatCalculationMenuButton") is button)
     card.click()
     assert emitted == [command, command]
     widget.close()
