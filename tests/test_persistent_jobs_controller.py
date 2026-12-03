@@ -130,7 +130,9 @@ def test_shared_monitor_registry_handles_attachment_and_download_retry(monkeypat
         create_monitor_window,
     )
 
-    first.monitorRequested.emit(job.id)
+    assert first.open_result_window_button.isHidden()
+    assert controller.open_job(job.id, first)
+    assert source.job_changed_calls == [job.id]
     second.monitorRequested.emit(job.id)
 
     assert source.subscribe_calls == 1
@@ -158,13 +160,44 @@ def test_shared_monitor_registry_handles_attachment_and_download_retry(monkeypat
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert len(controller._views) == 1
 
+    finished = source.job("second")
+    first._show_job(finished)
+    assert not first.open_result_window_button.isHidden()
+    loaded = []
+    monkeypatch.setattr(controller, "_load_result_requested", lambda parent, job_id: loaded.append((parent, job_id)))
+    assert controller.open_job(finished.id, first)
+    assert loaded == [(first, finished.id)]
+    warnings = []
+    monkeypatch.setattr(controller_module.QMessageBox, "warning",
+                        lambda _parent, title, message: warnings.append((title, message)))
+    assert not controller.open_job("no-such-id", first)
+    assert "not found" in warnings[-1][1]
+    for attachable in (True, False):
+        reason = None if attachable else "Direct backend cannot reattach."
+        unknown = replace(_job("third", state="unknown"), attachable=attachable,
+                          reattach_unavailable_reason=reason)
+        source.publish(unknown)
+        first._show_job(unknown)
+        assert not first.monitor_button.isHidden()
+        assert first.monitor_button.isEnabled() is attachable
+        assert first.reattach_notice.isHidden() is attachable
+        assert controller.open_job(unknown.id, first) is attachable
+        if not attachable:
+            assert "Direct backend" in first.reattach_notice.text()
+            assert "status unverified" in first.status_value.text()
+            assert warnings[-1] == ("Cannot Follow Job", reason)
+    assert len(created) == 2
+
     failed = _job("second", state="failed")
     source.publish(failed)
     first._show_job(failed)
     assert failed.is_final and not failed.attachable and failed.can_retry_download
     assert not first.retry_download_button.isHidden()
+    assert first.open_result_window_button.isHidden()
+    assert not controller.open_job(failed.id, first)
+    assert "Retry download" in warnings[-1][1]
     first.retryDownloadRequested.emit(failed.id)
-    assert len(created) == 2
+    assert len(created) == 3
     retry = created[-1]
     assert retry in controller.monitor_windows()
     assert retry.start_calls == retry.show_calls == 1
@@ -393,6 +426,15 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         assert all(dialog.file_table.topLevelItem(i).checkState(0) == Qt.CheckState.Checked for i in range(26))
         assert _selected_paths(dialog, shared=True) == (str(shared),)
         assert "WARNING" in dialog.selection_summary.text()
+        from PyQt6.QtWidgets import QMessageBox
+        prompts = []
+        with monkeypatch.context() as patch:
+            patch.setattr(QMessageBox, "warning", lambda _p, title, question, *_buttons:
+                          prompts.append((title, question)) or QMessageBox.StandardButton.Cancel)
+            dialog._confirm_selection()
+        assert dialog.result() != dialog.DialogCode.Accepted
+        assert prompts[0][0] == "Delete shared files?"
+        assert "Run other" in prompts[0][1]
         dialog.select_unshared_button.click()
         assert set(_selected_paths(dialog)) == {str(own), *map(str, extras)}
         assert _selected_paths(dialog, shared=True) == ()
@@ -406,10 +448,14 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     assert calls == [(job.id, {"force": False})]
 
     def prompt_select_one(dialog):
+        from PyQt6.QtWidgets import QMessageBox
         dialog.file_table.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
         assert _selected_paths(dialog) == (str(own),)
         assert dialog.confirm_button.text() == "Delete run record and 1 file(s)"
         dialog._confirm_selection()
+        confirmed = dialog.confirmed[0]
+        dialog.select_none()
+        assert dialog.confirmed[0] is confirmed
         return dialog.result()
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_select_one)
@@ -426,28 +472,19 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
 
 
 
-@pytest.mark.parametrize("directory", [False, True])
-def test_destructive_selection_requires_second_confirmation(monkeypatch, tmp_path, directory):
+def test_recursive_local_deletion_requires_second_confirmation(monkeypatch, tmp_path):
     from PyQt6.QtWidgets import QMessageBox
 
-    path = tmp_path / "tau" if directory else tmp_path / "shared.out"
-    if directory:
-        (path / "nested").mkdir(parents=True)
-        (path / "nested" / "Fe.tau").write_text("tau")
-        references = {}
-    else:
-        path.write_text("important")
-        references = {FileReference(str(path)): {"another-job": "Run another-job (DOS, project B)"}}
-    plan = plan_file_deletion({str(path): "directory" if directory else "file"}, references=references)
+    path = tmp_path / "tau"
+    (path / "nested").mkdir(parents=True)
+    (path / "nested" / "Fe.tau").write_text("tau")
+    plan = plan_file_deletion({str(path): "directory"}, references={})
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
-    if directory:
-        root = dialog.file_table.topLevelItem(0)
-        assert root.text(0) == str(path) and root.childCount() == 2
-        assert root.child(1).text(1)
-        dialog.select_unshared_files()
-    else:
-        dialog.select_all_files()
-    assert _selected_paths(dialog, shared=not directory) == (str(path),)
+    root = dialog.file_table.topLevelItem(0)
+    assert root.text(0) == str(path) and root.childCount() == 2
+    assert root.child(1).text(1)
+    dialog.select_unshared_files()
+    assert _selected_paths(dialog) == (str(path),)
     prompts = []
 
     def cancel(_parent, title, question, *_buttons):
@@ -457,10 +494,7 @@ def test_destructive_selection_requires_second_confirmation(monkeypatch, tmp_pat
     monkeypatch.setattr(QMessageBox, "warning", cancel)
     dialog._confirm_selection()
     assert dialog.result() != dialog.DialogCode.Accepted
-    if directory:
-        assert prompts[0][0] == "Delete entire directories?"
-    else:
-        assert "Run another-job" in prompts[0][1]
+    assert prompts[0][0] == "Delete entire directories?"
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     dialog._confirm_selection()
     assert dialog.result() == dialog.DialogCode.Accepted
@@ -471,8 +505,9 @@ def test_destructive_selection_requires_second_confirmation(monkeypatch, tmp_pat
     dialog.close()
 
 
-def test_ssh_preview_does_not_disable_local_selection(tmp_path):
+def test_ssh_preview_does_not_disable_local_selection(tmp_path, monkeypatch):
     from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QMessageBox
 
     local = tmp_path / "local.out"
     local.write_text("local")
@@ -517,6 +552,14 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path):
     assert "recursively" in dialog.selection_summary.text()
     dialog.select_all_files()
     assert _selected_paths(dialog, remote=True, shared=True) == (shared,)
+    prompts = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _p, title, question, *_:
+                        prompts.append((title, question)) or QMessageBox.StandardButton.Yes)
+    dialog._confirm_selection()
+    assert dialog.result() == dialog.DialogCode.Accepted
+    assert [title for title, _ in prompts] == ["Delete shared files?", "Delete entire directories?"]
+    assert "Run second" in prompts[0][1]
+    assert set(item["path"] for item in dialog.confirmed[1].observations) == {remote, shared, directory}
     dialog.select_none()
     assert _selected_paths(dialog) == _selected_paths(dialog, remote=True) == ()
     dialog.close()
@@ -571,62 +614,6 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
     assert [event[0] for event in events] == ["local"]
     pending[-1]()  # Failure is reported asynchronously, not raised by local cleanup.
     assert [event[0] for event in events] == ["local", "remote"]
-
-
-def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
-    job = _job("run-17")
-    source = _Source((job,))
-    controller = PersistentJobsController(source)
-    opened = []
-    monkeypatch.setattr(controller, "open_monitor_window", opened.append)
-    parent = QWidget()
-    view = _view()
-    controller.bind_view(view)
-    view._show_job(job)
-    assert view.open_result_window_button.isHidden()
-
-    assert controller.open_job(job.id, parent)
-    assert opened == [job.id]
-    assert source.job_changed_calls == [job.id]
-    finished = _job(job.id, state="finished")
-    source.publish(finished)
-    view._show_job(finished)
-    assert not view.open_result_window_button.isHidden()
-    loaded = []
-    monkeypatch.setattr(
-        controller, "_load_result_requested",
-        lambda parent, job_id: loaded.append((parent, job_id)),
-    )
-    assert controller.open_job(job.id, parent)
-    assert loaded == [(parent, job.id)]
-    warnings = []
-    monkeypatch.setattr(controller_module.QMessageBox, "warning",
-                        lambda _parent, title, message: warnings.append((title, message)))
-    assert not controller.open_job("no-such-id", parent)
-    assert "not found" in warnings[-1][1]
-    for attachable in (True, False):
-        reason = None if attachable else "Direct backend cannot reattach."
-        unknown = replace(_job(job.id, state="unknown"), attachable=attachable,
-                          reattach_unavailable_reason=reason)
-        source.publish(unknown)
-        view._show_job(unknown)
-        assert not view.monitor_button.isHidden()
-        assert view.monitor_button.isEnabled() is attachable
-        assert view.reattach_notice.isHidden() is attachable
-        assert controller.open_job(job.id, parent) is attachable
-        if not attachable:
-            assert "Direct backend" in view.reattach_notice.text()
-            assert "status unverified" in view.status_value.text()
-            assert warnings[-1] == ("Cannot Follow Job", reason)
-    assert opened == [job.id, job.id]
-    job = _job(job.id, state="failed")
-    source.publish(job)
-    view._show_job(job)
-    assert view.open_result_window_button.isHidden()
-    assert job.can_retry_download
-    assert not controller.open_job(job.id, parent)
-    assert "Retry download" in warnings[-1][1]
-    parent.close()
 
 
 @pytest.mark.parametrize("saved_stdout", [True, False])
