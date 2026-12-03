@@ -121,8 +121,8 @@ def test_structure_intent_resolves_current_deepest_and_ambiguous_historical_stat
     widget.close()
 
 
-@pytest.mark.parametrize("historical", [False, True])
-def test_confirmed_continuation_is_one_new_branch_transition(monkeypatch, historical):
+@pytest.mark.parametrize("historical, stale", [(False, False), (True, False), (True, True)])
+def test_confirmed_continuation_is_one_new_branch_transition(monkeypatch, historical, stale):
     controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
     structure_id, state_id = controller.structure_id, controller.state_id
     branch_id = controller.result_store.state(state_id).branch_id
@@ -140,7 +140,19 @@ def test_confirmed_continuation_is_one_new_branch_transition(monkeypatch, histor
     assert controller.state_id == current_state_id
     assert not changes
 
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes)
+    def confirm(*_args, **_kwargs):
+        if stale:
+            controller.replace_structure(Atoms("Ni"))
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    if stale:
+        monkeypatch.setattr(calculation_flow, "document_change_applied",
+                            lambda _parent, change: change is DocumentChange.APPLIED)
+        assert not calculation_flow.use_for_new_calculation(controller, None, result_id=record.id)
+        assert controller.atoms.get_chemical_formula() == "Ni"
+        assert controller.result_store.state(controller.state_id).parent_id is None
+        return
     assert calculation_flow.use_for_new_calculation(controller, None, result_id=record.id if historical else None)
     assert controller.structure_generation == generation.next()
     assert changes == [controller.atoms]
@@ -152,27 +164,3 @@ def test_confirmed_continuation_is_one_new_branch_transition(monkeypatch, histor
     assert controller.atoms.get_chemical_formula() == "Fe"
 
 
-def test_flow_rejects_workspace_change_while_confirmation_is_open(monkeypatch):
-    _application = _app()
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    record = _record_current_result(controller)
-
-    def answer(*_args, **_kwargs):
-        controller.replace_structure(Atoms("Ni"))
-        return QMessageBox.StandardButton.Yes
-
-    monkeypatch.setattr(QMessageBox, "question", answer)
-    monkeypatch.setattr(
-        calculation_flow,
-        "document_change_applied",
-        lambda _parent, change: change is DocumentChange.APPLIED,
-    )
-
-    assert not calculation_flow.use_for_new_calculation(
-        controller,
-        None,
-        result_id=record.id,
-    )
-    changed_state_id = controller.state_id
-    assert controller.atoms.get_chemical_formula() == "Ni"
-    assert controller.result_store.state(changed_state_id).parent_id is None

@@ -76,27 +76,6 @@ def test_result_loading_keeps_input_parameter_parse_failure_nonfatal(tmp_path):
     assert loaded.input_parameters_error is error
 
 
-def test_result_loading_uses_only_manifest_stdout(tmp_path):
-    from kkrunner.files.availability import capture_local_manifest
-
-    result = TaskResult(None, None, tmp_path, output_file="metadata.out", task_name="DOS")
-    with pytest.raises(ValueError, match="captured file manifest"):
-        load_result(result, fallback_directory=tmp_path)
-
-    result.file_manifest = FileManifest()
-    loaded = load_result(result, fallback_directory=tmp_path)
-    assert loaded.stdout is None
-
-    output = tmp_path / "captured.out"
-    output.touch()
-    result.file_manifest = capture_local_manifest(FileManifest.from_declarations(output_file=output))
-    loaded = load_result(result, fallback_directory=tmp_path)
-    assert loaded.stdout is result.file_manifest.outputs.stdout
-    record = WorkspaceController().adopt_result(loaded).record
-    assert record.output_path == output
-    assert record.directory == str(tmp_path)
-
-
 def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace(
     tmp_path, monkeypatch
 ):
@@ -325,15 +304,24 @@ def test_history_publication_uses_recorded_membership_and_rejects_stale_stdout(t
 
     output = tmp_path / "Fe.out"
     output.write_text("original stdout")
-    result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
+    result = TaskResult(None, None, tmp_path, output_file="metadata.out", task_name="DOS")
+    with pytest.raises(ValueError, match="captured file manifest"):
+        load_result(result, fallback_directory=tmp_path)
     store = ResultStore()
     kwargs = dict(input_state_id=None, input_parameters=None, directory=str(tmp_path))
     with pytest.raises(ValueError, match="assembled before publication"):
         store.add_result(LoadedResult(result), **kwargs)
     assert not store.results
 
-    ResultLoader().associate_result(result)
+    result.file_manifest = FileManifest()
+    assert load_result(result, fallback_directory=tmp_path).stdout is None
+    from kkrunner.files.availability import capture_local_manifest
+    result.file_manifest = capture_local_manifest(FileManifest.from_declarations(output_file=output))
     captured = result.file_manifest
+    loaded = load_result(result, fallback_directory=tmp_path)
+    assert loaded.stdout is captured.outputs.stdout
+    record = WorkspaceController().adopt_result(loaded).record
+    assert record.output_path == output and record.directory == str(tmp_path)
     monkeypatch.setattr(ResultLoader, "load_file", lambda self, path: result)
     loaded = load_result_file(output)
     output.write_text("replacement")

@@ -37,32 +37,13 @@ class _Profiles:
         return "Built-in local profile"
 
 
-@pytest.mark.parametrize("field,value", [
-    ("dataset_edit", " Fe "), ("adsi_edit", "bad name"),
-    ("dataset_edit", "absolute-hyphen"),
+@pytest.mark.parametrize("dataset, adsi, valid", [
+    (" Fe ", "SCF", False), ("original", "bad name", False),
+    ("absolute-hyphen", "SCF", False),
+    ("Železo", "běh", True), (".Fe", "", True), ("Fe_bcc_02", "relaxed", True), ("", "SCF", True),
 ])
-def test_run_dialog_rejects_unsafe_identifiers(application, monkeypatch, tmp_path, field, value):
+def test_run_dialog_validates_native_identifiers(application, monkeypatch, tmp_path, dataset, adsi, valid):
     from ase2sprkkr_gui.gui.dialogs import profiles
-
-    dialog = ProfileSelectionDialog(
-        input_parameters=_Parameters(), store=_Profiles(), directory=str(tmp_path),
-    )
-    warnings = []
-    monkeypatch.setattr(profiles.QMessageBox, "warning", lambda *_args: warnings.append(_args))
-    getattr(dialog, field).setText(str(tmp_path / "-3") if value == "absolute-hyphen" else value)
-    dialog.accept()
-    assert warnings
-    if value == "absolute-hyphen":
-        assert warnings[0][1] == "Invalid CONTROL.DATASET"
-        assert "hyphen" in warnings[0][2]
-    assert dialog.result() == dialog.DialogCode.Rejected
-    dialog.close()
-
-
-@pytest.mark.parametrize("dataset,adsi", [
-    ("Železo", "běh"), (".Fe", ""), ("Fe_bcc_02", "relaxed"), ("", "SCF"),
-])
-def test_run_dialog_accepts_native_identifiers(application, monkeypatch, tmp_path, dataset, adsi):
     parameters = _Parameters()
     dialog = ProfileSelectionDialog(
         input_parameters=parameters, store=_Profiles(), directory=str(tmp_path),
@@ -71,12 +52,21 @@ def test_run_dialog_accepts_native_identifiers(application, monkeypatch, tmp_pat
     assert dialog.adsi_edit.text() == "SCF"
     assert "DATASET" in dialog.dataset_edit.toolTip()
     assert "ADSI" in dialog.adsi_edit.toolTip()
-    dialog.dataset_edit.setText(dataset)
+    dialog.dataset_edit.setText(str(tmp_path / "-3") if dataset == "absolute-hyphen" else dataset)
     dialog.adsi_edit.setText(adsi)
+    if not valid:
+        warnings = []
+        monkeypatch.setattr(profiles.QMessageBox, "warning", lambda *args: warnings.append(args))
+        dialog.accept()
+        assert warnings and dialog.result() == dialog.DialogCode.Rejected
+        if dataset == "absolute-hyphen":
+            assert warnings[0][1] == "Invalid CONTROL.DATASET"
+            assert "hyphen" in warnings[0][2]
+        dialog.close()
+        return
     if dataset == "Fe_bcc_02":
         from ase2sprkkr.common.options import Option
         from ase2sprkkr.common.warnings import DataValidityError
-        from ase2sprkkr_gui.gui.dialogs import profiles
 
         original_validate = Option.validate
         def validate(option, *args, **kwargs):

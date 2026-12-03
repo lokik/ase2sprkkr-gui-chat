@@ -121,51 +121,6 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     assert "ase2sprkkr library settings" in page.scope_notice.text()
     page.save()
     assert saved == []
-    page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(True))
-    assert page.print_info.isChecked()
-    page.print_regex.setChecked(True)
-    page.output_filter.setText("ERROR")
-    page.nomad_token.setText("new-secret")
-
-    assert configuration.running.empty_spheres() == "auto"
-    assert configuration.running.print_output() == "info"
-    assert configuration.nomad.token() is None
-    assert saved == []
-
-    original = configuration.as_dict(only_changed="explicit", generated=False)
-    with monkeypatch.context() as m:
-        def fail(_self):
-            raise OSError("read-only config")
-        m.setattr(type(configuration), "save_user_preferences", fail)
-        with pytest.raises(OSError, match="read-only config"):
-            page.save()
-        assert configuration.as_dict(only_changed="explicit", generated=False) == original
-    page.save()
-    assert configuration.running.empty_spheres() is True
-    assert tuple(configuration.running.print_output()) == ("info", "ERROR")
-    assert configuration.nomad.token() == "new-secret"
-    assert len(saved) == 1
-    assert page.nomad_token.text() == ""
-    page.close()
-
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    assert page.nomad_token.echoMode() == QLineEdit.EchoMode.Password
-    assert page.nomad_token.text() == ""
-    assert "new-secret" not in page.nomad_token.placeholderText()
-    page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(False))
-    page.save()
-    assert configuration.nomad.token() == "new-secret"
-    page.remove_token.setChecked(True)
-    page.save()
-    assert configuration.nomad.token() is None
-    assert len(saved) == 3
-    page.close()
-
-
-def test_output_checkboxes_and_regex_field_enablement():
-    configuration = _configuration()
-    configuration.running.print_output.set("info")
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
     assert page.print_all.text() == "Print all output"
     assert page.print_info.text() == "Print summary info"
     assert page.print_regex.text() == "Print lines matching regex"
@@ -213,6 +168,47 @@ def test_output_checkboxes_and_regex_field_enablement():
     assert page.changes() == [
         (page._config.running.print_output, False)
     ]
+    page.print_info.setChecked(True)
+    page.output_filter.clear()
+    assert page.changes() == []
+    page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(True))
+    assert page.print_info.isChecked()
+    page.print_regex.setChecked(True)
+    page.output_filter.setText("ERROR")
+    page.nomad_token.setText("new-secret")
+
+    assert configuration.running.empty_spheres() == "auto"
+    assert configuration.running.print_output() == "info"
+    assert configuration.nomad.token() is None
+    assert saved == []
+
+    original = configuration.as_dict(only_changed="explicit", generated=False)
+    with monkeypatch.context() as m:
+        def fail(_self):
+            raise OSError("read-only config")
+        m.setattr(type(configuration), "save_user_preferences", fail)
+        with pytest.raises(OSError, match="read-only config"):
+            page.save()
+        assert configuration.as_dict(only_changed="explicit", generated=False) == original
+    page.save()
+    assert configuration.running.empty_spheres() is True
+    assert tuple(configuration.running.print_output()) == ("info", "ERROR")
+    assert configuration.nomad.token() == "new-secret"
+    assert len(saved) == 1
+    assert page.nomad_token.text() == ""
+    page.close()
+
+    page = Ase2sprkkrSettingsPage(configuration=configuration)
+    assert page.nomad_token.echoMode() == QLineEdit.EchoMode.Password
+    assert page.nomad_token.text() == ""
+    assert "new-secret" not in page.nomad_token.placeholderText()
+    page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(False))
+    page.save()
+    assert configuration.nomad.token() == "new-secret"
+    page.remove_token.setChecked(True)
+    page.save()
+    assert configuration.nomad.token() is None
+    assert len(saved) == 3
     page.close()
 
 
