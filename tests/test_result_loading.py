@@ -13,8 +13,9 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
+@pytest.mark.parametrize("symlink", [False, True])
 def test_result_loading_resolves_relative_artifacts_from_result_directory(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, symlink
 ):
     run_directory = tmp_path / "run"
     run_directory.mkdir()
@@ -22,8 +23,13 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     converged = run_directory / "Fe_converged.pot"
     fallback_potential = run_directory / "Fe.pot"
     output.touch()
-    converged.touch()
     fallback_potential.touch()
+    if symlink:
+        target = tmp_path / "actual.pot"
+        target.touch()
+        converged.symlink_to(target)
+    else:
+        converged.touch()
     atoms = Atoms("Fe")
     potential_reads = []
     parameters = InputParameters.create("DOS")
@@ -43,15 +49,15 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     loaded = load_result(result, fallback_directory=tmp_path / "unused-fallback")
 
     assert loaded.stdout.local_path == str(output.resolve())
-    assert loaded.potential_path == converged.resolve()
+    assert loaded.potential_path == converged
     assert loaded.atoms is atoms
     assert loaded.parsed_potential_version is result_loading_module.manifest_file_version(
-        result.file_manifest, converged.resolve(),
+        result.file_manifest, converged,
     )
     assert loaded.potential_error is None
     assert loaded.input_parameters is parameters
     assert loaded.input_parameters_error is None
-    assert potential_reads == [str(converged.resolve())]
+    assert potential_reads == [str(converged)]
 
 
 def test_result_loading_keeps_input_parameter_parse_failure_nonfatal(tmp_path):

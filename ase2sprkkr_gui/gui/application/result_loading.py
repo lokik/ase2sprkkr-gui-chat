@@ -10,6 +10,7 @@ from ase2sprkkr.outputs.file_provenance import manifest_file_version, result_fil
 from ase2sprkkr.potentials.potentials import PotentialFileChanged
 
 from kkrunner.files import FileEntry, FileVersion
+from kkrunner.files.paths import normalized_local_path
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
 
 
@@ -189,11 +190,4 @@ def _resolve_path(
     result: TaskResult,
     fallback_directory: str | Path | None,
 ) -> Path | None:
-    if not path:
-        return None
-    resolved = Path(path)
-    if not resolved.is_absolute():
-        base = result.directory or fallback_directory
-        if base:
-            resolved = Path(base) / resolved
-    return resolved.resolve()
+    return Path(normalized_local_path(path, result.directory or fallback_directory)) if path else None
