@@ -13,24 +13,18 @@ def _editor(apply_value):
     return editor
 
 
-def test_scalar_editor_reports_backend_data_validation_inline():
+@pytest.mark.parametrize("error", [DataValidityError("NE must be at least 2"),
+                                   RuntimeError("session invariant")])
+def test_scalar_editor_distinguishes_validation_from_programming_error(error):
     def reject(_value):
-        raise DataValidityError("NE must be at least 2")
+        raise error
 
     editor = _editor(reject)
     editor.setValue(1)
-
-    assert not editor.commit()
-    assert "NE must be at least 2" in editor.toolTip()
-
-
-def test_scalar_editor_does_not_hide_programming_error():
-    def broken(_value):
-        raise RuntimeError("session invariant")
-
-    editor = _editor(broken)
-    editor.setValue(1)
-
-    with pytest.raises(RuntimeError, match="session invariant"):
-        editor.commit()
-    assert not editor.error
+    if isinstance(error, DataValidityError):
+        assert not editor.commit()
+        assert str(error) in editor.toolTip()
+    else:
+        with pytest.raises(RuntimeError, match=str(error)):
+            editor.commit()
+        assert not editor.error

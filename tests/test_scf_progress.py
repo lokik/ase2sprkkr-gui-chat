@@ -92,21 +92,13 @@ def test_scf_run_has_info_page_and_raw_output_is_preserved():
     assert low < 3e-10 < 1e-6 < high
     window.close()
 
-def test_scf_tolerance_helper_uses_effective_value_and_ignores_missing():
-    parameters = SimpleNamespace(SCF=SimpleNamespace(TOL=lambda: 3e-7))
-    assert scf_tolerance_from_parameters(parameters) == 3e-7
-    assert scf_tolerance_from_parameters(None) is None
-    assert scf_tolerance_from_parameters(
-        SimpleNamespace(SCF=SimpleNamespace(TOL=lambda: 0))
-    ) is None
-
-
-
 def test_saved_scf_info_reuses_input_tolerance(_qt_application):
     from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
     from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
 
     parameters = SimpleNamespace(SCF=SimpleNamespace(TOL=lambda: 3e-7))
+    assert scf_tolerance_from_parameters(None) is None
+    assert scf_tolerance_from_parameters(SimpleNamespace(SCF=SimpleNamespace(TOL=lambda: 0))) is None
     result = SimpleNamespace(
         task_name="SCF", input_parameters=parameters,
         output_values={}, result_values={},

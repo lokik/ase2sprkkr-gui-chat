@@ -52,24 +52,6 @@ def test_runtime_keeps_row_and_shape_together(application):
     tree.close()
 
 
-@pytest.mark.parametrize("extra_dependencies", [False, True])
-def test_runtime_registers_editor_dependencies(application, extra_dependencies):
-    tree, _root, child = make_tree()
-    editor = ParameterValueEditorWidget(tree)
-    if extra_dependencies:
-        editor.dependencies = (("ENERGY", "GRID"),)
-    placement = FieldPlacement(("ENERGY", "NE"), "NE")
-    runtime = ExpertTreeRuntime(tree)
-
-    runtime.install_editor(editor, child, placement)
-
-    assert runtime.editors_depending_on((("ENERGY", "NE"),))[0].editor is editor
-    grid_editors = runtime.editors_depending_on((("ENERGY", "GRID"),))
-    assert tuple(item.editor for item in grid_editors) == ((editor,) if extra_dependencies else ())
-    assert runtime.editors_depending_on((("SCF", "NITER"),)) == ()
-    tree.close()
-
-
 def test_runtime_retires_editors_and_errors_at_replacement_and_teardown(application):
     messages = []
     tree, root, child = make_tree()
@@ -77,6 +59,8 @@ def test_runtime_retires_editors_and_errors_at_replacement_and_teardown(applicat
     placement = FieldPlacement(("SCF", "MIX"), "MIX")
     first = ParameterValueEditorWidget(tree)
     runtime.install_editor(first, child, placement)
+    assert runtime.editors_depending_on((("SCF", "MIX"),))[0].editor is first
+    assert not runtime.editors_depending_on((("ENERGY", "GRID"),))
     first._set_error("bad value")
     first._set_error("bad value")
     assert messages == [("child: bad value",)]
@@ -86,11 +70,15 @@ def test_runtime_retires_editors_and_errors_at_replacement_and_teardown(applicat
     assert messages[-1] == ()
 
     replacement = ParameterValueEditorWidget(tree)
+    replacement.dependencies = (("ENERGY", "GRID"),)
     replacement._set_error("another error")
     runtime.install_editor(replacement, child, placement)
     assert runtime.has_errors
     assert runtime.live_editors()[0].editor is replacement
+    assert runtime.editors_depending_on((("ENERGY", "GRID"),))[0].editor is replacement
+    assert not runtime.editors_depending_on((("SCF", "NITER"),))
     runtime.unregister_subtree(root, include_root=False)
+    assert not runtime.editors_depending_on((("ENERGY", "GRID"),))
     assert not runtime.has_errors and not runtime.live_editors()
     assert messages == [("child: bad value",), (), ("child: another error",), ()]
     tree.close()

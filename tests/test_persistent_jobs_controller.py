@@ -189,6 +189,14 @@ def test_shared_monitor_registry_handles_attachment_and_download_retry(monkeypat
     assert monitor_window.show_calls == 2
     assert monitor_window.raise_calls == 1
     assert monitor_window.activate_calls == 1
+    competing = _LaunchWindow()
+    controller.track_launch_window(competing)
+    with pytest.raises(ValueError, match="another monitor window"):
+        controller.register_launch_job(job.id, competing)
+    controller.open_monitor_window(job.id)
+    assert monitor_window.raise_calls == 2 and competing.show_calls == 0
+    competing.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     changes = []
     for bound in (first, second):
         bound.membershipChanged.connect(lambda: changes.append(True))
@@ -248,6 +256,13 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     assert controller.monitor_windows() == (monitor,)
     assert monitor.show_calls == monitor.raise_calls == monitor.activate_calls == 1
     assert source.job_changed_calls == [job.id]
+    competing = _LaunchWindow()
+    controller.track_launch_window(competing)
+    with pytest.raises(ValueError, match="another monitor window"):
+        controller.register_launch_job(job.id, competing)
+    assert competing.show_calls == 0
+    competing.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     updates.clear()
     original_reload = source.job_changed
 
@@ -295,26 +310,6 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     assert view.result_widget._current_presentation is None
     assert controller._result_cache.lookup(job.id, completed.result_version) == (False, None)
     view.close()
-
-
-@pytest.mark.parametrize("attached", [False, True])
-def test_launch_cannot_replace_existing_monitor(monkeypatch, attached):
-    job = _job("run-17")
-    controller = PersistentJobsController(_Source((job,)))
-    first, second = _LaunchWindow(), _LaunchWindow()
-    if attached:
-        monkeypatch.setattr(controller_module, "create_attached_run_monitor_window", lambda *a, **k: first)
-        controller.open_monitor_window(job.id)
-    else:
-        controller.track_launch_window(first)
-        first.persistentJobChanged.emit(job.id)
-    controller.track_launch_window(second)
-    with pytest.raises(ValueError, match="another monitor window"):
-        controller.register_launch_job(job.id, second)
-    controller.open_monitor_window(job.id)
-    assert controller.monitor_windows() == (first, second)
-    assert first.raise_calls == 1
-    assert second.show_calls == 0
 
 
 def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, tmp_path):
