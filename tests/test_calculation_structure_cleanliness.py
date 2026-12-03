@@ -49,7 +49,7 @@ def test_failed_submission_does_not_publish_a_new_workspace_revision(tmp_path, m
     class ConflictingRun:
         record = None
 
-        def submit(self):
+        def run(self, *, validate_inputs=None, on_submitted=None):
             raise RuntimeError("conflicting calculation")
 
     class Calculator:
