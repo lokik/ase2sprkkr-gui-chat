@@ -292,37 +292,26 @@ def test_single_site_toggle_restores_clean_input_and_remembers_values(task, swit
             mode.setCurrentIndex(mode.findData(variant))
             assert list(session.value(("ENERGY", "NE"))) == [points, 87]
             assert list(session.value(("ENERGY", "GRID"))) == ["8", "3"]
-    dialog.close()
-    application.processEvents()
-
-
-@pytest.mark.parametrize("task", ["scf", "bsf"])
-def test_single_site_history_branch_does_not_reuse_future_cache(task):
-    application = QApplication.instance()
-    session = _contour_session(task)
-    flag = ("ENERGY", "SPLITSS")
-    ne = ("ENERGY", "NE")
-    original = int(session.value(ne)[0])
-    session.set_value(flag, True)
-    session.set_value(ne, [original, 87])
-    session.set_value(flag, False)
-    assert session.display_value(ne, 1) == 87
-    for _ in range(3):
+    if switch == ("ENERGY", "SPLITSS"):
+        # A new edit after undoing the entire history must not reuse future
+        # cached contour values. Test the same sequence on the live session.
+        while session.undo_stack.canUndo():
+            session.undo_stack.undo()
+        ne = ("ENERGY", "NE")
+        assert not session.is_modified() and session.display_value(ne, 1) is None
+        original = session.value(ne)[0]
+        flag.setChecked(True)
+        assert list(session.value(ne)) == [original, original]
+        assert not session.undo_stack.canRedo()
+        force = ("CONTROL", "FSOHFF")
+        session.set_value(force, True)
+        session.set_value(("ENERGY", "SPLITSS"), False)
+        assert len(session.value(("ENERGY", "GRID"))) == 2
+        session.set_value(force, False)
+        assert len(session.value(("ENERGY", "GRID"))) == 1 and not session.is_modified()
         session.undo_stack.undo()
-    assert not session.is_modified()
-    assert session.display_value(ne, 1) is None
-    session.set_value(flag, True)
-    assert list(session.value(ne)) == [original, original]
-    assert not session.undo_stack.canRedo()
-    force = ("CONTROL", "FSOHFF")
-    session.set_value(force, True)
-    session.set_value(flag, False)
-    assert len(session.value(("ENERGY", "GRID"))) == 2
-    session.set_value(force, False)
-    assert len(session.value(("ENERGY", "GRID"))) == 1
-    assert not session.is_modified()
-    session.undo_stack.undo()
-    assert len(session.value(("ENERGY", "GRID"))) == 2
+        assert len(session.value(("ENERGY", "GRID"))) == 2
+    dialog.close()
     application.processEvents()
 
 

@@ -8,7 +8,6 @@ from ase2sprkkr.input_parameters.presets import PresetStore
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.flows import presets as preset_flows
-from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
 
 @pytest.fixture
@@ -21,7 +20,7 @@ def store(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("guided", [False, True])
-def test_editor_preset_menus_apply_and_undo(store, guided):
+def test_editor_preset_menus_apply_and_undo(store, guided, monkeypatch):
     original = InputParameters.for_task("DOS")
     original.ENERGY.NE.set(422)
     original.TAU.NKTAB.set(777)
@@ -33,6 +32,12 @@ def test_editor_preset_menus_apply_and_undo(store, guided):
     source = InputParameters.for_task("DOS")
     source.ENERGY.NE.set(402)
     source.CONTROL.DATASET.set("from_preset")
+    source.CONTROL.NOSYM = False
+    session = dialog.session
+    assert session.set_value(("CONTROL", "NOSYM"), False)
+    assert session.result().CONTROL.NOSYM.is_set()
+    session.undo_stack.undo()
+    assert not session.result().CONTROL.NOSYM.is_set()
     source.save_preset("mesh", store=store)
     dialog._refresh_preset_menus()
     for clear_first, menu in ((False, dialog.merge_preset_menu),
@@ -45,26 +50,10 @@ def test_editor_preset_menus_apply_and_undo(store, guided):
         assert int(result.ENERGY.NE()[0]) == 402
         assert bool(result.TAU.NKTAB() != 777) == clear_first
         assert result.CONTROL.DATASET() == "my_dataset"
-        assert dialog.session.undo_stack.count() == 1
-        dialog.session.undo_stack.undo()
-        assert not dialog.session.is_modified()
-    dialog.close()
-
-
-def test_explicit_default_survives_edit_load_undo_and_save(store, monkeypatch):
-    source = InputParameters.for_task("DOS")
-    source.CONTROL.NOSYM = False
-    source.save_preset("with_symmetry", store=store)
-    session = InputParametersSession(InputParameters.for_task("DOS"))
-    assert session.set_value(("CONTROL", "NOSYM"), False)
-    assert session.result().CONTROL.NOSYM.is_set()
-    session.undo_stack.undo()
-    assert not session.result().CONTROL.NOSYM.is_set()
-    assert preset_flows.load_preset(session, None, name="with_symmetry", clear_first=False)
-    assert session.result().CONTROL.NOSYM.is_set()
-    assert session.undo_stack.count() == 1
-    session.undo_stack.undo()
-    assert not session.result().CONTROL.NOSYM.is_set()
+        assert result.CONTROL.NOSYM.is_set()
+        assert session.undo_stack.count() == 1
+        session.undo_stack.undo()
+        assert not session.is_modified() and not session.result().CONTROL.NOSYM.is_set()
     session.undo_stack.redo()
     monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("resaved", True))
     assert preset_flows.save_preset(session, None)
@@ -74,6 +63,7 @@ def test_explicit_default_survives_edit_load_undo_and_save(store, monkeypatch):
     target.CONTROL.NOSYM = True
     target.load_preset("resaved", clear_first=False, store=store)
     assert target.CONTROL.NOSYM() is False
+    dialog.close()
 
 
 def test_bsf_preset_family_discovery_and_task_switch(store):

@@ -36,8 +36,7 @@ def kk_parameters():
     return parameters
 
 
-@pytest.mark.parametrize("selected", [False, True])
-def test_kpath_editor_parent_and_atomic_history(application, monkeypatch, selected):
+def test_kpath_editor_parent_and_atomic_history(application, monkeypatch):
     import ase2sprkkr.gui.k_path as k_path_module
 
     atoms = Atoms("Fe", cell=[2.8, 2.8, 2.8], pbc=True)
@@ -55,22 +54,21 @@ def test_kpath_editor_parent_and_atomic_history(application, monkeypatch, select
 
     def select_path(structure, *, parent):
         calls.append((structure, parent))
-        return result if selected else None
+        return result if len(calls) == 2 else None
 
     monkeypatch.setattr(k_path_module, "k_path_gui", select_path)
     editor.control.path_edit.click()
-    assert len(calls) == 1 and calls[0][0] is atoms and calls[0][1] is dialog
-    assert dialog.session.undo_stack.count() == int(selected)
-    if selected:
-        np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), result["KE"])
-        assert dialog.session.value(("TASK", "NK")) == 42
-        dialog.session.undo_stack.undo()
-        assert not dialog.session.is_modified()
-        np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), original.TASK.KE())
-        dialog.session.undo_stack.redo()
-        np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), result["KE"])
-    else:
-        assert not dialog.session.is_modified()
+    assert not dialog.session.is_modified() and dialog.session.undo_stack.count() == 0
+    editor.control.path_edit.click()
+    assert len(calls) == 2 and all(a is atoms and p is dialog for a, p in calls)
+    assert dialog.session.undo_stack.count() == 1
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), result["KE"])
+    assert dialog.session.value(("TASK", "NK")) == 42
+    dialog.session.undo_stack.undo()
+    assert not dialog.session.is_modified()
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), original.TASK.KE())
+    dialog.session.undo_stack.redo()
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), result["KE"])
     # The original parameters are never modified by the guided editor.
     assert original.TASK.NK() == 250
     dialog.close()
@@ -111,6 +109,22 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     assert not dialog.session.is_modified()
     assert dialog._commit_pending()
     assert_serialized_mode(dialog, "EK", tmp_path)
+    quick_path, primary_path = dialog.editors_for(("TASK", "KPATH"))
+    for path in ("6", "7", "10"):
+        quick_path.control.path_combo.setCurrentIndex(quick_path.control.path_combo.findData(path))
+        assert not quick_path._error and primary_path.control.path_combo.currentData() == path
+        result = dialog.session.result()
+        result.CONTROL.POTFIL.set("Fe.pot")
+        filename = tmp_path / "Fe_BSF.inp"
+        result.save_to_file(str(filename))
+        assert InputParameters.from_file(str(filename)).TASK.KPATH() == path
+        dialog.session.undo_stack.undo()
+        application.processEvents()
+        assert quick_path.control.path_combo.currentData() is None and not dialog.session.is_modified()
+        dialog.session.undo_stack.redo()
+        application.processEvents()
+        assert primary_path.control.path_combo.currentData() == path
+        dialog.session.undo_stack.undo()
     dialog.show()
     application.processEvents()
     quick, detail = [e for e in dialog.editors_for(("ENERGY", "NE"))
@@ -174,48 +188,6 @@ def assert_serialized_mode(dialog, mode, tmp_path):
 
 
 
-def test_kpath_choices_use_type_metadata_without_probing_values(application, monkeypatch, tmp_path):
-    import ase2sprkkr_gui.gui.widgets.input_parameters.bsf as editors
-
-    def unexpected_mode_switch(*args):
-        pytest.fail("Building the KPATH menu must not probe choices by changing BSF mode")
-
-    monkeypatch.setattr(editors, "set_energy_points", unexpected_mode_switch)
-    dialog = GuidedInputParametersDialog("bsf", kk_parameters())
-    option = dialog.session.option(("TASK", "KPATH"))
-    expected = {option._definition.type.convert(value) for value, _ in option._definition.type.items()}
-    for editor in dialog.editors_for(("TASK", "KPATH")):
-        combo = editor.control.path_combo
-        assert {combo.itemData(i) for i in range(1, combo.count())} == expected
-    assert not dialog.session.is_modified()
-    assert bsf_mode(dialog.session.working_parameters) == "KK"
-    assert dialog._commit_pending()
-    assert_serialized_mode(dialog, "KK", tmp_path)
-    dialog.close()
-
-
-@pytest.mark.parametrize("path", ["6", "7", "10"])
-def test_keyword_path_selection_roundtrip_and_undo(application, path, tmp_path):
-    dialog = GuidedInputParametersDialog("bsf", ek_parameters())
-    quick, primary = dialog.editors_for(("TASK", "KPATH"))
-    quick.control.path_combo.setCurrentIndex(quick.control.path_combo.findData(path))
-    assert not quick._error
-    assert primary.control.path_combo.currentData() == path
-    result = dialog.session.result()
-    result.CONTROL.POTFIL.set("Fe.pot")
-    filename = tmp_path / "Fe_BSF.inp"
-    result.save_to_file(str(filename))
-    assert InputParameters.from_file(str(filename)).TASK.KPATH() == path
-    dialog.session.undo_stack.undo()
-    application.processEvents()
-    assert quick.control.path_combo.currentData() is None
-    assert not dialog.session.is_modified()
-    dialog.session.undo_stack.redo()
-    application.processEvents()
-    assert primary.control.path_combo.currentData() == path
-    dialog.close()
-
-
 def test_bsf_dependencies_follow_model_and_kkr_choices(application):
     dialog = GuidedInputParametersDialog("bsf", ek_parameters())
     assert [page.id for page in dialog.spec.pages] == ["quick", "energy", "path", "physical", "kkr", "output"]
@@ -246,11 +218,24 @@ def test_bsf_dependencies_follow_model_and_kkr_choices(application):
     dialog.close()
 
 
-def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
+def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLineEdit
 
-    dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfkk"))
+    import ase2sprkkr_gui.gui.widgets.input_parameters.bsf as editors
+
+    def unexpected_mode_switch(*args):
+        pytest.fail("Building the KPATH menu must not probe choices by changing BSF mode")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(editors, "set_energy_points", unexpected_mode_switch)
+        dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfkk"))
+        option = dialog.session.option(("TASK", "KPATH"))
+        expected = {option._definition.type.convert(value) for value, _ in option._definition.type.items()}
+        for editor in dialog.editors_for(("TASK", "KPATH")):
+            combo = editor.control.path_combo
+            assert {combo.itemData(i) for i in range(1, combo.count())} == expected
+        assert not dialog.session.is_modified()
     assert not dialog.calculate_button.isEnabled()
     emin = dialog.editors_for(("ENERGY", "EMIN"))
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
@@ -266,6 +251,7 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), imported.TASK.KA())
     assert dialog.session.value(("TASK", "KPATH")) is None
     assert dialog._commit_pending()
+    assert_serialized_mode(dialog, "KK", tmp_path)
     assert dialog.calculate_button.isEnabled()
     dialog.show()
     dialog.select_page("path")
