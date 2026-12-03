@@ -305,7 +305,7 @@ def test_single_site_toggle_restores_clean_input_and_remembers_values(task, swit
         assert not session.undo_stack.canRedo()
         force = ("CONTROL", "FSOHFF")
         session.set_value(force, True)
-        flag.setChecked(False)
+        session.set_value(("ENERGY", "SPLITSS"), False)
         assert len(session.value(("ENERGY", "GRID"))) == 2
         session.set_value(force, False)
         assert len(session.value(("ENERGY", "GRID"))) == 1 and not session.is_modified()

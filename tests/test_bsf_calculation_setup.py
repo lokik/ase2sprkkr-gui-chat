@@ -60,7 +60,7 @@ def test_kpath_editor_parent_and_atomic_history(application, monkeypatch):
     editor.control.path_edit.click()
     assert not dialog.session.is_modified() and dialog.session.undo_stack.count() == 0
     editor.control.path_edit.click()
-    assert calls == [(atoms, dialog)] * 2
+    assert len(calls) == 2 and all(a is atoms and p is dialog for a, p in calls)
     assert dialog.session.undo_stack.count() == 1
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), result["KE"])
     assert dialog.session.value(("TASK", "NK")) == 42
@@ -119,8 +119,10 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
         result.save_to_file(str(filename))
         assert InputParameters.from_file(str(filename)).TASK.KPATH() == path
         dialog.session.undo_stack.undo()
+        application.processEvents()
         assert quick_path.control.path_combo.currentData() is None and not dialog.session.is_modified()
         dialog.session.undo_stack.redo()
+        application.processEvents()
         assert primary_path.control.path_combo.currentData() == path
         dialog.session.undo_stack.undo()
     dialog.show()

@@ -8,7 +8,6 @@ from ase2sprkkr.input_parameters.presets import PresetStore
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.flows import presets as preset_flows
-from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
 
 @pytest.fixture
