@@ -151,15 +151,11 @@ class _ValidationParameters:
         return False
 
 
-def test_validate_setup_wraps_expected_validation_error():
-    parameters = _ValidationParameters(DataValidityError("bad value"))
-
-    with pytest.raises(InputParametersValidationError, match="bad value"):
-        validate_setup(parameters)
-
-
-def test_validate_setup_does_not_hide_programming_error():
-    parameters = _ValidationParameters(RuntimeError("validation bug"))
-
-    with pytest.raises(RuntimeError, match="validation bug"):
-        validate_setup(parameters)
+@pytest.mark.parametrize("error, expected", [
+    (DataValidityError("bad value"), InputParametersValidationError),
+    (RuntimeError("validation bug"), RuntimeError),
+])
+def test_validate_setup_distinguishes_user_and_programming_errors(error, expected):
+    with pytest.raises(expected, match=str(error)) as raised:
+        validate_setup(_ValidationParameters(error))
+    assert type(raised.value) is expected
