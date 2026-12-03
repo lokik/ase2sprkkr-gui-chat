@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from dataclasses import replace
 
 import pytest
 from ase import Atoms
@@ -8,7 +9,8 @@ from ase2sprkkr import InputParameters, ResultLoader, TaskResult
 from kkrunner.files import FileManifest
 
 from ase2sprkkr_gui.gui.application import result_loading as result_loading_module
-from ase2sprkkr_gui.gui.application.result_loading import load_result, load_result_file
+from ase2sprkkr_gui.gui.application.result_loading import load_result, load_result_file, PotentialVersionChanged
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
@@ -37,6 +39,7 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     result = TaskResult(parameters, None, run_directory, output_file=output.name, task_name="DOS")
     result.files.add_file("converged", converged.name)
     result.files.add_file("potential", fallback_potential.name)
+    result.__dict__["potential"] = SimpleNamespace(atoms=Atoms("Cu"))
 
     def read_potential(path):
         potential_reads.append(path)
@@ -58,6 +61,43 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     assert loaded.input_parameters is parameters
     assert loaded.input_parameters_error is None
     assert potential_reads == [str(converged)]
+    if not symlink:
+        controller = WorkspaceController()
+        adoption = controller.adopt_result(loaded)
+        assert adoption.loaded is loaded
+        record = adoption.record
+        monkeypatch.setattr(result_loading_module, "load_potential_atoms",
+                            lambda path, **kwargs: read_potential(path))
+        state = controller.result_store.state_for_result(record)
+        assert loaded.parsed_potential_version is state.potential_version
+        approved = (converged.resolve(), state.potential_version)
+        controller.use_result_state(record.id, expected_potential=approved, reusable_loaded=loaded)
+        assert controller.atoms is loaded.atoms
+        assert potential_reads == [str(converged)]
+        controller.replace_structure(None)
+        controller.use_result_state(record.id, reusable_loaded=replace(loaded, parsed_potential_version=None))
+        assert potential_reads == [str(converged), converged.resolve()]
+        host = tmp_path / "host.pot"
+        host.write_text("original host", encoding="utf-8")
+        host_version = FileVersion.capture(host)
+        with_host = replace(loaded, source_dependencies=((host, host_version),))
+        # A new import records both the parsed potential and the host dependency.
+        new_controller = WorkspaceController()
+        new_record = new_controller.adopt_result(with_host).record
+        host.write_text("overwritten host with new content", encoding="utf-8")
+        with pytest.raises(PotentialVersionChanged, match="changed"):
+            new_controller.use_result_state(new_record.id, reusable_loaded=with_host)
+        assert new_controller.atoms is None
+        controller.replace_structure(None)
+        converged.write_text("changed potential with different size")
+        with pytest.raises(PotentialVersionChanged, match="changed"):
+            controller.use_result_state(record.id, reusable_loaded=loaded)
+        assert controller.atoms is None
+        # The same stale parsed result cannot be published as a new reusable state.
+        stale = WorkspaceController().adopt_result(loaded)
+        assert stale.loaded.atoms is None and stale.loaded.potential_error is not None
+        assert stale.record.output_state_id is None and stale.record.input_state_id is None
+        assert len(potential_reads) == 2
 
 
 def test_result_loading_keeps_input_parameter_parse_failure_nonfatal(tmp_path):

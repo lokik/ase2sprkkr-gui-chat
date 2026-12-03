@@ -80,9 +80,11 @@ def test_structure_kind_is_derived_from_structure_state_atoms():
         (None, None),
         (Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True), "3d"),
         (semiinfinite_system(bulk("Fe", "bcc", a=2.8), (0, 0)), "2d"),
-        (Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=(True, False, False)), "unknown"),
+        *((Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=pbc), "unknown")
+          for pbc in ((False, False, False), (True, False, False), (True, True, False))),
     ):
-        assert StructureState(atoms).structure_kind() == expected
+        from ase2sprkkr_gui.physics.lattice import detect_structure_kind
+        assert StructureState(atoms).structure_kind() == detect_structure_kind(atoms) == expected
 
 
 def test_scf_status_and_convergence_are_derived_separately():
