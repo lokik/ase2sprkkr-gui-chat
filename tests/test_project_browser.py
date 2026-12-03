@@ -345,7 +345,10 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
                  for i in range(jobs.tree.topLevelItemCount())
                  for group in (jobs.tree.topLevelItem(i),)
                  for row in (group.child(j) for j in range(group.childCount()))}
-    assert displayed == {"A": "local", "B": "remote", "Old": "—"}
+    assert displayed == {"A": "local", "B": "remote"}
+    browser.project_tree.setCurrentItem(_find_project_item(browser, "Target"))
+    assert jobs.tree.topLevelItem(0).child(0).text(6) == "—"
+    browser.project_tree.setCurrentItem(_find_project_item(browser, "Origin"))
     assert "Group" in jobs.tree.headerItem().toolTip(6)
 
     from ase2sprkkr_gui.gui.dialogs.assign_results import AssignResultsDialog
