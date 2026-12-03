@@ -16,9 +16,6 @@ permissions:
 
 jobs:
   tests:
-    if: >-
-      github.event_name != 'pull_request' ||
-      !startsWith(github.head_ref, 'chatgpt-')
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
