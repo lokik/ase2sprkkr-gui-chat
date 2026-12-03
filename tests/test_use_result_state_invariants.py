@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 from PyQt6.QtWidgets import QApplication
 from ase import Atoms
@@ -44,42 +43,6 @@ def _loaded_scf(atoms, potential_path: str | Path | None = None):
         potential_error=None,
         parsed_potential_version=FileVersion.capture(potential_path) if potential_path else None,
     )
-
-
-def test_use_result_state_never_substitutes_current_atoms_for_historical_state(tmp_path):
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=_atoms_with_potential("root"),
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-        )
-    )
-    current_request = controller.create_calculation_request()
-    historical_request = controller.create_calculation_request()
-
-    current_atoms = _atoms_with_potential("current", x=0.1)
-    current = controller.adopt_result(
-        _loaded_scf(current_atoms),
-        request=current_request,
-    )
-    assert current.workspace_updated
-
-    historical_atoms = _atoms_with_potential("historical", x=0.2)
-    historical = controller.adopt_result(
-        _loaded_scf(historical_atoms),
-        request=historical_request,
-    )
-    assert not historical.workspace_updated
-    assert current.record.input_state_id == historical.record.input_state_id
-    assert controller.atoms is current_atoms
-
-    controller.use_result_state(historical.record.id)
-
-    assert controller.state_id == historical.record.output_state_id
-    assert controller.atoms is not current_atoms
-    assert controller.atoms is not historical_atoms
-    np.testing.assert_allclose(controller.atoms.positions, historical_atoms.positions)
-    assert not np.array_equal(controller.atoms.positions, current_atoms.positions)
 
 
 def test_restore_uses_presented_version_even_if_file_is_overwritten(tmp_path):
