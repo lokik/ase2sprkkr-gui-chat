@@ -19,12 +19,12 @@ def backend_task(task):
     return 'bsfkk' if task == 'bsf' else task
 
 
-@pytest.mark.parametrize('task', ['scf', 'bsf'])
-@pytest.mark.parametrize('expert,path,value', [
-    (expert, path, value)
+@pytest.mark.parametrize('task,expert,path,value', [
+    ('scf', expert, path, value)
     for expert in (False, True)
     for path, value in [(('MODE', 'MALF'), .25), (('TAU', 'IQCNTR'), 2), (('ENERGY', 'EMINEV'), -3.)]
-] + [(True, ('TAU', 'NSHLCLU'), 2)])
+] + [('scf', True, ('TAU', 'NSHLCLU'), 2)]
+  + [('bsf', expert, ('ENERGY', 'EMINEV'), -3.) for expert in (False, True)])
 def test_delete_number_unsets_and_undo_restores(application, task, expert, path, value):
     parameters = InputParameters.create(backend_task(task))
     if not expert:

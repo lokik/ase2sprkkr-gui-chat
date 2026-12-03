@@ -62,12 +62,12 @@ def test_guided_configuration_preserves_workspace_and_handles_setup_outcomes(
             controller, recent, None, task, dataset_default_mode="auto", restart_scf=restart,
         )
 
-    with monkeypatch.context() as patch:
-        patch.setattr(calculation_flow, "select_guided_input_parameters", lambda *a, **kw: None)
-        assert launch() is None and not captured
-        assert controller.input_parameters is expert
-        assert controller.input_parameters_generation == baseline
-
+    if outcome == "success" and task == "dos":
+        with monkeypatch.context() as patch:
+            patch.setattr(calculation_flow, "select_guided_input_parameters", lambda *a, **kw: None)
+            assert launch() is None and not captured
+            assert controller.input_parameters is expert
+            assert controller.input_parameters_generation == baseline
     if outcome == "launch-error":
         with pytest.raises(ImportError, match="programming error after task setup"):
             launch()

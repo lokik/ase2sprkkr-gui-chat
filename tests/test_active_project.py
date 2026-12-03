@@ -16,31 +16,7 @@ from ase2sprkkr_gui.gui.dialogs.project_browser import ProjectBrowserDialog
 from ase2sprkkr_gui.main import GuiApplication
 
 
-class _JobSource:
-    history_warning = None
-
-    def __init__(self):
-        self.changed = []
-        self._listeners = []
-        self._jobs = {}
-
-    def subscribe(self, listener):
-        self._listeners.append(listener)
-        return lambda: self._listeners.remove(listener) if listener in self._listeners else None
-
-    def jobs(self):
-        return tuple(self._jobs.values())
-
-    def job(self, job_id):
-        return self._jobs.get(str(job_id))
-
-    def job_changed(self, job_id):
-        self.changed.append(str(job_id))
-        return self._jobs.get(str(job_id))
-
-    @staticmethod
-    def refresh():
-        return ()
+from gui_test_support import JobSource
 
 
 class _LaunchWindow(QWidget):
@@ -60,7 +36,7 @@ def test_active_project_is_explicit_not_current_browser_selection(tmp_path):
     repository = ProjectRepository(tmp_path / "projects")
     first = repository.create("First")
     second = repository.create("Second")
-    source = _JobSource()
+    source = JobSource(())
     dialog = ProjectBrowserDialog(repository, PersistentJobsController(source))
     dialog.show()
     deadline = time.monotonic() + 5
@@ -94,7 +70,7 @@ def test_launch_uses_explicit_project_or_session_and_preserves_captured_context(
     gui = GuiApplication(
         recent_files_path=tmp_path / "recent.json",
         settings_path=tmp_path / "settings.json",
-        persistent_jobs=_JobSource(),
+        persistent_jobs=JobSource(()),
         project_repository=repository,
     )
 

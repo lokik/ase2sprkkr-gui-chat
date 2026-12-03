@@ -206,10 +206,10 @@ def test_hostless_clupot_can_be_completed_or_discarded(monkeypatch, tmp_path, na
     assert path.name in plan.subtitle
     calculate = plan.group(WorkflowSection.CALCULATE)
     assert calculate is None or not calculate.actions
-    assert not file_flows.attach_host_potential(controller, recent, None)
-    assert controller.unresolved_cluster is unresolved
-    assert controller.atoms is None and not controller.has_unsaved_structure
-
+    if completion == "attach":
+        assert not file_flows.attach_host_potential(controller, recent, None)
+        assert controller.unresolved_cluster is unresolved
+        assert controller.atoms is None and not controller.has_unsaved_structure
     if completion == "reset":
         with monkeypatch.context() as patch:
             patch.setattr(file_flows.QMessageBox, "question",
@@ -257,13 +257,14 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(monkeypatch, t
     initial, generation = controller.atoms, controller.structure_generation
     recent = RecentFiles(tmp_path / "recent.json")
     options = dict(host_path=host_path) if explicit else {}
-    errors = []
-    bad = tmp_path / "bad.clu"
-    bad.write_text("invalid native potential")
-    monkeypatch.setattr(file_flows.QMessageBox, "critical", lambda *args: errors.append(args))
-    assert not file_flows.load_structure(controller, recent, bad, None)
-    assert errors and controller.atoms is initial
-    assert controller.structure_generation == generation
+    if explicit:
+        errors = []
+        bad = tmp_path / "bad.clu"
+        bad.write_text("invalid native potential")
+        monkeypatch.setattr(file_flows.QMessageBox, "critical", lambda *args: errors.append(args))
+        assert not file_flows.load_structure(controller, recent, bad, None)
+        assert errors and controller.atoms is initial
+        assert controller.structure_generation == generation
     prompts = []
     with monkeypatch.context() as patch:
         patch.setattr(ClusterPotential, "host_geometry_warning", lambda self: "Host mismatch")

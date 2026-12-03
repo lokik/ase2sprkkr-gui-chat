@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from pathlib import Path
+
+from gui_test_support import display_result as _ui_result
 
 
 import pytest
@@ -320,3 +323,36 @@ def test_recompute_availability_is_independent_of_show_all_values():
     widget.close()
 
 
+def test_result_selector_groups_by_formula_and_switches_displayed_result():
+    store = ResultStore()
+    structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path="p0")
+    older = _ui_result("scf", "old")
+    newest = _ui_result("scf", "new")
+    older_record = store.add_result(
+        LoadedResult(older, atoms=Atoms("Fe"), potential_path=Path("pa")),
+        input_state_id=state_id,
+        input_parameters=None,
+        directory=None,
+    )
+    newest_record = store.add_result(
+        LoadedResult(newest, atoms=Atoms("Fe"), potential_path=Path("pb")),
+        input_state_id=state_id,
+        input_parameters=None,
+        directory=None,
+    )
+    assert store.branch_id_for_result(older_record) != store.branch_id_for_result(newest_record)
+    widget = _widget()
+    _set_store(widget, store, structure_id=structure_id, state_id=state_id)
+
+    assert widget._selector.topLevelItemCount() == 1
+    structure = widget._selector.topLevelItem(0)
+    assert structure.text(0) == "Fe"
+    assert structure.childCount() == 2
+    assert all(not structure.child(i).text(0).startswith("Branch") for i in range(2))
+    assert widget.selected_result_id == newest_record.id
+    assert widget._grid.itemAtPosition(0, 0).widget().text() == "new"
+
+    _set_store(widget, store, structure_id=structure_id, state_id=state_id, selected_result_id=older_record.id)
+    assert widget.selected_result_id == older_record.id
+    assert widget._grid.itemAtPosition(0, 0).widget().text() == "old"
+    widget.close()
