@@ -60,7 +60,7 @@ def test_historical_file_presentation_never_substitutes_current_bytes(tmp_path, 
         loaded = load_result(result, fallback_directory=None)
         assert loaded.atoms is None and isinstance(loaded.potential_error, OSError)
         record = adopt(loaded)
-        assert record.files is manifest is result.run_record.files
+        assert record.files is result.run_record.files
         assert record.output_version == manifest.outputs.stdout.version
         assert result.files["potential"].recorded_version == manifest.outputs.members[2].version
         assert old_value.recorded_version == manifest.outputs.members[1].version

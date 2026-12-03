@@ -35,7 +35,9 @@ def _fresh_import(tmp_path, monkeypatch):
     result_loading.ResultLoader().associate_result(result)
     loaded = result_loading.load_result(result, fallback_directory=tmp_path)
     controller = WorkspaceController()
-    record = controller.adopt_result(loaded).record
+    adoption = controller.adopt_result(loaded)
+    assert adoption.loaded is loaded
+    record = adoption.record
     assert record is not None
     return controller, record, loaded, potential, reads
 
