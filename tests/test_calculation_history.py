@@ -105,7 +105,7 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     timestamp = _local_timestamp(finished.finished_at)
     assert view.finished_value.text() == timestamp
     assert view.tree.currentItem().text(3) == timestamp
-    assert view.result_files_value.text() == "Current (stored, not checked)"
+    assert view.result_files_value.text() == "Current"
     assert view.monitor_button.isHidden()
     assert not view.load_result_button.isHidden()
     view.load_result_button.click()
