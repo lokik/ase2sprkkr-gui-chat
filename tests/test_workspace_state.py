@@ -76,34 +76,22 @@ def test_workspace_owns_independently_revisioned_values():
 
 
 def test_structure_kind_is_derived_from_structure_state_atoms():
-    state = StructureState()
-    assert state.structure_kind() is None
-
-    state = StructureState(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
-    assert state.structure_kind() == "3d"
-
-    state = StructureState(semiinfinite_system(bulk("Fe", "bcc", a=2.8), (0, 0)))
-    assert state.structure_kind() == "2d"
-
-    state = StructureState(
-        Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=(True, False, False))
-    )
-    assert state.structure_kind() == "unknown"
+    for atoms, expected in (
+        (None, None),
+        (Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True), "3d"),
+        (semiinfinite_system(bulk("Fe", "bcc", a=2.8), (0, 0)), "2d"),
+        (Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=(True, False, False)), "unknown"),
+    ):
+        assert StructureState(atoms).structure_kind() == expected
 
 
 def test_scf_status_and_convergence_are_derived_separately():
-    state = StructureState(_scf_atoms("ITR-L-BULK"))
-    assert state.scf_status() == "ITR-L-BULK"
-    assert not state.is_scf_converged()
-
-    state = StructureState(_scf_atoms(" START ", converged=True))
-    assert state.scf_status() == "START"
-    assert state.is_scf_converged()
-
-    state = StructureState(_scf_atoms(converged=True))
-    assert state.scf_status() is None
-    assert state.is_scf_converged()
-
-    state = StructureState(Atoms("Fe"))
-    assert state.scf_status() is None
-    assert not state.is_scf_converged()
+    for atoms, status, converged in (
+        (_scf_atoms("ITR-L-BULK"), "ITR-L-BULK", False),
+        (_scf_atoms(" START ", converged=True), "START", True),
+        (_scf_atoms(converged=True), None, True),
+        (Atoms("Fe"), None, False),
+    ):
+        state = StructureState(atoms)
+        assert state.scf_status() == status
+        assert state.is_scf_converged() is converged

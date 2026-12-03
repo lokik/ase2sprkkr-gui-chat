@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from io import BytesIO
 import pickle
-from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -48,50 +47,33 @@ class CapturedStdin(BytesIO):
         super().close()
 
 
-def test_launch_uses_stdin_and_waits_for_child_mapping(monkeypatch):
-    started = Event()
-
+@pytest.mark.parametrize("outcome", ["ready", "startup_error", "crash"])
+def test_launch_uses_stdin_and_reports_child_readiness(monkeypatch, outcome):
+    instances = []
     class FakePopen:
         def __init__(self, argv, *, stdin, stdout):
             assert argv[1:] == ["-m", ase_gui.__name__, "--child"]
-            assert stdin is ase_gui.subprocess.PIPE
-            assert stdout is ase_gui.subprocess.PIPE
+            assert stdin is stdout is ase_gui.subprocess.PIPE
             self.stdin = CapturedStdin()
-            self.stdout = BytesIO((ase_gui._READY + "\n").encode())
-            self.waited = Event()
-            started.set()
-
-        def wait(self):
-            self.waited.set()
-            return 0
-
-    instances = []
-    def create_process(*args, **kwargs):
-        process = FakePopen(*args, **kwargs)
-        instances.append(process)
-        return process
-
-    monkeypatch.setattr(ase_gui.subprocess, "Popen", create_process)
-    ase_gui.launch_ase_gui(Atoms("Fe"))
-    assert started.is_set()
-    assert len(instances) == 1
-    assert isinstance(pickle.loads(instances[0].stdin.payload), Atoms)
-    assert pickle.loads(instances[0].stdin.payload).get_chemical_symbols() == ["Fe"]
-
-
-@pytest.mark.parametrize("startup_error", [False, True])
-def test_launch_reports_startup_error_or_child_crash(monkeypatch, startup_error):
-    class FakePopen:
-        def __init__(self, *args, **kwargs):
-            self.stdin = CapturedStdin()
-            message = ase_gui._ERROR + "TclError: no display\n" if startup_error else ""
+            message = {
+                "ready": ase_gui._READY + "\n",
+                "startup_error": ase_gui._ERROR + "TclError: no display\n",
+                "crash": "",
+            }[outcome]
             self.stdout = BytesIO(message.encode())
+            instances.append(self)
 
         def wait(self):
-            return 1 if startup_error else -11
+            return {"ready": 0, "startup_error": 1, "crash": -11}[outcome]
 
     monkeypatch.setattr(ase_gui.subprocess, "Popen", FakePopen)
-    with pytest.raises(RuntimeError, match="TclError: no display" if startup_error else "exit status -11"):
+    if outcome == "ready":
         ase_gui.launch_ase_gui(Atoms("Fe"))
-
-
+        instance, = instances
+        atoms = pickle.loads(instance.stdin.payload)
+        assert isinstance(atoms, Atoms)
+        assert atoms.get_chemical_symbols() == ["Fe"]
+    else:
+        message = "TclError: no display" if outcome == "startup_error" else "exit status -11"
+        with pytest.raises(RuntimeError, match=message):
+            ase_gui.launch_ase_gui(Atoms("Fe"))

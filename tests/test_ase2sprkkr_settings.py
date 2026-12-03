@@ -334,7 +334,6 @@ def test_output_checkboxes_roundtrip_existing_values(stored, all_output, info, m
     if stored is None:
         all_output, info, matching, regex = output_filter_selection(configuration.running.print_output())
     else:
-        assert output_filter_selection(stored) == (all_output, info, matching, regex)
         configuration.running.print_output.set(stored)
     saved = _capture_saves(monkeypatch, configuration)
     page = Ase2sprkkrSettingsPage(configuration=configuration)

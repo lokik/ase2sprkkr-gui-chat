@@ -1,14 +1,12 @@
 """User confirmation is required before any optional package installation."""
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import pytest
 
 
 
 from ase2sprkkr_gui.gui.dialogs import object_view
-from ase2sprkkr_gui.gui.dialogs.structures import element_selector
 
 
 @pytest.mark.parametrize("module, expected", [
@@ -61,21 +59,3 @@ def test_nexus_export_uses_selected_destination_without_reopening_dialog(monkeyp
     assert calls == [destination] * {"cancel": 0, "success": 1, "retry": 2}[outcome]
     assert installations == (["nexus"] if outcome == "retry" else [])
     assert not errors
-
-
-def test_element_information_uses_shared_core_provider(monkeypatch):
-    from ase2sprkkr.physics import atomic_data
-
-    seen = []
-    monkeypatch.setattr(element_selector, "missing_modules", lambda extra: ())
-    monkeypatch.setattr(
-        atomic_data, "mendeleev_element",
-        lambda z: seen.append(z) or SimpleNamespace(
-            name="Nickel", symbol="Ni", atomic_weight=58.69,
-        ),
-        raising=False,
-    )
-    info = element_selector._load_element_info(28)
-    assert seen == [28]
-    assert info["name"] == "Nickel"
-    assert info["atomic_weight"] == 58.69

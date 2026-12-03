@@ -75,40 +75,6 @@ def test_search_fetch_and_open_use_one_provider_flow():
     assert "1 result on this page" in dialog._page_status.text()
     assert dialog._table.item(0, 0).text() == "FeO"
     assert not dialog._open_button.isEnabled()
-
-    dialog._table.selectRow(0)
-    wait_until(dialog._open_button.isEnabled)
-
-    assert provider.fetch_calls == [provider.summary]
-    assert dialog.selected_atoms.get_chemical_formula() == "FeO"
-    assert dialog.selected_atoms.info["online_database"]["entry_id"] == "test-1"
-    downloaded = dialog._downloaded
-    assert dialog._table.item(0, 0).data(_DOWNLOADED_ROLE)
-    second = StructureSummary(provider_id=provider.id, entry_id="test-2", formula="Cu",
-                              name="second structure", site_count=1)
-    dialog._fill_table(SearchPage((provider.summary, second)))
-    dialog._table.selectRow(1)
-    wait_until(lambda: len(provider.fetch_calls) == 2)
-    dialog._table.selectRow(0)
-    application.processEvents()
-    assert dialog._open_button.isEnabled()
-    assert dialog._downloaded is downloaded
-    assert len(provider.fetch_calls) == 2
-    dialog._search_token = 3
-    dialog._search_failed(3, "A long provider error " * 20)
-
-    assert dialog._results_stack.currentWidget() is dialog._status_panel
-    assert dialog._search_status.wordWrap()
-    assert "A long provider error" in dialog._search_status.text()
-    dialog.close()
-    application.processEvents()
-
-
-def test_download_state_color_adapts_to_dark_and_light_palettes():
-    application = QApplication.instance()
-    provider = _FakeProvider()
-    dialog = OnlineStructureDialog(providers=(provider,))
-    dialog._fill_table(SearchPage((provider.summary,)))
     item = dialog._table.item(0, 0)
     delegate = dialog._table.itemDelegate()
 
@@ -131,7 +97,14 @@ def test_download_state_color_adapts_to_dark_and_light_palettes():
         assert muted.green() in expected_range
         assert muted.blue() in expected_range
 
-    item.setData(_DOWNLOADED_ROLE, True)
+    dialog._table.selectRow(0)
+    wait_until(dialog._open_button.isEnabled)
+
+    assert provider.fetch_calls == [provider.summary]
+    assert dialog.selected_atoms.get_chemical_formula() == "FeO"
+    assert dialog.selected_atoms.info["online_database"]["entry_id"] == "test-1"
+    downloaded = dialog._downloaded
+    assert item.data(_DOWNLOADED_ROLE)
     option = QStyleOptionViewItem()
     option.palette.setColor(
         QPalette.ColorRole.Text,
@@ -145,47 +118,27 @@ def test_download_state_color_adapts_to_dark_and_light_palettes():
         option.palette.color(QPalette.ColorRole.Text)
         == QColor("#123456")
     )
+    second = StructureSummary(provider_id=provider.id, entry_id="test-2", formula="Cu",
+                              name="second structure", site_count=1)
+    dialog._fill_table(SearchPage((provider.summary, second)))
+    dialog._table.selectRow(1)
+    wait_until(lambda: len(provider.fetch_calls) == 2)
+    dialog._table.selectRow(0)
+    application.processEvents()
+    assert dialog._open_button.isEnabled()
+    assert dialog._downloaded is downloaded
+    assert len(provider.fetch_calls) == 2
+    dialog._search_token = 3
+    dialog._search_failed(3, "A long provider error " * 20)
+
+    assert dialog._results_stack.currentWidget() is dialog._status_panel
+    assert dialog._search_status.wordWrap()
+    assert "A long provider error" in dialog._search_status.text()
     dialog.close()
     application.processEvents()
 
 
-def test_advanced_controls_build_one_normalized_query():
-    application = QApplication.instance()
-    dialog = OnlineStructureDialog(providers=(_FakeProvider(),))
-    dialog._elements_edit.setText("Fe, O")
-    dialog._element_match.setCurrentIndex(
-        dialog._element_match.findData("any")
-    )
-    dialog._excluded_elements_edit.setText("Pb; U")
-    dialog._element_count.minimum.setValue(2)
-    dialog._element_count.maximum.setValue(4)
-    dialog._site_count.minimum.setValue(3)
-    dialog._site_count.maximum.setValue(20)
-    dialog._dimensionality.setCurrentIndex(
-        dialog._dimensionality.findData(2)
-    )
-    dialog._structure_order.setCurrentIndex(
-        dialog._structure_order.findData("disordered")
-    )
-    dialog._modified_range.after.setText("2020-01-02")
-    dialog._modified_range.before.setText("2024-03-04")
-
-    query = dialog._query()
-
-    assert query.elements == ("Fe", "O")
-    assert query.element_match == "any"
-    assert query.excluded_elements == ("Pb", "U")
-    assert (query.min_elements, query.max_elements) == (2, 4)
-    assert (query.min_sites, query.max_sites) == (3, 20)
-    assert query.dimensionality == 2
-    assert query.structure_order == "disordered"
-    assert query.modified_after.isoformat() == "2020-01-02"
-    assert query.modified_before.isoformat() == "2024-03-04"
-    dialog.close()
-    application.processEvents()
-
-
-def test_default_dialog_lists_all_supported_providers():
+def test_default_providers_and_advanced_query_controls():
     application = QApplication.instance()
     dialog = OnlineStructureDialog()
 
@@ -216,8 +169,33 @@ def test_default_dialog_lists_all_supported_providers():
     editor.value_edit.setText("VASP")
     editor._add_filter()
 
+    dialog._elements_edit.setText("Fe, O")
+    dialog._element_match.setCurrentIndex(
+        dialog._element_match.findData("any")
+    )
+    dialog._excluded_elements_edit.setText("Pb; U")
+    dialog._element_count.minimum.setValue(2)
+    dialog._element_count.maximum.setValue(4)
+    dialog._site_count.minimum.setValue(3)
+    dialog._site_count.maximum.setValue(20)
+    dialog._dimensionality.setCurrentIndex(
+        dialog._dimensionality.findData(2)
+    )
+    dialog._structure_order.setCurrentIndex(
+        dialog._structure_order.findData("disordered")
+    )
+    dialog._modified_range.after.setText("2020-01-02")
+    dialog._modified_range.before.setText("2024-03-04")
     query = dialog._query()
-
+    assert query.elements == ("Fe", "O")
+    assert query.element_match == "any"
+    assert query.excluded_elements == ("Pb", "U")
+    assert (query.min_elements, query.max_elements) == (2, 4)
+    assert (query.min_sites, query.max_sites) == (3, 20)
+    assert query.dimensionality == 2
+    assert query.structure_order == "disordered"
+    assert query.modified_after.isoformat() == "2020-01-02"
+    assert query.modified_before.isoformat() == "2024-03-04"
     assert len(query.property_filters) == 1
     assert query.property_filters[0].key == "program"
     assert query.property_filters[0].operator == "CONTAINS"

@@ -23,7 +23,7 @@ def test_filtered_selection_and_details_stay_synchronized():
     dialog.close()
 
 
-def test_database_prototypes_preload_and_representative_structures_can_be_created():
+def test_database_prototypes_can_be_created_and_deferred_work_is_owned(_qt_application):
     dialog = SpaceGroupSelectorDialog()
     counts = {
         "B2    cP2   CsCl": 2,
@@ -61,13 +61,9 @@ def test_database_prototypes_preload_and_representative_structures_can_be_create
         assert len(set(atoms.arrays["spacegroup_kinds"])) == len(prototype.sites)
         created.add(prototype.name)
     assert created == set(counts)
-    dialog.close()
 
-
-def test_structure_editor_deferred_gui_work_is_object_owned(_qt_application):
-    dialog = SpaceGroupSelectorDialog()
     prototype = next(
-        item for item in load_structure_database() if item.name.startswith("C4 ")
+        item for item in prototypes if item.name.startswith("C4 ")
     )
     dialog.load_prototype(prototype)
 
