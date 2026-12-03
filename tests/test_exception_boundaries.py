@@ -45,31 +45,15 @@ def test_input_load_reports_user_errors_but_propagates_session_errors(monkeypatc
             assert "Expected SCF input-parameter schema, got DOS." in messages[0]
 
 
-def test_text_editor_flow_does_not_hide_dialog_error(monkeypatch, application):
-    session = create_input_parameters_session(InputParameters.create("scf"))
-
-    class BrokenEditor:
-        def __init__(self, *_args, **_kwargs):
-            pass
-
-        def exec(self):
-            raise RuntimeError("dialog bug")
-
-    monkeypatch.setattr(input_parameter_flows, "InputFileEditor", BrokenEditor)
-
-    with pytest.raises(RuntimeError, match="dialog bug"):
-        input_parameter_flows.edit_input_parameters_file(session, None)
-
-
-def test_guided_expert_does_not_hide_dialog_error(monkeypatch, application):
+def test_editor_flows_do_not_hide_dialog_errors(monkeypatch, application):
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     monkeypatch.setattr(dialog, "_commit_pending", lambda: True)
-    monkeypatch.setattr(
-        guided_input,
-        "edit_input_parameters_session",
-        lambda *_args, **_kwargs: _raise(RuntimeError("expert bug")),
-    )
-
+    monkeypatch.setattr(input_parameter_flows, "InputFileEditor",
+                        lambda *a, **kw: SimpleNamespace(exec=lambda: _raise(RuntimeError("dialog bug"))))
+    with pytest.raises(RuntimeError, match="dialog bug"):
+        input_parameter_flows.edit_input_parameters_file(dialog.session, None)
+    monkeypatch.setattr(guided_input, "edit_input_parameters_session",
+                        lambda *a, **kw: _raise(RuntimeError("expert bug")))
     with pytest.raises(RuntimeError, match="expert bug"):
         dialog._open_expert_settings()
     dialog.close()

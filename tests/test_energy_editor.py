@@ -162,22 +162,6 @@ def test_arpes_absolute_bounds_and_relative_defaults(application, expert):
     r"ignore:ENERGY\.NE selects BSF-(EK|KK), although BSF-(EK|KK) was requested:"
     r"ase2sprkkr.common.warnings.DataValidityWarning"
 )
-def test_bsf_relative_kk_import_can_switch_to_ek_and_edit_both_references(application):
-    parameters = InputParameters.create('bsfkk')
-    parameters.ENERGY.EMINEV.set(0.)
-    dialog = GuidedInputParametersDialog('bsf', parameters)
-    mode = dialog.editors_for(('ENERGY', 'NE'))[0]
-    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-EK, although BSF-KK was requested"):
-        mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData('EK'))
-    for name in ('EMIN', 'EMAX'):
-        editor = dialog.editors_for(('ENERGY', name))[-1].control
-        assert editor.relative.isEnabled()
-        editor.relative.setChecked(True)
-        assert dialog.session.value(('ENERGY', name)) is None
-        assert dialog.session.value(('ENERGY', name + 'EV')) is not None
-    dialog.close()
-
-
 @pytest.mark.parametrize('old_upper_bound', [None, -1.0])
 def test_bsfkk_relative_fixed_energy_tracks_hidden_upper_bound(
     application, old_upper_bound
@@ -238,4 +222,14 @@ def test_bsfkk_relative_fixed_energy_tracks_hidden_upper_bound(
     editor.number.setValue(-0.5)
     assert editor.commit()
     assert dialog.session.working_parameters.ENERGY.EMAXEV() == pytest.approx(-0.5)
+    if old_upper_bound is None:
+        mode = dialog.editors_for(('ENERGY', 'NE'))[0]
+        with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-EK, although BSF-KK was requested"):
+            mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData('EK'))
+        for name in ('EMIN', 'EMAX'):
+            bound = dialog.editors_for(('ENERGY', name))[-1].control
+            assert bound.relative.isEnabled()
+            bound.relative.setChecked(True)
+            assert dialog.session.value(('ENERGY', name)) is None
+            assert dialog.session.value(('ENERGY', name + 'EV')) is not None
     dialog.close()

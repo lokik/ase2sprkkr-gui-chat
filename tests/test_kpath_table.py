@@ -61,6 +61,20 @@ def test_table_preserves_raw_precision_and_disconnected_segments(dialog):
     assert not dialog.session.is_modified()
     dialog.session.undo_stack.redo()
     assert widget._rows()[1][4] == .5
+    dialog.show()
+    QApplication.processEvents()
+    index = widget.table.model().index(0, 0)
+    widget.table.setCurrentIndex(index)
+    widget.table.edit(index)
+    QApplication.processEvents()
+    editor = QApplication.focusWidget()
+    assert isinstance(editor, QLineEdit)
+    assert editor.text() == "-0.4999999999999999"
+    QTest.keyClicks(editor, "1/3")
+    QTest.keyClick(editor, Qt.Key.Key_Tab)
+    QApplication.processEvents()
+    assert dialog.session.value(("TASK", "KA"))[0, 0] == 1 / 3
+    assert dialog.form.views_for(("TASK", "KA"))[0].label.font().bold()
 
 
 def test_add_remove_move_and_atomic_paste(dialog, tmp_path):
@@ -149,21 +163,3 @@ def test_mode_switch_and_default_origin(dialog):
     assert widget.table.columnCount() == 6
     assert widget._rows() == original
 
-
-def test_actual_cell_editor_commits_fraction_on_tab(dialog):
-    dialog.select_page("path")
-    dialog.show()
-    QApplication.processEvents()
-    widget = geometry(dialog)
-    index = widget.table.model().index(0, 0)
-    widget.table.setCurrentIndex(index)
-    widget.table.edit(index)
-    QApplication.processEvents()
-    editor = QApplication.focusWidget()
-    assert isinstance(editor, QLineEdit)
-    assert editor.text() == "-0.4999999999999999"
-    QTest.keyClicks(editor, "1/3")
-    QTest.keyClick(editor, Qt.Key.Key_Tab)
-    QApplication.processEvents()
-    assert dialog.session.value(("TASK", "KA"))[0, 0] == 1 / 3
-    assert dialog.form.views_for(("TASK", "KA"))[0].label.font().bold()

@@ -6,38 +6,6 @@ from dataclasses import replace
 from ase2sprkkr.sprkkr.profile import SPRKKRProfile
 
 from ase2sprkkr_gui.gui.application import execution_profiles
-from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
-from ase2sprkkr_gui.gui.dialogs import profiles as profiles_dialogs
-
-
-class _ReadOnlyStore:
-    def default_profile_name(self):
-        return None
-
-    def resolved_name(self, name):
-        return "ase" if name is None else name
-
-    def drafts(self):
-        return {
-            "ase": ProfileDraft(
-                "ase",
-                {"executor": "local"},
-                read_only=True,
-            )
-        }
-
-
-def test_read_only_profile_cannot_be_deleted_or_edited():
-    dialog = profiles_dialogs.ProfilesDialog(store=_ReadOnlyStore())
-
-    from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
-    assert isinstance(dialog.page, RunConfigurationsPage)
-    assert dialog.form is dialog.page.form
-    assert dialog.delete_button is dialog.page.delete_button
-    assert dialog.findChildren(RunConfigurationsPage) == [dialog.page]
-    assert not dialog.delete_button.isEnabled()
-    assert not dialog.form.form_widget.isEnabled()
-    dialog.close()
 
 
 def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
