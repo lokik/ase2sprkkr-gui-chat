@@ -90,57 +90,7 @@ def test_run_dialog_validates_native_identifiers(application, monkeypatch, tmp_p
     assert (dataset_value(dialog.input_parameters), dialog.input_parameters.CONTROL.ADSI() or "") == (dataset or None, adsi)
 
 
-@pytest.mark.parametrize("retry_accepted", [False, True])
-def test_accepted_run_identification_overrides_only_launch_snapshot(application, monkeypatch, tmp_path, retry_accepted, captured_run_windows):
-    parameters = _Parameters()
-    controller = workspace_controller(tmp_path, parameters=parameters)
-    original = controller.create_calculation_request()
-    launched, selected = captured_run_windows, []
-
-    def select(_parent, **kwargs):
-        selected.append(kwargs)
-        if len(selected) == 1:
-            assert kwargs["input_parameters"] is original.input_parameters
-            draft = _Parameters("new_dataset", "new_label")
-        else:
-            assert kwargs["input_parameters"] is launched[0]["request"].input_parameters
-            assert kwargs["selected_profile_name"] == "remote-profile"
-            assert kwargs["directory"] == str(tmp_path)
-            assert kwargs["active_project_id"] == "project-1"
-            assert kwargs["directory_is_explicit"]
-            if not retry_accepted:
-                return False, None, None, None, None, False, False
-            draft = _Parameters("retry_dataset", "retry_label")
-        return True, "remote-profile", draft, str(tmp_path), "project-1", False, False
-
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
-    recent = RecentFiles(tmp_path / "recent.json")
-    generation = controller.input_parameters_generation
-    if not retry_accepted:
-        with monkeypatch.context() as patch:
-            patch.setattr(calculation_flow, "_select_profile", lambda *a, **kw: (False, None, None, None, None, False, False))
-            assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is None
-            assert not launched
-    assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is not None
-    controller.change_directory(str(tmp_path / "other"))
-    controller.set_active_project("other-project")
-    launched[0]["on_back_to_setup"]()
-    assert len(launched) == (2 if retry_accepted else 1)
-    assert len(selected) == 2
-    assert launched[0]["request"].input_parameters.CONTROL.DATASET() == "new_dataset"
-    assert launched[0]["request"].input_parameters.CONTROL.ADSI() == "new_label"
-    if retry_accepted:
-        assert launched[1]["request"].input_parameters.CONTROL.DATASET() == "retry_dataset"
-        assert launched[1]["request"].atoms is original.atoms
-        assert launched[1]["request"].state_id == original.state_id
-    assert original.input_parameters.CONTROL.DATASET() == parameters.CONTROL.DATASET() == "original"
-    assert original.input_parameters.CONTROL.ADSI() == parameters.CONTROL.ADSI() == "SCF"
-    assert controller.input_parameters is parameters
-    assert controller.input_parameters_generation == generation
-
-
-@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "before_submission_ack", "after_submission_ack", "override"])
+@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "retry_rejected", "before_submission_ack", "after_submission_ack", "override"])
 def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     application, monkeypatch, tmp_path, edit_timing, captured_run_windows,
 ):
@@ -148,44 +98,81 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from ase2sprkkr_gui.gui.application.workspace_controller import ResultAdoption
 
-    controller = workspace_controller(tmp_path, parameters=_Parameters(dataset="dos"))
+    parameters = _Parameters(dataset="dos")
+    controller = workspace_controller(tmp_path, parameters=parameters)
     assert controller.has_unsaved_input_parameters
 
     launches = captured_run_windows
+    retry = edit_timing in ("retry", "retry_rejected")
+    selected = []
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
 
     original_atoms, original_state = controller.atoms, controller.state_id
 
     def select(_parent, **kwargs):
-        assert kwargs["input_parameters"].CONTROL.DATASET() == "dos"
+        selected.append(kwargs)
+        if retry and len(selected) == 2:
+            assert kwargs["input_parameters"] is launches[0]["request"].input_parameters
+            assert kwargs["selected_profile_name"] == "remote-profile"
+            assert kwargs["directory"] == str(tmp_path)
+            assert kwargs["active_project_id"] == "project-1"
+            assert kwargs["directory_is_explicit"]
+            if edit_timing == "retry_rejected":
+                return False, None, None, None, None, False, False
+            draft = _Parameters("retry_dataset", "retry_label")
+        else:
+            assert kwargs["input_parameters"].CONTROL.DATASET() == "dos"
+            draft = _Parameters("new_dataset", "new_label") if retry else kwargs["input_parameters"]
         if edit_timing == "during_setup":
             controller.replace_input_parameters(_Parameters(dataset="changed_in_setup"))
             controller.replace_structure(Atoms("Cu"))
-        return True, None, kwargs["input_parameters"], str(tmp_path), None, False, False
+        return True, "remote-profile" if retry else None, draft, str(tmp_path), "project-1" if retry else None, False, False
 
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
     recent = RecentFiles(tmp_path / "recent.json")
-    override = controller.create_calculation_request() if edit_timing == "override" else None
+    override = controller.create_calculation_request() if retry or edit_timing == "override" else None
+    generation = controller.input_parameters_generation
+    if edit_timing == "retry_rejected":
+        with monkeypatch.context() as patch:
+            patch.setattr(calculation_flow, "_select_profile", lambda *a, **kw: (False, None, None, None, None, False, False))
+            assert calculation_flow.run_calculation(controller, recent, object(), request_override=override) is None
+            assert not launches
     assert calculation_flow.run_calculation(
         controller, recent, object(),
-        select_profile=override is None, request_override=override,
+        select_profile=edit_timing != "override", request_override=override,
         on_result_loaded=lambda loaded, _request: ResultAdoption(loaded, SimpleNamespace(output_path=None)),
     ) is not None
     launched = launches[-1]
     request = launched["request"]
     assert request.atoms is original_atoms and request.state_id == original_state
-    assert request.input_parameters.CONTROL.DATASET() == "dos"
+    assert request.input_parameters.CONTROL.DATASET() == ("new_dataset" if retry else "dos")
+    if retry:
+        assert request.input_parameters.CONTROL.ADSI() == "new_label"
+        assert controller.input_parameters is parameters
+        assert controller.input_parameters_generation == generation
     # Preparing the monitor is not sufficient; the backend must accept submit.
     assert controller.has_unsaved_input_parameters
 
-    if edit_timing == "retry":
-        controller.replace_input_parameters(_Parameters(dataset="changed_on_retry"))
-        controller.replace_structure(Atoms("Cu"))
+    if retry:
+        controller.change_directory(str(tmp_path / "other"))
+        controller.set_active_project("other-project")
+        if edit_timing == "retry":
+            controller.replace_input_parameters(_Parameters(dataset="changed_on_retry"))
+            controller.replace_structure(Atoms("Cu"))
         launched["on_back_to_setup"]()
+        assert len(selected) == 2
+        assert len(launches) == (2 if edit_timing == "retry" else 1)
+        assert override.input_parameters.CONTROL.DATASET() == parameters.CONTROL.DATASET() == "dos"
+        assert override.input_parameters.CONTROL.ADSI() == parameters.CONTROL.ADSI() == "SCF"
+        if edit_timing == "retry_rejected":
+            assert controller.input_parameters is parameters
+            assert controller.input_parameters_generation == generation
+            return
         launched = launches[-1]
         assert launched["request"].atoms is original_atoms
         assert launched["request"].state_id == original_state
-        assert launched["request"].input_parameters.CONTROL.DATASET() == "dos"
+        assert launched["request"].input_parameters.CONTROL.DATASET() == "retry_dataset"
+        assert launched["request"].input_parameters.CONTROL.ADSI() == "retry_label"
     if edit_timing == "before_submission_ack":
         controller.replace_input_parameters(_Parameters(dataset="changed_early"))
 

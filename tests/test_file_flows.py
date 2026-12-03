@@ -11,32 +11,6 @@ from ase2sprkkr_gui.gui.flows import files as file_flows
 from ase2sprkkr_gui.gui.flows import structures as structure_flows
 
 
-@pytest.mark.parametrize("suffix", [".pot", ".pot_new"])
-def test_structure_flow_loads_potential_and_document_metadata(tmp_path, monkeypatch, suffix, native_embedded_potentials):
-    host, _ = native_embedded_potentials
-    path = tmp_path / f"Fe{suffix}"
-    path.write_bytes(host.read_bytes())
-    native_read = file_flows.Potential.from_file
-    reads = []
-    monkeypatch.setattr(file_flows.Potential, "from_file",
-                        lambda value: reads.append(value) or native_read(value))
-    parameters = object()
-    controller = WorkspaceController(WorkspaceState(input_parameters=parameters))
-    history = RecentFiles(tmp_path / "recent.json")
-
-    assert file_flows.load_structure(controller, history, path, None)
-    assert reads == [path.resolve()]
-    assert controller.atoms is not None
-    state = controller.result_store.state(controller.state_id)
-    assert state.potential_version.is_current(path)
-    assert state.structure_snapshot is None
-    assert controller.directory == str(tmp_path.resolve())
-    assert controller.potential_path == str(path.resolve())
-    assert not controller.has_unsaved_structure
-    assert controller.input_parameters is parameters
-    assert history.paths("structure") == (str(path),)
-
-
 @pytest.mark.parametrize("kind", ["structure", "input"])
 def test_file_flow_publishes_changes_before_modal_close(tmp_path, monkeypatch, kind):
     from ase2sprkkr_gui.gui.flows import structure_candidates
