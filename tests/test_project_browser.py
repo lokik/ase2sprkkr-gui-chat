@@ -117,10 +117,16 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     repository = ProjectRepository(tmp_path / "projects")
     root = repository.create("Root")
     child = repository.create("Child", parent_id=root.id)
+    finished = "2025-07-18T13:42:25+00:00"
+    imported = replace(
+        _job("child-run", dataset="Child", project_id=child.id),
+        imported_path=str(tmp_path / "old.out"), state="imported",
+        finished_at=finished, return_code=None,
+    )
     source = _JobSource(
         (
             _job("parent-run", dataset="Parent", project_id=root.id),
-            _job("child-run", dataset="Child", project_id=child.id),
+            imported,
             _job("free", dataset="Free", profile="remote-cluster"),
         )
     )
@@ -180,7 +186,18 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     dialog.project_tree.clearSelection()
     dialog.project_tree.setCurrentItem(None)
     assert not dialog.jobs.add_result_button.isEnabled()
-    dialog.project_tree.setCurrentItem(unassigned)
+    from datetime import datetime
+    dialog.project_tree.setCurrentItem(_find_project_item(dialog, "Child"))
+    jobs = dialog.jobs
+    jobs.tree.header().sectionClicked.emit(3)
+    timestamp = datetime.fromisoformat(finished).astimezone()
+    group = jobs.tree.topLevelItem(0)
+    assert group.text(0) == timestamp.strftime("%Y-%m-%d")
+    item = group.child(0)
+    assert item.text(3) == timestamp.strftime("%Y-%m-%d %H:%M:%S")
+    assert "last modification time" in item.toolTip(3)
+    assert jobs.finished_value.text() == item.text(3)
+    assert jobs.finished_value.toolTip() == item.toolTip(3)
     dialog.close()
     assert dialog._closed
     assert not any(reference() is dialog.jobs for reference in controller._views)
@@ -359,34 +376,4 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     assert source.calls == [(target.id, {"run-1": origin.id, "run-2": origin.id})]
     assert browser.active_project_id is None  # Moving records does not activate a project.
     assert {job.project_id for job in browser.jobs.visible_jobs} == {target.id}
-    browser.close()
-
-
-def test_imported_result_groups_by_estimated_finish_time(tmp_path):
-    from datetime import datetime
-
-    app = QApplication.instance()
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Project")
-    finished = "2025-07-18T13:42:25+00:00"
-    imported = replace(
-        _job("external:result", dataset="old.out", project_id=project.id),
-        imported_path=str(tmp_path / "old.out"),
-        state="imported",
-        finished_at=finished,
-        return_code=None,
-    )
-    browser = _dialog(projects, _JobSource((imported,)))
-    browser.show()
-    app.processEvents()
-
-    jobs = browser.jobs
-    jobs.tree.header().sectionClicked.emit(3)
-    expected_date = datetime.fromisoformat(finished).astimezone().strftime("%Y-%m-%d")
-    assert jobs.tree.topLevelItem(0).text(0) == expected_date
-    item = jobs.tree.topLevelItem(0).child(0)
-    assert item.text(3) == datetime.fromisoformat(finished).astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    assert "last modification time" in item.toolTip(3)
-    assert jobs.finished_value.text() == item.text(3)
-    assert jobs.finished_value.toolTip() == item.toolTip(3)
     browser.close()

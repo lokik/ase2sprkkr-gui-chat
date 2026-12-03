@@ -171,6 +171,31 @@ def test_project_directory_switch_manual_override_and_assignment(application, tm
         dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
+    if not assign:
+        from types import SimpleNamespace
+        from ase2sprkkr import InputParameters
+
+        parameters = InputParameters.create("SCF")
+        parameters.CONTROL.DATASET = "Fe_retry"
+        parameters.CONTROL.ADSI = "calculation-B"
+        store = SimpleNamespace(
+            names=lambda: ["local-profile", "remote-profile"],
+            resolved_name=lambda _name: "local-profile",
+            describe=lambda _name: "Execution profile",
+        )
+        dialog = ProfileSelectionDialog(
+            input_parameters=parameters, store=store, project_repository=repository,
+            directory=manual, active_project_id=second.id, initial_clear_cache=True,
+            selected_profile_name="remote-profile", directory_is_explicit=True,
+        )
+        assert dialog.project_id() == second.id
+        assert dialog.profile_name() == "remote-profile"
+        assert (dialog.dataset_edit.text(), dialog.adsi_edit.text()) == ("Fe_retry", "calculation-B")
+        assert dialog.clear_cache_selected()
+        assert dialog.directory_name() == manual
+        dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(first.id))
+        assert dialog.directory_name() == manual
+        dialog.close()
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -329,43 +354,4 @@ def test_run_dialog_manages_profiles_without_opening_all_settings(
     dialog.edit_profiles_button.click()
 
     assert events == (["open", "accept", ("reload", selected)] if accepted else ["open", "cancel"])
-    dialog.close()
-
-
-def test_reopened_run_setup_preserves_profile_identifiers_and_explicit_directory(
-    application, tmp_path
-):
-    from types import SimpleNamespace
-    from ase2sprkkr import InputParameters
-
-    repo = ProjectRepository(tmp_path / "projects")
-    initial = repo.create("Initial", directory=tmp_path / "default")
-    other = repo.create("Other", directory=tmp_path / "other")
-    custom = str(tmp_path / "manually-chosen")
-    parameters = InputParameters.create("SCF")
-    parameters.CONTROL.DATASET = "Fe_retry"
-    parameters.CONTROL.ADSI = "calculation-B"
-    store = SimpleNamespace(
-        names=lambda: ["local-profile", "remote-profile"],
-        resolved_name=lambda _name: "local-profile",
-        describe=lambda _name: "Execution profile",
-    )
-    dialog = ProfileSelectionDialog(
-        input_parameters=parameters,
-        store=store,
-        project_repository=repo,
-        directory=custom,
-        active_project_id=initial.id,
-        initial_clear_cache=True,
-        selected_profile_name="remote-profile",
-        directory_is_explicit=True,
-    )
-
-    assert dialog.directory_name() == custom
-    assert dialog.project_id() == initial.id
-    assert dialog.profile_name() == "remote-profile"
-    assert (dialog.dataset_edit.text(), dialog.adsi_edit.text()) == ("Fe_retry", "calculation-B")
-    assert dialog.clear_cache_selected()
-    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(other.id))
-    assert dialog.directory_name() == custom
     dialog.close()

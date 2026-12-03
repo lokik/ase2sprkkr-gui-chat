@@ -165,38 +165,31 @@ def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypa
     assert updates[-1] == () and source.history_warning is None and len(updates) == 4
 
 
-@pytest.mark.parametrize("backend", ["kkrunner", "direct"])
-def test_unknown_ssh_run_explains_backend_reattachment_capability(backend):
-    item = record(RunState.UNKNOWN)
-    item.execution = replace(item.execution, backend=BackendConfig(backend))
-    restored = PersistentJob.from_run_record(item)
-    assert not restored.is_final
-    if backend == "kkrunner":
-        assert restored.attachable
-        assert restored.reattach_unavailable_reason is None
-    else:
-        assert not restored.attachable
-        assert "no saved output" in restored.reattach_unavailable_reason.lower()
-        assert not restored.cancelable
-        assert "verified PID" in restored.cancel_unavailable_reason
-
-
-@pytest.mark.parametrize("identity", [
-    "direct:42:137:00000000-0000-0000-0000-000000000000",
-    "ps:42:time:42",
+@pytest.mark.parametrize("backend, state, identity, stdout, attachable, cancelable", [
+    ("kkrunner", RunState.UNKNOWN, "pid-42", False, True, None),
+    ("direct", RunState.UNKNOWN, "pid-42", False, False, False),
+    ("direct", RunState.UNKNOWN, "direct:42:137:00000000-0000-0000-0000-000000000000", True, True, True),
+    ("direct", RunState.RUNNING, "ps:42:time:42", True, True, False),
 ])
-def test_direct_history_requires_valid_identity_for_cancel(identity):
-    item = record(RunState.UNKNOWN if identity == "direct:42:137:00000000-0000-0000-0000-000000000000" else RunState.RUNNING, backend_id=identity)
-    item.execution = replace(item.execution, backend=BackendConfig("direct"))
-    item.files = FileManifest(outputs=OutputFiles((FileEntry(
-        local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
-    ),), stdout_index=0))
+def test_ssh_history_capabilities_depend_on_backend_and_saved_identity(
+    backend, state, identity, stdout, attachable, cancelable,
+):
+    item = record(state, backend_id=identity)
+    item.execution = replace(item.execution, backend=BackendConfig(backend))
+    if stdout:
+        item.files = FileManifest(outputs=OutputFiles((FileEntry(
+            local_path="/tmp/calc/stdout.txt", remote_path="/remote/calc/stdout.txt",
+        ),), stdout_index=0))
     job = PersistentJob.from_run_record(item)
-    assert job.attachable
-    valid = identity == "direct:42:137:00000000-0000-0000-0000-000000000000"
-    assert job.cancelable is valid
-    assert bool(job.cancel_unavailable_reason) is not valid
-    assert job.reattach_unavailable_reason is None
+    assert not job.is_final
+    assert job.attachable is attachable
+    assert bool(job.reattach_unavailable_reason) is not attachable
+    if not attachable:
+        assert "no saved output" in job.reattach_unavailable_reason.lower()
+        assert "verified PID" in job.cancel_unavailable_reason
+    if cancelable is not None:
+        assert job.cancelable is cancelable
+        assert bool(job.cancel_unavailable_reason) is not cancelable
 
 
 def test_source_operations_delegate_to_owning_manager(make_job_source, monkeypatch):

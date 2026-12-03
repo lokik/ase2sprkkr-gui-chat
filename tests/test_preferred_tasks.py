@@ -123,33 +123,6 @@ def test_preferred_editor_omits_scf_and_restore_removes_saved_override(tmp_path)
     page.close()
 
 
-def test_named_task_icons_are_optional_and_reject_path_traversal(
-    tmp_path, monkeypatch,
-):
-    assets = tmp_path / "assets"
-    directory = assets / "task-icons"
-    directory.mkdir(parents=True)
-    (directory / "scf.svg").write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">'
-        '<circle cx="12" cy="12" r="9"/></svg>',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(resources, "_ASSETS", assets)
-    assert not task_icon("SCF").isNull()
-    assert task_icon("DOES_NOT_EXIST").isNull()
-    assert resources.task_icon_path("../../anything") is None
-    (directory / "scf.svg").rename(directory / "SCF.svg")
-    assert resources.task_icon_path("SCF") is None
-    (directory / "SCF.svg").rename(directory / "scf.svg")
-    assert resources.task_icon_path("SCF") == directory / "scf.svg"
-    icon_path = directory / "bsf.svg"
-    icon_path.write_bytes((directory / "scf.svg").read_bytes())
-    for name in ("BSF", "BSFEK", "BSFKK"):
-        assert resources.task_icon_path(prefs.task_ui_name(name)) == icon_path
-        assert not task_icon(name).isNull()
-    assert resources.task_icon_path("BSFEK") is None
-
-
 @pytest.mark.parametrize(("answer", "open_settings"), (
     (QMessageBox.StandardButton.Yes, False),
     (QMessageBox.StandardButton.No, True),
@@ -240,14 +213,28 @@ def test_task_icons_use_separate_unlabelled_columns_on_both_task_lists(
     tmp_path, monkeypatch,
 ):
     assets = tmp_path / "assets"
-    icon_directory = assets / "task-icons"
-    icon_directory.mkdir(parents=True)
-    (icon_directory / "dos.svg").write_text(
+    directory = assets / "task-icons"
+    directory.mkdir(parents=True)
+    (directory / "scf.svg").write_text(
         '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">'
-        '<circle cx="12" cy="12" r="8"/></svg>',
+        '<circle cx="12" cy="12" r="9"/></svg>',
         encoding="utf-8",
     )
     monkeypatch.setattr(resources, "_ASSETS", assets)
+    assert not task_icon("SCF").isNull()
+    assert task_icon("DOES_NOT_EXIST").isNull()
+    assert resources.task_icon_path("../../anything") is None
+    (directory / "scf.svg").rename(directory / "SCF.svg")
+    assert resources.task_icon_path("SCF") is None
+    (directory / "SCF.svg").rename(directory / "scf.svg")
+    assert resources.task_icon_path("SCF") == directory / "scf.svg"
+    icon_path = directory / "bsf.svg"
+    icon_path.write_bytes((directory / "scf.svg").read_bytes())
+    for name in ("BSF", "BSFEK", "BSFKK"):
+        assert resources.task_icon_path(prefs.task_ui_name(name)) == icon_path
+        assert not task_icon(name).isNull()
+    assert resources.task_icon_path("BSFEK") is None
+    (directory / "dos.svg").write_bytes((directory / "scf.svg").read_bytes())
 
     chooser = TaskChooserDialog()
     assert chooser.table.horizontalHeaderItem(0).text() == ""
