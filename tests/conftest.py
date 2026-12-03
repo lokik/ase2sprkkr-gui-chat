@@ -18,6 +18,15 @@ def _qt_application() -> QApplication:
     return application
 
 
+@pytest.fixture(autouse=True)
+def _isolated_default_project_repository(tmp_path, monkeypatch):
+    from kkrunner.projects import ProjectRepository
+    from ase2sprkkr_gui import main
+
+    monkeypatch.setattr(main, "default_project_repository",
+                        lambda: ProjectRepository(tmp_path / "default-projects"))
+
+
 @pytest.fixture
 def application(_qt_application):
     return _qt_application
