@@ -106,23 +106,13 @@ def test_run_dialog_accepts_native_identifiers(application, monkeypatch, tmp_pat
 
 
 @pytest.mark.parametrize("retry_accepted", [False, True])
-def test_accepted_run_identification_overrides_only_launch_snapshot(application, monkeypatch, tmp_path, retry_accepted):
+def test_accepted_run_identification_overrides_only_launch_snapshot(application, monkeypatch, tmp_path, retry_accepted, captured_run_windows):
     parameters = _Parameters()
     controller = WorkspaceController(WorkspaceState(
         atoms=Atoms("Fe"), input_parameters=parameters, directory=str(tmp_path),
     ))
     original = controller.create_calculation_request()
-    launched, selected = [], []
-
-    class Window:
-        def __init__(self, **kwargs):
-            launched.append(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
+    launched, selected = captured_run_windows, []
 
     def select(_parent, **kwargs):
         selected.append(kwargs)
@@ -140,7 +130,6 @@ def test_accepted_run_identification_overrides_only_launch_snapshot(application,
             draft = _Parameters("retry_dataset", "retry_label")
         return True, "remote-profile", draft, str(tmp_path), "project-1", False, False
 
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
     recent = RecentFiles(tmp_path / "recent.json")
@@ -169,7 +158,7 @@ def test_accepted_run_identification_overrides_only_launch_snapshot(application,
 
 @pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "before_submission_ack", "after_submission_ack", "override"])
 def test_submitted_run_saves_only_the_input_revision_written_at_launch(
-    application, monkeypatch, tmp_path, edit_timing,
+    application, monkeypatch, tmp_path, edit_timing, captured_run_windows,
 ):
     """The input is saved at submit(), not when DOS finishes or results load."""
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
@@ -184,19 +173,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     )
     assert controller.has_unsaved_input_parameters
 
-    launched = {}
-
-    class Window:
-        def __init__(self, **kwargs):
-            launched.update(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
+    launches = captured_run_windows
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
 
     original_atoms, original_state = controller.atoms, controller.state_id
@@ -216,6 +193,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
         select_profile=override is None, request_override=override,
         on_result_loaded=lambda loaded, _request: ResultAdoption(loaded, SimpleNamespace(output_path=None)),
     ) is not None
+    launched = launches[-1]
     request = launched["request"]
     assert request.atoms is original_atoms and request.state_id == original_state
     assert request.input_parameters.CONTROL.DATASET() == "dos"
@@ -226,6 +204,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
         controller.replace_input_parameters(_Parameters(dataset="changed_on_retry"))
         controller.replace_structure(Atoms("Cu"))
         launched["on_back_to_setup"]()
+        launched = launches[-1]
         assert launched["request"].atoms is original_atoms
         assert launched["request"].state_id == original_state
         assert launched["request"].input_parameters.CONTROL.DATASET() == "dos"

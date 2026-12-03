@@ -130,36 +130,6 @@ def test_expert_tree_refreshes_plugin_changed_energy_mesh_rows(application):
     dialog.close()
 
 
-def test_expert_sequence_children_use_the_shared_editor_registry(application, monkeypatch):
-    parameters = InputParameters.create("scf")
-    option = parameters.SCF.NITER
-    sequence_type = Sequence(
-        Integer(), Real(), Keyword("A", "B"),
-        names=("count", "energy", "mode"),
-    )
-    monkeypatch.setattr(option._definition, "type", sequence_type)
-    monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
-    option.set(sequence_type.convert([3, 2.5, "A"]))
-    dialog = InputParametersDialog(parameters)
-    tree = dialog.tree_editor.tree
-    item = next(
-        candidate
-        for candidate in tree.findItems(
-            "NITER",
-            Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-            0,
-        )
-        if candidate.text(1) == str(sequence_type)
-    )
-
-    assert isinstance(tree.itemWidget(item.child(0), 2), IntegerEditor)
-    assert isinstance(tree.itemWidget(item.child(1), 2), RealEditor)
-    assert isinstance(tree.itemWidget(item.child(2), 2), KeywordEditor)
-    tree.itemWidget(item.child(1), 2).setValue(7.25)
-    assert dialog.session.value(("SCF", "NITER")).energy == 7.25
-    dialog.close()
-
-
 def test_incomplete_fixed_array_is_presentation_draft_only(application, monkeypatch):
     parameters = InputParameters.create("scf")
     option = parameters.TAU.CLURAD

@@ -5,14 +5,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from ase2sprkkr.common.grammar_types import Array, Integer, Real, Sequence, Table
+from ase2sprkkr.common.grammar_types import Array, Integer, Keyword, Real, Sequence, Table
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_renderer import ExpertTreeRole
-from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import IntegerEditor, RealEditor, TextEditor
+from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import IntegerEditor, KeywordEditor, RealEditor, TextEditor
 
 
 @pytest.fixture
@@ -173,38 +173,40 @@ def test_sequence_nested_array_append_updates_rows_and_one_transaction(applicati
     dialog.close()
 
 
-@pytest.mark.parametrize("invalid", [False, True])
-def test_incomplete_or_invalid_sequence_uses_whole_value_editor_until_complete(application, monkeypatch, invalid):
+@pytest.mark.parametrize("initial", ["empty", "invalid", "complete"])
+def test_sequence_switches_to_shared_scalar_editors_when_complete(application, monkeypatch, initial):
     parameters = InputParameters.create("scf")
     option = parameters.SCF.NITER
-    sequence_type = Sequence(Integer(), Real(), names=("count", "energy"))
+    sequence_type = Sequence(Integer(), Real(), Keyword("A", "B"), names=("count", "energy", "mode"))
     monkeypatch.setattr(option._definition, "type", sequence_type)
     monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
-    option._value = sequence_type.value_type(3, "not-a-real") if invalid else None
-
+    if initial == "complete":
+        option.set(sequence_type.convert([3, 2.5, "A"]))
+    else:
+        option._value = sequence_type.value_type(3, "not-a-real", "A") if initial == "invalid" else None
     dialog = InputParametersDialog(parameters)
     path = ("SCF", "NITER")
     tree = dialog.tree_editor.tree
     item = _option(dialog, path)
-    editor = tree.itemWidget(item, 2)
-
-    assert isinstance(editor, TextEditor)
-    assert item.childCount() == 0
-
-    if invalid:
-        dialog.close()
-        return
-    editor.setText("(3, 2.5)")
-    assert editor.commit()
-    application.processEvents()
-
-    item = _option(dialog, path)
-    assert item.childCount() == 2
+    if initial != "complete":
+        editor = tree.itemWidget(item, 2)
+        assert isinstance(editor, TextEditor) and item.childCount() == 0
+        if initial == "invalid":
+            dialog.close()
+            return
+        editor.setText("(3, 2.5, A)")
+        assert editor.commit()
+        application.processEvents()
+        assert dialog.session.undo_stack.count() == 1
+        item = _option(dialog, path)
+    assert item.childCount() == 3
     assert isinstance(tree.itemWidget(item.child(0), 2), IntegerEditor)
     assert isinstance(tree.itemWidget(item.child(1), 2), RealEditor)
+    assert isinstance(tree.itemWidget(item.child(2), 2), KeywordEditor)
     result = dialog.session.value(path)
-    assert result.count == 3 and result.energy == 2.5
-    assert dialog.session.undo_stack.count() == 1
+    assert result.count == 3 and result.energy == 2.5 and result.mode == "A"
+    tree.itemWidget(item.child(1), 2).setValue(7.25)
+    assert dialog.session.value(path).energy == 7.25
     dialog.close()
 
 

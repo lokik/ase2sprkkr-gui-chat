@@ -89,3 +89,22 @@ def native_output_result():
         return result
 
     return make
+
+
+@pytest.fixture
+def captured_run_windows(monkeypatch):
+    from ase2sprkkr_gui.gui.flows import calculation
+    calls = []
+
+    class Window:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+        def show(self):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(calculation, "SprkkrRunWindow", Window)
+    return calls

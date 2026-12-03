@@ -89,7 +89,7 @@ def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tra
     (True, True, "selected-project", True),
 ])
 def test_execution_setup_publishes_only_current_accepted_context(
-    monkeypatch, tmp_path, has_directory, accepted, project, stale,
+    monkeypatch, tmp_path, has_directory, accepted, project, stale, captured_run_windows,
 ):
     controller = _controller(tmp_path)
     if not has_directory:
@@ -99,17 +99,7 @@ def test_execution_setup_publishes_only_current_accepted_context(
     assert controller.can_calculate()
     controller.set_active_project("active-project")
     generation = controller.directory_generation
-    captured = []
-
-    class Window:
-        def __init__(self, **kwargs):
-            captured.append(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
+    captured = captured_run_windows
 
     def select(_parent, **kwargs):
         assert not captured
@@ -119,7 +109,6 @@ def test_execution_setup_publishes_only_current_accepted_context(
             controller.set_active_project("concurrent")
         return accepted, None, kwargs["input_parameters"], selected_directory if accepted else None, project, False, False
 
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
     monkeypatch.setattr(calculation_flow, "document_change_applied",
