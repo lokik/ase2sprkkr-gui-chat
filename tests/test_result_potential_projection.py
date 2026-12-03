@@ -1,49 +1,26 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from kkrunner.files import FileVersion
-from PyQt6.QtWidgets import QApplication
 
-from gui_test_support import display_result as _result
+from gui_test_support import display_result as _result, result_widget as _widget, set_result_store as _set_store, add_result
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_tree
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
-from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
-
-
-def _widget() -> ResultActionsWidget:
-    return ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=True,
-    )
-
-
-def _set_store(widget: ResultActionsWidget, store: ResultStore) -> None:
-    widget.set_model(
-        present_result_tree(
-            store,
-            current_structure_id=None,
-            current_state_id=None,
-        )
-    )
 
 
 def test_empty_spheres_breaks_potential_source_provenance():
     store = ResultStore()
     structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=None)
-    scf = store.add_result(
+    scf = add_result(store,
         LoadedResult(_result("scf", "scf"), atoms=Atoms("Fe"), potential_path=Path("Fe.pot")),
-        input_state_id=root,
-        input_parameters=object(),
-        directory="run",
+        root, input_parameters=object(), directory="run",
     )
     scf_state = scf.output_state_id
     assert scf_state is not None
@@ -62,14 +39,11 @@ def test_empty_spheres_breaks_potential_source_provenance():
     assert store.state(empty_state).empty_spheres == empty_spheres_state
     assert store.potential_source_result(empty_state) is None
 
-    dos = store.add_result(
+    dos = add_result(store,
         LoadedResult(_result("dos", "dos")),
-        input_state_id=empty_state,
-        input_parameters=object(),
-        directory="run",
+        empty_state, input_parameters=object(), directory="run",
     )
 
-    _application = QApplication.instance() or QApplication([])
     widget = _widget()
     _set_store(widget, store)
     structure = widget._selector.topLevelItem(0)
@@ -88,11 +62,9 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
 
     store = ResultStore()
     structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=None)
-    scf = store.add_result(
+    scf = add_result(store,
         LoadedResult(_result("not-scf", "scf", produces_potential=True), atoms=Atoms("Fe"), potential_path=first, parsed_potential_version=FileVersion.capture(first)),
-        input_state_id=root,
-        input_parameters=object(),
-        directory="run",
+        root, input_parameters=object(), directory="run",
     )
     scf_state = scf.output_state_id
     assert scf_state is not None
@@ -116,28 +88,23 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
 
 
 def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path):
-    _application = QApplication.instance() or QApplication([])
     store = ResultStore()
     directory = str(tmp_path / "imported")
     potential = Path(directory) / "Fe.pot"
     potential.parent.mkdir()
     potential.write_text("potential")
-    imported_scf = store.add_result(
+    imported_scf = add_result(store,
         LoadedResult(_result("scf", "imported"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
-        imported=True, input_state_id=None,
-        input_parameters=object(),
-        directory=directory,
+        imported=True, input_parameters=object(), directory=directory,
     )
     state_id = imported_scf.output_state_id
     assert state_id is not None
     assert imported_scf.imported
     assert store.potential_source_result(state_id) is imported_scf
 
-    dos = store.add_result(
+    dos = add_result(store,
         LoadedResult(_result("dos", "native")),
-        input_state_id=state_id,
-        input_parameters=object(),
-        directory="new-run",
+        state_id, input_parameters=object(), directory="new-run",
     )
 
     widget = _widget()
@@ -157,11 +124,9 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
         Atoms("Fe"),
         potential_path=None,
     )
-    store.add_result(
+    add_result(store,
         LoadedResult(_result("dos", "visible")),
-        input_state_id=visible_state,
-        input_parameters=object(),
-        directory="visible-run",
+        visible_state, input_parameters=object(), directory="visible-run",
     )
 
     _set_store(widget, store)
@@ -187,11 +152,9 @@ def _import_scf_and_dos(
     imported = {}
 
     def add(task, name, potential):
-        return store.add_result(
+        return add_result(store,
             LoadedResult(_result(task, name), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
-            imported=True, input_state_id=None,
-            input_parameters=None,
-            directory=str(directory),
+            imported=True, directory=str(directory),
         )
 
     entries = [

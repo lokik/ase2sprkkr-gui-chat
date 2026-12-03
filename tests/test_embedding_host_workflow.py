@@ -14,11 +14,14 @@ from ase2sprkkr_gui.gui.flows import calculation, files, structures
 
 
 @pytest.mark.parametrize("source_kind", [
-    "python_bulk", "native_host", "geometry_cluster", "layered_geometry",
+    "python_bulk", "native_host", "geometry_cluster", "layered_geometry", "editor",
 ])
 def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, source_kind):
     source = bulk("Fe", "bcc", a=2.87, cubic=True)
     original_host = None
+    if source_kind == "editor":
+        from ase import Atoms
+        source = Atoms("Cu", cell=[2., 2., 2.], positions=[[0, 0, 0]], pbc=True)
     if source_kind == "native_host":
         original_host = SPRKKRAtoms.promote_ase_atoms(source).potential
     elif source_kind == "geometry_cluster":
@@ -39,11 +42,25 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
                         pbc=[True, True, name != "central"], atoms=source)
     controller = WorkspaceController(WorkspaceState(atoms=source))
     hosts = []
+    if source_kind == "editor":
+        revision = controller.structure_generation
+        with monkeypatch.context() as patch:
+            patch.setattr(embedding_dialog, "select_build_embedding_structure", lambda *a: None)
+            assert structures.build_embedding_structure(controller, None) is None
+        assert controller.atoms is source and controller.structure_generation == revision
 
     def accept_cluster(candidate, _parent):
         host, existing = embedding_source(candidate)
         assert isinstance(host, Potential)
         hosts.append(host)
+        if source_kind == "editor":
+            dialog = embedding_dialog.BuildEmbeddingDialog(candidate)
+            dialog.occupation.set_occupation({"Fe": 1.0})
+            dialog._assign_occupation()
+            assert len(dialog.draft.entries) == 1
+            dialog._accept()
+            assert dialog.result_atoms.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
+            return dialog.result_atoms
         draft = EmbeddingDraft(host, existing)
         draft.include([draft.center])
         return draft.to_atoms()
@@ -57,6 +74,17 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     assert result is controller.atoms
     assert controller.can_run_embedding()
     assert result.embedding_host is hosts[0]
+    if source_kind == "editor":
+        import numpy as np
+        assert controller.structure_kind() == "0d" and controller.can_calculate()
+        assert result.embedding_host.atoms is not source
+        np.testing.assert_allclose(result.embedding_host.atoms.positions, source.positions)
+        assert source.get_chemical_symbols() == ["Cu"]
+        revision = controller.structure_generation
+        with monkeypatch.context() as patch:
+            patch.setattr(embedding_dialog, "select_build_embedding_structure", lambda atoms, _parent: atoms)
+            assert structures.build_embedding_structure(controller, None) is None
+        assert controller.atoms is result and controller.structure_generation == revision
     if source_kind == "layered_geometry":
         assert set(hosts[0].atoms.regions) == {"left", "central", "right"}
         for name, region in source.regions.items():

@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
-from PyQt6.QtWidgets import QApplication
 
-from gui_test_support import display_result as _result
+from gui_test_support import display_result as _result, result_widget, set_result_store, add_result
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application import result_loading
@@ -19,7 +16,6 @@ from ase2sprkkr_gui.gui.application.result_presentation import (
 )
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
-from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
 
 
 def _make_two_scf_versions(controller, potential, tmp_path):
@@ -30,20 +26,16 @@ def _make_two_scf_versions(controller, potential, tmp_path):
     assert initial_state_id is not None
 
     potential.write_text("version one", encoding="utf-8")
-    scf1 = store.add_result(
+    scf1 = add_result(store,
         LoadedResult(_result("scf"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
-        input_state_id=initial_state_id,
-        input_parameters=None,
-        directory=str(tmp_path),
+        initial_state_id, directory=str(tmp_path),
     )
     assert scf1.output_state_id is not None
 
     potential.write_text("version two is deliberately longer", encoding="utf-8")
-    scf2 = store.add_result(
+    scf2 = add_result(store,
         LoadedResult(_result("scf"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
-        input_state_id=scf1.output_state_id,
-        input_parameters=None,
-        directory=str(tmp_path),
+        scf1.output_state_id, directory=str(tmp_path),
     )
     assert scf2.output_state_id is not None
     return scf1, scf2
@@ -68,14 +60,11 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
         lambda path, **_kwargs: loaded_atoms,
     )
 
-    application = QApplication.instance() or QApplication([])
-    widget = ResultActionsWidget(lambda _value, _action: None, show_values_without_actions=True)
+    widget = result_widget()
 
     def refresh():
-        widget.set_model(present_result_tree(
-            store, current_structure_id=controller.structure_id,
-            current_state_id=controller.state_id, selected_result_id=scf1.id,
-        ))
+        set_result_store(widget, store, structure_id=controller.structure_id,
+                         state_id=controller.state_id, selected_result_id=scf1.id)
 
     refresh()
     action = present_result_record(
@@ -111,12 +100,7 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     assert controller.structure_generation == generation_after
     assert store.structures == structures_before
 
-    dos = store.add_result(
-        LoadedResult(_result("dos")),
-        input_state_id=controller.state_id,
-        input_parameters=None,
-        directory=str(tmp_path),
-    )
+    dos = add_result(store, LoadedResult(_result("dos")), controller.state_id, directory=str(tmp_path))
     assert dos.input_state_id == scf2.output_state_id
     assert store.potential_source_result(dos.input_state_id) is scf2
 

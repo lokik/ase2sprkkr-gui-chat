@@ -4,7 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from pathlib import Path
 
-from gui_test_support import display_result as _ui_result
+from gui_test_support import display_result as _ui_result, result_widget as _widget, set_result_store as _set_store, add_result
 
 
 import pytest
@@ -66,31 +66,6 @@ def _record_result(task_name: str):
         produces_potential=False,
         output_values={},
         output_file=f"Fe_{task_name.upper()}.out",
-    )
-
-
-def _widget(*, show_values_without_actions=True):
-    return ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=show_values_without_actions,
-    )
-
-
-def _set_store(
-    widget: ResultActionsWidget,
-    store: ResultStore,
-    *,
-    structure_id: int | None,
-    state_id: int | None,
-    selected_result_id: int | None = None,
-) -> None:
-    widget.set_model(
-        present_result_tree(
-            store,
-            current_structure_id=structure_id,
-            current_state_id=state_id,
-            selected_result_id=selected_result_id,
-        )
     )
 
 
@@ -267,10 +242,7 @@ def test_result_offers_reuse_of_historical_structure_or_potential(tmp_path, same
     else:
         historical_state = root
         current_structure, current_state = store.new_structure_state(Atoms("Cu"), potential_path=str(p2))
-    record = store.add_result(
-        LoadedResult(_record_result("dos")), input_state_id=historical_state,
-        input_parameters=object(), directory=None,
-    )
+    record = add_result(store, LoadedResult(_record_result("dos")), historical_state, input_parameters=object())
     widget = _widget()
     _set_store(widget, store, structure_id=current_structure,
                state_id=current_state, selected_result_id=record.id)
@@ -292,10 +264,7 @@ def test_recompute_availability_is_independent_of_show_all_values():
     structure_id, state_id = store.new_structure_state(
         Atoms("Fe"), potential_path="Fe.pot"
     )
-    record = store.add_result(
-        LoadedResult(_record_result("dos")),
-        input_state_id=state_id, input_parameters=object(), directory=None,
-    )
+    record = add_result(store, LoadedResult(_record_result("dos")), state_id, input_parameters=object())
     widget = _widget(show_values_without_actions=False)
     _set_store(
         widget, store, structure_id=structure_id,
@@ -307,10 +276,7 @@ def test_recompute_availability_is_independent_of_show_all_values():
     assert widget._recompute_button.isVisible()
     assert widget._recompute_button.isEnabled()
     assert widget.show_all_values_checkbox.isVisible()
-    empty = store.add_result(
-        LoadedResult(EmptySpheresResult(found=7)),
-        input_state_id=state_id, input_parameters={"min_radius": 0.8}, directory=None,
-    )
+    empty = add_result(store, LoadedResult(EmptySpheresResult(found=7)), state_id, input_parameters={"min_radius": 0.8})
     _set_store(widget, store, structure_id=structure_id, state_id=state_id, selected_result_id=empty.id)
     application.processEvents()
     assert widget.selected_result_id == empty.id
@@ -328,18 +294,8 @@ def test_result_selector_groups_by_formula_and_switches_displayed_result():
     structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path="p0")
     older = _ui_result("scf", "old")
     newest = _ui_result("scf", "new")
-    older_record = store.add_result(
-        LoadedResult(older, atoms=Atoms("Fe"), potential_path=Path("pa")),
-        input_state_id=state_id,
-        input_parameters=None,
-        directory=None,
-    )
-    newest_record = store.add_result(
-        LoadedResult(newest, atoms=Atoms("Fe"), potential_path=Path("pb")),
-        input_state_id=state_id,
-        input_parameters=None,
-        directory=None,
-    )
+    older_record = add_result(store, LoadedResult(older, atoms=Atoms("Fe"), potential_path=Path("pa")), state_id)
+    newest_record = add_result(store, LoadedResult(newest, atoms=Atoms("Fe"), potential_path=Path("pb")), state_id)
     assert store.branch_id_for_result(older_record) != store.branch_id_for_result(newest_record)
     widget = _widget()
     _set_store(widget, store, structure_id=structure_id, state_id=state_id)

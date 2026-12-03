@@ -3,11 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-import os
 
 import numpy as np
 from ase import Atoms
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr.sprkkr.sprkkr_atoms import SPRKKRAtoms
 from gui_test_support import equivalent_iron_sites as _atoms
@@ -28,7 +26,6 @@ def _cluster():
 
 
 def _dialog(atoms=None, **kwargs):
-    _app = QApplication.instance() or QApplication([])
     return editor_module.StructureEditorDialog(
         _atoms() if atoms is None else atoms, **kwargs
     )
@@ -101,6 +98,7 @@ def test_embedded_page_edits_host_and_hides_shared_preview():
     assert dialog.scale_button.isEnabled()
     assert dialog.repeat_button.isEnabled()
     assert not dialog.rotate_button.isEnabled()
+    assert "mapping" in dialog.rotate_button.toolTip()
     assert all(not row.break_btn.isEnabled() for row in dialog._letter_widgets)
     assert dialog._embedded_editor is not None
     overview = dialog.overview
@@ -360,13 +358,6 @@ def test_newly_built_embedded_structure_adds_and_selects_page():
     assert dialog.tabs.tabText(1) == "Embedded"
     assert dialog._embedded_editor is not None
     editor_module.QDialog.reject(dialog)
-
-
-def test_0d_transform_rejects_unknown_site_mapping():
-    dialog = _dialog(_cluster())
-    assert not dialog.rotate_button.isEnabled()
-    assert "mapping" in dialog.rotate_button.toolTip()
-    dialog.close()
 
 
 def test_guided_edit_commits_accepted_result_once(monkeypatch):

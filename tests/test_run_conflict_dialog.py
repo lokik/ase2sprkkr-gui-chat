@@ -4,7 +4,6 @@ from __future__ import annotations
 import pytest
 from dataclasses import replace
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
 
 from ase import Atoms
@@ -21,6 +20,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import CalculationReque
 from ase2sprkkr_gui.gui.dialogs import run_calculation as calculation
 from ase2sprkkr_gui.gui.dialogs.run_conflict import SubmissionConflictDialog
 
+from gui_test_support import deferred_thread, shutdown_monitors
 
 def _conflict(tmp_path, *, count=1):
     manager = RunManager(RunStore(tmp_path / "history"))
@@ -316,7 +316,6 @@ def test_foreign_store_conflicts_select_independently(tmp_path, monkeypatch, sam
 def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatch, tmp_path):
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QWidget
-    from ase2sprkkr_gui.main import GuiApplication
 
     manager, conflict = _conflict(tmp_path)
     parent = QWidget()
@@ -324,14 +323,7 @@ def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatc
     window._execution_manager = manager
     calls = []
 
-    class DeferredThread:
-        def __init__(self, *, target, **_kwargs):
-            self.target = target
-
-        def start(self):
-            QTimer.singleShot(0, self.target)
-
-    window._background_thread_factory = DeferredThread
+    window._background_thread_factory = deferred_thread(lambda target: QTimer.singleShot(0, target))
     monkeypatch.setattr(window, "_return_to_setup", lambda: calls.append("setup"))
     monkeypatch.setattr(window, "_retry_after_conflict", lambda: calls.append("retry"))
     original_refresh = manager.refresh
@@ -341,16 +333,12 @@ def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatc
         return original_refresh(records)
 
     monkeypatch.setattr(manager, "refresh", refresh)
-    gui = SimpleNamespace(
-        persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: (window,)),
-        _workflow_window=parent,
-    )
 
     def resolve(dialog):
         dialog.refresh_button.click()
         assert window._background_operations
         assert calls == []
-        assert GuiApplication._stop_run_monitors_for_exit(gui)
+        assert shutdown_monitors([window], parent)
         assert calls == ["refresh"]
         assert dialog.result() == QDialog.DialogCode.Rejected
         assert not window._background_operations

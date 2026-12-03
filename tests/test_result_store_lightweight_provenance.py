@@ -12,6 +12,7 @@ from ase2sprkkr_gui.gui.application.result_loading import LoadedResult, Potentia
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
+from gui_test_support import add_result
 
 def _atoms() -> Atoms:
     atoms = Atoms("FeNi", positions=((0, 0, 0), (1, 1, 1)), cell=(3, 3, 3), pbc=True)
@@ -41,15 +42,15 @@ def test_historical_state_keeps_only_the_snapshot_or_potential_and_restores_stru
     assert not hasattr(backed, "atoms")
     assert backed.potential_version == version and version.available
     assert backed.structure_snapshot is None
-    file_result = store.add_result(
+    file_result = add_result(store,
         LoadedResult(SimpleNamespace(task_name="dos", produces_potential=False), potential_path=potential),
-        input_state_id=backed_id, input_parameters=None, directory=str(tmp_path),
+        backed_id, directory=str(tmp_path),
     )
 
     child = store.new_child_state(state_id, potential_path=None)
-    record = store.add_result(
+    record = add_result(store,
         LoadedResult(SimpleNamespace(task_name="dos", produces_potential=False, output_values={})),
-        input_state_id=child, input_parameters={}, directory=None,
+        child, input_parameters={},
     )
     controller.replace_structure(Atoms("Cu"))
     original.positions[:] = 9

@@ -48,13 +48,14 @@ class _Source:
 
         self.runner = Runner()
         return self.runner
-from gui_test_support import job
+from gui_test_support import job, deferred_thread, shutdown_monitors
 
 
 def _job():
     return job("0123456789abcdef0123456789abcdef", directory="/tmp/calc", attachable=True)
 
 
+@pytest.mark.parametrize("observation_only", [False, True])
 def test_generic_monitor_has_cancellation_state_before_worker_start(observation_only):
     app = QApplication.instance()
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False, observation_only=observation_only)
@@ -514,21 +515,11 @@ def test_monitor_close_and_exit_wait_for_pending_refresh(_qt_application, action
     from PyQt6.QtCore import QCoreApplication, QEvent, QTimer
     from PyQt6.QtWidgets import QWidget
     from PyQt6 import sip
-    from ase2sprkkr_gui.main import GuiApplication
 
     pending = []
-    class DeferredThread:
-        def __init__(self, *, target, **_kwargs):
-            self.target = target
-
-        def start(self):
-            if action == "close":
-                pending.append(self.target)
-            else:
-                QTimer.singleShot(0, self.target)
-
+    schedule = pending.append if action == "close" else lambda target: QTimer.singleShot(0, target)
     parent = QWidget()
-    window = RunMonitorWindow(lambda _: object(), autostart=False, background_thread_factory=DeferredThread)
+    window = RunMonitorWindow(lambda _: object(), autostart=False, background_thread_factory=deferred_thread(schedule))
 
     def refresh():
         if action == "failed-exit":
@@ -553,11 +544,7 @@ def test_monitor_close_and_exit_wait_for_pending_refresh(_qt_application, action
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         assert sip.isdeleted(window)
     else:
-        gui = SimpleNamespace(
-            persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: (window,)),
-            _workflow_window=parent,
-        )
-        assert GuiApplication._stop_run_monitors_for_exit(gui)
+        assert shutdown_monitors([window], parent)
         assert received == ["Refresh failed: status request cancelled" if action == "failed-exit" else "Finished / Finalizing"]
         window._on_refresh()
         assert not window._background_operations
@@ -569,12 +556,6 @@ def test_failed_stop_uses_monitor_operation_and_can_be_retried(_qt_application):
     pending = []
     calls = []
 
-    class DeferredThread:
-        def __init__(self, *, target, **_kwargs):
-            self.target = target
-        def start(self):
-            pending.append(self.target)
-
     class Runner:
         detached = False
         def cancel(self):
@@ -583,7 +564,7 @@ def test_failed_stop_uses_monitor_operation_and_can_be_retried(_qt_application):
                 raise OSError("connection lost")
 
     window = RunMonitorWindow(lambda _: object(), autostart=False,
-                              background_thread_factory=DeferredThread)
+                              background_thread_factory=deferred_thread(pending.append))
     window._cancellation.register(Runner())
     window._thread = SimpleNamespace(isRunning=lambda: True)
     window._stop_btn.click()

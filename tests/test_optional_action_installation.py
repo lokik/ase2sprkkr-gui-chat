@@ -1,14 +1,11 @@
 """User confirmation is required before any optional package installation."""
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs import object_view
 from ase2sprkkr_gui.gui.dialogs.structures import element_selector
@@ -19,7 +16,6 @@ from ase2sprkkr_gui.gui.dialogs.structures import element_selector
     ("internal_broken", ["plot"]),
 ])
 def test_plot_installs_only_for_recognized_missing_module(monkeypatch, module, expected):
-    app = QApplication.instance() or QApplication([])
     calls, errors = [], []
 
     class Plottable:
@@ -39,7 +35,6 @@ def test_plot_installs_only_for_recognized_missing_module(monkeypatch, module, e
 
 @pytest.mark.parametrize("outcome", ["success", "retry", "cancel"])
 def test_nexus_export_uses_selected_destination_without_reopening_dialog(monkeypatch, tmp_path, outcome):
-    app = QApplication.instance() or QApplication([])
     destination = str(tmp_path / "chosen.nxs")
     selections, calls, installations, errors = [], [], [], []
 

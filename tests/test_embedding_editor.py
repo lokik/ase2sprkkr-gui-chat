@@ -98,46 +98,6 @@ def test_snapshot_restores_embedded_occupations_positions_and_host_reference():
     assert EmbeddingDraft(parent, restored).center == selected
 
 
-def test_flow_acceptance_creates_cluster_with_native_host(
-    monkeypatch,
-):
-    parent = host()
-    controller = WorkspaceController(WorkspaceState(atoms=parent, input_parameters=object()))
-    revision = controller.structure_generation
-    selector = "ase2sprkkr_gui.gui.dialogs.structures.embedding.select_build_embedding_structure"
-    monkeypatch.setattr(selector, lambda *args: None)
-    assert structure_flows.build_embedding_structure(controller, None) is None
-    assert controller.atoms is parent
-    assert controller.structure_generation == revision
-
-    def accept_cluster(candidate, _parent):
-        dialog = BuildEmbeddingDialog(candidate)
-        dialog.occupation.set_occupation({"Fe": 1.0})
-        dialog._assign_occupation()
-        assert len(dialog.draft.entries) == 1
-        dialog._accept()
-        assert dialog.result_atoms.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
-        return dialog.result_atoms
-
-    monkeypatch.setattr(
-        selector, accept_cluster,
-    )
-    result = structure_flows.build_embedding_structure(controller, None)
-    assert result is controller.atoms
-    assert result.embedding_host.atoms is not parent
-    np.testing.assert_allclose(result.embedding_host.atoms.positions, parent.positions)
-    assert controller.structure_kind() == "0d"
-    assert controller.can_run_embedding()
-    assert controller.can_calculate()
-    assert parent.get_chemical_symbols() == ["Cu"]
-
-    revision = controller.structure_generation
-    monkeypatch.setattr(selector, lambda source, _parent: source)
-    assert structure_flows.build_embedding_structure(controller, None) is None
-    assert controller.atoms is result
-    assert controller.structure_generation == revision
-
-
 @pytest.mark.parametrize("native_host", [False, True])
 def test_embedded_structure_saves_cluster_and_host(monkeypatch, tmp_path, native_host):
     from ase2sprkkr import Potential

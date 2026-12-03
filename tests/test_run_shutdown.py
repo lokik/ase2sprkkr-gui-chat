@@ -10,15 +10,8 @@ import pytest
 from PyQt6.QtCore import QThread, QTimer
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
-from ase2sprkkr_gui.main import GuiApplication
 
-
-def _application(monitors, parent):
-    return SimpleNamespace(
-        persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: tuple(monitors)),
-        _workflow_window=parent,
-    )
-
+from gui_test_support import shutdown_monitors
 
 def test_shutdown_waits_for_owned_monitor_completion_without_blocking_qt(monkeypatch):
     from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow, RunMonitorWorker
@@ -44,7 +37,7 @@ def test_shutdown_waits_for_owned_monitor_completion_without_blocking_qt(monkeyp
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
     QTimer.singleShot(0, release.set)
     try:
-        assert GuiApplication._stop_run_monitors_for_exit(_application(monitors, parent))
+        assert shutdown_monitors(monitors, parent)
         assert delivered == [True, True]
         assert not warnings
     finally:
@@ -64,17 +57,16 @@ def test_exit_does_not_stop_monitors_before_confirmation(monkeypatch):
         request_shutdown=lambda: (stopped.append(True) or ()),
     )
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
-    gui = _application([monitor], parent)
-    assert not GuiApplication._stop_run_monitors_for_exit(gui)
+    assert not shutdown_monitors([monitor], parent)
     assert warnings and not stopped
     monitor.shutdown_blocked = False
     monitor.active_thread = object()
     monitor.shutdown_cancels_job = True
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
-    assert not GuiApplication._stop_run_monitors_for_exit(gui)
+    assert not shutdown_monitors([monitor], parent)
     assert not stopped
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
-    assert GuiApplication._stop_run_monitors_for_exit(gui)
+    assert shutdown_monitors([monitor], parent)
     assert stopped == [True]
     parent.close()
 
@@ -108,16 +100,14 @@ def test_aborted_exit_restores_monitor_refresh(monkeypatch):
     watchdog.timeout.connect(pending.set)
     watchdog.start(2000)
     try:
-        assert not GuiApplication._stop_run_monitors_for_exit(
-            _application([idle, active], parent)
-        )
+        assert not shutdown_monitors([idle, active], parent)
         assert not pending.is_set()
         assert len(prompts) == 1
         assert idle._refresh_btn.isEnabled()
         assert active._refresh_btn.isEnabled()
         assert active._cancellation.requested
         with pytest.raises(SystemExit) as exc:
-            GuiApplication._stop_run_monitors_for_exit(_application([idle, active], parent))
+            shutdown_monitors([idle, active], parent)
         assert exc.value.code == 1
         assert len(prompts) == 2 and not pending.is_set()
     finally:
