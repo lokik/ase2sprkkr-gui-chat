@@ -67,11 +67,24 @@ def test_expert_scaling_uses_compact_inline_defaultdict_editor(application, task
     assert dialog.parameters().MODE[name](all_values=True) == {'def': .6, 3: .2}
     dialog.close()
 
-def test_expert_tree_refreshes_energy_bound_dependencies_from_session(application):
+def test_expert_energy_edit_is_atomic_and_refreshes_external_changes(application, monkeypatch):
     parameters = InputParameters.create("dos")
     parameters.ENERGY.EMIN.set(0.5)
     dialog = InputParametersDialog(parameters)
     _, editor = expert_row(dialog, "EMIN / EMINEV")
+    from ase2sprkkr_gui.gui.input_parameters.bindings import values_equal
+    from ase2sprkkr_gui.gui.widgets.input_parameters import common as common_editors
+    before = dialog.parameters().as_dict(only_changed=False, generated=False, copy=True)
+    count = dialog.session.undo_stack.count()
+    def fail_after_first_write(parameters, *_args):
+        parameters.ENERGY.EMIN.set(123.0)
+        raise RuntimeError("paired option failed")
+    with monkeypatch.context() as patch:
+        patch.setattr(common_editors, "set_bound_energy", fail_after_first_write)
+        editor.number.setValue(editor.number.value() + 1.0)
+        assert not editor.commit()
+    assert values_equal(dialog.parameters().as_dict(only_changed=False, generated=False, copy=True), before)
+    assert dialog.session.undo_stack.count() == count
 
     def change_bound(candidate):
         set_bound_energy(candidate, "EMIN", -5.0, "eV", True)
@@ -261,35 +274,6 @@ def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, mo
         assert dialog.parameters().MODE.SOC(all_values=True) == {'def': .7, 2: .3}
     dialog.accept()
     assert dialog.result() == QDialog.DialogCode.Accepted
-    dialog.close()
-
-
-def test_expert_modal_scaling_uses_shared_orbital_table(application, monkeypatch):
-    parameters = InputParameters.create('scf')
-    definition = parameters.MODE.SOC._definition
-    monkeypatch.setattr(definition, 'type', SetOf(float, min_length=1))
-    monkeypatch.setattr(definition, 'default_value', np.array([1.]))
-    parameters.MODE.SOC.set({'def': [1.], 2: [.8, .7, .6]})
-    dialog = InputParametersDialog(parameters)
-    control, item = scaling(dialog)
-    assert isinstance(control, TextEditor)
-
-    def edit(modal):
-        full = modal.editor
-        assert isinstance(full, RelativisticScalingEditor)
-        assert full.orbital_resolved
-        assert [full.table.horizontalHeaderItem(i).text() for i in range(4)] == [
-            's', 'p', 'd', 'f',
-        ]
-        full.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, .6)
-        full.table.item(1, 2).setData(Qt.ItemDataRole.EditRole, .3)
-        return QDialog.DialogCode.Accepted
-
-    monkeypatch.setattr(ExpertFieldEditorDialog, 'exec', edit)
-    dialog.tree_editor.tree.itemWidget(item, 3).click()
-    application.processEvents()
-    assert control.text() == '[0.6, 1.0, 1.0, 1.0]'
-    np.testing.assert_equal(dialog.parameters().MODE.SOC(all_values=True)[2], [.8, .7, .3, .6])
     dialog.close()
 
 

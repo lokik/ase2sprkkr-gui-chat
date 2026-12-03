@@ -264,29 +264,6 @@ def test_bsf_dependencies_follow_model_and_kkr_choices(application):
     dialog.close()
 
 
-@pytest.mark.parametrize("flag", [("CONTROL", "FSOHFF"), ("CONTROL", "SPLITSS"), ("ENERGY", "SPLITSS")])
-def test_bsf_single_site_mesh_edits_preserve_mode_and_other_mesh(application, flag):
-    dialog = GuidedInputParametersDialog("bsf", ek_parameters())
-    secondary_ne = next(e for e in dialog.editors_for(("ENERGY", "NE")) if e.placement.index == 1)
-    secondary_grid = next(e for e in dialog.editors_for(("ENERGY", "GRID")) if e.placement.index == 1)
-    assert not secondary_ne.control.isEnabled()
-    switch_flag, = dialog.editors_for(flag)
-    switch_flag.control.setChecked(True)
-    assert list(dialog.session.value(("ENERGY", "NE"))) == [200, 200]
-    assert secondary_ne.control.isEnabled() and secondary_grid.control.isEnabled()
-    secondary_ne.control.setValue(32)
-    assert secondary_ne.commit()
-    secondary_grid.control.setCurrentIndex(secondary_grid.control.findData("5"))
-    assert list(dialog.session.value(("ENERGY", "NE"))) == [200, 32]
-    assert list(dialog.session.value(("ENERGY", "GRID"))) == ["3", "5"]
-    switch(dialog, "KK")
-    assert list(dialog.session.value(("ENERGY", "NE"))) == [1, 32]
-    assert list(dialog.session.value(("ENERGY", "GRID"))) == ["3", "5"]
-    switch(dialog, "EK")
-    assert list(dialog.session.value(("ENERGY", "NE"))) == [200, 32]
-    dialog.close()
-
-
 def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLineEdit

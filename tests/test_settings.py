@@ -157,12 +157,13 @@ def test_settings_do_not_rewrite_profiles_without_accepted_changes(tmp_path, can
     dialog.close()
 
 
-@pytest.mark.parametrize("yaml_error", [False, True])
-def test_settings_profile_save_error_keeps_dialog_open(tmp_path, monkeypatch, yaml_error):
+@pytest.mark.parametrize("shell, yaml_error", [("settings", False), ("settings", True), ("profiles", True)])
+def test_profile_save_error_keeps_dialog_open(tmp_path, monkeypatch, shell, yaml_error):
     from ruamel.yaml.error import YAMLError
     from PyQt6.QtWidgets import QDialog, QMessageBox
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
+    from ase2sprkkr_gui.gui.dialogs.profiles import ProfilesDialog
     error = YAMLError("invalid YAML document") if yaml_error else OSError("profiles are read-only")
 
     class FailingStore(_FakeProfileStore):
@@ -171,11 +172,17 @@ def test_settings_profile_save_error_keeps_dialog_open(tmp_path, monkeypatch, ya
 
     messages = []
     monkeypatch.setattr(QMessageBox, "critical", lambda _parent, title, message: messages.append((title, message)))
-    dialog = SettingsDialog(ApplicationSettings(tmp_path / "settings.json"), profile_store=FailingStore())
-    dialog.run_configurations_page.form.executable_dir.setText("/opt/test")
+    store = FailingStore()
+    if shell == "settings":
+        dialog = SettingsDialog(ApplicationSettings(tmp_path / "settings.json"), profile_store=store)
+        form = dialog.run_configurations_page.form
+    else:
+        dialog = ProfilesDialog(store=store)
+        form = dialog.form
+    form.executable_dir.setText("/opt/test")
     dialog.accept()
     assert dialog.result() == QDialog.DialogCode.Rejected
-    assert messages == [("Cannot Save Run Configurations", str(error))]
+    assert messages == [("Cannot Save Run Configurations" if shell == "settings" else "Cannot Save Profiles", str(error))]
     dialog.close()
 
 
