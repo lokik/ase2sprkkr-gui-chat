@@ -162,10 +162,6 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown(tmp_path)
     checkbox.setChecked(True)
     assert widget._row_count == len(with_extra)
     assert widget._current_presentation is initial
-    checkbox.setChecked(False)
-    assert widget._row_count == len(already_visible)
-    assert widget._current_presentation is initial
-    checkbox.setChecked(True)
     widget.set_result(ResultPresentation(result_id=1, values=already_visible))
     assert not checkbox.isEnabled()
     assert checkbox.isChecked()  # Preserve the preference between results.
@@ -173,6 +169,10 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown(tmp_path)
     widget.set_result(ResultPresentation(result_id=2, values=with_extra))
     assert checkbox.isEnabled()
     assert widget._row_count == len(with_extra)
+    initial = widget._current_presentation
+    checkbox.setChecked(False)
+    assert widget._row_count == len(already_visible)
+    assert widget._current_presentation is initial
     widget.set_result(None)
     assert not checkbox.isEnabled()
     widget.set_status("Parsing a different output…")

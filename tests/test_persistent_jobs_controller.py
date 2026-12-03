@@ -393,6 +393,9 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         assert all(dialog.file_table.topLevelItem(i).checkState(0) == Qt.CheckState.Checked for i in range(26))
         assert _selected_paths(dialog, shared=True) == (str(shared),)
         assert "WARNING" in dialog.selection_summary.text()
+        dialog.select_unshared_button.click()
+        assert set(_selected_paths(dialog)) == {str(own), *map(str, extras)}
+        assert _selected_paths(dialog, shared=True) == ()
         dialog.select_none_button.click()
         assert _selected_paths(dialog) == ()
         dialog._confirm_selection()
@@ -402,18 +405,14 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     view.forgetRequested.emit(job.id)
     assert calls == [(job.id, {"force": False})]
 
-    def prompt_select_unshared(dialog):
-        dialog.select_unshared_button.click()
-        assert set(_selected_paths(dialog)) == {str(own), *map(str, extras)}
-        assert _selected_paths(dialog, shared=True) == ()
-        dialog.select_none_button.click()
+    def prompt_select_one(dialog):
         dialog.file_table.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
         assert _selected_paths(dialog) == (str(own),)
         assert dialog.confirm_button.text() == "Delete run record and 1 file(s)"
         dialog._confirm_selection()
         return dialog.result()
 
-    monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_select_unshared)
+    monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_select_one)
     view.forgetRequested.emit(job.id)
     assert calls[-1] == (
         job.id, {

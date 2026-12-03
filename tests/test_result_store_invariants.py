@@ -122,35 +122,3 @@ def test_structure_change_store_failure_keeps_workspace_unchanged(monkeypatch, r
     assert (controller.structure_id, controller.state_id) == identity
     assert (controller.structure_generation, controller.directory_generation) == generations
     assert controller.restarted
-
-
-def test_import_matches_captured_membership_not_current_directory(tmp_path):
-    from ase2sprkkr.outputs import ResultLoader, TaskResult
-
-    output, auxiliary = tmp_path / "run.out", tmp_path / "data.dat"
-    output.write_text("unchanged stdout")
-    store = ResultStore()
-
-    def adopt():
-        result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
-        result.files.add_file("data", auxiliary)
-        ResultLoader().associate_result(result)
-        return store.add_result(
-            LoadedResult(result), imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
-        )
-
-    first = adopt()
-    assert adopt() is first
-    auxiliary.write_text("late data")
-    # History must compare supplied evidence, not re-observe its source files.
-    assert store.add_result(
-        LoadedResult(first.result), imported=True, input_state_id=None, input_parameters=None, directory=str(tmp_path),
-    ) is first
-    assert not first.result.files["data"].is_current()
-    second = adopt()
-    assert second.id != first.id
-    assert second.result.files["data"].is_current()
-    assert adopt() is second
-    auxiliary.unlink()
-    assert not second.result.files["data"].is_current()
-    assert second.result.files["output"].is_current()

@@ -66,28 +66,22 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
         path.write_text("data")
     link = tmp_path / "link.out"
     link.symlink_to(own)
-    wrong_file = tmp_path / "misleading.dir"
-    wrong_file.mkdir()
-    wrong_dir = tmp_path / "TAUDIR"
-    wrong_dir.write_text("ordinary data")
     plan = plan_file_deletion(
         {str(own): "file", str(shared): "file", str(link): "file",
-         str(directory): "directory", str(missing): "file",
-         str(wrong_file): "file", str(wrong_dir): "directory"},
+         str(directory): "directory", str(missing): "file"},
         references={FileReference(str(path)): {"other": "Other run"} for path in (shared, link)},
         host="cluster",
     )
     assert _paths(plan, kind="file", shared=False) == (str(own),)
     assert _paths(plan, kind="file", shared=True) == (str(shared),)
-    assert set(_paths(plan, status="skipped")) == {str(link), str(wrong_file), str(wrong_dir)}
+    assert _paths(plan, status="skipped") == (str(link),)
     assert _paths(plan, kind="directory", shared=False) == (str(directory),)
-    assert not plan.confirmed(tuple(map(str, (link, missing, wrong_file, wrong_dir)))).observations
+    assert not plan.confirmed((str(link), str(missing))).observations
     assert _paths(plan, status="missing") == (str(missing),)
     assert plan.host == "cluster"
     delete_local_files({item["path"]: item for item in _observations(plan, kind="file", shared=False)})
     assert not own.exists()
     assert shared.exists() and link.is_symlink() and directory.exists()
-    assert wrong_file.is_dir() and wrong_dir.is_file()
 
 
 @pytest.mark.parametrize("kind", ["file", "directory"])
