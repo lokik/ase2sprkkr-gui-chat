@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from ase2sprkkr import SPRKKR
 from kkrunner.backends.contracts import SubmissionNotStarted
-from kkrunner.runs import MpiNotFoundWarning, RunRecord, RunFileState
+from kkrunner.runs import MpiNotFoundWarning, RunRecord, RunState
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     Cancellation,
@@ -131,7 +131,7 @@ class SprkkrExecution:
             return
         # A rejected reservation has an in-memory NEW record, but was never
         # inserted into the store. Do not bind the monitor to that attempt.
-        if record.file_state == RunFileState.NEW:
+        if record.store is None and record.state == RunState.NEW and not record.file_state.is_terminal:
             return
         try:
             callback(record)

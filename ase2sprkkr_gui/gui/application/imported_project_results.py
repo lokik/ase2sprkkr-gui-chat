@@ -9,7 +9,7 @@ from pathlib import Path
 
 from kkrunner.files import FileManifest
 
-from kkrunner.support.durability import durable_mkdir, durable_write_json
+from kkrunner.support.durability import durable_write_json
 from kkrunner.support.file_locks import FileLock
 
 
@@ -86,6 +86,5 @@ def remove_reference(projects, key: str) -> None:
 
 def _save_assignments(projects, mapping) -> None:
     path = assignment_path(projects)
-    durable_mkdir(path.parent, parents=True, exist_ok=True)
     durable_write_json(path, {key: {'project_id': project, 'files': asdict(files)}
-                              for key, (project, files) in mapping.items()}, mode=0o600, indent=2)
+                              for key, (project, files) in mapping.items()}, indent=2)

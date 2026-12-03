@@ -68,7 +68,7 @@ def test_preparation_preserves_native_dataset_paths(tmp_path, prefix, operation)
         runner = execution._create_runner(execution._calculator())
         try:
             output_path = expected.with_name(f"{expected.name}_SCF.out")
-            assert Path(runner.spec.output_file.name) == output_path
+            assert Path(runner.spec.files.outputs.stdout.local_path) == output_path
             assert output_path.is_file()
         finally:
             runner.close()

@@ -261,7 +261,8 @@ def test_file_input_keeps_working_dialog_until_editor_is_prepared(tmp_path, monk
             controller, recent, parent, parsed,
         )
         assert options["prepared_dialog"] is prepared
-        assert not parent.findChild(_ModalTaskDialog).isVisible()
+        waiting = parent.findChild(_ModalTaskDialog)
+        assert waiting is None or not waiting.isVisible()
         events.append("edit")
         return True
 

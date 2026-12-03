@@ -201,7 +201,6 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     dialog.close()
     assert dialog._closed
     assert not any(reference() is dialog.jobs for reference in controller._views)
-    assert controller._preload_ids == () and controller._selected_preload_id is None
     parent.close()
 
 

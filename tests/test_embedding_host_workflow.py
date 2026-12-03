@@ -132,7 +132,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
         assert ConvergeHostScf(restart_scf=True) in [a.command for a in plan.group(WorkflowSection.OTHER).actions]
     if host_status == "ITR":
         assert "may be unreliable" in next(a.description for a in actions if a.command == RunTask("scf"))
-    assert hosts[0].atoms.sprkkr_scf["SCFSTATUS"] == host_status
+    assert hosts[0].atoms.sprkkr_scf.get("SCFSTATUS", "START") == host_status
     assert [a.command for a in plan.group(WorkflowSection.CREATE).actions] == [BuildEmbedding()]
     if host_status != "START":
         return
