@@ -195,6 +195,8 @@ def test_shared_monitor_registry_handles_attachment_and_download_retry(monkeypat
         controller.register_launch_job(job.id, competing)
     controller.open_monitor_window(job.id)
     assert monitor_window.raise_calls == 2 and competing.show_calls == 0
+    competing.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     changes = []
     for bound in (first, second):
         bound.membershipChanged.connect(lambda: changes.append(True))
@@ -259,6 +261,8 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     with pytest.raises(ValueError, match="another monitor window"):
         controller.register_launch_job(job.id, competing)
     assert competing.show_calls == 0
+    competing.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     updates.clear()
     original_reload = source.job_changed
 
