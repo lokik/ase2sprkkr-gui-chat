@@ -130,7 +130,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
 
     monkeypatch.setattr(calculation_flow, "_select_profile", select)
     recent = RecentFiles(tmp_path / "recent.json")
-    override = controller.create_calculation_request() if retry or edit_timing == "override" else None
+    override = controller.create_calculation_request() if edit_timing in ("retry_rejected", "override") else None
     generation = controller.input_parameters_generation
     if edit_timing == "retry_rejected":
         with monkeypatch.context() as patch:
@@ -162,8 +162,9 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
         launched["on_back_to_setup"]()
         assert len(selected) == 2
         assert len(launches) == (2 if edit_timing == "retry" else 1)
-        assert override.input_parameters.CONTROL.DATASET() == parameters.CONTROL.DATASET() == "dos"
-        assert override.input_parameters.CONTROL.ADSI() == parameters.CONTROL.ADSI() == "SCF"
+        original = override.input_parameters if override is not None else selected[0]["input_parameters"]
+        assert original.CONTROL.DATASET() == parameters.CONTROL.DATASET() == "dos"
+        assert original.CONTROL.ADSI() == parameters.CONTROL.ADSI() == "SCF"
         if edit_timing == "retry_rejected":
             assert controller.input_parameters is parameters
             assert controller.input_parameters_generation == generation
