@@ -37,16 +37,19 @@ def test_structure_flow_loads_potential_and_document_metadata(tmp_path, monkeypa
     assert history.paths("structure") == (str(path),)
 
 
-def test_loading_nonpotential_structure_replaces_old_source_and_is_clean_until_edited(tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind", ["structure", "input"])
+def test_file_flow_publishes_changes_before_modal_close(tmp_path, monkeypatch, kind):
     from ase2sprkkr_gui.gui.flows import structure_candidates
 
+    original_parameters, parsed_parameters = object(), object()
     atoms = Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True)
-    path = tmp_path / "Cu.xyz"
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe"), potential_path="Fe.pot"))
+    path = tmp_path / ("Cu.xyz" if kind == "structure" else "Fe.inp")
+    controller = WorkspaceController(WorkspaceState(
+        atoms=Atoms("Fe"), potential_path="Fe.pot" if kind == "structure" else None,
+        input_parameters=original_parameters, directory="original",
+    ))
     history = RecentFiles(tmp_path / "recent.json")
     events = []
-    monkeypatch.setattr(file_flows, "ase_read", lambda _path: atoms)
-    controller.structureChanged.connect(lambda _atoms: events.append("structure"))
     history.changed.connect(lambda: events.append("actions"))
 
     def modal(_parent, operation, *, on_success, **_kwargs):
@@ -54,58 +57,34 @@ def test_loading_nonpotential_structure_replaces_old_source_and_is_clean_until_e
         events.append("working closed")
         return prepared
 
-    monkeypatch.setattr(structure_candidates, "run_modal_task", modal)
-    assert file_flows.load_structure(controller, history, path, object())
-    assert events == ["structure", "actions", "working closed"]
-    assert controller.atoms is atoms and controller.potential_path is None
-    assert not controller.has_unsaved_structure
-    controller.apply_structure_edit(lambda original: original.repeat((2, 1, 1)),
-                                    expected_structure_generation=controller.structure_generation)
-    assert controller.has_unsaved_structure
+    if kind == "structure":
+        monkeypatch.setattr(file_flows, "ase_read", lambda _path: atoms)
+        controller.structureChanged.connect(lambda _atoms: events.append("structure"))
+        monkeypatch.setattr(structure_candidates, "run_modal_task", modal)
+        assert file_flows.load_structure(controller, history, path, object())
+        assert events == ["structure", "actions", "working closed"]
+        assert controller.atoms is atoms and controller.potential_path is None
+        assert not controller.has_unsaved_structure
+        assert controller.input_parameters is original_parameters
+        controller.apply_structure_edit(lambda original: original.repeat((2, 1, 1)),
+                                        expected_structure_generation=controller.structure_generation)
+        assert controller.has_unsaved_structure
+    else:
+        controller.inputParametersChanged.connect(lambda _params: events.append("input"))
+        monkeypatch.setattr(file_flows, "run_modal_task", modal)
 
+        def parse(_path):
+            controller.replace_structure(atoms)
+            return parsed_parameters
 
-def test_input_flow_keeps_independent_structure_change(tmp_path, monkeypatch):
-    path = tmp_path / "Fe.inp"
-    original_parameters = object()
-    parsed_parameters = object()
-    replacement_atoms = Atoms("Cu")
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=original_parameters,
-            directory="original",
-        )
-    )
-    history = RecentFiles(tmp_path / "recent.json")
-    events = []
-    controller.inputParametersChanged.connect(lambda _params: events.append("parameters"))
-    history.changed.connect(lambda: events.append("actions"))
-
-    def modal(_parent, operation, *, on_success, **_kwargs):
-        prepared = on_success(operation())
-        events.append("working closed")
-        return prepared
-
-    monkeypatch.setattr(file_flows, "run_modal_task", modal)
-
-    def parse(_path):
-        controller.replace_structure(replacement_atoms)
-        return parsed_parameters
-
-    monkeypatch.setattr(file_flows.InputParameters, "from_file", staticmethod(parse))
-    monkeypatch.setattr(
-        file_flows,
-        "document_change_applied",
-        lambda _parent, change: change is DocumentChange.APPLIED,
-    )
-
-    assert file_flows.load_input_parameters(controller, history, path, object())
-    assert controller.atoms is replacement_atoms
-    assert controller.input_parameters is parsed_parameters
+        monkeypatch.setattr(file_flows.InputParameters, "from_file", staticmethod(parse))
+        monkeypatch.setattr(file_flows, "document_change_applied",
+                            lambda _parent, change: change is DocumentChange.APPLIED)
+        assert file_flows.load_input_parameters(controller, history, path, object())
+        assert controller.atoms is atoms and controller.input_parameters is parsed_parameters
+        assert events == ["input", "actions", "working closed"]
     assert controller.directory == str(tmp_path.resolve())
-    assert history.paths("input") == (str(path),)
-    assert events == ["parameters", "actions", "working closed"]
-
+    assert history.paths(kind) == (str(path),)
 
 
 def test_file_chooser_and_recent_use_same_structure_loader(tmp_path, monkeypatch):

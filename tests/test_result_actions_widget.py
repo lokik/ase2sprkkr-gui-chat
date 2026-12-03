@@ -148,7 +148,7 @@ def test_results_toolbar_actions_without_selection(assignment_controls):
     widget.close()
 
 
-def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
+def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown(tmp_path):
     widget = _widget(show_values_without_actions=False)
     checkbox = widget.show_all_values_checkbox
     assert not checkbox.isEnabled()
@@ -162,10 +162,15 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
             **kwargs,
         )
 
-    already_visible = (
-        value("action", actions=("open",)),
-        value("notice", always_visible=True),
-    )
+    result = TaskResult(None, None, tmp_path, task_name="DOS")
+    missing = result.files.add_file("auxiliary", "missing/Fe.pot_new")
+    assert missing.actions() == ()
+    widget.set_result(present_result(result))
+    assert widget._row_count == 1
+    assert widget._grid.itemAtPosition(0, 0).widget().text() == missing.display_name
+    assert not checkbox.isEnabled()
+
+    already_visible = (value("action", actions=("open",)), value("notice", always_visible=True))
     widget.set_result(ResultPresentation(result_id=1, values=already_visible))
     assert widget._row_count == len(already_visible)
     assert not checkbox.isEnabled()
@@ -312,18 +317,6 @@ def test_recompute_availability_is_independent_of_show_all_values():
     assert widget._grid.itemAtPosition(0, 2).widget().toolTip() == "7"
     assert widget._recompute_button.isVisible() and not widget._recompute_button.isEnabled()
     assert widget.show_all_values_checkbox.isVisible()
-    widget.close()
-
-
-def test_file_without_available_actions_is_still_shown_in_main_result_list(tmp_path):
-    result = TaskResult(None, None, tmp_path, task_name="DOS")
-    missing = result.files.add_file("auxiliary", "missing/Fe.pot_new")
-    assert missing.actions() == ()
-    widget = _widget(show_values_without_actions=False)
-    widget.set_result(present_result(result))
-    assert widget._row_count == 1
-    assert widget._grid.itemAtPosition(0, 0).widget().text() == missing.display_name
-    assert not widget.show_all_values_checkbox.isEnabled()
     widget.close()
 
 

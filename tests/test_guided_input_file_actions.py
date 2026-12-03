@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+import pytest
 from ase import Atoms
 from ase2sprkkr import InputParameters
 from PyQt6.QtWidgets import QApplication
@@ -80,7 +81,8 @@ def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_pat
     dialog.close()
 
 
-def test_save_input_uses_native_serializer_and_cancel_is_noop(monkeypatch, tmp_path):
+@pytest.mark.parametrize("workspace", [False, True])
+def test_save_input_uses_native_serializer_and_cancel_is_noop(monkeypatch, tmp_path, workspace):
     parameters = InputParameters.create("scf")
     directory = tmp_path / "calculations" / "run"
     directory.mkdir(parents=True)
@@ -92,13 +94,24 @@ def test_save_input_uses_native_serializer_and_cancel_is_noop(monkeypatch, tmp_p
         lambda *_args, **_kwargs: (str(path), ""),
     )
     atoms = Atoms("Fe", cell=(3, 3, 3), pbc=(True, True, False))
-    assert input_flows.choose_and_save_input_parameters(
-        parameters, None, atoms=atoms, directory=directory,
-    )
+    if workspace:
+        from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
+        from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
+        from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
+        from ase2sprkkr_gui.gui.flows import files as workspace_files
+
+        controller = WorkspaceController(WorkspaceState(input_parameters=parameters, directory=str(directory)))
+        recent = RecentFiles(tmp_path / "recent.json")
+        assert workspace_files.save_input_parameters(controller, recent, None)
+        assert not controller.has_unsaved_input_parameters
+        assert parameters.directory is None
+        assert InputParameters.from_file(path).CONTROL.POTFIL() == "input.pot"
+    else:
+        assert input_flows.choose_and_save_input_parameters(parameters, None, atoms=atoms, directory=directory)
     saved = path.read_text()
     assert "POTFIL=input.pot" in saved
-    assert "NKTAB2D" in saved
-    assert "KKRMODE=TB" in saved
+    if not workspace:
+        assert "NKTAB2D" in saved and "KKRMODE=TB" in saved
     monkeypatch.setattr(
         input_flows.QFileDialog, "getSaveFileName",
         lambda *_args, **_kwargs: ("", ""),

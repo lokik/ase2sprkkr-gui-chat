@@ -62,9 +62,18 @@ class _Config:
         self.saved = True
 
 
-def test_profile_store_persists_mutable_profiles_and_default_lifecycle():
+def test_profile_store_persists_mutable_profiles_and_default_lifecycle(monkeypatch):
     config = _Config()
     store = ExecutionProfileStore(config)
+    seen = []
+    monkeypatch.setattr(
+        profile_application,
+        "profile_description",
+        lambda name, *, configuration=None: seen.append((name, configuration)) or "ok",
+    )
+
+    assert store.describe("local") == "ok"
+    assert seen == [("local", config)]
     editor = ExecutionProfileEditor(store)
     assert editor.drafts["ase"].read_only
     assert not editor.drafts["local"].read_only
@@ -97,16 +106,3 @@ def test_profile_store_persists_mutable_profiles_and_default_lifecycle():
     assert editor.default_profile is None
     store.save(editor.drafts)
     assert config.profiles.saved == {} and config.default_profile() is None
-
-
-def test_profile_store_description_uses_injected_configuration(monkeypatch):
-    config = _Config()
-    seen = []
-    monkeypatch.setattr(
-        profile_application,
-        "profile_description",
-        lambda name, *, configuration=None: seen.append((name, configuration)) or "ok",
-    )
-
-    assert ExecutionProfileStore(config).describe("local") == "ok"
-    assert seen == [("local", config)]

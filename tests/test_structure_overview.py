@@ -9,7 +9,6 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 import pytest
 from ase import Atoms
 from ase.build import bulk
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr import SPRKKRAtoms
 from ase2sprkkr_gui.ase.embedding import EmbeddingDraft
@@ -19,11 +18,6 @@ from ase2sprkkr_gui.gui.widgets.structures.overview import (
     structure_facts,
 )
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-
-
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
 
 
 def test_periodicity_and_cell_data_are_physical_properties():

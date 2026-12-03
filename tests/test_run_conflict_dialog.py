@@ -72,31 +72,45 @@ def _select(dialog, index=0):
     )
 
 
-def test_temporary_file_reservation_can_be_forcibly_forgotten(tmp_path, monkeypatch):
-    manager = RunManager(RunStore(tmp_path / "history"))
-    path = str(tmp_path / "same.out")
-    proposed = RunRecord.new(directory=tmp_path, files=FileManifest.from_declarations(output_file=path))
-    with manager.file_mutation((FileEntry(path),)):
+@pytest.mark.parametrize("temporary", [True, False])
+def test_unstoppable_conflict_can_be_forcibly_forgotten(tmp_path, monkeypatch, temporary):
+    from contextlib import nullcontext
+
+    if temporary:
+        manager = RunManager(RunStore(tmp_path / "history"))
+        path = str(tmp_path / "same.out")
+        proposed = RunRecord.new(directory=tmp_path, files=FileManifest.from_declarations(output_file=path))
+        reservation = manager.file_mutation((FileEntry(path),))
+    else:
+        manager, conflict = _conflict(tmp_path)
+        proposed = conflict.record
+        path = manager.store._path(conflict.conflicts[0])
+        path.write_text("invalid history")
+        reservation = nullcontext()
+
+    with reservation:
         conflict = DuplicateSubmissionError(proposed, manager.conflicts(proposed, all_details=True))
         window, dialog = _window(tmp_path, manager, conflict)
-        item = dialog.details.topLevelItem(0)
-        assert item.text(0) == "Active file operation"
-        assert path in item.child(0).text(0)
+        if temporary:
+            item = dialog.details.topLevelItem(0)
+            assert item.text(0) == "Active file operation"
+            assert path in item.child(0).text(0)
         assert not dialog.calculate_button.isEnabled()
         _select(dialog)
         assert not dialog.stop_button.isEnabled()
         assert dialog.delete_button.isEnabled()
         warnings = []
-        def confirm(*args):
-            warnings.append(args)
-            return QMessageBox.StandardButton.Yes
-        monkeypatch.setattr(QMessageBox, "warning", confirm)
+        monkeypatch.setattr(QMessageBox, "warning",
+                            lambda *args: warnings.append(args) or QMessageBox.StandardButton.Yes)
         dialog.delete_button.click()
+        if not temporary:
+            assert not path.exists()
         assert dialog.calculate_button.isEnabled()
-        assert not manager.conflicts(proposed)
-        dialog.calculate_button.click()
-        assert dialog.result() == QDialog.DialogCode.Accepted
-        assert len(warnings) == 1
+        if temporary:
+            assert not manager.conflicts(proposed)
+            dialog.calculate_button.click()
+            assert dialog.result() == QDialog.DialogCode.Accepted
+            assert len(warnings) == 1
 
 
 @pytest.mark.parametrize("conflicting", [False, True])
@@ -379,15 +393,3 @@ def test_force_forget_supersedes_pending_refresh(monkeypatch, tmp_path):
     assert dialog.calculate_button.isEnabled() and not window._background_operations
 
 
-def test_corrupt_history_uses_same_conflict_action(monkeypatch, tmp_path):
-    manager, conflict = _conflict(tmp_path)
-    path = manager.store._path(conflict.conflicts[0])
-    path.write_text("invalid history")
-    conflict = DuplicateSubmissionError(conflict.record, manager.conflicts(conflict.record, all_details=True))
-    window, dialog = _window(tmp_path, manager, conflict)
-    _select(dialog)
-    assert not dialog.stop_button.isEnabled()
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Yes)
-    dialog.delete_button.click()
-    assert not path.exists()
-    assert dialog.calculate_button.isEnabled()
