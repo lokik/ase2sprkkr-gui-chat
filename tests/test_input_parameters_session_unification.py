@@ -19,11 +19,6 @@ from ase2sprkkr_gui.gui.widgets.input_parameters import common as common_editors
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 
 
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
-
-
 def _secondary_ne_binding(session):
     return create_field_binding(
         session,

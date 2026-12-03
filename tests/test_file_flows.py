@@ -45,7 +45,7 @@ def test_file_flow_publishes_changes_before_modal_close(tmp_path, monkeypatch, k
     atoms = Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True)
     path = tmp_path / ("Cu.xyz" if kind == "structure" else "Fe.inp")
     controller = WorkspaceController(WorkspaceState(
-        atoms=Atoms("Fe"), potential_path="Fe.pot",
+        atoms=Atoms("Fe"), potential_path="Fe.pot" if kind == "structure" else None,
         input_parameters=original_parameters, directory="original",
     ))
     history = RecentFiles(tmp_path / "recent.json")

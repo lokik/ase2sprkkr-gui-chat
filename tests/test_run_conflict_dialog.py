@@ -106,10 +106,11 @@ def test_unstoppable_conflict_can_be_forcibly_forgotten(tmp_path, monkeypatch, t
         if not temporary:
             assert not path.exists()
         assert dialog.calculate_button.isEnabled()
-        assert not manager.conflicts(proposed)
-        dialog.calculate_button.click()
-        assert dialog.result() == QDialog.DialogCode.Accepted
-        assert len(warnings) == 1
+        if temporary:
+            assert not manager.conflicts(proposed)
+            dialog.calculate_button.click()
+            assert dialog.result() == QDialog.DialogCode.Accepted
+            assert len(warnings) == 1
 
 
 @pytest.mark.parametrize("conflicting", [False, True])

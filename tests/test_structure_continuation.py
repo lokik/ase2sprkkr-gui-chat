@@ -127,7 +127,7 @@ def test_confirmed_continuation_is_one_new_branch_transition(monkeypatch, histor
     structure_id, state_id = controller.structure_id, controller.state_id
     branch_id = controller.result_store.state(state_id).branch_id
     record = _record_current_result(controller) if historical else None
-    if historical:
+    if historical and not stale:
         controller.replace_structure(Atoms("Cu"))
     current_state_id = controller.state_id
     generation = controller.structure_generation

@@ -13,11 +13,6 @@ from ase2sprkkr_gui.gui.widgets.numeric_table import coordinate_text
 
 
 @pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
-
-
-@pytest.fixture
 def dialog(application):
     parameters = InputParameters.create("bsfek")
     parameters.set({"ENERGY": {"NE": [200]}, "TASK": {

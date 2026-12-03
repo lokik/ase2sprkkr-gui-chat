@@ -11,11 +11,6 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_structure import Va
 from ase2sprkkr_gui.gui.widgets.input_parameters.value_editor import ParameterValueEditorWidget
 
 
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
-
-
 def make_tree():
     tree = QTreeWidget()
     tree.setColumnCount(3)

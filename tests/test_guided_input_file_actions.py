@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+import pytest
 from ase import Atoms
 from ase2sprkkr import InputParameters
 from PyQt6.QtWidgets import QApplication
