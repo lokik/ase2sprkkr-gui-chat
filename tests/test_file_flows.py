@@ -37,22 +37,31 @@ def test_structure_flow_loads_potential_and_document_metadata(tmp_path, monkeypa
     assert history.paths("structure") == (str(path),)
 
 
-def test_loading_nonpotential_structure_drops_old_potential_source(tmp_path, monkeypatch):
+def test_loading_nonpotential_structure_replaces_old_source_and_is_clean_until_edited(tmp_path, monkeypatch):
+    from ase2sprkkr_gui.gui.flows import structure_candidates
+
     atoms = Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True)
     path = tmp_path / "Cu.xyz"
+    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe"), potential_path="Fe.pot"))
+    history = RecentFiles(tmp_path / "recent.json")
+    events = []
     monkeypatch.setattr(file_flows, "ase_read", lambda _path: atoms)
-    controller = WorkspaceController(
-        WorkspaceState(atoms=Atoms("Fe"), potential_path="Fe.pot")
-    )
+    controller.structureChanged.connect(lambda _atoms: events.append("structure"))
+    history.changed.connect(lambda: events.append("actions"))
 
-    assert file_flows.load_structure(
-        controller,
-        RecentFiles(tmp_path / "recent.json"),
-        path,
-        object(),
-    )
-    assert controller.atoms is atoms
-    assert controller.potential_path is None
+    def modal(_parent, operation, *, on_success, **_kwargs):
+        prepared = on_success(operation())
+        events.append("working closed")
+        return prepared
+
+    monkeypatch.setattr(structure_candidates, "run_modal_task", modal)
+    assert file_flows.load_structure(controller, history, path, object())
+    assert events == ["structure", "actions", "working closed"]
+    assert controller.atoms is atoms and controller.potential_path is None
+    assert not controller.has_unsaved_structure
+    controller.apply_structure_edit(lambda original: original.repeat((2, 1, 1)),
+                                    expected_structure_generation=controller.structure_generation)
+    assert controller.has_unsaved_structure
 
 
 def test_input_flow_keeps_independent_structure_change(tmp_path, monkeypatch):
@@ -68,6 +77,16 @@ def test_input_flow_keeps_independent_structure_change(tmp_path, monkeypatch):
         )
     )
     history = RecentFiles(tmp_path / "recent.json")
+    events = []
+    controller.inputParametersChanged.connect(lambda _params: events.append("parameters"))
+    history.changed.connect(lambda: events.append("actions"))
+
+    def modal(_parent, operation, *, on_success, **_kwargs):
+        prepared = on_success(operation())
+        events.append("working closed")
+        return prepared
+
+    monkeypatch.setattr(file_flows, "run_modal_task", modal)
 
     def parse(_path):
         controller.replace_structure(replacement_atoms)
@@ -85,54 +104,8 @@ def test_input_flow_keeps_independent_structure_change(tmp_path, monkeypatch):
     assert controller.input_parameters is parsed_parameters
     assert controller.directory == str(tmp_path.resolve())
     assert history.paths("input") == (str(path),)
-
-
-
-def test_input_refresh_finishes_before_working_dialog_closes(tmp_path, monkeypatch):
-    path = tmp_path / "Fe.inp"
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-    events = []
-
-    monkeypatch.setattr(
-        file_flows.InputParameters, "from_file", staticmethod(lambda _path: object()),
-    )
-    controller.inputParametersChanged.connect(lambda _params: events.append("parameters"))
-    recent.changed.connect(lambda: events.append("actions"))
-
-    def modal(_parent, operation, *, on_success, **_kwargs):
-        result = operation()
-        prepared = on_success(result)
-        events.append("working closed")
-        return prepared
-
-    monkeypatch.setattr(file_flows, "run_modal_task", modal)
-    assert file_flows.load_input_parameters(controller, recent, path, object())
     assert events == ["parameters", "actions", "working closed"]
 
-
-def test_structure_actions_refresh_before_working_dialog_closes(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.flows import structure_candidates
-
-    path = tmp_path / "Fe.xyz"
-    atoms = Atoms("Fe", cell=(3, 3, 3), pbc=True)
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-    events = []
-
-    monkeypatch.setattr(file_flows, "ase_read", lambda _path: atoms)
-    controller.structureChanged.connect(lambda _atoms: events.append("structure"))
-    recent.changed.connect(lambda: events.append("actions"))
-
-    def modal(_parent, operation, *, on_success, **_kwargs):
-        result = operation()
-        prepared = on_success(result)
-        events.append("working closed")
-        return prepared
-
-    monkeypatch.setattr(structure_candidates, "run_modal_task", modal)
-    assert file_flows.load_structure(controller, recent, path, object())
-    assert events == ["structure", "actions", "working closed"]
 
 
 def test_structure_save_uses_published_atoms_and_updates_history(tmp_path, monkeypatch):
@@ -192,23 +165,6 @@ def test_loading_unknown_structure_from_file_warns_but_keeps_it(tmp_path, monkey
     assert [title for title, _message in warnings] == ["Unknown Structure Type"]
 
 
-def test_loaded_structure_is_clean_until_edited(tmp_path, monkeypatch):
-    structure = tmp_path / "Fe.cif"
-    atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
-    monkeypatch.setattr(file_flows, "ase_read", lambda _path: atoms)
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-
-    assert file_flows.load_structure(controller, recent, structure, object())
-    assert not controller.has_unsaved_structure
-
-    controller.apply_structure_edit(
-        lambda original: original.repeat((2, 1, 1)),
-        expected_structure_generation=controller.structure_generation,
-    )
-    assert controller.has_unsaved_structure
-
-
 def test_loading_host_as_structure_replaces_an_existing_cluster(tmp_path, monkeypatch, native_embedded_potentials):
     """Opening a periodic host must never silently attach it to the old cluster."""
     cluster = Atoms("Fe", positions=[[0, 0, 0]], pbc=False)
@@ -260,66 +216,37 @@ def test_host_load_cancel_or_cluster_file_preserves_current_cluster(
     assert controller.structure_generation == generation
 
 
-def test_load_output_registers_reusable_potential_without_activating_it(
-    tmp_path, monkeypatch, native_output_result,
+@pytest.mark.parametrize("readable", [True, False])
+def test_load_output_remembers_only_reusable_potential_without_activating_it(
+    tmp_path, monkeypatch, native_output_result, readable,
 ):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 
     output = tmp_path / "SCF.out"
     potential = tmp_path / "SCF.pot_new"
     output.write_text("output")
-    potential.write_text("potential")
-    loaded_atoms = Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
+    if readable:
+        potential.write_text("potential")
     loaded = LoadedResult(
-        result=native_output_result(output),
-        potential_path=potential,
-        atoms=loaded_atoms,
-        potential_error=None,
+        result=native_output_result(output), potential_path=potential,
+        atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True) if readable else None,
+        potential_error=None if readable else ValueError("invalid potential"),
         input_parameters=None,
     )
     monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: loaded)
-
-    original_atoms = Atoms("Cu", cell=(3, 3, 3), pbc=True)
-    controller = WorkspaceController(WorkspaceState(atoms=original_atoms))
+    warnings, changed = [], []
+    monkeypatch.setattr(file_flows.QMessageBox, "warning",
+                        lambda _parent, _title, message: warnings.append(message))
+    original = Atoms("Cu", cell=(3, 3, 3), pbc=True)
+    controller = WorkspaceController(WorkspaceState(atoms=original))
     history = RecentFiles(tmp_path / "recent.json")
-    changed = []
     history.changed.connect(lambda: changed.append(True))
-
     assert file_flows.load_output(controller, history, output, None)
     assert history.paths("output") == (str(output.resolve()),)
-    assert history.paths("structure") == (str(potential.resolve()),)
-    assert history.last_kind == "output"
-    assert len(changed) == 1
-    assert controller.atoms is original_atoms
-    assert controller.potential_path is None
-
-
-def test_load_output_does_not_remember_unreadable_potential(tmp_path, monkeypatch, native_output_result):
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-
-    output = tmp_path / "SCF.out"
-    potential = tmp_path / "broken.pot_new"
-    output.write_text("output")
-    loaded = LoadedResult(
-        result=native_output_result(output),
-        potential_path=potential,
-        atoms=None,
-        potential_error=ValueError("invalid potential"),
-        input_parameters=None,
-    )
-    monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: loaded)
-    warnings = []
-    monkeypatch.setattr(
-        file_flows.QMessageBox, "warning",
-        lambda _parent, _title, message: warnings.append(message),
-    )
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-
-    assert file_flows.load_output(controller, history, output, None)
-    assert history.paths("output") == (str(output.resolve()),)
-    assert history.paths("structure") == ()
-    assert len(warnings) == 1
+    assert history.paths("structure") == ((str(potential.resolve()),) if readable else ())
+    assert history.last_kind == "output" and len(changed) == 1
+    assert len(warnings) == (0 if readable else 1)
+    assert controller.atoms is original and controller.potential_path is None
 
 
 @pytest.mark.parametrize("from_recent", [False, True])
