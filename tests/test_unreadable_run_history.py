@@ -4,7 +4,8 @@ import json
 from dataclasses import replace
 
 import pytest
-from kkrunner import FailurePhase, RunFileState, RunManager, RunState, RunStore
+from kkrunner import RunFileState, RunManager, RunState, RunStore
+from kkrunner.execution import FailurePhase
 from kkrunner.runs import RunRecord
 
 @pytest.mark.parametrize("component, state", [
