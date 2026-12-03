@@ -25,20 +25,18 @@ def _make_two_scf_versions(controller, potential, tmp_path):
     assert structure_id is not None
     assert initial_state_id is not None
 
-    potential.write_text("version one", encoding="utf-8")
-    scf1 = add_result(store,
-        LoadedResult(_result("scf"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
-        initial_state_id, directory=str(tmp_path),
-    )
-    assert scf1.output_state_id is not None
-
-    potential.write_text("version two is deliberately longer", encoding="utf-8")
-    scf2 = add_result(store,
-        LoadedResult(_result("scf"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
-        scf1.output_state_id, directory=str(tmp_path),
-    )
-    assert scf2.output_state_id is not None
-    return scf1, scf2
+    parent = initial_state_id
+    results = []
+    for contents in ("version one", "version two is deliberately longer"):
+        potential.write_text(contents, encoding="utf-8")
+        record = add_result(store, LoadedResult(
+            _result("scf"), atoms=Atoms("Fe"), potential_path=potential,
+            parsed_potential_version=FileVersion.capture(potential),
+        ), parent, directory=str(tmp_path))
+        assert record.output_state_id is not None
+        parent = record.output_state_id
+        results.append(record)
+    return tuple(results)
 
 
 def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):

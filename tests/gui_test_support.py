@@ -235,9 +235,9 @@ def shutdown_monitors(monitors, parent):
     return GuiApplication._stop_run_monitors_for_exit(gui)
 
 
-def result_widget(**kwargs):
+def result_widget(*, show_values_without_actions=True, **kwargs):
     from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
-    return ResultActionsWidget(lambda *_: None, **({"show_values_without_actions": True} | kwargs))
+    return ResultActionsWidget(lambda *_: None, show_values_without_actions=show_values_without_actions, **kwargs)
 
 
 def set_result_store(widget, store, *, structure_id=None, state_id=None, selected_result_id=None):

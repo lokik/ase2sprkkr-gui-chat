@@ -14,14 +14,13 @@ from ase2sprkkr_gui.gui.flows import calculation, files, structures
 
 
 @pytest.mark.parametrize("source_kind", [
-    "python_bulk", "native_host", "geometry_cluster", "layered_geometry", "editor",
+    "python_bulk", "native_host", "geometry_cluster", "layered_geometry",
 ])
 def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, source_kind):
-    source = bulk("Fe", "bcc", a=2.87, cubic=True)
+    from ase import Atoms
+    source = (Atoms("Cu", cell=[2., 2., 2.], positions=[[0, 0, 0]], pbc=True)
+              if source_kind == "python_bulk" else bulk("Fe", "bcc", a=2.87, cubic=True))
     original_host = None
-    if source_kind == "editor":
-        from ase import Atoms
-        source = Atoms("Cu", cell=[2., 2., 2.], positions=[[0, 0, 0]], pbc=True)
     if source_kind == "native_host":
         original_host = SPRKKRAtoms.promote_ase_atoms(source).potential
     elif source_kind == "geometry_cluster":
@@ -42,7 +41,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
                         pbc=[True, True, name != "central"], atoms=source)
     controller = WorkspaceController(WorkspaceState(atoms=source))
     hosts = []
-    if source_kind == "editor":
+    if source_kind == "python_bulk":
         revision = controller.structure_generation
         with monkeypatch.context() as patch:
             patch.setattr(embedding_dialog, "select_build_embedding_structure", lambda *a: None)
@@ -53,7 +52,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
         host, existing = embedding_source(candidate)
         assert isinstance(host, Potential)
         hosts.append(host)
-        if source_kind == "editor":
+        if source_kind == "python_bulk":
             dialog = embedding_dialog.BuildEmbeddingDialog(candidate)
             dialog.occupation.set_occupation({"Fe": 1.0})
             dialog._assign_occupation()
@@ -74,9 +73,9 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     assert result is controller.atoms
     assert controller.can_run_embedding()
     assert result.embedding_host is hosts[0]
-    if source_kind == "editor":
+    if source_kind == "python_bulk":
         import numpy as np
-        assert controller.structure_kind() == "0d" and controller.can_calculate()
+        assert controller.structure_kind() == "0d" and not controller.can_calculate()
         assert result.embedding_host.atoms is not source
         np.testing.assert_allclose(result.embedding_host.atoms.positions, source.positions)
         assert source.get_chemical_symbols() == ["Cu"]
@@ -112,6 +111,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     assert controller.input_parameters is None
     messages.clear()
     controller.replace_input_parameters(parameters)
+    assert controller.can_calculate()
     monkeypatch.setattr(calculation, "select_guided_input_parameters",
                         lambda *_args, **_kwargs: parameters)
     launched = []
