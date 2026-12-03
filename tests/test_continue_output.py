@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from ase import Atoms
 from PyQt6.QtCore import QThread, QTimer
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDialog
 from kkrunner.projects import ProjectRepository
 
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
@@ -48,7 +50,7 @@ def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkey
     events = []
 
     def read(path, **_kwargs):
-        assert path == output
+        assert Path(path) == output
         assert QThread.currentThread() is not application.thread()
         events.append("read")
         return loaded
@@ -77,7 +79,7 @@ def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkey
         timed_out.append(True)
         for dialog in window.findChildren(_ModalTaskDialog):
             if dialog.isVisible():
-                dialog.finish_with_error()
+                dialog.done(QDialog.DialogCode.Rejected)
 
     watchdog.timeout.connect(abort_stalled_dialog)
     watchdog.start(10000)
