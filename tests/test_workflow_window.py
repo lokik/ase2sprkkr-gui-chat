@@ -150,8 +150,35 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     assert "Visualize Structure" not in names(window._actions)
     assert all("SCF" not in name for name in names(window._structure_actions))
 
+    from ase2sprkkr import InputParameters, SPRKKRAtoms
+    import numpy as np
+
+    alloy = Atoms("FeFeNi", cell=(3., 3., 3.), pbc=True)
+    alloy.set_array("spacegroup_kinds", np.array([0, 0, 1], dtype=int))
+    alloy.info["occupancy"] = {"0": {"Fe": .5, "Co": .5}, "1": {"Ni": 1.}}
+    window.controller.replace_structure(alloy)
+    assert "occupancy" not in alloy.arrays
+    assert "Composition: (Fe|Co)2Ni" in inspector.details.text()
+    assert window.workflow_plan.subtitle.startswith("Current structure: (Fe|Co)2Ni  •  ")
+
+    for status in ("CONVERGED", "START"):
+        atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True), symmetry=False)
+        atoms._potential = SimpleNamespace(
+            SCF_INFO=SimpleNamespace(SCFSTATUS=lambda: status),
+            is_scf_converged=lambda _atoms: status == "CONVERGED",
+        )
+        window.controller.replace_structure(atoms)
+        assert ("SCF status: CONVERGED" in inspector.details.text()) == (status == "CONVERGED")
+    window.controller.replace_input_parameters(InputParameters.create("scf"))
+    window.controller.change_directory(str(tmp_path))
     window.controller.reset()
     application.processEvents()
+    assert window.controller.atoms is None
+    assert window.controller.input_parameters is None
+    assert window.controller.directory is None
+    assert window.controller.potential_path is None
+    assert window.controller.result is None
+    assert inspector.details.text() == ""
     assert window._structure_title.text() == "Start with..."
     assert CreateStructure(CreateStructureKind.THREE_D) in _commands(window)
     assert not window._actions.has_actions
