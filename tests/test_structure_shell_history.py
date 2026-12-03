@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-import json
 import sys
 
 
@@ -160,13 +159,3 @@ def test_shared_python_commands_load_but_are_not_copied_to_private_store(tmp_pat
     assert own.load() == ["own_only = 1"]
 
 
-def test_history_share_setting_defaults_true_and_round_trips(tmp_path):
-    path = tmp_path / "settings.json"
-    settings = ApplicationSettings(path)
-    assert settings.share_python_shell_history is True
-    settings.share_python_shell_history = False
-    assert settings.save()
-    loaded = ApplicationSettings(path)
-    loaded.load()
-    assert loaded.share_python_shell_history is False
-    assert json.loads(path.read_text())["share_python_shell_history"] is False

@@ -14,6 +14,7 @@ def test_settings_round_trip(tmp_path):
 
     settings.load()
     assert settings.viewer == "ase"
+    assert settings.share_python_shell_history is True
 
     settings.viewer = "vmd"
     settings.share_python_shell_history = False
@@ -26,6 +27,8 @@ def test_settings_round_trip(tmp_path):
     loaded.load()
     assert loaded.viewer == "vmd"
     assert loaded.share_python_shell_history is False
+    import json
+    assert json.loads(path.read_text())["share_python_shell_history"] is False
     assert loaded.atom_size_percent == 125
     assert loaded.atom_relative_sizes is False
     assert loaded.atom_potential_radii is False

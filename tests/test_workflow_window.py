@@ -464,8 +464,27 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     assert actions == [
         "projects", "load", "custom", ("settings", gui.settings, window),
     ]
-    assert gui._project_browser is not None
-    assert gui._project_browser.isVisible()
+    first = gui._project_browser
+    assert first.isVisible()
+    assert first._repository is gui.projects
+    assert first._persistent_jobs_controller is gui.persistent_jobs_controller
+    assert first._active_project_id is None
+    assert first.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    from unittest.mock import Mock
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    with monkeypatch.context() as m:
+        for method in ("show", "raise_", "activateWindow"):
+            m.setattr(first, method, Mock())
+        window._project_browser_button.click()
+        assert gui._project_browser is first
+        for method in ("show", "raise_", "activateWindow"):
+            getattr(first, method).assert_called_once_with()
+    first.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert gui._project_browser is None
+    window._project_browser_button.click()
+    assert gui._project_browser is not first
+    assert gui._project_browser._persistent_jobs_controller is gui.persistent_jobs_controller
     window.show()
     application.processEvents()
     confirmations = []
