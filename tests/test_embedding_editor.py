@@ -1465,7 +1465,7 @@ def test_calculated_cluster_edit_keeps_radial_starting_density_and_embedded_tab(
     Potential.from_atoms(edited).save_to_file(output)
     reopened = Potential.from_file(output, host=parent).atoms
     assert "sprkkr_embedding" in reopened.arrays
-    assert reopened.info["sprkkr_embedding_scf_status"] == "ITERATING"
+    assert reopened.potential.SCF_INFO.SCFSTATUS() == "ITERATING"
     dialog = StructureEditorDialog(reopened)
     try:
         assert dialog._embedded_index() >= 0
