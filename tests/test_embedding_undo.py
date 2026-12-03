@@ -113,7 +113,7 @@ def test_displacement_typing_history_respects_visit_boundaries(dialog, boundary)
     assert not dialog.draft.entries
 
 
-def test_pending_displacement_is_undoable_and_redoable_before_timer_fires(dialog):
+def test_displacement_and_exclude_history_preserves_original_snapshot(dialog):
     dialog.deltas[0].setValue(.1)
     dialog.deltas[0].setValue(0.)
     dialog._apply_pending_displacement()
@@ -130,14 +130,9 @@ def test_pending_displacement_is_undoable_and_redoable_before_timer_fires(dialog
     assert dialog.deltas[0].value() == pytest.approx(.12)
     QTest.qWait(420)
     assert dialog.undo_stack.count() == 1
-
-
-def test_exclude_undo_restores_every_physical_value_and_redo_is_not_aliased(dialog):
-    dialog._include()
     site = dialog.draft.center
+    assert dialog.draft.entries[site].displacement[0] == pytest.approx(.12)
     dialog.occupation.rows[0]["elem"].setText("Fe")
-    dialog.deltas[0].setValue(.13)
-    dialog._apply_pending_displacement()
     before = dialog.draft.snapshot()
     dialog._exclude()
     assert not dialog.draft.entries
@@ -150,7 +145,7 @@ def test_exclude_undo_restores_every_physical_value_and_redo_is_not_aliased(dial
     dialog._apply_pending_displacement()
     assert not dialog.redo_action.isEnabled()
     assert dialog.draft.entries[site].occupation == {"Fe": 1.}
-    np.testing.assert_array_equal(dialog.draft.entries[site].displacement, [.13, .24, 0.])
+    np.testing.assert_array_equal(dialog.draft.entries[site].displacement, [.12, .24, 0.])
     dialog._undo()
     assert dialog.draft.snapshot() == before
 
