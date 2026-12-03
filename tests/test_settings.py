@@ -21,6 +21,7 @@ def test_settings_round_trip(tmp_path):
     settings.atom_size_percent = 125
     settings.atom_relative_sizes = False
     settings.atom_potential_radii = False
+    settings.dataset_default_mode = "uuid"
     assert settings.save()
 
     loaded = ApplicationSettings(path)
@@ -32,6 +33,10 @@ def test_settings_round_trip(tmp_path):
     assert loaded.atom_size_percent == 125
     assert loaded.atom_relative_sizes is False
     assert loaded.atom_potential_radii is False
+    assert loaded.dataset_default_mode == "uuid"
+    path.write_text('{"viewer": "ase", "dataset_default_mode": "something-else"}')
+    loaded.load()
+    assert loaded.dataset_default_mode == "datetime"
 
     path.write_text("{not json", encoding="utf-8")
     defaults = ApplicationSettings(path)

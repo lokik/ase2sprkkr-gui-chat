@@ -99,7 +99,8 @@ def test_action_columns_classify_embedded_and_restart_workflows():
 
 def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
-    _gui, window = _workflow(tmp_path)
+    workspace = WorkspaceState()
+    _gui, window = _workflow(tmp_path, workspace=workspace)
     window.show()
     application.processEvents()
     inspector = window._structure_overview
@@ -122,6 +123,7 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monke
         "First, create a structure or load an existing structure or potential."
     )
     assert window._custom_button.text() == "Custom Input File"
+    assert CustomTask() in _commands(window)
     assert not window._repeat_button.isEnabled()
 
     window.controller.replace_structure(
@@ -130,6 +132,7 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monke
     application.processEvents()
 
     assert window._structure_title.text() == "Structure"
+    assert window.controller.atoms is _gui.controller.atoms is workspace.structure.value.atoms
     assert RunTask("scf") in _commands(window)
     assert CreateStructure(CreateStructureKind.THREE_D) not in _commands(window)
     assert not inspector.isHidden()

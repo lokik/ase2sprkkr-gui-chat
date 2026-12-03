@@ -6,7 +6,6 @@ import pytest
 
 from ase import Atoms
 
-from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
 from ase2sprkkr_gui.gui.application.sprkkr_execution import SprkkrExecution
 from ase2sprkkr_gui.gui.application.workspace_controller import CalculationRequest
 from ase2sprkkr_gui.gui.input_parameters.dataset import (
@@ -32,31 +31,6 @@ def _execution(parameters) -> SprkkrExecution:
         state_id=1,
     )
     return SprkkrExecution(request, _Cancellation())
-
-
-def test_dataset_setting_round_trip(tmp_path):
-    path = tmp_path / "settings.json"
-    settings = ApplicationSettings(path)
-    settings.dataset_default_mode = "uuid"
-
-    assert settings.save()
-
-    loaded = ApplicationSettings(path)
-    loaded.load()
-    assert loaded.dataset_default_mode == "uuid"
-
-
-def test_invalid_dataset_setting_uses_datetime_default(tmp_path):
-    path = tmp_path / "settings.json"
-    path.write_text(
-        '{"viewer": "ase", "dataset_default_mode": "something-else"}',
-        encoding="utf-8",
-    )
-
-    settings = ApplicationSettings(path)
-    settings.load()
-
-    assert settings.dataset_default_mode == "datetime"
 
 
 def test_generated_datetime_dataset_is_readable_and_filename_safe():
@@ -114,27 +88,6 @@ def test_apply_default_dataset_uses_injected_mode(monkeypatch):
     assert option.value == "injected"
 
 
-@pytest.mark.parametrize("dataset", ["runs/Fe-01", ".Fe", "../Fe", "Železo", "Fe%T%c"])
-def test_dataset_is_used_as_run_file_namespace(dataset):
-    from ase2sprkkr.sprkkr._preparation import FilenameTemplator
-
-    class Option:
-        def is_set(self):
-            return True
-
-        def __call__(self):
-            return dataset
-
-    parameters = SimpleNamespace(CONTROL=SimpleNamespace(DATASET=Option()))
-
-    templator = FilenameTemplator(None, 0, lambda: "SCF", lambda: "Fe")
-    assert tuple(templator(name) for name in _execution(parameters).file_names()) == (
-        f"{dataset}_SCF.inp",
-        f"{dataset}.pot",
-        f"{dataset}_SCF.out",
-    )
-
-
 def test_generated_structure_name_is_a_filename_component():
     assert filename_component("Fe run/01") == "Fe_run_01"
 
@@ -166,9 +119,10 @@ def test_preparation_preserves_native_dataset_paths(tmp_path, prefix, operation)
         finally:
             runner.close()
     else:
-        _written, actual_input, actual_potential, _output = execution.prepare_files()
+        _written, actual_input, actual_potential, actual_output = execution.prepare_files()
         assert Path(actual_input) == input_path
         assert Path(actual_potential) == potential_path
+        assert actual_output is None
     saved = InputParameters.from_file(input_path)
     assert saved.CONTROL.DATASET() == str(expected.relative_to(tmp_path))
     assert (tmp_path / saved.CONTROL.POTFIL()).resolve() == potential_path

@@ -24,6 +24,7 @@ def test_double_click_opens_fullscreen_and_other_buttons_do_not(monkeypatch):
     monkeypatch.setattr(previews.PreviewFigureCanvas, "open_fullscreen",
                         lambda self: calls.append(self))
     canvas = previews.PreviewFigureCanvas(Figure())
+    canvas.resize(320, 240)
     canvas.show()
     QApplication.processEvents()
     QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton)
@@ -31,6 +32,10 @@ def test_double_click_opens_fullscreen_and_other_buttons_do_not(monkeypatch):
 
     QTest.mouseDClick(canvas, Qt.MouseButton.RightButton)
     assert calls == [canvas]
+    button = canvas.fullscreen_button
+    assert button.isVisible() and button.toolTip() == "Open fullscreen preview"
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert calls == [canvas, canvas]
     canvas.close()
 
 
@@ -76,25 +81,6 @@ def test_non_pickleable_plot_still_expands_as_a_snapshot(monkeypatch):
     assert snapshot is not figure
     assert len(snapshot.axes) == 1
     assert len(snapshot.axes[0].images) == 1
-
-
-def test_fullscreen_button_uses_the_double_click_action(monkeypatch):
-    calls = []
-    # Patch before construction: clicked.connect() captures the bound method.
-    monkeypatch.setattr(previews.PreviewFigureCanvas, "open_fullscreen",
-                        lambda self: calls.append(self))
-    canvas = previews.PreviewFigureCanvas(Figure())
-    canvas.resize(320, 240)
-    canvas.show()
-    QApplication.processEvents()
-
-    button = canvas.fullscreen_button
-    assert button.isVisible()
-    assert button.toolTip() == "Open fullscreen preview"
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-    QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton)
-    assert calls == [canvas, canvas]
-    canvas.close()
 
 
 def test_embedding_fullscreen_retains_live_navigation_and_independent_state(monkeypatch):

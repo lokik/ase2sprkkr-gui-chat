@@ -334,6 +334,9 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
     source = InputParameters.create('xas')
     source.MODE.MDIR.set({'def': [0., 0., 1.], 2: [1., 0., 0.]})
     dialog = InputParametersDialog(source)
+    dialog.resize(1000, 650)
+    dialog.show()
+    application.processEvents()
     tree = dialog.tree_editor.tree
     item, = tree.findItems(
         'MDIR',
@@ -378,9 +381,20 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
     append_editor = tree.itemWidget(append, 2)
     assert append_editor.placeholderText() == 'Add value…'
 
-    override_editor.setText('{.25,.5,.75}')
-    override_editor.editingFinished.emit()
+    tree.scrollToItem(item)
     application.processEvents()
+    override_editor.setFocus()
+    override_editor.selectAll()
+    QTest.keyClicks(override_editor, '{.25,.5,.75}')
+    application.processEvents()
+    section_rect = tree.visualItemRect(item.parent())
+    scrollbar = tree.verticalScrollBar()
+    position = scrollbar.value()
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
+                     pos=QPoint(100, section_rect.center().y()))
+    application.processEvents()
+    assert scrollbar.value() == position
+    assert item.child(1).text(0) == '[2]'
     np.testing.assert_allclose(dialog.parameters().MODE.MDIR(), [0., 0., 1.])
     np.testing.assert_allclose(dialog.parameters().MODE.MDIR(all_values=True)[2], [.25, .5, .75])
     assert [
@@ -495,43 +509,3 @@ def test_expert_numbered_vectors_render_one_complete_value_per_child(application
     dialog.close()
 
 
-def test_clicking_tree_row_after_repeated_edit_keeps_scroll_position(application):
-    source = InputParameters.create('xas')
-    source.MODE.MDIR.set({'def': [0., 0., 1.], 2: [1., 0., 0.]})
-    dialog = InputParametersDialog(source)
-    dialog.resize(1000, 650)
-    dialog.show()
-    application.processEvents()
-    tree = dialog.tree_editor.tree
-    item, = tree.findItems(
-        'MDIR',
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
-    tree.scrollToItem(item)
-    application.processEvents()
-    child = item.child(1)
-    editor = tree.itemWidget(child, 2)
-    editor.setFocus()
-    editor.selectAll()
-    QTest.keyClicks(editor, '{.2,.3,.4}')
-    application.processEvents()
-
-    section = item.parent()
-    section_rect = tree.visualItemRect(section)
-    scrollbar = tree.verticalScrollBar()
-    position = scrollbar.value()
-    QTest.mouseClick(
-        tree.viewport(),
-        Qt.MouseButton.LeftButton,
-        pos=QPoint(100, section_rect.center().y()),
-    )
-    application.processEvents()
-
-    assert scrollbar.value() == position
-    assert item.child(1).text(0) == '[2]'
-    np.testing.assert_allclose(
-        dialog.parameters().MODE.MDIR(all_values=True)[2],
-        [.2, .3, .4],
-    )
-    dialog.close()
