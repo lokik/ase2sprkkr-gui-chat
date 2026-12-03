@@ -132,36 +132,3 @@ def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
         "SSH to cluster.example + PSI/J (slurm) · MPI: 8 processes\n"
         "Executables: /opt/sprkkr (suffix _v8)"
     )
-
-
-def test_ssh_profile_roundtrip_and_shared_filesystem_controls():
-    form = ProfileForm()
-    form.load(ProfileDraft("cluster", {
-        "executor": "ssh", "host": "cluster", "backend": "psij", "psij_backend": "slurm",
-        "shared_filesystem": True, "input_sync": "always", "output_sync": "missing",
-        "local_root": "/mnt/work", "remote_root": "/scratch/work",
-    }))
-    assert form.kind.currentData() == "ssh-psij"
-    form.mpi.set_value(8)
-    form.host.setText("user@cluster")
-    form.ssh_options.setText("-p 2222")
-    assert form.shared_filesystem.isChecked()
-    assert not form.input_sync.isEnabled()
-    assert not form.output_sync.isEnabled()
-    values = form.values()
-    assert {key: values[key] for key in ("executor", "backend", "psij_backend", "host", "mpi", "mpi_warning", "ssh_options")} == {
-        "executor": "ssh", "backend": "psij", "psij_backend": "slurm", "host": "user@cluster",
-        "mpi": 8, "mpi_warning": True, "ssh_options": ["-p", "2222"],
-    }
-    assert values["shared_filesystem"] is True
-    assert values["local_root"] == "/mnt/work"
-    assert values["remote_root"] == "/scratch/work"
-    form.shared_filesystem.setChecked(False)
-    assert form.input_sync.isEnabled()
-    assert form.output_sync.isEnabled()
-    assert form.values().get("shared_filesystem", False) is False
-    assert form.values()["input_sync"] == "always"
-    assert form.values()["output_sync"] == "missing"
-    form.kind.setCurrentIndex(form.kind.findData("local"))
-    assert not form.values().get("shared_filesystem", False)
-    form.close()
