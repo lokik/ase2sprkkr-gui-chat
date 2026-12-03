@@ -2,11 +2,10 @@ name: tests
 
 on:
   push:
-    branches-ignore:
-      - 'chatgpt-**'
-      # Audit branches are tested as PRs against the integration snapshot.
-      - 'audit8-*'
+    # Test feature branches through their PR, including stacked PRs.
+    branches: [master, develop, refactor-independent-run-states, adopt-kkrunner-execution-api, 'ci/verification-*']
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
