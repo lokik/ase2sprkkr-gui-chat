@@ -68,34 +68,6 @@ def test_occupation_input_is_exact_and_not_silently_renormalized():
             parse_occupation(value)
 
 
-def test_snapshot_restores_embedded_occupations_positions_and_host_reference():
-    parent = host()
-    draft = EmbeddingDraft(parent)
-    assert draft.center == HostSite(0, (0, 0, 0))
-    assert not draft.entries
-    site = HostSite(0, (1, 0, 0))
-    draft.include([site])
-    draft.set_occupation([site], {"Fe": 0.75, "Ni": 0.25})
-    draft.set_displacement([site], [0, 0, 0.1])
-    original = draft.to_atoms()
-    assert len(original) == 1
-    assert parent.get_chemical_symbols() == ["Cu"]
-    np.testing.assert_array_equal(parent.positions, [[0, 0, 0]])
-    np.testing.assert_allclose(original.sites[0].embedding.displacement, [0, 0, .1])
-    selected = HostSite(0, (2, 0, 0))
-    set_cluster_center(original, selected)
-    snapshot = StructureSnapshot.capture(original)
-    restored = snapshot.to_atoms()
-    assert restored is not original
-    assert restored.embedding_host is parent
-    assert restored.sites[0].occupation.to_dict(True) == {"Fe": .75, "Ni": .25}
-    assert restored.sites[0].embedding.cell_index == (1, 0, 0)
-    np.testing.assert_allclose(restored.positions, original.positions)
-    assert detect_structure_kind(restored) == "0d"
-    assert restored.info[GUI_CLUSTER_CENTER] == (0, 2, 0, 0, 0, 0)
-    assert EmbeddingDraft(parent, restored).center == selected
-
-
 @pytest.mark.parametrize("native_host", [False, True])
 def test_embedded_structure_saves_cluster_and_host(monkeypatch, tmp_path, native_host):
     from ase2sprkkr import Potential
@@ -330,8 +302,17 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
 
     parent = host()
     draft = EmbeddingDraft(parent)
-    draft.set_occupation([draft.center], {"Fe": 1.0})
+    assert draft.center == HostSite(0, (0, 0, 0)) and not draft.entries
+    site = HostSite(0, (1, 0, 0))
+    draft.include([site])
+    draft.set_occupation([site], {"Fe": .75, "Ni": .25})
+    draft.set_displacement([site], [0, 0, .1])
     atoms = draft.to_atoms()
+    assert len(atoms) == 1 and parent.get_chemical_symbols() == ["Cu"]
+    np.testing.assert_array_equal(parent.positions, [[0, 0, 0]])
+    np.testing.assert_allclose(atoms.sites[0].embedding.displacement, [0, 0, .1])
+    selected = HostSite(0, (2, 0, 0))
+    set_cluster_center(atoms, selected)
 
     path = tmp_path / "calculated.clu"
     path.write_text("GLOBAL SYSTEM PARAMETER\nNQCLU 1\n", encoding="utf-8")
@@ -342,6 +323,14 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
     assert state.potential_version is not None
     assert state.structure_snapshot is not None
     assert state.structure_snapshot.info["sprkkr_embedding_host"] is parent
+    snapshot = state.structure_snapshot.to_atoms()
+    assert snapshot is not atoms and snapshot.embedding_host is parent
+    assert snapshot.sites[0].occupation.to_dict(True) == {"Fe": .75, "Ni": .25}
+    assert snapshot.sites[0].embedding.cell_index == (1, 0, 0)
+    np.testing.assert_allclose(snapshot.positions, atoms.positions)
+    assert detect_structure_kind(snapshot) == "0d"
+    assert snapshot.info[GUI_CLUSTER_CENTER] == (0, 2, 0, 0, 0, 0)
+    assert EmbeddingDraft(parent, snapshot).center == selected
 
     calls = []
     monkeypatch.setattr(
@@ -354,7 +343,7 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
 
     restored = _load_state_version(path, state.potential_version, state)
     assert restored.embedding_host is parent
-    assert restored.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
+    assert restored.sites[0].occupation.to_dict(True) == {"Fe": .75, "Ni": .25}
     assert calls == [(path.resolve(), parent)]
 
 

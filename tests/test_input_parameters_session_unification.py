@@ -42,10 +42,16 @@ def test_guided_expert_accept_imports_state_as_one_transaction(
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     parent = dialog.session
     parent.set_value(("ENERGY", "SPLITSS"), True)
-    _secondary_ne_binding(parent).set_value(87)
+    primary = parent.value(("ENERGY", "NE"))[0]
+    binding = _secondary_ne_binding(parent)
+    binding.set_value(87)
+    assert list(parent.value(("ENERGY", "NE"))) == [primary, 87]
     parent.set_value(("ENERGY", "SPLITSS"), False)
     before = _editable_values(parent.result())
     before_history = parent.undo_stack.count()
+    assert binding.read().value == 87
+    assert len(parent.result().ENERGY.NE()) == 1
+    assert parent.undo_stack.count() == before_history
     old_niter = parent.result().SCF.NITER()
 
     experts = []

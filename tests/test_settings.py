@@ -91,15 +91,20 @@ def test_settings_accept_commits_run_profiles_and_application_defaults(tmp_path,
     from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
-    class TwoProfiles(_FakeProfileStore):
-        def drafts(self):
-            return {
-                "first": ProfileDraft("first", {"executor": "local"}),
-                "second": ProfileDraft("second", {"executor": "local"}),
-            }
-
     settings = ApplicationSettings(tmp_path / "settings.json")
-    store = TwoProfiles()
+    store = _FakeProfileStore()
+    store.drafts = lambda: {name: ProfileDraft(name, {"executor": "local"})
+                            for name in ("first", "second")}
+    cancelled = SettingsDialog(settings, profile_store=store)
+    cancelled.run_configurations_page.form.executable_dir.setText("/opt/cancelled")
+    cancelled.reject()
+    assert not settings.path.exists() and not store.saved
+    cancelled.close()
+
+    unchanged = SettingsDialog(settings, profile_store=store)
+    unchanged.accept()
+    assert not store.saved
+    unchanged.close()
     dialog = SettingsDialog(settings, profile_store=store)
     assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
         "General", "Preferred tasks", "Run configurations", "Ase2sprkkr",
@@ -143,23 +148,6 @@ def test_settings_accept_commits_run_profiles_and_application_defaults(tmp_path,
     assert reloaded.share_python_shell_history is False
     assert reloaded.atom_size_percent == 150
     assert reloaded.atom_potential_radii is False
-    dialog.close()
-
-
-@pytest.mark.parametrize("cancel", [False, True])
-def test_settings_do_not_rewrite_profiles_without_accepted_changes(tmp_path, cancel):
-    from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
-
-    settings = ApplicationSettings(tmp_path / "settings.json")
-    store = _FakeProfileStore()
-    dialog = SettingsDialog(settings, profile_store=store)
-    if cancel:
-        dialog.run_configurations_page.form.executable_dir.setText("/opt/other")
-        dialog.reject()
-        assert not settings.path.exists()
-    else:
-        dialog.accept()
-    assert store.saved == []
     dialog.close()
 
 
