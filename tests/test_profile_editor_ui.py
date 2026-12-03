@@ -62,6 +62,7 @@ def test_profile_form_serializes_and_explains_each_execution_type():
     assert form.shared_filesystem.isChecked()
     assert not form.input_sync.isEnabled() and not form.output_sync.isEnabled()
     values = form.values()
+    assert (values["executor"], values["backend"], values["psij_backend"], values["host"]) == ("ssh", "psij", "slurm", "cluster")
     assert values["shared_filesystem"] is True
     assert (values["local_root"], values["remote_root"]) == ("/mnt/work", "/scratch/work")
     form.shared_filesystem.setChecked(False)
