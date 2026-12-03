@@ -159,14 +159,22 @@ def test_guided_validation_rejects_incomplete_relative_bounds(task):
         validate_setup(p)
 
 
-@pytest.mark.parametrize('updates', [{'THETA': [-20., 20.]}, {'NT': 200}])
-def test_guided_validation_rejects_incomplete_arpes_scan(updates):
-    p = InputParameters.create('arpes')
+@pytest.mark.parametrize('created,effective,updates', [
+    ('ARPES', 'ARPES', {'THETA': [-20., 20.]}),
+    ('ARPES', 'ARPES', {'NT': 200}),
+    ('SPLEED', 'ARPES', {'THETA': [-20., 20.]}),
+    ('ARPES', 'SPLEED', {'THETA': [-20., 20.]}),
+])
+def test_guided_angular_validation_follows_effective_task(created, effective, updates):
+    p = InputParameters.create(created)
+    p.TASK.TASK = effective
+    assert p.task_definition.name.upper() == effective
     p.CONTROL.POTFIL = 'Fe.pot'
     p.SPEC_EL.set(updates)
-    with pytest.raises(ValueError, match='consistent angular scan'):
-        validate_setup(p)
-    p.SPEC_EL.set({'THETA': [-20., 20.], 'NT': 200})
+    if effective == 'ARPES':
+        with pytest.raises(ValueError, match='consistent angular scan'):
+            validate_setup(p)
+        p.SPEC_EL.set({'THETA': [-20., 20.], 'NT': 200})
     validate_setup(p)
 
 

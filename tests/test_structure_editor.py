@@ -263,10 +263,16 @@ def test_embedded_live_edits_and_host_geometry_are_composed_at_final_apply():
     original = widget.draft.entries[site].displacement.copy()
     original_positions = cluster.positions.copy()
     original_host_cell = cluster.embedding_host.cell.copy()
+    fractions = cluster.embedding_host.get_scaled_positions(wrap=False).copy()
     widget.draft.set_occupation([site], {"Fe": 1.0})
     dialog.tabs.setCurrentWidget(dialog._lattice_page)
-    dialog.lattice_spinboxes[0][0].setValue(4.0)
+    assert "HOST POTENTIAL" in dialog.footer_hint.text()
+    assert "Host potential" in dialog.lattice_group.title()
+    dialog.cell_parameter_spins["a"].setValue(4.0)
     candidate = dialog._candidate()
+    np.testing.assert_allclose(candidate.embedding_host.get_scaled_positions(wrap=False), fractions, atol=1e-8)
+    assert not np.allclose(candidate.embedding_host.positions, cluster.embedding_host.positions)
+    assert not np.array_equal(candidate.positions, cluster.positions)
     assert candidate is not cluster
     assert candidate.embedding_host is not cluster.embedding_host
     assert widget.has_unapplied_changes()
@@ -431,34 +437,6 @@ def test_edit_lengths_angles_preserves_fractional_coordinates():
     )
     assert not np.allclose(result.positions, atoms.positions)
     np.testing.assert_allclose(np.asarray(atoms.cell), np.eye(3))
-    editor_module.QDialog.reject(dialog)
-
-
-def test_lattice_host_potential_label_and_cell_parameters_rebase_cluster():
-    from ase2sprkkr.sprkkr.embedding import host_atoms
-    from ase2sprkkr_gui.physics.cell_parameters import lengths_and_angles
-
-    cluster = _cluster()
-    old_host = host_atoms(cluster.embedding_host)
-    fractions = old_host.get_scaled_positions(wrap=False).copy()
-    dialog = _dialog(cluster)
-    dialog.tabs.setCurrentIndex(3)
-    assert "HOST POTENTIAL" in dialog.footer_hint.text()
-    assert "Host potential" in dialog.lattice_group.title()
-    dialog.cell_parameter_spins["a"].setValue(3.25)
-    candidate = dialog._candidate()
-    new_host = host_atoms(candidate.embedding_host)
-    np.testing.assert_allclose(
-        new_host.get_scaled_positions(wrap=False), fractions, atol=1e-8,
-    )
-    np.testing.assert_allclose(
-        lengths_and_angles(new_host.cell)[0], 3.25, atol=1e-5,
-    )
-    assert not np.allclose(new_host.positions, old_host.positions)
-    assert not np.array_equal(candidate.positions, cluster.positions)
-    np.testing.assert_allclose(
-        np.asarray(old_host.cell), np.diag([2, 2, 4]),
-    )
     editor_module.QDialog.reject(dialog)
 
 

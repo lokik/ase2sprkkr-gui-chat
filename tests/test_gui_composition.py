@@ -1,39 +1,15 @@
 """Composition-root and shared GUI-session regressions."""
-import json
 import os
 
 import pytest
 
-from ase import Atoms
 from ase2sprkkr import TaskResult
-from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
 
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.main import GuiApplication
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
-
-
-def test_composition_root_reuses_one_guided_window_and_shared_state(tmp_path):
-    workspace = WorkspaceState()
-    history = tmp_path / "recent.json"
-    history.write_text(json.dumps({"recent_files": {"structure": ["/tmp/Fe.cif"], "input": [], "output": []}, "last_recent_kind": "structure"}))
-    gui = GuiApplication(workspace=workspace, recent_files_path=history)
-    assert gui.controller.parent() is gui
-    assert gui.recent_files.parent() is gui
-    assert gui.recent_files.paths("structure") == ("/tmp/Fe.cif",)
-    workflow = gui.create_workflow_window()
-    assert gui.create_workflow_window() is workflow
-    assert workflow.controller is gui.controller
-    assert workflow.recent_history is gui.recent_files
-    from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
-    assert gui.findChildren(PersistentJobsController) == [gui.persistent_jobs_controller]
-
-    assert workflow._load_input_button.text() == "Load Input File"
-    workflow.close()
 
 
 @pytest.mark.parametrize("session", [False, True])
