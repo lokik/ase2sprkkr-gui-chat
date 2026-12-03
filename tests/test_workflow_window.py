@@ -228,7 +228,7 @@ def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
     assert gui.controller.atoms is atoms
     assert gui.recent_files.paths("structure")[0] == str(old_path)
     assert len(rendered) == 2  # One refresh, two action columns.
-    gui.controller.resultChanged.emit(object())
+    gui.controller.resultViewChanged.emit(None)
     assert len(rendered) == 2
 
     rendered.clear()
