@@ -7,8 +7,7 @@ from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 
 
-@pytest.mark.parametrize("task", ["scf", "bsf"])
-@pytest.mark.parametrize("name", ["C", "SOC"])
+@pytest.mark.parametrize("task,name", [("scf", "C"), ("bsf", "SOC")])
 def test_scaling_default_and_type_rows_undo_redo(application, task, name):
     backend_task = "bsfkk" if task == "bsf" else task
     parameters = InputParameters.create(backend_task)
@@ -20,7 +19,7 @@ def test_scaling_default_and_type_rows_undo_redo(application, task, name):
     assert control.table.verticalHeaderItem(1).text() == "Type 2"
     control.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "bad")
     assert ("MODE", name) in dialog.form.errors
-    assert not dialog.session.is_modified()
+    assert not dialog.calculate_button.isEnabled() and not dialog.session.is_modified()
     control.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, .6)
     assert ("MODE", name) not in dialog.form.errors
     assert dialog.session.value(("MODE", name)) == {"def": .6, 2: .4}
@@ -58,5 +57,3 @@ def test_array_scaling_uses_orbital_columns_without_expanding_on_open(applicatio
     dialog.undo_button.click()
     assert not dialog.session.is_modified()
     dialog.close()
-
-

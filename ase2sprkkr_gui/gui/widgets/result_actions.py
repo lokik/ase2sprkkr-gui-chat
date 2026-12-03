@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QKeySequence, QMouseEvent, QResizeEvent, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
@@ -29,7 +29,6 @@ from ase2sprkkr_gui.gui.application.result_presentation import (
     ResultTreeModel,
     ResultTreeNode,
     ResultValuePresentation,
-    present_result,
 )
 from ase2sprkkr_gui.gui.misc.icons import badge_icon
 from ase2sprkkr_gui.gui.misc.resources import icon_path
@@ -39,12 +38,16 @@ _PLOT_ICON = icon_path("labplot-xy-interpolation-curve.svg")
 _STANDARD_ICONS = {
     "copy_to": QStyle.StandardPixmap.SP_DialogSaveButton,
     "open": QStyle.StandardPixmap.SP_FileDialogContentsView,
+    "open_unverified": QStyle.StandardPixmap.SP_MessageBoxWarning,
+    "plot_unverified": QStyle.StandardPixmap.SP_MessageBoxWarning,
     "open_directory": QStyle.StandardPixmap.SP_DirOpenIcon,
     "edit": QStyle.StandardPixmap.SP_FileDialogDetailedView,
     "data": QStyle.StandardPixmap.SP_FileDialogDetailedView,
 }
 _ACTION_LABELS = {
     "data": "View data",
+    "open_unverified": "Open current file (unverified)",
+    "plot_unverified": "Plot current file (unverified)",
     "copy_to": "Save as…",
     "export_nexus": "Export to NeXus…",
     "open_directory": "Open containing directory",
@@ -70,6 +73,20 @@ def result_action_icon(style: QStyle, action: str) -> QIcon:
 def result_action_tooltip(action: str, info: str) -> str:
     label = _ACTION_LABELS.get(action, action.replace("_", " ").capitalize())
     return f"{label} — {info}" if info else label
+
+
+def result_action_buttons(parent, value, actions, handler, *, info="", warning=None):
+    layout = QHBoxLayout()
+    for action in actions:
+        button = QToolButton(parent)
+        button.setAutoRaise(True)
+        button.setIcon(result_action_icon(parent.style(), action))
+        tooltip = result_action_tooltip(action, info)
+        button.setToolTip("\n\n".join(part for part in (tooltip, warning) if part))
+        button.clicked.connect(lambda _checked=False, a=action: handler(value, a))
+        layout.addWidget(button)
+    layout.addStretch(1)
+    return layout
 
 
 class ElidedValueLabel(QLabel):
@@ -354,6 +371,16 @@ class ResultActionsWidget(QWidget):
         return self._row_count > 0
 
     @property
+    def presented_result_id(self) -> int | None:
+        return self._current_presentation.result_id if self._current_presentation is not None else None
+
+    def presented_actions(self, result_id: int) -> ResultActionAvailability:
+        """Return the actions actually displayed for this selection."""
+        if self.presented_result_id == result_id:
+            return self._current_presentation.actions
+        return ResultActionAvailability()
+
+    @property
     def selected_result_id(self) -> int | None:
         """Return the selected provenance result, if any."""
         item = self._selector.currentItem()
@@ -387,7 +414,8 @@ class ResultActionsWidget(QWidget):
         item = self._find_result_item(result_id)
         if item is None:
             return False
-        self._selector.setCurrentItem(item)
+        with QSignalBlocker(self._selector):
+            self._selector.setCurrentItem(item)
         self._update_assignment_controls()
         return True
 
@@ -431,10 +459,8 @@ class ResultActionsWidget(QWidget):
         if self._current_presentation is not None:
             self.set_result(self._current_presentation)
 
-    def set_result(self, presentation: ResultPresentation | Any | None) -> None:
-        """Render one presentation; raw live results are delegated to the presenter."""
-        if presentation is not None and not isinstance(presentation, ResultPresentation):
-            presentation = present_result(presentation)
+    def set_result(self, presentation: ResultPresentation | None) -> None:
+        """Render an already prepared presentation."""
         self._current_presentation = presentation
         self.show_all_values_checkbox.setEnabled(
             presentation is not None
@@ -510,9 +536,7 @@ class ResultActionsWidget(QWidget):
         self._use_state_button.setToolTip(use_state.label if use_state else "")
         self._recompute_button.setEnabled(recompute is not None)
         self.open_result_window_button.setEnabled(
-            self._current_presentation is not None
-            and self._current_presentation.result_id is not None
-            and not self._single_result
+            self.presented_result_id is not None and not self._single_result
         )
         self._recompute_button.setText("Recompute")
         self._recompute_button.setToolTip(recompute.label if recompute else "")
@@ -526,37 +550,18 @@ class ResultActionsWidget(QWidget):
             self.useStateRequested.emit(result_id)
 
     def _request_result_window(self) -> None:
-        presentation = self._current_presentation
-        if presentation is not None and presentation.result_id is not None:
-            self.openResultWindowRequested.emit(presentation.result_id)
+        if (result_id := self.presented_result_id) is not None:
+            self.openResultWindowRequested.emit(result_id)
 
     def _recompute_selected(self) -> None:
         result_id = self.selected_result_id
         if result_id is not None:
             self.recomputeRequested.emit(result_id)
 
-    def _add_value(self, presentation: ResultValuePresentation) -> None:
-        self._add_row(
-            presentation.value,
-            presentation.actions,
-            name=presentation.name,
-            info=presentation.info,
-            summary=presentation.summary,
-            warning=presentation.warning,
-        )
-
-    def _add_row(
-        self,
-        value: Any | None,
-        actions: tuple[str, ...],
-        *,
-        name: str,
-        info: str,
-        summary: str,
-        warning: str | None = None,
-    ) -> None:
+    def _add_value(self, entry: ResultValuePresentation) -> None:
         row = self._row_count
-        name_label = QLabel(name, self._container)
+        info, warning, summary = entry.info, entry.warning, entry.summary
+        name_label = QLabel(entry.name, self._container)
         name_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         name_label.setWordWrap(True)
         tooltip = "\n\n".join(part for part in (info, warning) if part)
@@ -565,23 +570,11 @@ class ResultActionsWidget(QWidget):
         self._grid.addWidget(name_label, row, 0)
 
         buttons = QWidget(self._container)
-        button_layout = QHBoxLayout(buttons)
+        button_layout = result_action_buttons(buttons, entry.value, entry.actions, self._action_handler,
+                                              info=info, warning=warning)
+        buttons.setLayout(button_layout)
         button_layout.setContentsMargins(0, 0, 0, 0)
         button_layout.setSpacing(4)
-        for action in actions:
-            assert value is not None
-            button = QToolButton(buttons)
-            button.setAutoRaise(True)
-            button.setIcon(result_action_icon(self.style(), action))
-            action_tooltip = result_action_tooltip(action, info)
-            if warning:
-                action_tooltip = "\n\n".join((action_tooltip, warning))
-            button.setToolTip(action_tooltip)
-            button.clicked.connect(
-                lambda _checked=False, v=value, a=action: self._action_handler(v, a)
-            )
-            button_layout.addWidget(button)
-        button_layout.addStretch(1)
         self._grid.addWidget(buttons, row, 1)
 
         summary_text = f"{summary} ⚠" if warning else summary

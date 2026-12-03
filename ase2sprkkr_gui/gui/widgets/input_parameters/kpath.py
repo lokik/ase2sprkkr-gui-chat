@@ -31,6 +31,7 @@ class VectorEditor(ParameterValueEditorWidget):
         self.table.itemChanged.connect(self.commit)
         layout.addWidget(self.table)
         self.setFocusProxy(self.table)
+        self.refresh()
 
     def refresh(self):
         self._refreshing = True
@@ -45,6 +46,7 @@ class VectorEditor(ParameterValueEditorWidget):
                 self.table.setItem(0, column, item)
         finally:
             self._refreshing = False
+        self._set_error("")
 
     def commit(self, *_args):
         """Commit three coordinates, or None if all are blank; reject partial vectors."""
@@ -54,8 +56,8 @@ class VectorEditor(ParameterValueEditorWidget):
             cells = [self.table.item(0, c).data(Qt.ItemDataRole.EditRole) for c in range(3)]
             value = None if all(v is None or str(v).strip() == "" for v in cells) else [coordinate_value(v) for v in cells]
             self.binding.set_value(value)
-            self.validationChanged.emit("")
+            self._set_error("")
             return True
         except (ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
-            self.validationChanged.emit(str(exc))
+            self._set_error(str(exc))
             return False

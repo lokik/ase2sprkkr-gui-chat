@@ -32,14 +32,18 @@ class AttachedRunWorker(RunMonitorWorker):
         source: PersistentJobSource,
         job_id: str,
         cancellation: RunCancellation,
+        *,
+        files_only: bool = False,
     ) -> None:
         super().__init__()
+        self._files_only = files_only
         self._execution = AttachedRunExecution(
             source,
             job_id,
             cancellation,
             output=self.output.emit,
-            attached=lambda runner: self.status.emit(state_label(runner.state)),
+            attached=lambda runner: self.status.emit(state_label(runner.state, runner.file_state)),
+            files_only=files_only,
         )
 
     def _emit_cancelled(self) -> None:
@@ -48,7 +52,7 @@ class AttachedRunWorker(RunMonitorWorker):
 
     @pyqtSlot()
     def run(self) -> None:
-        self.status.emit("Attaching to calculation…")
+        self.status.emit("Collecting and processing files…" if self._files_only else "Attaching to calculation…")
         try:
             result = self._execution.run()
         except ExecutionCancelled:
@@ -71,8 +75,9 @@ def create_attached_run_monitor_window(
 ) -> RunMonitorWindow:
     """Create the monitor window for an existing persistent job."""
     title = job.dataset or job.id
+    files_only = job.is_finalizing or job.can_retry_download
     return RunMonitorWindow(
-        lambda cancellation: AttachedRunWorker(source, job.id, cancellation),
+        lambda cancellation: AttachedRunWorker(source, job.id, cancellation, files_only=files_only),
         parent,
         title=f"Monitor {job.task or 'SPRKKR'} Calculation",
         header_fields=(
@@ -80,10 +85,11 @@ def create_attached_run_monitor_window(
             ("Execution", job.target),
             ("Calculation", title),
         ),
-        initial_status=state_label(job.state),
+        initial_status=state_label(job.state, job.file_state),
         job_id=job.id,
         on_finished=on_finished,
         autostart=autostart,
         observation_only=True,
+        execution_controls=not files_only,
         task_name=job.task,
     )

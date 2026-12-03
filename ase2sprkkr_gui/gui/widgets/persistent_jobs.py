@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
+from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
 
 _JOB_ID_ROLE = int(Qt.ItemDataRole.UserRole)
@@ -109,7 +110,7 @@ class PersistentJobsWidget(QWidget):
     loading, and monitor ownership deliberately live outside this reusable view.
     """
 
-    jobsChanged = pyqtSignal()
+    membershipChanged = pyqtSignal()
     jobSelected = pyqtSignal(object)
     refreshRequested = pyqtSignal()
     monitorRequested = pyqtSignal(str)
@@ -133,19 +134,10 @@ class PersistentJobsWidget(QWidget):
     ) -> None:
         super().__init__(parent)
         self.auto_load_results = auto_load_results
-        self._all_jobs: tuple[PersistentJob, ...] = ()
-        self._jobs: tuple[PersistentJob, ...] = ()
         self._jobs_by_id: dict[str, PersistentJob] = {}
         self._visible_refs: frozenset[str] | None = None
         self._selected_job_id: str | None = None
         self._group_column = 2  # Initially group by start date as before.
-
-
-
-
-
-
-
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -253,6 +245,7 @@ class PersistentJobsWidget(QWidget):
 
         self.detail_form = QFormLayout()
         self.status_value = QLabel("—", details)
+        self.file_state_value = QLabel("—", details)
         self.task_value = QLabel("—", details)
         self.target_value = QLabel("—", details)
         self.profile_value = QLabel("—", details)
@@ -266,8 +259,10 @@ class PersistentJobsWidget(QWidget):
         self.updated_value = QLabel("—", details)
         self.return_code_value = QLabel("—", details)
         self.result_files_value = QLabel("—", details)
+        self.result_files_value.setToolTip("Last recorded availability, not a check of today's file contents.")
         for label, widget in (
-            ("Status", self.status_value),
+            ("Calculation", self.status_value),
+            ("File processing", self.file_state_value),
             ("Task", self.task_value),
             ("Execution target", self.target_value),
             ("Run profile", self.profile_value),
@@ -277,7 +272,7 @@ class PersistentJobsWidget(QWidget):
             ("Finished", self.finished_value),
             ("Last update", self.updated_value),
             ("Return code", self.return_code_value),
-            ("Result files", self.result_files_value),
+            ("Recorded file status", self.result_files_value),
         ):
             self.detail_form.addRow(f"{label}:", widget)
         detail_contents.addLayout(self.detail_form)
@@ -398,15 +393,17 @@ class PersistentJobsWidget(QWidget):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([600, 500])
+        self._show_job(None)
         self._update_project_actions()
 
     @property
     def all_jobs(self) -> tuple[PersistentJob, ...]:
-        return self._all_jobs
+        return tuple(self._jobs_by_id.values())
 
     @property
     def visible_jobs(self) -> tuple[PersistentJob, ...]:
-        return self._jobs
+        return tuple(job for job in self._jobs_by_id.values()
+                     if self._visible_refs is None or job.id in self._visible_refs)
 
     @property
     def selected_persistent_ref(self) -> str | None:
@@ -426,7 +423,7 @@ class PersistentJobsWidget(QWidget):
 
     def _update_project_actions(self) -> None:
         selected = self.selected_persistent_refs
-        self.select_all_jobs_button.setEnabled(bool(self._jobs))
+        self.select_all_jobs_button.setEnabled(bool(self.tree.topLevelItemCount()))
         self.move_jobs_button.setEnabled(bool(selected))
         reason = "Move selected jobs or imported results to another project without changing their files or processes."
         self.move_jobs_button.setToolTip(reason)
@@ -437,52 +434,56 @@ class PersistentJobsWidget(QWidget):
             self.moveRunsRequested.emit(selected)
 
     def set_jobs(
-        self,
-        jobs: Collection[PersistentJob],
-        *,
-        history_warning: str | None = None,
+        self, jobs: Collection[PersistentJob], *, history_warning: str | None = None,
     ) -> None:
-        """Render a complete source snapshot while preserving view selection."""
-        self._all_jobs = tuple(
-            sorted(jobs, key=lambda job: job.started_at, reverse=True)
-        )
-        self._jobs_by_id = {job.id: job for job in self._all_jobs}
-        self.refresh_button.setEnabled(True)
-
-        if history_warning:
-            self.backend_notice.setText(history_warning)
-            self.backend_notice.show()
-        elif not self._all_jobs:
-            self.backend_notice.setText(
-                "No persistent calculation jobs have been recorded yet."
-            )
-            self.backend_notice.show()
-        else:
-            self.backend_notice.hide()
-
-        self._apply_filter()
-        self.jobsChanged.emit()
+        """Apply a complete source snapshot through the normal update path."""
+        changes = {job.id: job for job in jobs}
+        changes.update(dict.fromkeys(self._jobs_by_id.keys() - changes.keys()))
+        self.update_jobs(changes, history_warning=history_warning)
 
     def set_visible_refs(self, persistent_refs: Collection[str] | None) -> None:
-        self._visible_refs = (
-            None
-            if persistent_refs is None
-            else frozenset(str(value) for value in persistent_refs)
-        )
-        self._apply_filter()
+        visible = None if persistent_refs is None else frozenset(map(str, persistent_refs))
+        if self._visible_refs != visible:
+            self._visible_refs = visible
+            self._populate_tree()
 
-    def update_job(self, job: PersistentJob) -> None:
-        """Upsert one newer source snapshot without disturbing loaded results."""
-        self._jobs_by_id[job.id] = job
-        by_id = {current.id: current for current in self._all_jobs}
-        by_id[job.id] = job
-        self._all_jobs = tuple(
-            sorted(by_id.values(), key=lambda current: current.started_at, reverse=True)
-        )
-        self._apply_filter()
-        self.jobsChanged.emit()
+    def update_jobs(self, changes, *, history_warning: str | None = None) -> str | None:
+        """Update history and identify an unchanged selection needing new file actions."""
+        selected = self._jobs_by_id.get(self._selected_job_id)
+        reordered = redraw = membership = False
+        for key, job in changes.items():
+            previous = self._jobs_by_id.get(key)
+            if previous == job:
+                continue
+            if job is None:
+                del self._jobs_by_id[key]
+            else:
+                self._jobs_by_id[key] = job
+            order_changed = previous is None or job is None or previous.started_at != job.started_at
+            reordered |= order_changed
+            membership |= previous is None or job is None or previous.project_id != job.project_id
+            if self._visible_refs is None or key in self._visible_refs:
+                redraw |= order_changed or self._row(previous) != self._row(job)
+        if reordered:
+            self._jobs_by_id = dict(sorted(self._jobs_by_id.items(), key=lambda item: (item[1].started_at, item[0]), reverse=True))
+        self.refresh_button.setEnabled(True)
+        notice = history_warning or (None if self._jobs_by_id else "No persistent calculation jobs have been recorded yet.")
+        if notice:
+            self.backend_notice.setText(notice)
+        self.backend_notice.setVisible(bool(notice))
+        if redraw:
+            self._populate_tree(selected)
+        elif (current := self._jobs_by_id.get(self._selected_job_id)) != selected:
+            self._show_job(current, selected)
+        if membership:
+            self.membershipChanged.emit()
+        current = self._jobs_by_id.get(self._selected_job_id)
+        if (selected is not None and current is not None and selected.id == current.id
+                and selected.result_version == current.result_version
+                and selected.result_files_state != current.result_files_state):
+            return current.id
 
-    def set_result(self, job_id: str, result: Any) -> None:
+    def set_result(self, job_id: str, result: ResultPresentation | None) -> None:
         """Show a loaded result only while its job remains selected."""
         if self._selected_job_id == job_id:
             self.result_widget.set_result(result)
@@ -494,19 +495,6 @@ class PersistentJobsWidget(QWidget):
     def set_result_error(self, job_id: str, error: str) -> None:
         if self._selected_job_id == job_id:
             self.result_widget.set_status(f"Result unavailable: {error}. Use Refresh result to retry.")
-
-    def _apply_filter(self) -> None:
-        if self._visible_refs is None:
-            self._jobs = self._all_jobs
-        else:
-            visible = self._visible_refs
-            self._jobs = tuple(job for job in self._all_jobs if job.id in visible)
-        visible_ids = {job.id for job in self._jobs}
-        if self._selected_job_id not in visible_ids:
-            self._selected_job_id = None
-            self._clear_loaded_result()
-        self._populate_tree()
-        self._update_project_actions()
 
     def _clear_loaded_result(self) -> None:
         self.result_widget.set_result(None)
@@ -536,7 +524,8 @@ class PersistentJobsWidget(QWidget):
         grouper = _GROUP_BY_COLUMN.get(self._group_column)
         return None if grouper is None else grouper(job)
 
-    def _populate_tree(self) -> None:
+    def _populate_tree(self, previous: PersistentJob | None = None) -> None:
+        jobs = self.visible_jobs
         selected = self._selected_job_id
         selected_refs = set(self.selected_persistent_refs)
         self.tree.blockSignals(True)
@@ -544,8 +533,8 @@ class PersistentJobsWidget(QWidget):
             self.tree.clear()
             groups: dict[str, QTreeWidgetItem] = {}
             items_by_id: dict[str, QTreeWidgetItem] = {}
-            for job in self._jobs:
-                group_name = self._group_for(job)
+            for job in jobs:
+                group_name, values, tooltip, finished_tooltip = self._row(job)
                 group = None
                 if group_name is not None:
                     group = groups.get(group_name)
@@ -555,18 +544,10 @@ class PersistentJobsWidget(QWidget):
                         self.tree.addTopLevelItem(group)
                         groups[group_name] = group
 
-                item = QTreeWidgetItem([
-                    job.dataset or job.id[:12],
-                    _status_label(job.state),
-                    _timestamp_label(None if job.imported_path else job.started_at),
-                    _timestamp_label(job.finished_at),
-                    job.task,
-                    job.target,
-                    _profile_label(job),
-                ])
+                item = QTreeWidgetItem(values)
                 item.setData(0, _JOB_ID_ROLE, job.id)
-                item.setToolTip(0, job.id if job.imported_path is None else job.imported_path)
-                item.setToolTip(3, _finished_tooltip(job))
+                item.setToolTip(0, tooltip)
+                item.setToolTip(3, finished_tooltip)
                 if group is None:
                     self.tree.addTopLevelItem(item)
                 else:
@@ -575,8 +556,8 @@ class PersistentJobsWidget(QWidget):
 
             self.tree.expandAll()
             current = items_by_id.get(selected)
-            if current is None and self._jobs:
-                current = items_by_id[self._jobs[0].id]
+            if current is None and jobs:
+                current = items_by_id[jobs[0].id]
             if current is not None:
                 self.tree.setCurrentItem(current)
             for job_id in selected_refs:
@@ -586,7 +567,18 @@ class PersistentJobsWidget(QWidget):
             self.tree.blockSignals(False)
 
         self._update_project_actions()
-        self._show_job(self._job_for_item(self.tree.currentItem()))
+        self._show_job(self._job_for_item(self.tree.currentItem()), previous)
+
+    def _row(self, job: PersistentJob):
+        return self._group_for(job), (
+            job.dataset or job.id[:12],
+            _status_label(job.state) + (" / " + _status_label(job.file_state) if job.imported_path is None else ""),
+            _timestamp_label(None if job.imported_path else job.started_at),
+            _timestamp_label(job.finished_at),
+            job.task,
+            job.target,
+            _profile_label(job),
+        ), job.imported_path or job.id, _finished_tooltip(job)
 
     def _job_for_item(self, item: QTreeWidgetItem | None) -> PersistentJob | None:
         if item is None:
@@ -603,11 +595,13 @@ class PersistentJobsWidget(QWidget):
     ) -> None:
         self._show_job(self._job_for_item(current))
 
-    def _show_job(self, job: PersistentJob | None) -> None:
+    def _show_job(self, job: PersistentJob | None, previous: PersistentJob | None = None) -> None:
         previous_job_id = self._selected_job_id
         next_job_id = None if job is None else job.id
         selection_changed = next_job_id != previous_job_id
-        if selection_changed:
+        revision_changed = (not selection_changed and previous is not None and job is not None
+                            and previous.result_version != job.result_version)
+        if selection_changed or revision_changed:
             self._clear_loaded_result()
 
         if job is None:
@@ -615,6 +609,7 @@ class PersistentJobsWidget(QWidget):
             self.detail_title.setText("Select a calculation job")
             for widget in (
                 self.status_value,
+                self.file_state_value,
                 self.task_value,
                 self.target_value,
                 self.profile_value,
@@ -647,6 +642,7 @@ class PersistentJobsWidget(QWidget):
             "Unknown — status unverified"
             if job.state == "unknown" else _status_label(job.state)
         )
+        self.file_state_value.setText("—" if job.imported_path is not None else _status_label(job.file_state))
         self.task_value.setText(job.task or "—")
         self.target_value.setText(job.target)
         self.profile_value.setText(_profile_label(job))
@@ -666,11 +662,13 @@ class PersistentJobsWidget(QWidget):
             result_files_label = "—"
         else:
             result_files_label = _status_label(job.result_files_state)
-            if not job.result_files_verified:
-                result_files_label += " (stored, not checked)"
+
         self.result_files_value.setText(result_files_label)
-        self.message_value.setText(job.message or "")
-        self.message_value.setVisible(bool(job.message))
+        messages = [part for part in (
+            job.message, None if not job.file_message else "File processing: " + job.file_message,
+        ) if part]
+        self.message_value.setText("\n".join(messages))
+        self.message_value.setVisible(bool(messages))
         # Keep the action visible for unverified jobs. Otherwise users have
         # no explanation why a still-running direct SSH job cannot be reopened.
         self.monitor_button.setVisible(not job.is_final)
@@ -681,10 +679,8 @@ class PersistentJobsWidget(QWidget):
             if job.attachable
             else (reason or "Reattachment is not available for this calculation.")
         )
-        self.cancel_button.setVisible(not job.is_final)
-        self.cancel_button.setEnabled(
-            not job.is_final and job.cancelable
-        )
+        self.cancel_button.setVisible(job.cancelable)
+        self.cancel_button.setEnabled(job.cancelable)
         self.cancel_button.setToolTip(
             "Request termination of the original calculation process."
             if job.cancelable
@@ -713,6 +709,9 @@ class PersistentJobsWidget(QWidget):
         self.retry_postprocessing_button.setVisible(
             job.can_retry_postprocessing
         )
+        self.retry_postprocessing_button.setText(
+            "Process files" if job.file_state == "ready" else "Retry postprocessing"
+        )
         can_load_result = (
             job.is_final
             and not job.can_retry_download
@@ -720,7 +719,7 @@ class PersistentJobsWidget(QWidget):
         self.load_result_button.setVisible(can_load_result)
         self.open_result_window_button.setVisible(can_load_result)
         self.refresh_result_button.setVisible(can_load_result)
-        if selection_changed:
+        if selection_changed or (self.auto_load_results and revision_changed):
             self.jobSelected.emit(job.id)
 
     def _request_cancel(self) -> None:

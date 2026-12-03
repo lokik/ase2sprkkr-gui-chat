@@ -27,7 +27,7 @@ def test_gui_config_paths_are_under_ase2sprkkr(tmp_path, monkeypatch):
     assert default_recent_files_path() == config_home() / "recent_files.json"
 
 
-def test_recent_files_store_canonical_absolute_paths(tmp_path, monkeypatch):
+def test_recent_files_canonicalize_saved_and_legacy_paths_and_ignore_corruption(tmp_path, monkeypatch):
     work = tmp_path / "work"
     work.mkdir()
     target = work / "Fe.cif"
@@ -41,6 +41,19 @@ def test_recent_files_store_canonical_absolute_paths(tmp_path, monkeypatch):
     assert history.paths("structure") == (str(target.resolve()),)
     data = json.loads(history.path.read_text(encoding="utf-8"))
     assert data["recent_files"]["structure"] == [str(target.resolve())]
+
+    data.pop("last_recent_kind", None)
+    data["recent_files"]["structure"] = ["Fe.cif", str(target)]
+    history.path.write_text(json.dumps(data), encoding="utf-8")
+    restored = RecentFiles(history.path)
+    restored.load()
+    assert restored.paths("structure") == (str(target.resolve()),)
+
+    history.path.write_text("{not valid JSON", encoding="utf-8")
+    restored = RecentFiles(history.path)
+    restored.load()
+    assert restored.snapshot == {"structure": (), "input": (), "output": ()}
+    assert restored.last_kind is None
 
 
 def test_recent_files_snapshot_captures_paths_and_last_kind_together(tmp_path):
@@ -60,32 +73,6 @@ def test_recent_files_snapshot_captures_paths_and_last_kind_together(tmp_path):
     current = history.read_snapshot()
     assert current.paths("output") == (str(output.resolve()),)
     assert current.last_kind == "output"
-
-
-def test_recent_files_load_canonicalizes_legacy_entries(tmp_path, monkeypatch):
-    work = tmp_path / "work"
-    work.mkdir()
-    target = work / "Fe.cif"
-    target.touch()
-    path = tmp_path / "recent.json"
-    path.write_text(
-        json.dumps(
-            {
-                "recent_files": {
-                    "structure": ["Fe.cif", str(target)],
-                    "input": [],
-                    "output": [],
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    monkeypatch.chdir(work)
-    history = RecentFiles(path)
-    history.load()
-
-    assert history.paths("structure") == (str(target.resolve()),)
 
 
 def test_recent_files_resolve_symlink_duplicates(tmp_path):

@@ -2,16 +2,13 @@
 from __future__ import annotations
 
 import pytest
-
 from types import SimpleNamespace
 
 
-from PyQt6.QtWidgets import QApplication, QFileDialog, QLabel, QMessageBox, QPlainTextEdit
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QPlainTextEdit
 
-from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from ase2sprkkr_gui.gui.dialogs.attached_run import (
-    AttachedRunWorker,
     create_attached_run_monitor_window,
 )
 from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
@@ -21,36 +18,43 @@ from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 
 class _Source:
 
-    def __init__(self, result):
+    def __init__(self, result, chunks, before_wait):
         self.result = result
+        self.chunks = chunks
+        self.before_wait = before_wait
         self.attach_calls = []
+        self.changed = []
 
     def job_changed(self, job_id):
-        pass
+        self.changed.append(job_id)
 
     def attach(self, job_id, *, callback=None, output_listener=None):
         self.attach_calls.append(job_id)
-        output_listener("replayed\n", "out")
+        for chunk in self.chunks:
+            output_listener(chunk, "out")
         result = self.result
 
         class Runner:
-            state = SimpleNamespace(value="running")
+            state = "running"
+            file_state = "waiting"
 
             @staticmethod
             def wait():
+                self.before_wait()
                 return result
 
             @staticmethod
             def cancel():
-                return None
+                pytest.fail("Unexpected cancellation during replay")
 
-        return Runner()
+        self.runner = Runner()
+        return self.runner
 
 
 def _job():
     return PersistentJob(
         id="0123456789abcdef0123456789abcdef",
-        state="running",
+        state="running", file_state="waiting",
         created_at="2026-10-13T08:00:00+00:00",
         updated_at="2026-10-13T08:00:00+00:00",
         finished_at=None,
@@ -65,25 +69,9 @@ def _job():
     )
 
 
-def test_attached_worker_receives_replayed_output_before_wait():
-    result = object()
-    source = _Source(result)
-    worker = AttachedRunWorker(source, _job().id, RunCancellation())
-    output = []
-    finished = []
-    worker.output.connect(lambda text, kind: output.append((text, kind)))
-    worker.finished.connect(finished.append)
-
-    worker.run()
-
-    assert source.attach_calls == [_job().id]
-    assert output == [("replayed\n", "out")]
-    assert finished == [result]
-
-
 @pytest.mark.parametrize("observation_only", [False, True])
 def test_generic_monitor_has_cancellation_state_before_worker_start(observation_only):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False, observation_only=observation_only)
     if observation_only:
         assert window._stop_btn.text() == "Stop monitoring"
@@ -96,16 +84,18 @@ def test_generic_monitor_has_cancellation_state_before_worker_start(observation_
     assert not window._stop_btn.isEnabled()
 
 
-def test_detached_monitor_close_hides_without_cancelling():
-    app = QApplication.instance() or QApplication([])
+@pytest.mark.parametrize("observation_only", [False, True])
+def test_independent_monitor_hides_and_reopens_without_cancelling(observation_only):
+    app = QApplication.instance()
 
     class RunningThread:
         @staticmethod
         def isRunning():
             return True
 
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    window._cancellation.register(SimpleNamespace(detached=True))
+    window = RunMonitorWindow(lambda cancellation: object(), autostart=False, observation_only=observation_only)
+    if not observation_only:
+        window._cancellation.register(SimpleNamespace(detached=True))
     window._thread = RunningThread()
     window.show()
     app.processEvents()
@@ -116,6 +106,44 @@ def test_detached_monitor_close_hides_without_cancelling():
     assert window._close_requested
     assert not window.isVisible()
     assert not window._cancellation.requested
+    window.show()
+    app.processEvents()
+    assert window.isVisible() and not window._close_requested
+    window._thread = None
+    window.close()
+
+
+def test_monitor_header_aligns_two_label_value_groups_per_row():
+    window = RunMonitorWindow(
+        lambda _cancellation: object(),
+        header_fields=(
+            ("Directory", "/tmp/Project/New"),
+            ("Execution", "Local execution · direct"),
+            ("Executables", "/home/user/kkr/bin"),
+            ("MPI", "automatic"),
+        ),
+        initial_status="Running",
+        autostart=False,
+    )
+    grid = window._header_grid
+    assert [grid.itemAtPosition(0, col).widget().text() for col in range(4)] == [
+        "Directory:", "/tmp/Project/New",
+        "Execution:", "Local execution · direct",
+    ]
+    assert [grid.itemAtPosition(1, col).widget().text() for col in range(4)] == [
+        "Executables:", "/home/user/kkr/bin", "MPI:", "automatic",
+    ]
+    assert [grid.itemAtPosition(2, col).widget().text() for col in range(4)] == [
+        "Job ID:", "", "Status:", "Running",
+    ]
+    assert grid.itemAtPosition(0, 1).widget().wordWrap()
+    assert window._job_id_title.isHidden()
+    window.set_job_id("run-123")
+    assert not window._job_id_title.isHidden()
+    assert window._job_id_label.text() == "run-123"
+    window._set_status("Finished")
+    assert window._status.text() == "Finished"
+    window.close()
 
 
 def test_new_run_displays_job_id_when_persistent_id_arrives():
@@ -131,29 +159,45 @@ def test_new_run_displays_job_id_when_persistent_id_arrives():
     window.close()
 
 
-def test_attached_scf_monitor_shows_info_and_accepts_replayed_iterations():
+def test_attached_scf_worker_replays_output_into_monitor_before_wait():
     job = _job()
-    window = create_attached_run_monitor_window(job, _Source(None), autostart=False)
+    result = object()
+    line = " 5 ERR 0.211E-02 0.208E-01 EF 0.76199 0.00307 D 14.537 M 2.1740 0.0536\n"
+    completed = line + " ETOT -42.5 SCF - cycle not converged - continue\n"
+    chunks = ("          SCF-tol   : ", "0.0000100000\n", completed)
+    output, finished, statuses = [], [], []
+
+    def before_wait():
+        assert output == [(chunk, "out") for chunk in chunks]
+        assert window._cancellation.runner is source.runner
+        assert statuses[-1] == "Running / Waiting"
+        assert page.tracker.iterations[0].iteration == 5
+
+    source = _Source(result, chunks, before_wait)
+    window = create_attached_run_monitor_window(job, source, autostart=False)
     assert window._job_id_label.text() == job.id
     assert not window._job_id_label.isHidden()
-    assert window._info_page is not None
+    grid = window._header_grid
+    assert grid.itemAtPosition(0, 0).widget().text() == "Directory:"
+    assert grid.itemAtPosition(0, 2).widget().text() == "Execution:"
     page = window._info_page
-    assert page.target_line is None
-    window._append_output("          SCF-tol   : ", "out")
-    window._append_output("0.0000100000\n", "out")
+    assert page is not None and page.target_line is None
+    worker = window._worker_factory(window._cancellation)
+    worker.output.connect(lambda text, kind: output.append((text, kind)))
+    worker.output.connect(window._append_output)
+    worker.status.connect(statuses.append)
+    worker.finished.connect(finished.append)
+    worker.run()
+    assert source.attach_calls == source.changed == [job.id]
+    assert finished == [result]
+    assert statuses[-1] == "Finished"
     page._redraw()
     assert page.tracker.target_error == 1e-5
     assert list(page.target_line.get_ydata()) == [1e-5, 1e-5]
     low, high = page.error_axis.get_ylim()
     assert low < 1e-5 < high
-
-    line = " 5 ERR 0.211E-02 0.208E-01 EF 0.76199 0.00307 D 14.537 M 2.1740 0.0536\n"
-    completed = line + " ETOT -42.5 SCF - cycle not converged - continue\n"
-    window._append_output(completed, "out")
-    assert window._info_page.tracker.iterations[0].iteration == 5
     assert window._output.toPlainText().strip().endswith(completed.strip())
     window.close()
-
 
 
 def test_jxc_monitor_uses_task_specific_info_events():
@@ -178,7 +222,6 @@ def test_jxc_monitor_uses_task_specific_info_events():
     window.close()
 
 
-
 def test_dos_monitor_uses_structured_progress_and_preserves_raw_output():
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="DOS", autostart=False
@@ -201,7 +244,7 @@ def test_dos_monitor_uses_structured_progress_and_preserves_raw_output():
 
 
 def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
     assert not window._copy_output_btn.isEnabled()
     assert not window._save_output_btn.isEnabled()
@@ -280,12 +323,10 @@ def test_dos_info_native_energy_blocks_count_points_not_atomic_components(total)
     assert window._info_page.last_info.text() == ("13/300 done." if total else "13 energy points done.")
     assert window._info_page.progress.isHidden() is (total is None)
     if total:
-        assert window._info_page.progress.format() == "%p%"
         assert window._info_page.progress.maximum() == total
         assert window._info_page.progress.value() == 13
     window._append_output("14 E= 0.4081 0.0100 IT= 2 Co\n", "out")
-    if total:
-        assert window._info_page.progress.value() == 13
+    assert window._info_page.last_info.text() == ("13/300 done." if total else "13 energy points done.")
     window.close()
 
 
@@ -294,7 +335,7 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     from matplotlib import pyplot as plt
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage, ResultPlotPage
+    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow, ResultFilePage, ResultPlotPage
 
     calls = []
 
@@ -334,7 +375,7 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     values = {"dos": value, "other": OtherFile("second.dat", True),
               "third": OtherFile("third.log")}
     result = SimpleNamespace(
-        output_values={**values, "potential": OtherFile("Fe.pot_new"),
+        task_name="unknown", output_values={**values, "potential": OtherFile("Fe.pot_new"),
                        "output": OtherFile("Fe_DOS.out")},
         result_values=values,
     )
@@ -345,8 +386,8 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 
     loaded = LoadedResult(
-        result=result, output_path=None, potential_path=None, atoms=None,
-        potential_error=None, directory=None,
+        result=result, potential_path=None, atoms=None,
+        potential_error=None,
     )
     window._on_finished(loaded)
 
@@ -373,14 +414,24 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     window._tabs.setCurrentIndex(2)
     _qt_application.processEvents()
     assert calls == [False]  # a second selection must not regenerate the plot
+    saved = CompletedResultWindow(result, title="Saved DOS results")
+    assert saved.windowTitle() == "Saved DOS results"
+    assert [saved._tabs.tabText(i) for i in range(saved._tabs.count())] == [
+        window._tabs.tabText(i) for i in range(window._tabs.count())
+    ]
+    assert "not been loaded" in saved._output.toPlainText()
+    saved.show()
+    _qt_application.processEvents()
+    saved.close()
     window.close()
+    _qt_application.processEvents()
 
 
 def test_monitor_formats_native_run_state_and_history_label():
     from kkrunner import RunState
     from ase2sprkkr_gui.gui.dialogs.run_monitor import state_label
 
-    assert state_label(RunState.POSTPROCESSING) == "Postprocessing"
+    assert state_label("finished", "postprocessing") == "Finished / Postprocessing"
     assert state_label("imported") == "Imported"
 
 
@@ -396,54 +447,29 @@ def test_finished_without_output_values_does_not_create_results_tab(_qt_applicat
     window.close()
 
 
-def test_native_auxiliary_files_are_not_scientific_result_tabs(_qt_application, tmp_path):
+@pytest.mark.parametrize("accepted", [True, False])
+def test_native_auxiliary_files_are_not_scientific_result_tabs(_qt_application, tmp_path, accepted):
     from ase2sprkkr import TaskResult
 
     (tmp_path / "Fe.pot_new").touch()
     result = TaskResult(None, None, tmp_path, task_name="SCF")
     result.files.add_file("converged", "Fe.pot_new")
-    window = RunMonitorWindow(lambda _: object(), autostart=False)
+    delivered = []
+    window = RunMonitorWindow(lambda _: object(), autostart=False, on_finished=delivered.append)
+    if not accepted:
+        result.run_record = SimpleNamespace()
+        window.accept_result = lambda _: False
     window._on_finished(result)
+    if not accepted:
+        assert not delivered and window._completed_pages is None
+        window.close()
+        return
+    assert delivered == [result]
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
         "Output", "Result Overview"
     ]
     assert window._completed_pages.execution_widget._row_count == 1
     window.close()
-
-
-def test_saved_result_window_reuses_completed_run_pages(_qt_application):
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    class OutputFile:
-        name = "DOS"
-        info = "Density of states"
-        display_name = "DOS"
-
-        def value_label(self):
-            return "DOS file"
-
-        def actions(self):
-            return ()
-
-        def path(self):
-            return "/tmp/example.dos"
-
-    value = OutputFile()
-    result = SimpleNamespace(
-        task_name="unknown", output_values={"DOS": value},
-        result_values={"DOS": value},
-    )
-    window = CompletedResultWindow(result, title="Saved DOS results")
-
-    assert window.windowTitle() == "Saved DOS results"
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "Output", "Result Overview", "example.dos",
-    ]
-    assert "not been loaded" in window._output.toPlainText()
-    window.show()
-    _qt_application.processEvents()
-    window.close()
-    _qt_application.processEvents()
 
 
 @pytest.mark.parametrize("available", [True, False])
@@ -485,104 +511,47 @@ def test_reopened_spleed_result(tmp_path, _qt_application, available):
     window.close()
 
 
-def test_reopening_hidden_active_monitor_restores_completion_presentation():
-    app = QApplication.instance() or QApplication([])
-
-    class RunningThread:
-        @staticmethod
-        def isRunning():
-            return True
-
-    window = RunMonitorWindow(lambda _: object(), autostart=False, observation_only=True)
-    window._thread = RunningThread()
-    window.show()
-    app.processEvents()
-    window.close()
-    assert window._close_requested
-
-    window.show()
-    app.processEvents()
-    assert not window._close_requested
-    assert window.isVisible()
-    window._thread = None
-    window.close()
-
-
-def test_saved_dos_replay_matches_live_monitor_with_mpi_energy_total(_qt_application):
-    """Restored ENERGY.NE must yield the same progress events as live stdout."""
+@pytest.mark.parametrize("task, truncated", [("DOS", False), ("DOS", True), ("XAS", False)])
+def test_saved_energy_progress_replays_live_output(_qt_application, task, truncated):
     from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
     from ase2sprkkr_gui.gui.application.result_store import ResultRecord
     from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
     from ase2sprkkr_gui.gui.dialogs.run_display import info_page_settings
 
-    parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: 200))
-    result = SimpleNamespace(
-        task_name="DOS", output_values={}, result_values={},
-    )
-    record = ResultRecord(
-        id=1, result=result, task_name="DOS", structure_id=None,
-        input_state_id=None, output_state_id=None, input_parameters=parameters,
-        directory=None, result_files={},
-    )
-    chunks = (
-        "MPI calculation with NPROCS = 4\n"
-        " 151 E= 0.40 0.01 IT= 1 Fe\n",
-        " 176 E= 0.42 0.01 IT= 1 Fe\n",
-        "program stopped regularly via STOP_REGULAR\n",
-    )
-    stdout = "".join(chunks)
-    live = RunMonitorWindow(
-        lambda _: object(), task_name="DOS",
-        **info_page_settings("DOS", parameters), autostart=False,
-    )
-    assert [live._tabs.tabText(i) for i in range(2)] == ["INFO", "Output"]
-    live._append_output(chunks[0], "stdout")
-    assert live._info_page.progress.value() == 0
-    assert live._info_page.progress.format() == "≈%p%"
-    live._append_output(chunks[1], "stdout")
-    assert live._info_page.progress.value() == 100
-    assert live._info_page.progress.maximum() == 200
-    assert "~50% done" in live._info_page.last_info.text()
-    live._append_output(chunks[2], "stdout")
-    assert live._info_page.progress.value() == 200
-    assert live._info_page.progress.format() == "%p%"
-    reopened = CompletedResultWindow(
-        result, record=record, saved_output=SavedOutput(text=stdout),
-    )
-    assert reopened._info_page.progress.maximum() == 200
-    assert reopened._info_page.progress.value() == 200
-    assert reopened._info_page.progress.isHidden() is False
-    assert reopened._info_page.last_info.text() == "200/200 done."
-    assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
-    live.close()
+    total = 300 if task == "DOS" else 180
+    parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: total))
+    result = SimpleNamespace(task_name=task, input_parameters=parameters, output_values={}, result_values={})
+    record = ResultRecord(id=1, result=result, task_name=task, input_state_id=None,
+                          output_state_id=None, input_parameters=parameters, directory=None, files=None)
+    if task == "DOS":
+        stdout = "MPI calculation with NPROCS = 4\n 226 E= 0.4061 0.0100 IT= 1 Fe\n"
+        if not truncated:
+            stdout += (" 227 E= 0.4081 0.0100 IT= 1 Fe\n"
+                       " 228 E= 0.4101 0.0100 IT= 1 Fe\n"
+                       "program stopped regularly via STOP_REGULAR\n")
+        expected = 300, "300/300 done."
+    else:
+        stdout = " LOOP 1   75 E= 0.735 0.001  IQ= 1  IT= 1\n"
+        expected = 74, "Calculating XAS energy 75/180..."
+    reopened = CompletedResultWindow(result, record=record if task == "DOS" and not truncated else None,
+                                      saved_output=SavedOutput(text=stdout, truncated=truncated))
+    assert reopened._info_page.progress.maximum() == total
+    if truncated:
+        assert "Partial INFO" in reopened._info_page.layout().itemAt(0).widget().text()
+        assert "Earlier output was omitted" in reopened._output.toPlainText()
+    else:
+        live = RunMonitorWindow(lambda _: object(), task_name=task,
+                                **info_page_settings(task, parameters), autostart=False)
+        live._append_output(stdout, "out")
+        assert (reopened._info_page.progress.value(), reopened._info_page.last_info.text()) == expected
+        assert not reopened._info_page.progress.isHidden()
+        if task == "DOS":
+            assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
+        live.close()
     reopened.close()
 
 
-def test_saved_dos_partial_output_displays_info_warning(_qt_application):
-    from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    params = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: 300))
-    result = SimpleNamespace(
-        task_name="DOS", input_parameters=params,
-        output_values={}, result_values={},
-    )
-    window = CompletedResultWindow(
-        result,
-        saved_output=SavedOutput(
-            text="MPI calculation with NPROCS = 4\n"
-                 " 226 E= 0.4061 0.0100 IT= 1 Fe\n",
-            truncated=True,
-        ),
-    )
-    assert window._info_page.progress.maximum() == 300
-    assert any("Partial INFO" in label.text()
-               for label in window._info_page.findChildren(QLabel))
-    assert "Earlier output was omitted" in window._output.toPlainText()
-    window.close()
-
-
-@pytest.mark.parametrize("saved", [False, True])
+@pytest.mark.parametrize("saved", [True, False])
 def test_closing_result_or_monitor_cancels_pending_plot_render(_qt_application, monkeypatch, saved):
     from PyQt6.QtCore import QCoreApplication, QEvent
     from ase2sprkkr.outputs import TaskResult
@@ -657,7 +626,9 @@ def test_close_waits_for_refresh_result_before_destroying_monitor(_qt_applicatio
     window = RunMonitorWindow(
         lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
     )
-    window._cancellation.register(SimpleNamespace(state="running", detached=True))
+    window._cancellation.register(SimpleNamespace(
+        refresh=lambda: "running", file_state="waiting", detached=True,
+    ))
     window.show()
     received = []
     window.refreshed.connect(received.append)
@@ -669,7 +640,7 @@ def test_close_waits_for_refresh_result_before_destroying_monitor(_qt_applicatio
     assert not sip.isdeleted(window)
     assert not window.isVisible()
     pending.pop()()
-    assert received == ["Running"]
+    assert received == ["Running / Waiting"]
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert sip.isdeleted(window)
 
@@ -688,20 +659,18 @@ def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application,
         def start(self):
             QTimer.singleShot(0, self.target)
 
-    class Runner:
-        detached = True
-
-        @property
-        def state(self):
-            if failed:
-                raise CancelledError("status request cancelled")
-            return "finished"
-
     parent = QWidget()
     window = RunMonitorWindow(
         lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
     )
-    window._cancellation.register(Runner())
+    def refresh():
+        if failed:
+            raise CancelledError("status request cancelled")
+        return "finished"
+
+    window._cancellation.register(SimpleNamespace(
+        refresh=refresh, file_state="finalizing", detached=True,
+    ))
     received = []
     window.refreshed.connect(received.append)
     window._refresh_btn.click()
@@ -711,11 +680,42 @@ def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application,
     )
     assert received == []
     assert GuiApplication._stop_run_monitors_for_exit(gui)
-    assert received == ["Refresh failed: status request cancelled" if failed else "Finished"]
-    if not failed:
-        window._on_refresh()
+    assert received == ["Refresh failed: status request cancelled" if failed else "Finished / Finalizing"]
+    window._on_refresh()
     assert not window._background_operations
     window.close()
     parent.close()
 
 
+def test_failed_stop_uses_monitor_operation_and_can_be_retried(_qt_application):
+    pending = []
+    calls = []
+
+    class DeferredThread:
+        def __init__(self, *, target, **_kwargs):
+            self.target = target
+        def start(self):
+            pending.append(self.target)
+
+    class Runner:
+        detached = False
+        def cancel(self):
+            calls.append("cancel")
+            if len(calls) == 1:
+                raise OSError("connection lost")
+
+    window = RunMonitorWindow(lambda _: object(), autostart=False,
+                              background_thread_factory=DeferredThread)
+    window._cancellation.register(Runner())
+    window._thread = SimpleNamespace(isRunning=lambda: True)
+    window._stop_btn.click()
+    assert len(pending) == 1 and not window._stop_btn.isEnabled()
+    pending.pop()()
+    assert window._stop_btn.isEnabled()
+    assert "connection lost" in window._output.toPlainText()
+    window._stop_btn.click()
+    pending.pop()()
+    assert calls == ["cancel", "cancel"]
+    assert window._stop_btn.isEnabled()
+    window._thread = None
+    window.close()

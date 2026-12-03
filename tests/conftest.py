@@ -73,3 +73,19 @@ def make_job_source(tmp_path):
             session_manager=session_manager if session_manager is not None else RunManager(MemoryRunStore()),
         )
     return make
+
+
+@pytest.fixture
+def native_output_result():
+    """A synthetic parsed native result with a captured OUT manifest, not a GUI operation."""
+    from ase2sprkkr import TaskResult
+    from kkrunner.files import FileManifest
+    from kkrunner.files.availability import capture_local_manifest
+
+    def make(path, task="SCF"):
+        result = TaskResult(None, None, path.parent, output_file=path, task_name=task)
+        result.produces_potential = task.upper() == "SCF"
+        result.file_manifest = capture_local_manifest(FileManifest.from_declarations(output_file=path))
+        return result
+
+    return make

@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_store import (
-    CalculationStateRecord,
     ResultRecord,
     ResultStore,
 )
@@ -16,7 +16,7 @@ class ResultAction:
     """One result action already resolved against the active workspace."""
 
     label: str
-    expected_potential: PotentialFileVersion | None = None
+    expected_potential: tuple[Path, FileVersion] | None = None
 
 
 @dataclass(frozen=True)
@@ -46,56 +46,33 @@ def result_action_availability(
     active_state = store.state(current_state_id) if current_state_id is not None else None
     different_state = state is not None and state.id != current_state_id
     different_structure = (
-        record.structure_id is not None
-        and record.structure_id != current_structure_id
-    )
-
-    recorded_potential = state.potential_version if state is not None else None
-    current_potential = (
-        recorded_potential.current()
-        if recorded_potential is not None and recorded_potential.available
-        else None
-    )
-    exact_potential_available = bool(
-        current_potential is not None
-        and current_potential.available
-        and current_potential == recorded_potential
-    )
-    potential_changed = bool(
-        current_potential is not None
-        and current_potential.available
-        and current_potential != recorded_potential
-    )
-    snapshot_available = bool(
-        state is not None and state.structure_snapshot is not None
-    )
-    active_has_current_potential = bool(
-        potential_changed
-        and active_state is not None
-        and state is not None
-        and active_state.structure_id == state.structure_id
-        and active_state.potential_version == current_potential
-    )
-    can_restore = snapshot_available or exact_potential_available or potential_changed
-    can_use = bool(
-        state is not None
-        and can_restore
-        and not active_has_current_potential
-        and (different_state or potential_changed)
+        state is not None and state.structure_id != current_structure_id
     )
 
     use_state = None
-    if can_use:
-        if potential_changed:
-            label = "Continue with current version of this potential"
-            expected = current_potential
-        elif exact_potential_available and not different_structure:
-            label = "Use this potential"
-            expected = recorded_potential
-        else:
-            label = "Use this structure"
-            expected = recorded_potential if exact_potential_available else None
-        use_state = ResultAction(label, expected)
+    if state is not None:
+        recorded = state.potential_version
+        expected = None
+        if recorded is not None and recorded.available:
+            path = Path(state.potential_path).expanduser().resolve()
+            current = FileVersion.capture(path, previous=recorded)
+            if current.available:
+                expected = (path, current)
+        changed = expected is not None and expected[1] != recorded
+        already_active = changed and active_state is not None and active_state.matches_potential(
+            *expected, structure_id=state.structure_id,
+            source_dependencies=state.source_dependencies,
+        )
+        if (different_state or changed) and not already_active and (
+            expected is not None or state.structure_snapshot is not None
+        ):
+            if changed:
+                label = "Continue with current version of this potential"
+            elif expected is not None and not different_structure:
+                label = "Use this potential"
+            else:
+                label = "Use this structure"
+            use_state = ResultAction(label, expected)
 
     can_recompute = bool(
         record.task_name
@@ -116,14 +93,6 @@ def result_action_availability(
     return ResultActionAvailability(use_state=use_state, recompute=recompute)
 
 
-def _state_depth(store: ResultStore, state: CalculationStateRecord) -> int:
-    depth = 0
-    while state.parent_id is not None:
-        state = store.state(state.parent_id)
-        depth += 1
-    return depth
-
-
 def new_calculation_source(
     store: ResultStore,
     structure_id: int,
@@ -142,24 +111,16 @@ def new_calculation_source(
     if structure_id == current_structure_id and current_state_id is not None:
         return NewCalculationSource()
 
-    records = store.structure_results(structure_id)
-    states: dict[int, CalculationStateRecord] = {}
-    branches: set[int] = set()
-    for record in records:
-        state = store.state_for_result(record)
-        if state is None:
+    target = source = None
+    for record in reversed(store.results):
+        if record.imported:
             continue
-        states[state.id] = state
-        branches.add(state.branch_id)
-
-    if not states or len(branches) != 1:
-        return None
-
-    target = max(states.values(), key=lambda item: _state_depth(store, item))
-    source = next(
-        record
-        for record in records
-        if (state := store.state_for_result(record)) is not None
-        and state.id == target.id
-    )
-    return NewCalculationSource(source.id)
+        state = store.state_for_result(record)
+        if state is None or state.structure_id != structure_id:
+            continue
+        if target is not None and state.branch_id != target.branch_id:
+            return None
+        # State IDs grow along each branch; result completion order need not.
+        if target is None or state.id > target.id:
+            target, source = state, record
+    return NewCalculationSource(source.id) if source is not None else None

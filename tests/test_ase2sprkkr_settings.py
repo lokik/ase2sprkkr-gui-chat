@@ -169,27 +169,6 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     page.close()
 
 
-def test_cancelling_settings_dialog_never_saves_shared_values(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
-    from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
-
-    configuration = _configuration()
-    saved = _capture_saves(monkeypatch, configuration)
-    dialog = SettingsDialog(
-        ApplicationSettings(tmp_path / "settings.json"),
-        ase_configuration=configuration,
-    )
-    dialog.ase2sprkkr_page.empty_spheres.setCurrentIndex(
-        dialog.ase2sprkkr_page.empty_spheres.findData(True)
-    )
-    dialog.reject()
-
-    assert configuration.running.empty_spheres() == "auto"
-    assert saved == []
-    assert not (tmp_path / "settings.json").exists()
-    dialog.close()
-
-
 def test_output_checkboxes_and_regex_field_enablement():
     configuration = _configuration()
     configuration.running.print_output.set("info")
@@ -252,6 +231,16 @@ def test_settings_dialog_accept_saves_shared_configuration(tmp_path, monkeypatch
 
     configuration = _configuration()
     saved = _capture_saves(monkeypatch, configuration)
+    cancelled = SettingsDialog(ApplicationSettings(tmp_path / "settings.json"),
+                               profile_store=ExecutionProfileStore(configuration),
+                               ase_configuration=configuration)
+    page = cancelled.ase2sprkkr_page
+    page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(True))
+    cancelled.reject()
+    assert configuration.running.empty_spheres() == "auto"
+    assert not saved and not (tmp_path / "settings.json").exists()
+    cancelled.close()
+
     dialog = SettingsDialog(
         ApplicationSettings(tmp_path / "settings.json"),
         profile_store=ExecutionProfileStore(configuration),

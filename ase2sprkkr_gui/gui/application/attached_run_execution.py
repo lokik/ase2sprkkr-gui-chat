@@ -7,6 +7,8 @@ from typing import Any
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     Cancellation,
+    ExecutionCancelled,
+    register_runner,
     wait_for_runner,
 )
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
@@ -26,8 +28,10 @@ class AttachedRunExecution:
         *,
         output: Callable[[str, str], None] | None = None,
         attached: Callable[[Any], None] | None = None,
+        files_only: bool = False,
     ) -> None:
         self._source = source
+        self._files_only = files_only
         self._job_id = str(job_id)
         self._cancellation = cancellation
         self._output = output or (lambda _text, _kind: None)
@@ -38,18 +42,19 @@ class AttachedRunExecution:
             self._job_id,
             output_listener=self._output,
         )
-        # Stop on an attached observer must never kill the underlying job,
-        # including when Stop was requested before registration finished.
-        if not self._cancellation.register(runner):
-            runner.stop_observation()
-            # The observer was already started by attach(); do not leave it
-            # running after the Qt worker has exited.
-            return runner
+        register_runner(self._cancellation, runner)
         self._attached(runner)
         return runner
 
     def run(self) -> Any:
-        """Attach, wait for completion, and return the backend result."""
+        """Follow execution or finish its published files, never both."""
+        if self._cancellation.requested:
+            raise ExecutionCancelled
+        if self._files_only:
+            result = self._source.finish_files(self._job_id)
+            if self._cancellation.requested:
+                raise ExecutionCancelled
+            return result
         try:
             return wait_for_runner(self._cancellation, self._attach())
         finally:

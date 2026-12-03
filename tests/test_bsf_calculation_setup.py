@@ -1,5 +1,3 @@
-
-
 import numpy as np
 import pytest
 from ase import Atoms
@@ -76,17 +74,26 @@ def test_kpath_editor_parent_and_atomic_history(application, monkeypatch, select
 def switch(dialog, mode):
     editor = dialog.editors_for(("ENERGY", "NE"))[0]
     editor.control.mode_combo.setCurrentIndex(editor.control.mode_combo.findData(mode))
-    assert not editor._error
+    assert not editor.error
     return editor
 
 
-def test_alias_energy_default_is_preserved_when_canonicalising(application):
+@pytest.mark.parametrize("points", [None, 100001])
+def test_mesh_commit_preserves_imported_count_and_explicitness(application, points):
     parameters = InputParameters.create("bsfek")
     parameters.TASK.KPATH.set(6)
+    if points is not None:
+        parameters.ENERGY.NE.set([points])
     dialog = GuidedInputParametersDialog("bsf", parameters)
-    assert dialog.session.value(("ENERGY", "NE"))[0] == 200
-    assert bsf_mode(dialog.session.working_parameters) == "EK"
+    for editor in dialog.editors_for(("ENERGY", "NE")):
+        if editor.placement.editor == "bsf_mesh":
+            assert editor.control.energy_count.value() == (points or 200)
+            assert editor.control.commit()
+    assert dialog.session.value(("ENERGY", "NE"))[0] == (points or 200)
+    assert dialog.session.option(("ENERGY", "NE")).is_set() == (points is not None)
+    assert dialog.session.undo_stack.count() == 0
     assert dialog.session.value(("TASK", "KPATH")) == "6"
+    assert bsf_mode(dialog.session.working_parameters) == "EK"
     dialog.close()
 
 
@@ -95,17 +102,18 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
     dialog = GuidedInputParametersDialog("bsf", parameters)
     dialog.show()
     application.processEvents()
-    quick, detail = [e for e in dialog.editors_for(("ENERGY", "NE")) if e.placement.editor == "bsf_mesh"]
+    quick, detail = [e for e in dialog.editors_for(("ENERGY", "NE"))
+                     if e.placement.editor == "bsf_mesh"]
     assert not dialog.editors_for(("TASK", "KPATH"))[0].isHidden()
     assert dialog.editors_for(("TASK", "NK1"))[0].isHidden()
     with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-KK, (?:but|although) BSF-EK was requested"):
         switch(dialog, "KK")
-    assert dialog.session.undo_stack.count() == 1
     assert detail.control.mode_combo.currentData() == "KK"
     assert not quick.control.energy_count.isEnabled()
     assert dialog.editors_for(("TASK", "KPATH"))[0].isHidden()
     assert not dialog.editors_for(("TASK", "NK1"))[0].isHidden()
     assert dialog.editors_for(("ENERGY", "EMAX"))[0].isHidden()
+    assert dialog.session.undo_stack.count() == 1
     current = dialog.session.working_parameters
     assert bsf_mode(current) == "KK"
     assert current.ENERGY.NE()[0] == 1
@@ -189,8 +197,15 @@ def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, fac
 
 def test_relative_fixed_energy_and_missing_geometry_validation(application):
     dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfkk"))
-    assert not dialog._commit_pending()
-    assert ("TASK", "K1") in dialog.form.errors
+    assert not dialog.calculate_button.isEnabled()
+    emin = dialog.editors_for(("ENERGY", "EMIN"))
+    assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
+    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-EK, although BSF-KK was requested"):
+        switch(dialog, "EK")
+    assert {editor.accessibleName() for editor in emin} == {"Minimum energy"}
+    dialog.session.undo_stack.undo()
+    assert not dialog.calculate_button.isEnabled()
+    assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
     dialog.session.replace_parameters(kk_parameters())
     assert dialog._commit_pending()
     energy = dialog.editors_for(("ENERGY", "EMINEV"))[-1]
@@ -320,9 +335,18 @@ def test_bsf_single_site_mesh_edits_preserve_mode_and_other_mesh(application, fl
 
 
 def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
+    from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLineEdit
 
     dialog = GuidedInputParametersDialog("bsf", kk_parameters())
+    dialog.show()
+    dialog.select_page("path")
+    application.processEvents()
+    for name in ("KA", "K1", "K2"):
+        table = dialog.editors_for(("TASK", name))[0].control.table
+        assert table.rowCount() == 1
+        assert table.height() == table.horizontalHeader().sizeHint().height() + table.rowHeight(0) + 2 * table.frameWidth()
+        assert table.viewport().height() <= table.rowHeight(0) + 1
     vector = dialog.editors_for(("TASK", "K1"))[0].control
     index = vector.table.model().index(0, 1)
     editor = QLineEdit()
@@ -332,6 +356,14 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     dialog.session.undo_stack.undo()
     np.testing.assert_array_equal(dialog.session.value(("TASK", "K1")), [1., 0., 0.])
     dialog.session.undo_stack.redo()
+    vector.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "bad")
+    assert not dialog._commit_pending()
+    for column in range(3):
+        vector.table.item(0, column).setData(Qt.ItemDataRole.EditRole, "")
+    assert dialog.session.value(("TASK", "K1")) is None
+    assert not dialog.calculate_button.isEnabled()
+    dialog.session.undo_stack.undo()
+    assert dialog.calculate_button.isEnabled()
     cpa = dialog.editors_for(("CPA", "NITER"))[0]
     cpa.control.setValue(40)
     assert cpa.commit()
@@ -345,24 +377,5 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     loaded = InputParameters.from_file(str(filename))
     assert loaded.CPA.NITER() == 40 and loaded.CPA.TOL() == 1e-6
     np.testing.assert_array_equal(loaded.TASK.K1(), [1., .5, 0.])
-    assert dialog._commit_pending()
-    dialog.close()
-
-
-def test_bsf_plane_vectors_keep_invalid_drafts_and_report_required_unset(application):
-    from PyQt6.QtCore import Qt
-    dialog = GuidedInputParametersDialog("bsf", kk_parameters())
-    vector = dialog.editors_for(("TASK", "K1"))[0].control
-    vector.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "bad")
-    assert not dialog.session.is_modified()
-    assert not dialog._commit_pending()
-    vector.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "1/2")
-    assert dialog._commit_pending()
-    for column in range(3):
-        vector.table.item(0, column).setData(Qt.ItemDataRole.EditRole, "")
-    assert dialog.session.value(("TASK", "K1")) is None
-    assert not dialog._commit_pending()
-    assert ("TASK", "K1") in dialog.form.errors
-    dialog.session.undo_stack.undo()
     assert dialog._commit_pending()
     dialog.close()

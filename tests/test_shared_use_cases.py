@@ -48,9 +48,10 @@ def test_workspace_calculation_input_completeness_requires_all_inputs():
     assert not controller.can_calculate()
     with pytest.raises(CalculationNotReady):
         controller.create_calculation_request()
-
     controller.replace_structure(Atoms("Fe"))
     assert not controller.can_calculate()
+    with pytest.raises(CalculationNotReady):
+        controller.create_calculation_request()
 
     controller.replace_input_parameters(_Parameters("scf"))
     assert controller.can_calculate()
@@ -82,57 +83,15 @@ def test_run_calculation_does_not_hide_parameter_copy_value_error(tmp_path):
         )
 
 
-def test_run_calculation_does_not_hide_result_adoption_errors(
-    tmp_path, monkeypatch
-):
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters("scf"),
-            directory=str(tmp_path),
-        )
-    )
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", _RunWindow)
-
-    def broken_adoption(_loaded, *, request):
-        assert request.structure_id == controller.structure_id
-        assert request.state_id == controller.state_id
-        raise RuntimeError("broken adoption invariant")
-
-    monkeypatch.setattr(
-        controller,
-        "adopt_calculation_result",
-        broken_adoption,
-    )
-
-    window = calculation_flow.run_calculation(
-        controller,
-        RecentFiles(),
-        None,
-        select_profile=False,
-    )
-    assert window is not None
-    assert window.shown
-    assert window.started
-
-    with pytest.raises(RuntimeError, match="broken adoption invariant"):
-        window.on_finished(object())
-
-
-def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch):
-    backend_result = SimpleNamespace(
-        task_name="scf",
-        produces_potential=False,
-    )
+def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch, native_output_result):
     output_path = tmp_path / "Fe.out"
+    output_path.touch()
+    backend_result = native_output_result(output_path, "DOS")
     loaded = LoadedResult(
         result=backend_result,
-        output_path=output_path,
         potential_path=None,
         atoms=None,
         potential_error=None,
-        directory=str(tmp_path),
-        persistent_ref="ase-run-123",
     )
     controller = WorkspaceController(
         WorkspaceState(
@@ -150,16 +109,23 @@ def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch):
         None,
         select_profile=False,
     )
-    assert window is not None
-    assert window.started
+    assert window is not None and window.shown and window.started
 
+    def broken_adoption(_loaded, *, request):
+        assert request.state_id == window.request.state_id
+        raise RuntimeError("broken adoption invariant")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(controller, "adopt_result", broken_adoption)
+        with pytest.raises(RuntimeError, match="broken adoption invariant"):
+            window.on_finished(loaded)
+    assert not controller.result_store.results
     window.on_finished(loaded)
 
     assert controller.result is backend_result
     assert len(controller.result_store.results) == 1
     record = controller.result_store.results[0]
     assert record.result is backend_result
-    assert record.persistent_ref == "ase-run-123"
     assert record.input_state_id == window.request.state_id
     assert history.paths("output") == (str(output_path.resolve()),)
 

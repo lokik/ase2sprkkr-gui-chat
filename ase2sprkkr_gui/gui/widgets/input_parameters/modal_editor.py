@@ -11,7 +11,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath
 from ase2sprkkr_gui.gui.input_parameters.expert_fields import ExpertFieldSpec
 from ase2sprkkr_gui.gui.input_parameters.field_binding import SessionFieldBinding
 from ase2sprkkr_gui.gui.input_parameters.session import create_input_parameters_session
@@ -24,7 +23,6 @@ class ExpertFieldEditorDialog(QDialog):
     def __init__(
         self,
         parameters: Any,
-        path: InputParameterPath,
         spec: ExpertFieldSpec,
         *,
         atoms: Any = None,
@@ -32,15 +30,14 @@ class ExpertFieldEditorDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.session = create_input_parameters_session(parameters, self)
-        self._path = path
-        option = self.session.option(path)
+        self._path = spec.placement.path
 
-        self.setWindowTitle(f"Edit {'.'.join(path)}")
+        self.setWindowTitle(f"Edit {'.'.join(self._path)}")
         self.setModal(True)
         self.resize(max(spec.minimum_width or 0, 420), 360)
         layout = QVBoxLayout(self)
 
-        placement = spec.placement(path, option.name)
+        placement = spec.placement
         binding = SessionFieldBinding(
             self.session,
             placement,
@@ -52,7 +49,6 @@ class ExpertFieldEditorDialog(QDialog):
             atoms=atoms,
             parent=self,
         )
-        self.editor.refresh()
         layout.addWidget(self.editor, 1)
 
         self.error_label = QLabel(self)

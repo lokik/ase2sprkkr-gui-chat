@@ -1,16 +1,18 @@
-"""The browser preloads project results without changing the live workspace."""
+"""The browser loads selected results without changing the live workspace."""
 from __future__ import annotations
 
 from threading import Event, get_ident
 
 
 from PyQt6.QtCore import Qt
+from ase2sprkkr_gui.gui.misc.background_task import resolve_operation
 from ase2sprkkr_gui.gui.misc.modal_task import _ModalTaskDialog
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import pytest
 
 from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
+from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation, ResultValuePresentation
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.widgets.persistent_jobs import PersistentJobsWidget
 
@@ -22,11 +24,13 @@ def _fail_on_warning(monkeypatch):
         pytest.fail(f"{title}: {message}")
 
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(fail))
+    monkeypatch.setattr("ase2sprkkr_gui.gui.controllers.persistent_jobs.present_result",
+                        lambda result: ResultPresentation(None, (ResultValuePresentation(result, "Result", "", ""),)))
 
 
 def _job(job_id: str, updated: str = "2026-11-13T10:00:00+00:00") -> PersistentJob:
     return PersistentJob(
-        id=job_id, state="finished", created_at=updated, updated_at=updated,
+        id=job_id, state="finished", file_state="done", created_at=updated, updated_at=updated,
         finished_at=updated, task="DOS", directory="/tmp", dataset=job_id,
         target="Local", return_code=0, message=None,
     )
@@ -36,7 +40,7 @@ class _Source:
     history_warning = None
 
     def __init__(self):
-        self.metadata = {"first": _job("first"), "second": _job("second")}
+        self.metadata = {"first": _job("first"), "second": _job("second", "2026-11-12T10:00:00+00:00")}
         self.started = Event()
         self.release = Event()
         self.calls = []
@@ -51,9 +55,6 @@ class _Source:
 
     def job(self, job_id):
         return self.metadata.get(job_id)
-
-    def check_result_files(self, job_id):
-        return self.job(job_id)
 
     def load_result(self, job_id):
         self.calls.append((job_id, get_ident()))
@@ -73,7 +74,7 @@ def _spin_until(app, predicate, timeout=5):
     assert predicate(), "Timed out waiting for background result"
 
 
-def test_preloading_stays_off_gui_thread_and_never_adopts(monkeypatch):
+def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_closed(monkeypatch):
     app = QApplication.instance()
     source = _Source()
     adopted = []
@@ -82,15 +83,12 @@ def test_preloading_stays_off_gui_thread_and_never_adopts(monkeypatch):
     shown = []
     monkeypatch.setattr(view.result_widget, "set_result", shown.append)
     controller.bind_view(view)
-    controller.preload_results(("first",))
     assert source.started.wait(timeout=5)
     assert source.calls[0][1] != get_ident()
     assert not adopted
-    source.release.set()
-    _spin_until(app, lambda: {"name": "first"} in shown)
-    assert adopted == []
+    assert [job for job, _ in source.calls] == ["first"]
 
-    # Switching away and back reuses the same cached parsed value.
+    # Switching away and back while the first read is running must not queue another parse.
     second = next(
         view.tree.topLevelItem(i).child(j)
         for i in range(view.tree.topLevelItemCount())
@@ -105,23 +103,50 @@ def test_preloading_stays_off_gui_thread_and_never_adopts(monkeypatch):
         if view.tree.topLevelItem(i).child(j).data(0, int(Qt.ItemDataRole.UserRole)) == "first"
     )
     view.tree.setCurrentItem(first)
-    _spin_until(app, lambda: shown and shown[-1] == {"name": "first"})
-    assert [name for name, _thread in source.calls].count("first") == 1
+    source.release.set()
+    _spin_until(app, lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "first"})
+    assert [name for name, _thread in source.calls] == ["first"]
+    assert adopted == []
+    view.tree.setCurrentItem(second)
+    _spin_until(app, lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "second"})
+    view.tree.setCurrentItem(first)
+    assert shown[-1].values[0].value == {"name": "first"}
+    assert [name for name, _thread in source.calls] == ["first", "second"]
+
     from dataclasses import replace
-    source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00")
-    source.metadata["second"] = replace(source.metadata["second"], updated_at="2026-11-13T10:30:00+00:00")
-    for job_id in ("first", "second"):
-        controller._source_changed(job_id)
-    app.processEvents()
-    assert view.selected_persistent_ref == "first"
-    assert shown[-1] == {"name": "first"}
-    assert [name for name, _thread in source.calls].count("first") == 1
+    shown.clear()
+    source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-12-01T12:00:00+00:00")
+    controller._source_changed(("first",))
+    assert not shown
+
+    # A new result revision clears the old presentation and reads once.
+    source.metadata["first"] = replace(source.metadata["first"], return_code=7)
+    controller._source_changed(("first",))
+    assert shown and shown[0] is None
+    _spin_until(app, lambda: not controller._loads and shown[-1] is not None)
+    assert [name for name, _ in source.calls] == ["first", "second", "first"]
+
+    # A complete snapshot uses the same invalidation path. Closing the
+    # browser during that read must suppress further display and reads.
+    shown.clear()
+    source.started.clear()
+    source.release.clear()
+    source.metadata["first"] = replace(source.metadata["first"], return_code=8)
+    try:
+        view.set_jobs(source.jobs())
+        assert shown and shown[0] is None
+        assert source.started.wait(timeout=5)
+        controller.unbind_view(view)
+        assert not any(bound() is view for bound in controller._views)
+    finally:
+        source.release.set()
+    _spin_until(app, lambda: not controller._loads)
+    assert not any(isinstance(result, ResultPresentation) for result in shown)
+    assert [name for name, _ in source.calls] == ["first", "second", "first", "first"]
     view.close()
-    controller._executor.shutdown(wait=True, cancel_futures=True)
 
 
-@pytest.mark.parametrize("retry", ["manual", "revision"])
-def test_preload_error_retries_only_on_explicit_request_or_result_change(monkeypatch, retry):
+def test_background_errors_are_cached_per_revision_but_manual_loading_can_retry(monkeypatch):
     from dataclasses import replace
 
     app = QApplication.instance()
@@ -131,9 +156,7 @@ def test_preload_error_retries_only_on_explicit_request_or_result_change(monkeyp
 
     def flaky(job_id):
         attempts.append(job_id)
-        if retry == "revision":
-            raise EOFError("Unexpected end of output")
-        if len(attempts) == 1:
+        if len(attempts) <= 2:
             raise ValueError("invalid output")
         return {"ok": job_id}
 
@@ -141,70 +164,93 @@ def test_preload_error_retries_only_on_explicit_request_or_result_change(monkeyp
     controller = PersistentJobsController(source)
     view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
     controller.bind_view(view)
-    controller.preload_results(("first",))
-    _spin_until(app, lambda: "Result unavailable:" in view.result_widget._empty_label.text())
+    _spin_until(app, lambda: "invalid output" in view.result_widget._empty_label.text())
     source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00")
-    for _ in range(5):
-        controller._source_changed("first")
-        controller.preload_results(("first",))
-        app.processEvents()
-    assert attempts.count("first") == 1
-    if retry == "revision":
-        assert "Unexpected end of output" in view.result_widget._empty_label.text()
-        source.metadata["first"] = replace(source.metadata["first"], return_code=139)
-        controller._source_changed("first")
-        _spin_until(app, lambda: attempts.count("first") == 2)
-    else:
-        monkeypatch.setattr(
-            "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
-            lambda _view, operation, **kwargs: (
-                kwargs["on_success"](operation()) if "on_success" in kwargs else operation()
-            ),
-        )
-        published = []
-        monkeypatch.setattr(controller, "_publish_result", lambda *args, **kw: published.append((args, kw)))
-        controller._load_result_requested(view, "first")
-        assert published and published[0][0] == ("first", {"ok": "first"})
+    controller._source_changed(("first",))
+    controller._resume_previews()
+    assert attempts == ["first"]
+    assert "invalid output" in view.result_widget._empty_label.text()
+
+    source.metadata["first"] = replace(source.metadata["first"], return_code=139)
+    controller._source_changed(("first",))
+    _spin_until(app, lambda: len(attempts) == 2 and not controller._loads)
+    monkeypatch.setattr(
+        "ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task",
+        lambda _view, operation, **kwargs: (
+            kwargs["on_success"](resolve_operation(operation))
+            if "on_success" in kwargs else resolve_operation(operation)
+        ),
+    )
+    controller._load_result_requested(view, "first")
+    assert controller.load_result("first") == {"ok": "first"}
+    assert attempts == ["first", "first", "first"]
     controller.unbind_view(view)
+    _spin_until(app, lambda: not controller._loads)
     view.close()
-    controller._executor.shutdown(wait=True, cancel_futures=True)
 
 
-def test_unbinding_browser_stops_followup_preloads_and_displays():
+def test_refresh_reparses_files_without_adopting_but_load_opens_cached_result(monkeypatch):
     app = QApplication.instance()
     source = _Source()
-    controller = PersistentJobsController(source)
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
-    shown = []
-    original_set_result = view.result_widget.set_result
-    view.result_widget.set_result = lambda result: (
-        shown.append(result), original_set_result(result)
-    )
-    controller.bind_view(view)
-    controller.preload_results(("first", "second"))
-    assert source.started.wait(timeout=5)
-
-    controller.unbind_view(view)
-    assert controller._preload_ids == ()
-    assert controller._selected_preload_id is None
-    assert not any(bound() is view for bound in controller._views)
     source.release.set()
+    adopted = []
+    parsed = []
+    source.load_result = lambda job_id: parsed.append(job_id) or {"name": job_id}
+    controller = PersistentJobsController(
+        source, result_adopter=lambda *args: adopted.append(args)
+    )
+    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
+    controller.bind_view(view)
     _spin_until(app, lambda: not controller._loads)
-    assert not any(isinstance(result, dict) for result in shown)
+    shown = []
+    monkeypatch.setattr(view.result_widget, "set_result", shown.append)
+    evict = False
 
+    def modal(_view, operation, **kwargs):
+        result = resolve_operation(operation)
+        if evict:
+            _spin_until(app, lambda: not controller._loads)
+            controller._result_cache.clear()
+        return kwargs["on_success"](result)
+
+    monkeypatch.setattr("ase2sprkkr_gui.gui.controllers.persistent_jobs.run_modal_task", modal)
+    opened = []
+    controller.resultOpened.connect(opened.append)
+
+    controller._load_result_requested(view, "first", refresh=True)
+    assert parsed == ["first", "first"]
+    assert any(p is not None and p.values[0].value == {"name": "first"} for p in shown)
+    assert not adopted and not opened
+    controller._load_result_requested(view, "first")
+    assert parsed == ["first", "first"]  # Load uses already-parsed result.
+    assert adopted == [("first", {"name": "first"}, True)]
+    assert opened == ["first"]
+
+    controller._result_cache.clear()
+    evict = True
+    controller._load_result_requested(view, "first")
+    assert parsed == ["first", "first", "first"] and len(adopted) == 2
+
+    def fail_read(_job_id):
+        raise ValueError("file changed")
+
+    source.load_result = fail_read
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    evict = False
+    controller._load_result_requested(view, "first", refresh=True)
+    source.load_result = lambda job_id: {"new": job_id}
+    assert controller.load_result("first") == {"new": "first"}
+    controller.unbind_view(view)
+    _spin_until(app, lambda: not controller._loads)
     view.close()
-    controller._executor.shutdown(wait=True, cancel_futures=True)
 
 
 def test_persistent_load_and_refresh_present_before_working_disappears(monkeypatch):
     app = QApplication.instance()
     source = _Source()
-    source.release.set()
     events = []
     observations = []
-    adopted = []
-    opened = []
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=False)
+    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
 
     def check(label):
         from PyQt6.QtCore import QThread
@@ -217,17 +263,11 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
         ))
         events.append(label)
 
-    def adopt(*args):
-        adopted.append(args)
-        check("adopt")
-
-    def open_result(job_id):
-        opened.append(job_id)
-        check("opened")
-
-    controller = PersistentJobsController(source, result_adopter=adopt)
+    controller = PersistentJobsController(
+        source, result_adopter=lambda *_args: check("adopt"),
+    )
     controller.bind_view(view)
-    controller.resultOpened.connect(open_result)
+    controller.resultOpened.connect(lambda _job_id: check("opened"))
     original_set_result = view.set_result
 
     def set_result(job_id, result):
@@ -235,36 +275,23 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
         return original_set_result(job_id, result)
 
     monkeypatch.setattr(view, "set_result", set_result)
+    from PyQt6.QtCore import QTimer
+    from ase2sprkkr_gui.gui.misc import modal_task
+
+    assert source.started.wait(5)
+    monkeypatch.setattr(modal_task, "start_future", lambda *_a, **_kw: pytest.fail("extra modal worker"))
+    QTimer.singleShot(0, source.release.set)
     controller._load_result_requested(view, "first")
     assert "adopt" in events and "opened" in events and "present" in events
     assert all(on_gui and visible for on_gui, visible in observations)
     assert source.calls[0][1] != get_ident()
-    assert adopted == [("first", {"name": "first"}, True)]
-    assert opened == ["first"]
 
     events.clear()
     observations.clear()
-    controller._refresh_result_requested(view, "first")
+    controller._load_result_requested(view, "first", refresh=True)
     assert "present" in events
     assert "adopt" not in events
     assert all(on_gui and visible for on_gui, visible in observations)
-    assert adopted == [("first", {"name": "first"}, True)]
-    assert opened == ["first"]
-    assert [job for job, _thread in source.calls] == ["first", "first"]
-
-    # Loading a refreshed result does not parse it again.
-    controller._load_result_requested(view, "first")
-    assert [job for job, _thread in source.calls] == ["first", "first"]
-    assert adopted[-1] == ("first", {"name": "first"}, True)
-    assert opened == ["first", "first"]
-
-    # Refresh also works before any explicit load of a different result.
-    controller._refresh_result_requested(view, "second")
-    assert [job for job, _thread in source.calls] == ["first", "first", "second"]
-    assert len(adopted) == 2 and len(opened) == 2
-    controller._load_result_requested(view, "second")
-    assert [job for job, _thread in source.calls] == ["first", "first", "second"]
-    assert adopted[-1] == ("second", {"name": "second"}, True)
-    assert opened[-1] == "second"
+    assert [job for job, _thread in source.calls].count("first") == 2
     view.close()
-    controller._executor.shutdown(wait=True, cancel_futures=True)
+

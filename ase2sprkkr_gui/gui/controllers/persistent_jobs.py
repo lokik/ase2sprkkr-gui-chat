@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import logging
 from threading import Thread
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
+from functools import partial
 from collections.abc import Callable
 from typing import Any
 from weakref import ReferenceType, ref
+
+from ase2sprkkr import TaskResult
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QMessageBox, QWidget
@@ -14,39 +17,22 @@ from PyQt6.QtWidgets import QMessageBox, QWidget
 from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJob, PersistentJobSource, is_session_job_id, job_id_for_record,
 )
-from ase2sprkkr_gui.gui.application.result_cache import ResultLRU
+from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadError
+from ase2sprkkr_gui.gui.application.result_presentation import present_result
+from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 from ase2sprkkr_gui.gui.dialogs.attached_run import create_attached_run_monitor_window
 from ase2sprkkr_gui.gui.dialogs.delete_run_record import DeleteRunRecordDialog
 from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
 from ase2sprkkr_gui.gui.dialogs.run_monitor import RunMonitorWindow
 from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
+from ase2sprkkr_gui.gui.misc.background_task import run_future, start_future
 from ase2sprkkr_gui.gui.misc.modal_task import run_modal_task
 from ase2sprkkr_gui.gui.widgets.persistent_jobs import PersistentJobsWidget
 
 
 logger = logging.getLogger(__name__)
 PersistentResultAdopter = Callable[[str, Any, bool], None]
-
-
-class _SourceSignals(QObject):
-    changed = pyqtSignal(str)
-
-
-class _ResultSignals(QObject):
-    ready = pyqtSignal(str, object, object)
-
-
-class _RemoteFileSignals(QObject):
-    ready = pyqtSignal(str, str, object, object)
-
-
-def _result_version(job: PersistentJob) -> tuple[Any, ...]:
-    """Metadata affecting the persisted result, excluding file-check bookkeeping."""
-    return (
-        job.state, job.finished_at, job.result_files_state,
-        job.failure_phase, job.return_code, job.directory, job.dataset, job.task,
-    )
 
 
 def _can_load_result(job: PersistentJob | None) -> bool:
@@ -76,6 +62,8 @@ class PersistentJobsController(QObject):
     not any particular browser or workspace window, owns their GUI lifetime.
     """
 
+    _historyChanged = pyqtSignal(object)
+    _readCompleted = pyqtSignal(str, object, object)
     launchUpdated = pyqtSignal(str, object)
     resultOpened = pyqtSignal(str)
 
@@ -90,38 +78,14 @@ class PersistentJobsController(QObject):
         self._source = source
         self._result_adopter = result_adopter
         self._views: set[ReferenceType[PersistentJobsWidget]] = set()
-        self._launch_monitor_windows: set[SprkkrRunWindow] = set()
-        self._pending_monitor_windows: set[SprkkrRunWindow] = set()
-        self._monitor_windows: dict[str, RunMonitorWindow] = {}
-        self._result_windows: dict[str, CompletedResultWindow] = {}
+        self._monitor_windows: dict[RunMonitorWindow, str | None] = {}
+        self._result_windows: dict[str | int, CompletedResultWindow] = {}
         self._result_cache = ResultLRU()
-        self._cached_presentations: dict[str, tuple[Any, ...]] = {}
-        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ase2sprkkr_gui-result")
-        self._loads: dict[str, tuple[tuple[Any, ...], Future[Any]]] = {}
-        # Remember parse failures for a run revision, not just successful results.
-        # Repeated project projections must not parse the same broken output forever.
-        self._load_errors: dict[str, tuple[tuple[Any, ...], str]] = {}
-        self._preload_ids: tuple[str, ...] = ()
-        self._selected_preload_id: str | None = None
-        self._result_signals = _ResultSignals(self)
-        self._result_signals.ready.connect(
-            self._background_result_ready, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            lambda *_args, executor=self._executor: executor.shutdown(
-                wait=False, cancel_futures=True
-            )
-        )
+        self._loads: dict[tuple[str, tuple[Any, ...] | None], Future] = {}
+        self._readCompleted.connect(self._complete_read, Qt.ConnectionType.QueuedConnection)
 
-        self._remote_file_signals = _RemoteFileSignals(self)
-        self._remote_file_signals.ready.connect(
-            self._remote_file_preview_ready, Qt.ConnectionType.QueuedConnection,
-        )
-        self._deletion_dialogs: dict[str, DeleteRunRecordDialog] = {}
-
-        self._source_signals = _SourceSignals(self)
-        self._source_signals.changed.connect(self._source_changed)
-        self._unsubscribe = self._source.subscribe(self._source_signals.changed.emit)
+        self._historyChanged.connect(self._source_changed)
+        self._unsubscribe = self._source.subscribe(self._historyChanged.emit)
         self.destroyed.connect(lambda *_args: self._unsubscribe())
 
     def bind_view(self, view: PersistentJobsWidget) -> None:
@@ -152,22 +116,18 @@ class PersistentJobsController(QObject):
             )
         )
         view.refreshResultRequested.connect(
-            lambda job_id, bound_view=view: self._refresh_result_requested(
-                bound_view, job_id
+            lambda job_id, bound_view=view: self._load_result_requested(
+                bound_view, job_id, refresh=True
             )
         )
         view.jobSelected.connect(
             lambda job_id, bound_view=view_ref: self._job_selected(job_id, bound_view())
         )
-        self.refresh_view(view)
+        self.refresh_views(view)
 
     def unbind_view(self, view: PersistentJobsWidget) -> None:
         """Release a closed browser\'s background result-loading interest."""
         self._views = {view_ref for view_ref in self._views if view_ref() is not view}
-        if view.auto_load_results:
-            self._preload_ids = ()
-            self._selected_preload_id = None
-            self._keep_relevant_loads()
 
     def _live_views(self) -> tuple[PersistentJobsWidget, ...]:
         return tuple(
@@ -176,17 +136,12 @@ class PersistentJobsController(QObject):
             if (view := view_ref()) is not None
         )
 
-    def refresh_view(self, view: PersistentJobsWidget) -> None:
-        """Project the complete cached source state into one registered view."""
-        view.set_jobs(
-            tuple(job for job in self._source.jobs() if not is_session_job_id(job.id)),
-            history_warning=self._source.history_warning,
-        )
-
-    def refresh_views(self) -> None:
-        """Project the complete cached source state into all registered views."""
-        for view in self._live_views():
-            self.refresh_view(view)
+    def refresh_views(self, *views: PersistentJobsWidget) -> None:
+        """Publish the complete cached history to the requested or all views."""
+        jobs = tuple(job for job in self._source.jobs() if not is_session_job_id(job.id))
+        warning = self._source.history_warning
+        for view in views or self._live_views():
+            view.set_jobs(jobs, history_warning=warning)
 
     def load_result(self, job_id: str, *, select_result: bool = True) -> Any:
         """Synchronously obtain and publish a cached or persisted result."""
@@ -196,143 +151,142 @@ class PersistentJobsController(QObject):
             raise RuntimeError(
                 f"Persistent job {job_id} requires download retry before loading"
             )
-        found, result = self._cached_result(job_id)
-        if not found:
-            loading = self._loads.get(job_id)
-            if loading is not None and job is not None and loading[0] == _result_version(job):
-                result = loading[1].result()
-            else:
-                result = self._source.load_result(job_id)
-            self._ensure_current_result(job_id, job)
-        self._publish_result(job_id, result, select_result=select_result)
+        future = self._result_future(job_id, job, synchronous=True)
+        try:
+            result = future.result()
+        except BaseException:
+            self._complete_read(job_id, job.result_version if job is not None else None, future)
+            raise
+        self._accept_read(job_id, job, future)
+        self._adopt_result(job_id, result, select_result=select_result)
         return result
 
-    def _cached_result(self, job_id: str) -> tuple[bool, Any]:
-        job = self._source.job(job_id)
-        if not _can_load_result(job):
-            return False, None
-        return self._result_cache.lookup(job_id, _result_version(job))
+    @staticmethod
+    def _result_current(job, result):
+        if isinstance(result, TaskResult):
+            return (result.native_result_version == job.native_version
+                    and result.captured_sources_are_current())
+        return job.native_version is None and job.imported_key is None
 
-    def _ensure_current_result(self, job_id: str, before: PersistentJob | None) -> None:
-        """Never display a result loaded against an obsolete run revision."""
-        after = self._source.job(job_id)
-        if before is not None and (
-            after is None or _result_version(after) != _result_version(before)
-        ):
+    def _cached_result(self, job, *, inspect=True):
+        found, result = self._result_cache.lookup(job.id, job.result_version)
+        if (inspect and found and not isinstance(result, ResultReadError)
+                and not self._result_current(job, result)):
+            self._result_cache.invalidate(job.id)
+            self._set_result_in_views(job.id, None)
+            return False, None
+        return found, result
+
+    def _result_future(self, job_id, job, *, refresh=False, synchronous=False):
+        """Return the read receipt for an explicit consumer."""
+        version = job.result_version if job is not None else None
+        if refresh:
+            self._result_cache.invalidate(job_id)
+        future = self._loads.get((job_id, version))
+        if future is not None and (not future.done() or future.exception() is None):
+            return future
+        if not refresh and _can_load_result(job):
+            found, result = self._cached_result(job)
+            if found and not isinstance(result, ResultReadError):
+                self._set_result_in_views(job_id, result)
+                future = Future()
+                future.set_result(result)
+                return future
+            if found:
+                self._result_cache.invalidate(job_id)
+        return self._start_read(job_id, version, synchronous=synchronous)
+
+    def _start_read(self, job_id, version, *, synchronous=False):
+        future = Future()
+        self._loads[(job_id, version)] = future
+
+        def notify(completed):
+            try:
+                self._readCompleted.emit(job_id, version, completed)
+            except RuntimeError:
+                pass  # The application may have closed during an optional read.
+
+        future.add_done_callback(notify)
+        operation = partial(self._source.load_result, job_id)
+        if synchronous:
+            run_future(future, operation)
+        else:
+            start_future(future, operation, name="ase2sprkkr_gui-result")
+        return future
+
+    def _accept_read(self, job_id, job, future):
+        version = job.result_version if job is not None else None
+        if not self._complete_read(job_id, version, future, explicit=True):
             raise RuntimeError(f"Calculation {job_id} changed while loading its result")
 
-    def preload_results(self, job_ids: Any) -> None:
-        """Queue a bounded slice of the selected project's history for background parsing."""
-        eligible = []
-        for job_id in job_ids:
-            job_id = str(job_id)
-            if _can_load_result(self._source.job(job_id)):
-                eligible.append(job_id)
-            if len(eligible) == self._result_cache.max_entries:
-                break
-        self._preload_ids = tuple(eligible)
-        self._keep_relevant_loads()
-        for job_id in eligible:
-            self._load_in_background(job_id)
-
-    def _keep_relevant_loads(self) -> None:
-        wanted = set(self._preload_ids)
-        if self._selected_preload_id is not None:
-            wanted.add(self._selected_preload_id)
-        for job_id, (_version, future) in tuple(self._loads.items()):
-            if job_id not in wanted and future.cancel():
-                self._loads.pop(job_id, None)
-
-    def _load_in_background(self, job_id: str) -> None:
+    def _load_in_background(self, job_id: str, *, resume=False, cached_only=False) -> None:
         job = self._source.job(job_id)
         if not _can_load_result(job):
             return
-        version = _result_version(job)
-        found, result = self._result_cache.lookup(job_id, version)
+        version = job.result_version
+        found, result = self._cached_result(job, inspect=not resume)
         if found:
-            self._set_result_in_views(job_id, result)
+            if not resume:
+                self._set_result_in_views(job_id, result)
             return
-        previous_error = self._load_errors.get(job_id)
-        if previous_error is not None and previous_error[0] == version:
-            for view in self._live_views():
-                if view.auto_load_results:
-                    view.set_result_error(job_id, previous_error[1])
+        if cached_only:
             return
-        loading = self._loads.get(job_id)
-        if loading is not None:
-            if loading[0] == version:
-                return
-            loading[1].cancel()
-        future = self._executor.submit(self._source.load_result, job_id)
-        self._loads[job_id] = (version, future)
-        future.add_done_callback(
-            lambda completed, key=job_id, revision=version:
-                self._result_signals.ready.emit(key, revision, completed)
-        )
         for view in self._live_views():
             if view.auto_load_results:
                 view.set_result_pending(job_id)
+        monitor = self._monitor_for_job(job_id)
+        if not self._loads and (monitor is None or not monitor.result_pending):
+            self._start_read(job_id, version)
 
     @pyqtSlot(str, object, object)
-    def _background_result_ready(
-        self, job_id: str, version: tuple[Any, ...], future: Future[Any]
-    ) -> None:
-        loading = self._loads.get(job_id)
-        if loading is None or loading != (version, future):
+    def _complete_read(self, job_id, version, future, *, explicit=False):
+        """Publish a read once; explicit consumers also check their current sources."""
+        key = (job_id, version)
+        pending = self._loads.get(key) is future and future.done()
+        if not pending and not explicit:
             return
-        self._loads.pop(job_id, None)
-        wanted = set(self._preload_ids)
-        if self._selected_preload_id is not None:
-            wanted.add(self._selected_preload_id)
-        if job_id not in wanted or future.cancelled():
-            return
+        if pending:
+            del self._loads[key]
         job = self._source.job(job_id)
-        if not _can_load_result(job) or _result_version(job) != version:
-            if job_id == self._selected_preload_id:
-                self._load_in_background(job_id)
-            return
-        try:
-            result = future.result()
-        except Exception as exc:  # noqa: BLE001 - parse/backend data boundary
-            self._load_errors[job_id] = (version, str(exc))
-            logger.debug("Could not preload result for %s", job_id, exc_info=True)
-            for view in self._live_views():
-                if view.auto_load_results:
-                    view.set_result_error(job_id, str(exc))
-            return
-        self._load_errors.pop(job_id, None)
-        self._result_cache.store(job_id, version, result)
-        # Preloading is browsing, not a request to adopt a result in the workspace.
-        self._set_result_in_views(job_id, result)
+        accepted = False
+        if _can_load_result(job) and job.result_version == version:
+            failure = "Calculation changed while loading its result"
+            try:
+                result = future.result()
+                accepted = (self._publish_result(job, result) if pending
+                            else self._result_current(job, result))
+            except BaseException as exc:
+                failure = str(exc)
+            if pending and not accepted and not self._result_cache.lookup(job_id, version)[0]:
+                self._publish_result(job, ResultReadError(failure))
+        if pending:
+            self._resume_previews()
+        return version is None or accepted
 
-    @pyqtSlot(str)
-    def _source_changed(self, job_id: str) -> None:
-        """Project one authoritative source change without rebuilding unrelated state."""
-        job = self._source.job(job_id)
-        if job is None:
-            self._result_cache.invalidate(job_id)
-            self._load_errors.pop(job_id, None)
-            self._loads.pop(job_id, None)
+    @pyqtSlot(object)
+    def _source_changed(self, job_ids: tuple[str, ...]) -> None:
+        """Apply one batch using current projections, never queued snapshots."""
+        changes = {}
+        for job_id in job_ids:
+            job = self._source.job(job_id)
+            if job is None:
+                self._result_cache.invalidate(job_id)
+            else:
+                self._result_cache.invalidate(job_id, unless_version=job.result_version)
             if not is_session_job_id(job_id):
-                self.refresh_views()
-            return
-        failed = self._load_errors.get(job_id)
-        if failed is not None and failed[0] != _result_version(job):
-            self._load_errors.pop(job_id, None)
-        shown_version = self._cached_presentations.get(job_id)
-        if shown_version is not None and shown_version != _result_version(job):
-            self._cached_presentations.pop(job_id, None)
-            self._result_cache.invalidate(job_id)
-            self._set_result_in_views(job_id, None)
-        if not is_session_job_id(job_id):
-            for view in self._live_views():
-                view.update_job(job)
-        if job_id in self._preload_ids or job_id == self._selected_preload_id:
-            self._load_in_background(job_id)
+                changes[job_id] = job
+        warning = self._source.history_warning
+        refresh = {job_id for view in self._live_views()
+                   if (job_id := view.update_jobs(changes, history_warning=warning)) is not None}
+        self._refresh_cached_presentations(refresh)
+
+    def _refresh_cached_presentations(self, job_ids):
+        for job_id in job_ids:
+            self._load_in_background(job_id, cached_only=True)
 
     def monitor_windows(self):
         """Own every live launch and attached monitor, including hidden ones."""
-        return tuple(set(self._monitor_windows.values()) | self._launch_monitor_windows)
+        return tuple(self._monitor_windows)
 
     @staticmethod
     def _runner_job_id(runner):
@@ -340,24 +294,26 @@ class PersistentJobsController(QObject):
             return None
         return job_id_for_record(runner.record)
 
-    def visible_run_ids(self):
+    def visible_window_ids(self):
         """Return the identities of visible monitors and result windows."""
-        visible = {
-            job_id for windows in (self._result_windows, self._monitor_windows)
-            for job_id, window in windows.items() if window.isVisible()
-        }
-        for window in self._pending_monitor_windows:
-            job_id = self._runner_job_id(window.runner)
-            if window.isVisible() and job_id is not None:
+        visible = {key for key, window in self._result_windows.items() if window.isVisible()}
+        for window, job_id in self._monitor_windows.items():
+            job_id = job_id or self._runner_job_id(window.runner)
+            if job_id is not None and window.isVisible():
                 visible.add(job_id)
-        return tuple(sorted(visible))
+        return tuple(visible)
 
     def restore_window(self, job_id, parent):
         """Reopen a recorded result or attach without launching a new job."""
         job = self._source.job_changed(job_id)
         if job is None:
             return
-        if job.is_final:
+        if job.file_state == "ready":
+            # A saved visible window was explicitly requested for restoration.
+            # Process prepared files locally instead of reattaching a backend.
+            if self._retry_postprocessing_requested(parent, job_id):
+                self.open_result_window(job_id, parent)
+        elif job.is_final:
             # A terminal download failure requires the explicit Retry
             # download command; restoring a window is not that command.
             if not job.can_retry_download:
@@ -370,77 +326,33 @@ class PersistentJobsController(QObject):
 
     def track_launch_window(self, monitor_window: SprkkrRunWindow) -> None:
         """Own and observe a launch monitor before its worker is started."""
-        if monitor_window in self._launch_monitor_windows:
+        if monitor_window in self._monitor_windows:
             raise ValueError("launch monitor window is already tracked")
-        if monitor_window in self._monitor_windows.values():
-            raise ValueError("launch monitor window is already registered")
-
         monitor_ref = ref(monitor_window)
         self._watch_monitor_window(monitor_window)
+        self._monitor_windows[monitor_window] = None
         monitor_window.persistentJobChanged.connect(
-            lambda job_id, window_ref=monitor_ref: self._launch_job_changed(
-                job_id,
-                window_ref,
-            )
+            lambda job_id: self.register_launch_job(job_id, monitor_ref())
         )
-        self._launch_monitor_windows.add(monitor_window)
-        self._pending_monitor_windows.add(monitor_window)
 
-    def _launch_job_changed(
-        self,
-        job_id: str,
-        monitor_ref: ReferenceType[SprkkrRunWindow],
-    ) -> None:
-        monitor_window = monitor_ref()
-        if monitor_window is not None:
-            self.register_launch_job(job_id, monitor_window)
+    def _monitor_for_job(self, job_id: str):
+        return next((window for window, key in self._monitor_windows.items()
+                     if key == job_id or (key is None and self._runner_job_id(window.runner) == job_id)), None)
 
-    def _pending_launch_for_job(self, job_id: str) -> SprkkrRunWindow | None:
-        """Find a pending launch whose already-created runner owns ``job_id``."""
-        for monitor_window in tuple(self._pending_monitor_windows):
-            runner = monitor_window.runner
-            if self._runner_job_id(runner) == job_id:
-                return monitor_window
-        return None
-
-    def register_launch_job(
-        self,
-        job_id: str,
-        monitor_window: SprkkrRunWindow,
-    ) -> None:
-        """Promote a pending launch monitor to its stable persistent run id."""
-        job_id = str(job_id)
-        registered = self._monitor_windows.get(job_id)
-
-        if registered is monitor_window:
-            self._reload_and_publish_launch(job_id, monitor_window)
-            return
-        if registered is not None:
-            raise ValueError(
-                f"persistent job {job_id!r} already has another monitor window"
-            )
-        if monitor_window not in self._pending_monitor_windows:
+    def register_launch_job(self, job_id: str, monitor_window: SprkkrRunWindow) -> None:
+        """Associate the already owned launch with its recorded run."""
+        if monitor_window not in self._monitor_windows:
             raise ValueError("launch monitor window was not registered before start")
-        for other_job_id, other_window in self._monitor_windows.items():
-            if other_window is monitor_window and other_job_id != job_id:
-                raise ValueError(
-                    "launch monitor window is already bound to another persistent job"
-                )
-
-        self._pending_monitor_windows.remove(monitor_window)
-        self._monitor_windows[job_id] = monitor_window
-        self._reload_and_publish_launch(job_id, monitor_window)
-
-    def _reload_and_publish_launch(
-        self,
-        job_id: str,
-        monitor_window: SprkkrRunWindow,
-    ) -> PersistentJob | None:
-        """Reload launch metadata and publish every successful lifecycle update."""
-        job = self._reload_job(job_id)
-        if job is not None:
+        job_id = str(job_id)
+        key = self._monitor_windows[monitor_window]
+        if key is not None and key != job_id:
+            raise ValueError("launch monitor window is already bound to another persistent job")
+        if any(window is not monitor_window and key == job_id
+               for window, key in self._monitor_windows.items()):
+            raise ValueError(f"persistent job {job_id!r} already has another monitor window")
+        self._monitor_windows[monitor_window] = job_id
+        if self._reload_job(job_id) is not None:
             self.launchUpdated.emit(job_id, monitor_window)
-        return job
 
     def _reload_job(self, job_id: str) -> PersistentJob | None:
         try:
@@ -450,47 +362,28 @@ class PersistentJobsController(QObject):
             return None
 
     def _watch_monitor_window(self, monitor_window: RunMonitorWindow) -> None:
-        monitor_window.destroyed.connect(
-            lambda *_args, window=monitor_window: self._monitor_window_destroyed(
-                window
-            )
-        )
+        monitor_window.destroyed.connect(lambda: self._monitor_windows.pop(monitor_window, None))
+        monitor_window.accept_result = self._publish_native_result
+        monitor_window.workerSettled.connect(self._resume_previews)
 
-    def _monitor_window_destroyed(self, monitor_window: RunMonitorWindow) -> None:
-        self._launch_monitor_windows.discard(monitor_window)
-        self._pending_monitor_windows.discard(monitor_window)
-        for job_id, registered in tuple(self._monitor_windows.items()):
-            if registered is monitor_window:
-                self._monitor_windows.pop(job_id, None)
+    def _publish_native_result(self, result) -> bool:
+        """Use the producer's record, not the current history to label its result."""
+        record = getattr(result, "run_record", None)
+        if record is None:
+            return False
+        current = self._source.job(job_id_for_record(record))
+        return self._publish_result(current, result)
+
+    def _resume_previews(self):
+        for job_id in {view.selected_persistent_ref for view in self._live_views()
+                       if view.auto_load_results and view.selected_persistent_ref is not None}:
+            self._load_in_background(job_id, resume=True)
 
     def _job_selected(
         self, job_id: object, view: PersistentJobsWidget | None = None
     ) -> None:
-        if view is not None and view.auto_load_results:
-            self._selected_preload_id = None if job_id is None else str(job_id)
-            self._keep_relevant_loads()
-            if job_id is not None and _can_load_result(
-                self._source.job(str(job_id))
-            ):
-                self._load_in_background(str(job_id))
-                return
-        if job_id is None:
-            return
-        job = self._source.job(str(job_id))
-        if (
-            job is None
-            or not job.is_final
-            or job.can_retry_download
-            or job.result_files_verified
-        ):
-            return
-        try:
-            checked = self._source.check_result_files(job.id)
-        except (OSError, RuntimeError, ValueError):
-            return
-        if self._source.job(job.id) != checked:
-            for view in self._live_views():
-                view.update_job(checked)
+        if job_id is not None and view is not None and view.auto_load_results:
+            self._load_in_background(str(job_id))
 
     def _refresh_requested(self, view: PersistentJobsWidget) -> None:
         try:
@@ -503,12 +396,16 @@ class PersistentJobsController(QObject):
         except Exception as exc:  # noqa: BLE001 - execution backend boundary
             QMessageBox.warning(view, "Status Refresh Failed", str(exc))
         else:
+            self._refresh_cached_presentations({
+                view.selected_persistent_ref for view in self._live_views()
+                if view.selected_persistent_ref is not None
+            })
             self.recover_incomplete()
 
     def _cancel_requested(self, view: PersistentJobsWidget, job_id: str) -> None:
         """Cancel a native process, not its historical metadata."""
         job = self._source.job(job_id)
-        if job is None or job.is_final or not job.cancelable:
+        if job is None or not job.cancelable:
             return
         answer = QMessageBox.question(
             view,
@@ -531,18 +428,6 @@ class PersistentJobsController(QObject):
         except Exception as exc:  # noqa: BLE001 - remote execution boundary
             QMessageBox.warning(view, "Cancellation Failed", str(exc))
 
-    @pyqtSlot(str, str, object, object)
-    def _remote_file_preview_ready(
-        self, job_id: str, dialog_id: str, review: object, error: object,
-    ) -> None:
-        dialog = self._deletion_dialogs.get(job_id)
-        if dialog is None or str(id(dialog)) != dialog_id:
-            return  # The user closed or replaced the dialog.
-        if error is not None:
-            dialog.set_remote_error(str(error))
-        else:
-            dialog.set_remote_preview(review)
-
     def _forget_requested(self, view: PersistentJobsWidget, job_id: str) -> None:
         """Local removal is independent of the optional, background SSH cleanup."""
         job = self._source.job(job_id)
@@ -550,7 +435,7 @@ class PersistentJobsController(QObject):
             return
         active = not job.is_final
         plan = None
-        if not active:
+        if job.can_delete_files:
             try:
                 plan = self._source.referenced_file_deletion(job_id)
             except (OSError, RuntimeError, ValueError, KeyError) as exc:
@@ -558,60 +443,38 @@ class PersistentJobsController(QObject):
                 return
 
         dialog = DeleteRunRecordDialog(job, plan, view)
-        if plan is not None and plan.remote:
-            self._deletion_dialogs[job_id] = dialog
+        if plan is not None and plan.host:
+            future = Future()
+            dialog_ref = ref(dialog)
 
-            def inspect() -> None:
+            def notify(completed):
                 try:
-                    preview = self._source.remote_file_review(job_id)
-                except Exception as exc:  # noqa: BLE001 - background SSH boundary
-                    logger.info("SSH deletion preview unavailable for %s: %s", job_id, exc)
-                    preview, error = None, str(exc)
-                else:
-                    error = None
-                try:
-                    self._remote_file_signals.ready.emit(job_id, str(id(dialog)), preview, error)
+                    if (target := dialog_ref()) is not None:
+                        target.remote_preview_ready.emit(completed)
                 except RuntimeError:
-                    # Application already closed while the SSH request was pending.
-                    pass
+                    pass  # The application may already have closed.
 
-            Thread(
-                target=inspect, daemon=True, name="ase2sprkkr_gui-remote-file-preview",
-            ).start()
+            future.add_done_callback(notify)
+            start_future(future, partial(self._source.remote_file_review, job_id),
+                         name="ase2sprkkr_gui-remote-file-preview", thread_factory=Thread)
         try:
             if dialog.exec() != dialog.DialogCode.Accepted:
                 return
+            local, remote = dialog.confirmed
         finally:
-            self._deletion_dialogs.pop(job_id, None)
+            dialog.deleteLater()
 
-        selected_files = dialog.selected_files
-        selected_remote = dialog.selected_remote_files
-        delete_files = bool(selected_files)
-        remote_record = None
-        remote_review = dialog.remote_review
-        if selected_remote:
-            try:
-                remote_record = self._source.capture_remote_cleanup(job_id)
-            except Exception as exc:  # noqa: BLE001 - optional SSH cleanup
-                logger.warning("Cannot prepare remote cleanup for %s: %s", job_id, exc)
         kwargs = {"force": active}
-        if delete_files:
-            shared_files = dialog.selected_shared_files
-            kwargs.update(
-                delete_files=True,
-                expected_files=selected_files,
-                expected_file_snapshots=dialog.selected_file_snapshots,
-                expected_shared_files=shared_files,
-                allow_shared_files=bool(shared_files),
-            )
+        if local is not None:
+            kwargs["confirmed"] = local
         try:
-            run_modal_task(
+            removed = run_modal_task(
                 view,
                 lambda: self._source.forget(job_id, **kwargs),
                 title="Removing Calculation Record",
                 label=(
                     "Removing selected local files and saved calculation history…"
-                    if delete_files else "Removing saved calculation history…"
+                    if local is not None else "Removing saved calculation history…"
                 ),
             )
         except Exception as exc:  # noqa: BLE001 - filesystem/persistent storage boundary
@@ -620,11 +483,11 @@ class PersistentJobsController(QObject):
 
         # Only after local cleanup and history removal succeeded. SSH errors
         # never propagate back into this workflow, including lost connections.
-        if selected_remote and remote_record is not None and remote_review is not None:
+        if remote is not None and removed is not None:
             def cleanup() -> None:
                 try:
                     results = self._source.cleanup_remote_files(
-                        remote_record, remote_review, selected_remote,
+                        removed, remote,
                     )
                     for item in results:
                         logger.info(
@@ -651,9 +514,9 @@ class PersistentJobsController(QObject):
         Ordinary source notifications may refer to a still-live local worker.
         """
         for job in self._source.jobs():
-            if job.state not in ("downloading", "postprocessing") or not job.attachable:
+            if not job.is_finalizing or not job.attachable:
                 continue
-            if job.id in self._monitor_windows or self._pending_launch_for_job(job.id) is not None:
+            if self._monitor_for_job(job.id) is not None:
                 continue
             try:
                 self._create_attached_monitor(job, visible=False)
@@ -665,10 +528,9 @@ class PersistentJobsController(QObject):
         job_id = job.id
 
         def finished(result: Any) -> None:
-            # Automatic recovery updates history without adopting an unseen
-            # result into the workspace. An opened monitor behaves normally.
+            # Unseen recovery must not adopt a result into the workspace.
             if visible or monitor_window.isVisible():
-                self._publish_result(job_id, result, select_result=False)
+                self._adopt_result(job_id, result, select_result=False)
 
         monitor_window = create_attached_run_monitor_window(
             job,
@@ -679,15 +541,14 @@ class PersistentJobsController(QObject):
         )
         try:
             self._watch_monitor_window(monitor_window)
-            self._monitor_windows[job_id] = monitor_window
+            self._monitor_windows[monitor_window] = job_id
             if visible:
                 monitor_window.show()
                 monitor_window.start()
             else:
                 monitor_window.start(hidden=True)
         except BaseException:
-            if self._monitor_windows.get(job_id) is monitor_window:
-                self._monitor_windows.pop(job_id, None)
+            self._monitor_windows.pop(monitor_window, None)
             monitor_window.close()
             raise
 
@@ -695,12 +556,9 @@ class PersistentJobsController(QObject):
     def open_monitor_window(self, job_id: str) -> None:
         """Show the single active monitor window for ``job_id``."""
         job_id = str(job_id)
-        monitor_window = self._monitor_windows.get(job_id)
-        if monitor_window is None:
-            pending_launch = self._pending_launch_for_job(job_id)
-            if pending_launch is not None:
-                self.register_launch_job(job_id, pending_launch)
-                monitor_window = pending_launch
+        monitor_window = self._monitor_for_job(job_id)
+        if monitor_window is not None and self._monitor_windows[monitor_window] is None:
+            self.register_launch_job(job_id, monitor_window)
         if monitor_window is not None:
             self._show_monitor_window(monitor_window)
             return
@@ -710,76 +568,66 @@ class PersistentJobsController(QObject):
             return
         self._create_attached_monitor(job)
 
-    def open_result_window(self, job_id: str, parent: QWidget) -> None:
-        """Show completed result tabs using the existing monitor or saved files."""
-        job_id = str(job_id)
-        monitor = self._monitor_windows.get(job_id)
-        if monitor is not None:
-            # A live monitor already has the original output and INFO pages.
-            self._show_monitor_window(monitor)
-            return
-        window = self._result_windows.get(job_id)
+    def open_result_window(self, key: str | int, parent: QWidget, *, record: ResultRecord | None = None) -> None:
+        """Show one window for a recorded run or an already loaded workspace result."""
+        window = self._monitor_for_job(key) or self._result_windows.get(key)
         if window is not None:
             self._show_monitor_window(window)
             return
-
-        job = self._source.job(job_id)
-        if not _can_load_result(job):
+        job = self._source.job(key) if record is None else None
+        if record is None and not _can_load_result(job):
             return
 
-        def display(loaded: tuple[Any, Any]) -> None:
+        def display(loaded):
             result, saved_output = loaded
-            self._ensure_current_result(job_id, job)
-            # Displaying a historical result is not a workspace adoption.
-            self._result_cache.store(job_id, _result_version(job), result)
-            self._set_result_in_views(job_id, result)
-            window = CompletedResultWindow(
-                result, title=f"Results — {job.dataset or job.id}",
-                saved_output=saved_output, task_name=job.task,
-            )
-            self._result_windows[job_id] = window
-            window.destroyed.connect(
-                lambda *_args, key=job_id, target=window:
-                    self._result_window_destroyed(key, target)
-            )
+            if job is not None:
+                self._accept_read(key, job, future)
+            # Another nested GUI operation may already have opened this result.
+            window = self._result_windows.get(key)
+            if window is None:
+                task = job.task if job is not None else record.task_name
+                label = (job.dataset or job.id) if job is not None else task.upper()
+                window = CompletedResultWindow(
+                    result, title=f"Results — {label}", record=record,
+                    saved_output=saved_output, task_name=task,
+                )
+                self._result_windows[key] = window
+                window.destroyed.connect(
+                    lambda *_args, key=key, target=window:
+                        self._result_window_destroyed(key, target)
+                )
             self._show_monitor_window(window)
 
         try:
-            found, result = self._cached_result(job_id)
-            if found:
-                run_modal_task(
-                    parent,
-                    lambda: (result, read_saved_output(result)),
-                    title="Loading Saved Output",
-                    label="Restoring output and INFO pages…",
-                    on_success=display,
-                )
+            if record is None:
+                future = self._result_future(key, job)
             else:
-                revision = _result_version(job)
-                loading = self._loads.get(job_id)
-                operation = (
-                    (lambda: loading[1].result())
-                    if loading is not None and loading[0] == revision
-                    else (lambda: self._source.load_result(job_id))
-                )
-                def load_with_output():
-                    result = operation()
-                    return result, read_saved_output(result)
+                future = Future()
+                future.set_result(record.result)
+            output = Future()
 
-                run_modal_task(
-                    parent, load_with_output,
-                    title="Loading Calculation Results",
-                    label="Loading result files and output…",
-                    on_success=display,
-                )
+            def load_output(completed):
+                try:
+                    result = completed.result()
+                except BaseException as exc:
+                    output.set_exception(exc)
+                else:
+                    start_future(output, lambda: (result, read_saved_output(result, record=record)),
+                                 name="ase2sprkkr_gui-saved-output")
+
+            future.add_done_callback(load_output)
+            run_modal_task(
+                parent, output,
+                title="Loading Calculation Results",
+                label="Loading result files and output…",
+                on_success=display,
+            )
         except Exception as exc:  # noqa: BLE001 - saved-result presentation boundary
             QMessageBox.warning(parent, "Cannot Open Result Window", str(exc))
 
-    def _result_window_destroyed(
-        self, job_id: str, window: CompletedResultWindow,
-    ) -> None:
-        if self._result_windows.get(job_id) is window:
-            self._result_windows.pop(job_id, None)
+    def _result_window_destroyed(self, key: str | int, window: CompletedResultWindow) -> None:
+        if self._result_windows.get(key) is window:
+            self._result_windows.pop(key, None)
 
     def open_job(self, job_id: str, parent: QWidget) -> bool:
         """Open a saved job by ID, following active runs and loading final results.
@@ -800,6 +648,12 @@ class PersistentJobsController(QObject):
             QMessageBox.warning(
                 parent, "Cannot Open Job", f"Persistent job not found: {job_id}",
             )
+            return False
+
+        if job.file_state == "ready":
+            if self._retry_postprocessing_requested(parent, job_id):
+                self.open_result_window(job_id, parent)
+                return True
             return False
 
         if job.is_final:
@@ -834,9 +688,9 @@ class PersistentJobsController(QObject):
 
     @pyqtSlot(str)
     def retry_download(self, job_id: str) -> None:
-        """Explicitly retry a terminal download failure through the backend."""
+        """Explicitly retry a terminal download failure through file collection."""
         job_id = str(job_id)
-        monitor_window = self._monitor_windows.get(job_id)
+        monitor_window = self._monitor_for_job(job_id)
         if monitor_window is not None:
             self._show_monitor_window(monitor_window)
             return
@@ -849,138 +703,77 @@ class PersistentJobsController(QObject):
             return
         self._create_attached_monitor(job)
 
-    def _retry_postprocessing_requested(self, view: PersistentJobsWidget, job_id: str) -> None:
+    def _retry_postprocessing_requested(self, view: QWidget, job_id: str) -> bool:
         job = self._source.job(str(job_id))
         if job is None or not job.can_retry_postprocessing:
-            return
+            return False
         try:
             result = run_modal_task(
                 view, lambda: self._source.retry_postprocessing(job.id),
                 title="Retrying Postprocessing", label="Reading preserved calculation results…",
             )
+            if not self._publish_native_result(result):
+                raise RuntimeError("Calculation changed while processing its result.")
         except Exception as exc:  # noqa: BLE001 - application result boundary
-            self._reload_job(job.id)
             QMessageBox.warning(view, "Postprocessing Failed", str(exc))
-            return
-        self._reload_job(job.id)
-        self._result_cache.invalidate(job.id)
-        self._publish_result(job.id, result, select_result=False)
+            return False
+        self._adopt_result(job.id, result, select_result=False)
+        return True
 
-    def _publish_result(
-        self,
-        job_id: str,
-        result: Any,
-        *,
-        select_result: bool,
-    ) -> None:
-        job = self._source.job(job_id)
-        self._load_errors.pop(job_id, None)
-        if _can_load_result(job):
-            self._result_cache.store(job_id, _result_version(job), result)
-            self._cached_presentations[job_id] = _result_version(job)
+    def _publish_result(self, job: PersistentJob | None, result: Any) -> bool:
+        """Accept and publish one result, irrespective of its producer."""
+        if not _can_load_result(job):
+            return False
+        if not isinstance(result, ResultReadError) and not self._result_current(job, result):
+            return False
+        self._result_cache.store(job.id, job.result_version, result)
+        self._set_result_in_views(job.id, result)
+        return True
+
+    def _adopt_result(self, job_id, result, *, select_result):
         if self._result_adopter is not None:
             self._result_adopter(job_id, result, select_result)
-        self._set_result_in_views(job_id, result)
 
     def _set_result_in_views(self, job_id: str, result: Any) -> None:
-        if result is not None:
-            job = self._source.job(job_id)
-            if job is not None:
-                self._cached_presentations[job_id] = _result_version(job)
-        if not is_session_job_id(job_id):
-            for view in self._live_views():
-                view.set_result(job_id, result)
+        views = [view for view in self._live_views() if view.selected_persistent_ref == job_id]
+        if isinstance(result, ResultReadError):
+            for view in views:
+                if view.auto_load_results:
+                    view.set_result_error(job_id, result.message)
+        elif views:
+            presentation = present_result(result)
+            for view in views:
+                view.set_result(job_id, presentation)
 
-    def _load_result_requested(
-        self,
-        view: PersistentJobsWidget,
-        job_id: str,
-    ) -> None:
-        job = self._source.job(job_id)
-        if (
-            job is None
-            or not job.is_final
-            or job.can_retry_download
-        ):
-            return
-        def publish(result: Any) -> Any:
-            # All adoption and synchronous presentation signals run on the GUI
-            # thread, while the existing Working dialog is still visible.
-            self._ensure_current_result(job_id, job)
-            self._publish_result(job_id, result, select_result=True)
-            self.resultOpened.emit(job_id)
-            return result
-
-        try:
-            found, result = self._cached_result(job_id)
-            if not found:
-                revision = _result_version(job)
-                loading = self._loads.get(job_id)
-                operation = (
-                    (lambda: loading[1].result())
-                    if loading is not None and loading[0] == revision
-                    else (lambda: self._source.load_result(job_id))
-                )
-                run_modal_task(
-                    view, operation,
-                    title="Loading Calculation Result",
-                    label="Loading result files…",
-                    on_success=publish,
-                )
-            else:
-                publish(result)
-        except Exception as exc:  # noqa: BLE001 - persisted/backend data boundary
-            QMessageBox.warning(view, "Result Load Failed", str(exc))
-
-    def _refresh_result_requested(
-        self, view: PersistentJobsWidget, job_id: str,
-    ) -> None:
-        """Force a file reread for browser preview, without adopting it in the workspace."""
+    def _load_result_requested(self, view: QWidget, job_id: str, *, refresh=False) -> None:
+        """Read a result in the existing modal workflow, optionally without adoption."""
         job = self._source.job(job_id)
         if not _can_load_result(job):
             return
-        revision = _result_version(job)
-        self._load_errors.pop(job_id, None)  # Explicit Refresh retries failed parses.
-        pending = self._loads.get(job_id)
+        action = "Refresh" if refresh else "Load"
+        future = None
 
-        def reread() -> Any:
-            # Selecting a job can already have started a background reread.
-            # Reuse that parse instead of running the same parser twice.
-            if pending is not None and pending[0] == revision:
-                try:
-                    return pending[1].result()
-                except Exception:  # noqa: BLE001 - retry failed/cancelled preload
-                    logger.debug(
-                        "Background preload failed for %s; retrying",
-                        job_id, exc_info=True,
-                    )
-            return self._source.load_result(job_id)
-
-        def publish(result: Any) -> Any:
-            self._ensure_current_result(job_id, job)
-            pending_load = self._loads.pop(job_id, None)
-            if pending_load is not None:
-                pending_load[1].cancel()
-            self._result_cache.store(job_id, _result_version(job), result)
-            self._set_result_in_views(job_id, result)
+        def publish(result):
+            self._accept_read(job_id, job, future)
+            if not refresh:
+                self._adopt_result(job_id, result, select_result=True)
+                self.resultOpened.emit(job_id)
             return result
 
         try:
+            future = self._result_future(job_id, job, refresh=refresh)
             run_modal_task(
-                view, reread,
-                title="Refreshing Calculation Result",
-                label="Reading result files…",
+                view, future,
+                title=f"{action}ing Calculation Result",
+                label="Reading result files…" if refresh else "Loading result files…",
                 on_success=publish,
             )
         except Exception as exc:  # noqa: BLE001 - persisted/backend data boundary
-            self._load_errors[job_id] = (revision, str(exc))
-            view.set_result_error(job_id, str(exc))
-            QMessageBox.warning(view, "Result Refresh Failed", str(exc))
+            if future is not None:
+                self._complete_read(job_id, job.result_version, future)
+            if refresh:
+                view.set_result_error(job_id, str(exc))
+            QMessageBox.warning(view, f"Result {action} Failed", str(exc))
 
-    def reassign_runs(
-        self, projects, job_ids: tuple[str, ...], project_id: str | None,
-        *, expected_project_ids: dict[str, str | None],
-    ) -> None:
-        self._source.reassign_runs(
-            projects, job_ids, project_id, expected_project_ids=expected_project_ids
-        )
+    def reassign_runs(self, project_id: str | None, *, expected_project_ids) -> None:
+        self._source.reassign_runs(project_id, expected_project_ids=expected_project_ids)

@@ -33,3 +33,4 @@ def test_scalar_editor_does_not_hide_programming_error():
 
     with pytest.raises(RuntimeError, match="session invariant"):
         editor.commit()
+    assert not editor.error

@@ -1,4 +1,3 @@
-from ase2sprkkr_gui.gui.dialogs.profiles import RunIdentification
 import pytest
 from ase import Atoms
 
@@ -24,112 +23,87 @@ def _controller(tmp_path):
     )
 
 
-@pytest.mark.parametrize("failure", [None, "track", "show", "start"])
-def test_run_flow_transfers_monitor_before_start_and_closes_on_failure(monkeypatch, tmp_path, failure):
+@pytest.mark.parametrize("tracked, failure", [
+    (True, None), (False, None), (True, "track"), (True, "show"), (True, "start"),
+])
+def test_launch_monitor_ownership_and_failure_cleanup(monkeypatch, tmp_path, tracked, failure):
     controller = _controller(tmp_path)
+    parent = object()
+    events = []
     recent = RecentFiles(tmp_path / "recent.json")
-    captured, events = {}, []
+    input_path = tmp_path / "Fe_SCF.inp"
 
     def step(name):
         events.append(name)
-        if failure == name:
-            raise RuntimeError(name + " failed")
+        if name == failure:
+            raise RuntimeError(name)
 
     class Window:
         def __init__(self, **kwargs):
-            captured.update(kwargs)
+            assert kwargs["parent"] is (None if tracked else parent)
+            assert kwargs["profile_name"] == "cluster"
+            assert kwargs["profile_fields"] == (("Profile", "profile:cluster"),)
+            self.on_submitted = kwargs["on_submitted"]
 
         def show(self):
             step("show")
 
         def start(self):
             step("start")
+            self.on_submitted(str(input_path))
+            assert recent.paths("input") == (str(input_path.resolve()),)
+            assert recent.paths("output") == ()
 
         def close(self):
-            events.append("close")
-
-    def track(window):
-        assert isinstance(window, Window)
-        step("track")
+            step("close")
 
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "_select_profile",
-                        lambda _parent, **kw: (True, "cluster", None, str(tmp_path), None))
+                        lambda *a, **k: (True, "cluster", k["input_parameters"], str(tmp_path), None, False, False))
     monkeypatch.setattr(calculation_flow, "profile_summary_fields",
                         lambda name: (("Profile", f"profile:{name}"),))
-    parent = object()
 
     def launch():
-        return calculation_flow.run_calculation(controller, recent, parent, track_launch_monitor=track)
+        return calculation_flow.run_calculation(
+            controller, recent, parent,
+            track_launch_monitor=(lambda _: step("track")) if tracked else None,
+        )
 
-    expected = ["track", "show", "start"]
+    expected = (["track"] if tracked else []) + ["show", "start"]
     if failure:
-        with pytest.raises(RuntimeError, match=failure + " failed"):
+        with pytest.raises(RuntimeError, match=failure):
             launch()
-        assert events == expected[:expected.index(failure) + 1] + ["close"]
+        expected = expected[:expected.index(failure) + 1] + ["close"]
     else:
-        assert launch() is not None
-        assert events == expected
-    assert captured["profile_name"] == "cluster"
-    assert captured["profile_fields"] == (("Profile", "profile:cluster"),)
-    assert captured["parent"] is None
+        assert isinstance(launch(), Window)
+    assert events == expected
+    if failure:
+        assert recent.paths("input") == ()
 
 
-@pytest.mark.parametrize("accepted", [False, True])
-def test_automatic_profile_selection_with_no_directory_is_not_cancellation(monkeypatch, tmp_path, accepted):
+@pytest.mark.parametrize("has_directory, accepted, project, stale", [
+    (False, False, None, False),
+    (False, True, None, False),
+    (True, True, "selected-project", False),
+    (True, True, None, False),
+    (True, True, "selected-project", True),
+])
+def test_execution_setup_publishes_only_current_accepted_context(
+    monkeypatch, tmp_path, has_directory, accepted, project, stale,
+):
     controller = _controller(tmp_path)
-    controller.change_directory(None)
-    controller.set_active_project("existing-project")
-    generation = controller.directory_generation
-    captured, events = {}, []
-    parent = object()
-
-    class Window:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-            events.append(("launch", kwargs["request"].directory))
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    def select(_parent, **kwargs):
-        events.append(("settings", kwargs["directory"]))
-        return (True, None, None, str(tmp_path), None) if accepted else (False, None, None, None, None)
-
+    if not has_directory:
+        controller.change_directory(None)
+    initial_directory = controller.directory
+    selected_directory = str(tmp_path / "selected-directory")
     assert controller.can_calculate()
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda name: (("Profile", "automatic"),))
-    result = calculation_flow.run_calculation(controller, RecentFiles(tmp_path / "recent.json"), parent)
-    if accepted:
-        assert result is not None
-        assert captured["profile_name"] is None
-        assert captured["parent"] is parent
-        assert events == [("settings", None), ("launch", str(tmp_path))]
-        assert controller.directory == str(tmp_path)
-    else:
-        assert result is None
-        assert not captured
-        assert events == [("settings", None)]
-        assert controller.active_project_id == "existing-project"
-        assert controller.directory is None
-        assert controller.directory_generation == generation
-
-
-@pytest.mark.parametrize("selected_project", ["selected-project", None])
-@pytest.mark.parametrize("stale", [False, True])
-def test_selected_project_is_bound_to_run_only_if_selection_is_current(monkeypatch, tmp_path, selected_project, stale):
-    controller = _controller(tmp_path)
     controller.set_active_project("active-project")
-    captured = {}
-    directory = str(tmp_path / "selected-directory")
+    generation = controller.directory_generation
+    captured = []
 
     class Window:
         def __init__(self, **kwargs):
-            captured.update(kwargs)
+            captured.append(kwargs)
 
         def show(self):
             pass
@@ -138,69 +112,26 @@ def test_selected_project_is_bound_to_run_only_if_selection_is_current(monkeypat
             pass
 
     def select(_parent, **kwargs):
+        assert not captured
+        assert kwargs["directory"] == initial_directory
         assert kwargs["active_project_id"] == "active-project"
         if stale:
             controller.set_active_project("concurrent")
-        return True, None, None, directory, selected_project
+        return accepted, None, kwargs["input_parameters"], selected_directory if accepted else None, project, False, False
 
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
+    monkeypatch.setattr(calculation_flow, "_select_profile", select)
     monkeypatch.setattr(calculation_flow, "document_change_applied",
                         lambda _parent, change: change.name == "APPLIED")
     result = calculation_flow.run_calculation(controller, RecentFiles(tmp_path / "recent.json"), object())
-    if stale:
-        assert result is None and not captured
-        assert controller.active_project_id == "concurrent"
-        assert controller.directory == str(tmp_path)
+    if accepted and not stale:
+        assert result is not None and len(captured) == 1
+        assert captured[0]["profile_name"] is None
+        assert captured[0]["project_id"] == controller.active_project_id == project
+        assert captured[0]["request"].directory == controller.directory == selected_directory
     else:
-        assert result is not None
-        assert captured["project_id"] == selected_project
-        assert controller.active_project_id == selected_project
-        assert controller.directory == directory
-
-
-def test_back_from_conflict_reopens_run_picker_with_previous_settings(
-    monkeypatch, tmp_path
-):
-    controller = _controller(tmp_path)
-    recent = RecentFiles(tmp_path / "recent.json")
-    ident = RunIdentification("Fe_collision", "label-2")
-    selected = []
-    launched = []
-
-    def select(_parent, **kwargs):
-        selected.append(kwargs)
-        if len(selected) == 1:
-            return True, "remote-profile", ident, str(tmp_path), "project-1"
-        # The new dialog starts with exactly the previous run setup.
-        assert kwargs["selected_profile_name"] == "remote-profile"
-        assert kwargs["initial_identification"] == ident
-        assert kwargs["directory"] == str(tmp_path)
-        assert kwargs["active_project_id"] == "project-1"
-        assert kwargs["directory_is_explicit"] is True
-        return False, None, None, None, None
-
-    class Window:
-        def __init__(self, **kwargs):
-            launched.append(kwargs)
-
-        def show(self):
-            pass
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(calculation_flow, "_select_profile", select)
-    monkeypatch.setattr(calculation_flow, "_apply_run_identification", lambda _params, _ident: None)
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _: None)
-
-    assert calculation_flow.run_calculation(controller, recent, object()) is not None
-    assert len(launched) == 1
-    launched[0]["on_back_to_setup"]()
-    assert len(selected) == 2
-    # Declining a conflicting run does not start the second calculation.
-    assert len(launched) == 1
-
-
+        assert result is None and not captured
+        assert controller.directory == initial_directory
+        assert controller.directory_generation == generation
+        assert controller.active_project_id == ("concurrent" if stale else "active-project")

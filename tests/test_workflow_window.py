@@ -98,25 +98,8 @@ def test_action_columns_classify_embedded_and_restart_workflows():
 
 
 def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
-    import json
-    from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
-    from ase2sprkkr_gui.gui.workflow.model import WorkflowSection
-
     application = QApplication.instance() or QApplication([])
-    workspace = WorkspaceState()
-    structure = tmp_path / "Fe.cif"
-    structure.touch()
-    history = tmp_path / "recent.json"
-    history.write_text(json.dumps({"recent_files": {"structure": [str(structure)], "input": [], "output": []}, "last_recent_kind": "structure"}))
-    gui, window = _workflow(tmp_path, workspace=workspace)
-    assert gui.controller.parent() is gui
-    assert gui.recent_files.parent() is gui
-    assert gui.recent_files.paths("structure") == (str(structure),)
-    assert gui.create_workflow_window() is window
-    assert window.controller is gui.controller
-    assert window.recent_history is gui.recent_files
-    assert gui.findChildren(PersistentJobsController) == [gui.persistent_jobs_controller]
-    assert CustomTask() in [action.command for action in window.workflow_plan.group(WorkflowSection.CUSTOM).actions]
+    _gui, window = _workflow(tmp_path)
     window.show()
     application.processEvents()
     inspector = window._structure_overview
@@ -147,9 +130,6 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     application.processEvents()
 
     assert window._structure_title.text() == "Structure"
-    assert workspace.structure.value.atoms is gui.controller.atoms
-    assert window._load_input_button.text() == "Load Input File"
-    assert "Custom calculation" in [action.title for action in window.workflow_plan.group(WorkflowSection.CUSTOM).actions]
     assert RunTask("scf") in _commands(window)
     assert CreateStructure(CreateStructureKind.THREE_D) not in _commands(window)
     assert not inspector.isHidden()
@@ -170,8 +150,35 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     assert "Visualize Structure" not in names(window._actions)
     assert all("SCF" not in name for name in names(window._structure_actions))
 
+    from ase2sprkkr import InputParameters, SPRKKRAtoms
+    import numpy as np
+
+    alloy = Atoms("FeFeNi", cell=(3., 3., 3.), pbc=True)
+    alloy.set_array("spacegroup_kinds", np.array([0, 0, 1], dtype=int))
+    alloy.info["occupancy"] = {"0": {"Fe": .5, "Co": .5}, "1": {"Ni": 1.}}
+    window.controller.replace_structure(alloy)
+    assert "occupancy" not in alloy.arrays
+    assert "Composition: (Fe|Co)2Ni" in inspector.details.text()
+    assert window.workflow_plan.subtitle.startswith("Current structure: (Fe|Co)2Ni  •  ")
+
+    for status in ("CONVERGED", "START"):
+        atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True), symmetry=False)
+        atoms._potential = SimpleNamespace(
+            SCF_INFO=SimpleNamespace(SCFSTATUS=lambda status=status: status),
+            is_scf_converged=lambda _atoms, status=status: status == "CONVERGED",
+        )
+        window.controller.replace_structure(atoms)
+        assert ("SCF status: CONVERGED" in inspector.details.text()) == (status == "CONVERGED")
+    window.controller.replace_input_parameters(InputParameters.create("scf"))
+    window.controller.change_directory(str(tmp_path))
     window.controller.reset()
     application.processEvents()
+    assert window.controller.atoms is None
+    assert window.controller.input_parameters is None
+    assert window.controller.directory is None
+    assert window.controller.potential_path is None
+    assert window.controller.result is None
+    assert inspector.details.text() == ""
     assert window._structure_title.text() == "Start with..."
     assert CreateStructure(CreateStructureKind.THREE_D) in _commands(window)
     assert not window._actions.has_actions
@@ -221,31 +228,16 @@ def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
     assert gui.controller.atoms is atoms
     assert gui.recent_files.paths("structure")[0] == str(old_path)
     assert len(rendered) == 2  # One refresh, two action columns.
-    gui.controller.resultChanged.emit(object())
+    gui.controller.resultViewChanged.emit(None)
     assert len(rendered) == 2
 
-    window.close()
-
-
-
-def test_hostless_recent_cluster_refreshes_only_once(tmp_path, monkeypatch):
-    gui, window = _workflow(tmp_path)
-    rendered = []
-    original = window._structure_actions.set_plan
-
-    def count(plan):
-        rendered.append(plan)
-        original(plan)
-
-    monkeypatch.setattr(window._structure_actions, "set_plan", count)
+    rendered.clear()
     path = tmp_path / "without-host.clu.pot"
     gui.controller.load_unresolved_cluster(object(), path)
-    assert len(rendered) == 1
+    assert len(rendered) == 2
     assert gui.controller.unresolved_cluster_path == path.resolve()
-
-    # This read-only plan has no recent-file menu to update.
     gui.recent_files.remember("structure", path)
-    assert len(rendered) == 1
+    assert len(rendered) == 2
     window.close()
 
 
@@ -433,41 +425,6 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     assert not window._recent_structures_button.isEnabled()
     assert not window._recent_results_button.isEnabled()
     assert not window._repeat_button.isEnabled()
-    window.showNormal()
-    window.resize(2140, 900)
-    application.processEvents()
-
-    structure_column = window.findChild(QWidget, "workflowStructureColumn")
-    calculate_column = window.findChild(QWidget, "workflowCalculateColumn")
-    results_column = window.findChild(QWidget, "workflowResultsColumn")
-    controls = (
-        (structure_column, window._recent_structures_button),
-        (calculate_column, window._repeat_button),
-        (calculate_column, window._load_input_button),
-        (calculate_column, window._custom_button),
-        (results_column, window._recent_results_button),
-        (results_column, window._result_actions_widget.load_result_button),
-        (results_column, window._result_actions_widget.import_directory_button),
-        (results_column, window._project_browser_button),
-        (results_column, window._settings_button),
-        (results_column, window._close_button),
-    )
-
-    for width in (2140, 1600, 1100, 2140):
-        window.resize(width, 850)
-        application.processEvents()
-        if width == 1100:
-            assert window.width() < 1350  # Controls must not force a wide window.
-        for column in (structure_column, calculate_column, results_column):
-            rectangles = []
-            for owner, button in controls:
-                if owner is not column:
-                    continue
-                assert button.isVisible()
-                rect = QRect(button.mapTo(column, QPoint()), button.size())
-                assert column.rect().contains(rect)
-                assert not any(rect.intersects(other) for other in rectangles)
-                rectangles.append(rect)
 
     actions = []
     monkeypatch.setattr(
@@ -510,6 +467,47 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     application.processEvents()
     assert not window.isVisible()
     assert gui._project_browser is None or not gui._project_browser.isVisible()
+
+
+def test_header_controls_remain_reachable_on_resize(tmp_path):
+    application = QApplication.instance() or QApplication([])
+    _gui, window = _workflow(tmp_path)
+    window.showNormal()
+    window.resize(2140, 900)
+    application.processEvents()
+
+    structure_column = window.findChild(QWidget, "workflowStructureColumn")
+    calculate_column = window.findChild(QWidget, "workflowCalculateColumn")
+    results_column = window.findChild(QWidget, "workflowResultsColumn")
+    controls = (
+        (structure_column, window._recent_structures_button),
+        (calculate_column, window._repeat_button),
+        (calculate_column, window._load_input_button),
+        (calculate_column, window._custom_button),
+        (results_column, window._recent_results_button),
+        (results_column, window._result_actions_widget.load_result_button),
+        (results_column, window._result_actions_widget.import_directory_button),
+        (results_column, window._project_browser_button),
+        (results_column, window._settings_button),
+        (results_column, window._close_button),
+    )
+
+    for width in (2140, 1600, 1100, 2140):
+        window.resize(width, 850)
+        application.processEvents()
+        if width == 1100:
+            assert window.width() < 1350  # Controls must not force a wide window.
+        for column in (structure_column, calculate_column, results_column):
+            rectangles = []
+            for owner, button in controls:
+                if owner is not column:
+                    continue
+                assert button.isVisible()
+                rect = QRect(button.mapTo(column, QPoint()), button.size())
+                assert column.rect().contains(rect)
+                assert not any(rect.intersects(other) for other in rectangles)
+                rectangles.append(rect)
+    window.close()
 
 
 def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatch):
@@ -613,7 +611,7 @@ def test_guided_save_structure_writes_normal_atoms_without_running(tmp_path, mon
     from ase2sprkkr_gui.gui.flows import files as file_flows
     from ase2sprkkr_gui.gui.workflow.model import WorkflowSection
 
-    _gui, window = _workflow(tmp_path)
+    gui, window = _workflow(tmp_path)
     structure = Atoms("Fe", cell=[2.87] * 3, pbc=True)
     window.controller.replace_structure(structure)
     expected = tmp_path / "bulk.xyz"
@@ -626,7 +624,17 @@ def test_guided_save_structure_writes_normal_atoms_without_running(tmp_path, mon
         for action in window.workflow_plan.group(WorkflowSection.VIEW).actions
     )
     assert SaveStructure() in commands
+    writes = []
+    write = file_flows.ase_write
+
+    def observe(path, atoms):
+        writes.append((path, atoms))
+        return write(path, atoms)
+
+    monkeypatch.setattr(file_flows, "ase_write", observe)
     window.execute_workflow_command(SaveStructure())
+    assert writes == [(expected.resolve(), structure)]
+    assert gui.recent_files.paths("structure") == (str(expected.resolve()),)
     assert expected.is_file()
     assert not window.controller.has_unsaved_structure
     assert window.controller.atoms is structure

@@ -58,9 +58,7 @@ class GuidedTaskDefinition:
         return normalized in self.backend_tasks
 
     def build_spec(self, *, is_2d: bool = False) -> TaskDialogSpec:
-        spec = self.spec_builder(is_2d)
-        spec.primary_pages()
-        return spec
+        return self.spec_builder(is_2d)
 
 
 _TASKS = (

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from shutil import copyfileobj
 from tempfile import SpooledTemporaryFile
 from threading import Event, Thread
@@ -33,14 +34,16 @@ from ase2sprkkr_gui.gui.dialogs.run_display import (
     MAX_LOGICAL_LINE_LENGTH, MAX_OUTPUT_BLOCKS, create_info_page,
 )
 from ase2sprkkr_gui.gui.dialogs.run_results import CompletedRunPages
+from ase2sprkkr_gui.gui.misc.background_task import start_future
 from ase2sprkkr_gui.gui.misc.resources import icon_path
 
 
 logger = logging.getLogger(__name__)
 
 
-def state_label(state: str) -> str:
-    return state.replace("_", " ").capitalize()
+def state_label(state: str, file_state: str | None = None) -> str:
+    native = state.replace("_", " ").capitalize()
+    return native if file_state is None else f"{native} / {file_state.replace('_', ' ').capitalize()}"
 
 
 class RunMonitorWorker(QObject):
@@ -67,7 +70,8 @@ class RunMonitorWindow(QDialog):
     """
 
     refreshed = pyqtSignal(str)
-    _background_finished = pyqtSignal(str, object, object, object)
+    workerSettled = pyqtSignal()
+    _background_finished = pyqtSignal(str, object, object)
 
     def __init__(
         self,
@@ -84,6 +88,7 @@ class RunMonitorWindow(QDialog):
         background_thread_factory: Callable[..., Any] = Thread,
         autostart: bool = True,
         observation_only: bool = False,
+        execution_controls: bool = True,
         task_name: str | None = None,
         scf_tolerance: float | None = None,
         dos_total_points: int | None = None,
@@ -96,10 +101,12 @@ class RunMonitorWindow(QDialog):
 
         self._worker_factory = worker_factory
         self._finished_callback = on_finished
+        self.accept_result = None
         self._warning_title = warning_title
         self._background_thread_factory = background_thread_factory
         self._cancellation = RunCancellation(observation_only=observation_only)
         self._thread: QThread | None = None
+        self._worker_done: Event | None = None
         self._worker: RunMonitorWorker | None = None
         self._close_requested = False
         self._confirming_close = False
@@ -204,6 +211,8 @@ class RunMonitorWindow(QDialog):
         )
         self._refresh_btn.clicked.connect(self._on_refresh)
         buttons.addWidget(self._refresh_btn)
+        self._stop_btn.setVisible(execution_controls)
+        self._refresh_btn.setVisible(execution_controls)
 
         self._copy_output_btn = QPushButton("Copy output", self)
         self._copy_output_btn.setIcon(
@@ -262,7 +271,7 @@ class RunMonitorWindow(QDialog):
             event.ignore()
             return
         if self.active_thread is not None and self.shutdown_cancels_job:
-            if not self._cancellation.requested:
+            if not self._cancellation.requested and "run-stop" not in self._background_operations:
                 self._confirming_close = True
                 try:
                     answer = QMessageBox.question(
@@ -284,7 +293,8 @@ class RunMonitorWindow(QDialog):
                 self._on_stop()
                 event.ignore()
                 return
-        if self.active_thread is not None or self._background_operations:
+        if (self.active_thread is not None or self._background_operations
+                or (self._worker_done is not None and not self._worker_done.is_set())):
             self._close_requested = True
             self.hide()
             event.ignore()
@@ -298,6 +308,10 @@ class RunMonitorWindow(QDialog):
         return thread if thread is not None and thread.isRunning() else None
 
     @property
+    def result_pending(self) -> bool:
+        return self._worker_done is not None and not self._worker_done.is_set()
+
+    @property
     def shutdown_blocked(self) -> bool:
         """Whether a modal operation must be resolved before application exit."""
         return self._confirming_close
@@ -305,22 +319,26 @@ class RunMonitorWindow(QDialog):
     @property
     def shutdown_cancels_job(self) -> bool:
         runner = self.runner
-        return (not self._cancellation.observation_only and
-                (runner is None or not runner.detached))
+        return (self.active_thread is not None and not self._cancellation.observation_only
+                and (runner is None or not runner.detached))
 
     def request_shutdown(self) -> tuple[Event, ...]:
-        """Stop the worker and return completion events for auxiliary operations."""
+        """Request shutdown and return completion events for owned operations."""
+        if self.active_thread is not None:
+            self._request_stop(shutdown=True)
         self._shutting_down = True
         self._refresh_btn.setEnabled(False)
-        if self.active_thread is not None:
-            self._stop_btn.setEnabled(False)
-            self._cancellation.request(shutdown=True)
-        return tuple(self._background_operations.values())
+        self._stop_btn.setEnabled(False)
+        operations = tuple(self._background_operations.values())
+        if self._worker_done is not None and not self._worker_done.is_set():
+            operations += (self._worker_done,)
+        return operations
 
     def resume_after_aborted_shutdown(self) -> None:
         """Restore monitor interaction without undoing requested cancellation."""
         self._shutting_down = False
         self._refresh_btn.setEnabled("run-refresh" not in self._background_operations)
+        self._update_stop_button()
 
     def _start_background_operation(
         self, name: str, operation: Callable[[], Any],
@@ -331,29 +349,20 @@ class RunMonitorWindow(QDialog):
             return
         self._background_operations[name] = Event()
 
-        def run():
-            result, error = None, None
-            try:
-                result = operation()
-            except BaseException as exc:
-                # A worker must deliver a completion even for cancellation
-                # (asyncio.CancelledError is not an Exception).
-                logger.exception("Background operation %s failed", name)
-                error = exc
-            finally:
-                self._background_finished.emit(name, finished, result, error)
+        future = Future()
+        future.add_done_callback(
+            lambda completed: self._background_finished.emit(name, finished, completed)
+        )
+        start_future(future, operation, name=name, thread_factory=self._background_thread_factory)
 
-        try:
-            self._background_thread_factory(target=run, name=name, daemon=True).start()
-        except Exception as exc:
-            logger.exception("Could not start background operation %s", name)
-            self._on_background_finished(name, finished, None, exc)
-
-    @pyqtSlot(str, object, object, object)
-    def _on_background_finished(self, name: str, finished, result, error) -> None:
+    @pyqtSlot(str, object, object)
+    def _on_background_finished(self, name: str, finished, future) -> None:
         done = self._background_operations.pop(name)
         try:
-            finished(result, error)
+            error = future.exception()
+            if error is not None:
+                logger.error("Background operation %s failed: %s", name, error)
+            finished(future.result() if error is None else None, error)
         except Exception:
             logger.exception("Could not display background operation %s result", name)
         finally:
@@ -393,7 +402,9 @@ class RunMonitorWindow(QDialog):
         worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
         worker.error.connect(thread.quit, Qt.ConnectionType.DirectConnection)
         worker.cancelled.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-        thread.finished.connect(self._thread_finished)
+        # Queue completion behind the worker's result/error delivery on the GUI thread.
+        self._worker_done = Event()
+        thread.finished.connect(self._thread_finished, Qt.ConnectionType.QueuedConnection)
 
         self._thread = thread
         self._worker = worker
@@ -401,6 +412,11 @@ class RunMonitorWindow(QDialog):
 
     @pyqtSlot()
     def _thread_finished(self) -> None:
+        if self._worker_done is not None:
+            self._worker_done.set()
+        self.workerSettled.emit()
+        if self.active_thread is None:
+            self._stop_btn.setEnabled(False)
         if self._close_requested:
             self.close()
 
@@ -481,8 +497,30 @@ class RunMonitorWindow(QDialog):
 
     @pyqtSlot()
     def _on_stop(self) -> None:
+        self._request_stop()
+
+    def _request_stop(self, *, shutdown=False) -> None:
+        if self._shutting_down or "run-stop" in self._background_operations:
+            return
         self._stop_btn.setEnabled(False)
-        self._cancellation.request()
+        operation = self._cancellation.request(shutdown=shutdown)
+        if operation is None:
+            return
+
+        def finished(_result, error):
+            if error is not None:
+                self._append_output(f"\n[ERROR] Stop request failed: {error}\n", "stderr")
+                self._close_requested = False
+            self._update_stop_button()
+
+        self._start_background_operation("run-stop", operation, finished)
+
+    def _update_stop_button(self) -> None:
+        self._stop_btn.setEnabled(
+            not self._shutting_down and self.active_thread is not None
+            and "run-stop" not in self._background_operations
+            and not self._cancellation.requested
+        )
 
     @pyqtSlot()
     def _on_refresh(self) -> None:
@@ -494,7 +532,9 @@ class RunMonitorWindow(QDialog):
             self.refreshed.emit(result if error is None else f"Refresh failed: {error}")
 
         self._refresh_btn.setEnabled(False)
-        self._start_background_operation("run-refresh", lambda: state_label(runner.state), finished)
+        self._start_background_operation(
+            "run-refresh", lambda: state_label(runner.refresh(), runner.file_state), finished,
+        )
 
     @pyqtSlot(str)
     def _on_refreshed(self, message: str) -> None:
@@ -518,11 +558,15 @@ class RunMonitorWindow(QDialog):
     @pyqtSlot(object)
     def _on_finished(self, result: LoadedResult | TaskResult) -> None:
         try:
+            native_result = result.result if isinstance(result, LoadedResult) else result
+            if (self.accept_result is not None and isinstance(native_result, TaskResult)
+                    and native_result.run_record is not None and not self.accept_result(native_result)):
+                self._on_error("Calculation changed while processing. Reload the recorded result.")
+                return
             if self._finished_callback is not None:
                 self._finished_callback(result)
             # Adoption has completed, so output files and provenance are ready.
             if not self._close_requested:
-                native_result = result.result if isinstance(result, LoadedResult) else result
                 try:
                     self._completed_pages = CompletedRunPages(self._tabs, self)
                     self._completed_pages.show_result(native_result)

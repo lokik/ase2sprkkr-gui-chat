@@ -218,6 +218,7 @@ def test_symmetry_occupation_is_a_single_complete_undo_step(dialog, atoms):
     dialog._cell_changed((1, 0, 0))
     dialog.symmetric.setChecked(True)
     dialog.occupation.rows[0]["elem"].setText("Fe")
+    assert set(dialog.draft.entries) == set(dialog.draft.targets([HostSite(0, (1, 0, 0))], symmetric=True))
     assert len(dialog.draft.entries) == 6
     assert dialog.undo_stack.count() == 1
     dialog._undo()
@@ -352,6 +353,7 @@ def test_undo_to_original_cluster_preserves_unchanged_acceptance(atoms):
     dialog = BuildEmbeddingDialog(original)
     assert dialog.draft.is_unchanged()
     assert dialog.draft.to_atoms() is original
+    np.testing.assert_array_equal(dialog.draft.to_atoms().sites[0].magnetisation, [.1, .25])
     dialog.occupation.rows[0]["elem"].setText("Fe")
     assert not dialog.draft.is_unchanged()
     assert not dialog.draft.would_discard_radial_data()

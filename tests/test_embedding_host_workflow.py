@@ -69,6 +69,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
         assert not isinstance(source, SPRKKRAtoms) or not source.has_potential()
 
     parameters = InputParameters.create("SCF")
+    controller.replace_input_parameters(parameters)
     monkeypatch.setattr(calculation, "select_guided_input_parameters",
                         lambda *_args, **_kwargs: parameters)
     launched = []
@@ -266,7 +267,7 @@ def test_host_scf_result_updates_a_cluster_edited_while_host_was_running(monkeyp
     expected_positions = edited.positions.copy()
     new_host = Potential.from_atoms(host.atoms.copy())
     new_host.SCF_INFO.SCFSTATUS = "CONVERGED"
-    monkeypatch.setattr(controller, "adopt_external_result", lambda _loaded: "record")
+    monkeypatch.setattr(controller, "adopt_result", lambda _loaded: "record")
     assert captured["on_result_loaded"](
         SimpleNamespace(result=SimpleNamespace(potential=new_host)), request
     ) == "record"

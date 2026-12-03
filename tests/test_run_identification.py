@@ -1,18 +1,22 @@
 """Regression tests for editing output identifiers at launch."""
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from ase import Atoms
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
+from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
-from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog, RunIdentification
+from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
+from ase2sprkkr_gui.gui.input_parameters.dataset import dataset_value
 
 
 def _Parameters(dataset="original", adsi="SCF"):
@@ -31,6 +35,11 @@ class _Profiles:
 
     def describe(self, _name):
         return "Built-in local profile"
+
+
+@pytest.fixture
+def application():
+    return QApplication.instance() or QApplication([])
 
 
 @pytest.mark.parametrize("field,value", [
@@ -75,9 +84,10 @@ def test_run_dialog_accepts_native_identifiers(application, tmp_path, dataset, a
     dialog.adsi_edit.setText(adsi)
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
-    assert dialog.identification() == RunIdentification(dataset or None, adsi)
     assert parameters.CONTROL.DATASET() == "original"
     assert parameters.CONTROL.ADSI() == "SCF"
+    assert dialog.input_parameters is not parameters
+    assert (dataset_value(dialog.input_parameters), dialog.input_parameters.CONTROL.ADSI() or "") == (dataset or None, adsi)
 
 
 def test_run_dialog_displays_option_validation_error(application, monkeypatch, tmp_path):
@@ -103,20 +113,18 @@ def test_run_dialog_displays_option_validation_error(application, monkeypatch, t
     assert dialog.result() == dialog.DialogCode.Rejected
 
 
-def test_accepted_run_identification_overrides_only_request(application, monkeypatch, tmp_path):
+@pytest.mark.parametrize("retry_accepted", [False, True])
+def test_accepted_run_identification_overrides_only_launch_snapshot(application, monkeypatch, tmp_path, retry_accepted):
     parameters = _Parameters()
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=parameters,
-            directory=str(tmp_path),
-        )
-    )
-    captured = {}
+    controller = WorkspaceController(WorkspaceState(
+        atoms=Atoms("Fe"), input_parameters=parameters, directory=str(tmp_path),
+    ))
+    original = controller.create_calculation_request()
+    launched, selected = [], []
 
     class Window:
         def __init__(self, **kwargs):
-            captured.update(kwargs)
+            launched.append(kwargs)
 
         def show(self):
             pass
@@ -124,34 +132,50 @@ def test_accepted_run_identification_overrides_only_request(application, monkeyp
         def start(self):
             pass
 
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
-    monkeypatch.setattr(
-        calculation_flow,
-        "_select_profile",
-        lambda _parent, **_kwargs: (
-            True, None, RunIdentification("new_dataset", "new_label"), str(tmp_path), None, False, False
-        ),
-    )
-    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
+    def select(_parent, **kwargs):
+        selected.append(kwargs)
+        if len(selected) == 1:
+            assert kwargs["input_parameters"] is original.input_parameters
+            draft = _Parameters("new_dataset", "new_label")
+        else:
+            assert kwargs["input_parameters"] is launched[0]["request"].input_parameters
+            assert kwargs["selected_profile_name"] == "remote-profile"
+            assert kwargs["directory"] == str(tmp_path)
+            assert kwargs["active_project_id"] == "project-1"
+            assert kwargs["directory_is_explicit"]
+            if not retry_accepted:
+                return False, None, None, None, None, False, False
+            draft = _Parameters("retry_dataset", "retry_label")
+        return True, "remote-profile", draft, str(tmp_path), "project-1", False, False
 
-    generation = controller.input_parameters_generation
+    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
+    monkeypatch.setattr(calculation_flow, "_select_profile", select)
+    monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
     recent = RecentFiles(tmp_path / "recent.json")
+    generation = controller.input_parameters_generation
     with monkeypatch.context() as patch:
         patch.setattr(calculation_flow, "_select_profile", lambda *a, **kw: (False, None, None, None, None, False, False))
-        assert calculation_flow.run_calculation(controller, recent, object()) is None
-        assert not captured
-        assert controller.input_parameters is parameters
-        assert controller.input_parameters_generation == generation
-    assert calculation_flow.run_calculation(controller, recent, object()) is not None
-    launched = captured["request"].input_parameters
-    assert launched is not parameters
-    assert launched.CONTROL.DATASET() == "new_dataset"
-    assert launched.CONTROL.ADSI() == "new_label"
-    assert controller.input_parameters.CONTROL.DATASET() == "original"
-    assert controller.input_parameters.CONTROL.ADSI() == "SCF"
+        assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is None
+        assert not launched
+    assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is not None
+    controller.change_directory(str(tmp_path / "other"))
+    controller.set_active_project("other-project")
+    launched[0]["on_back_to_setup"]()
+    assert len(launched) == (2 if retry_accepted else 1)
+    assert len(selected) == 2
+    assert launched[0]["request"].input_parameters.CONTROL.DATASET() == "new_dataset"
+    assert launched[0]["request"].input_parameters.CONTROL.ADSI() == "new_label"
+    if retry_accepted:
+        assert launched[1]["request"].input_parameters.CONTROL.DATASET() == "retry_dataset"
+        assert launched[1]["request"].atoms is original.atoms
+        assert launched[1]["request"].state_id == original.state_id
+    assert original.input_parameters.CONTROL.DATASET() == parameters.CONTROL.DATASET() == "original"
+    assert original.input_parameters.CONTROL.ADSI() == parameters.CONTROL.ADSI() == "SCF"
+    assert controller.input_parameters is parameters
+    assert controller.input_parameters_generation == generation
 
 
-@pytest.mark.parametrize("edit_timing", ["none", "before_submission_ack", "after_submission_ack", "override"])
+@pytest.mark.parametrize("edit_timing", ["none", "during_setup", "retry", "before_submission_ack", "after_submission_ack", "override"])
 def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     application, monkeypatch, tmp_path, edit_timing,
 ):
@@ -183,23 +207,42 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", Window)
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
 
+    original_atoms, original_state = controller.atoms, controller.state_id
+
+    def select(_parent, **kwargs):
+        assert kwargs["input_parameters"].CONTROL.DATASET() == "dos"
+        if edit_timing == "during_setup":
+            controller.replace_input_parameters(_Parameters(dataset="changed_in_setup"))
+            controller.replace_structure(Atoms("Cu"))
+        return True, None, kwargs["input_parameters"], str(tmp_path), None, False, False
+
+    monkeypatch.setattr(calculation_flow, "_select_profile", select)
     recent = RecentFiles(tmp_path / "recent.json")
-    override = {"request_override": controller.create_calculation_request()} if edit_timing == "override" else {}
+    override = controller.create_calculation_request() if edit_timing == "override" else None
     assert calculation_flow.run_calculation(
         controller, recent, object(),
-        select_profile=False,
-        on_result_loaded=lambda _loaded, _request: ResultAdoption(), **override,
+        select_profile=override is None, request_override=override,
+        on_result_loaded=lambda loaded, _request: ResultAdoption(loaded, SimpleNamespace(output_path=None)),
     ) is not None
+    request = launched["request"]
+    assert request.atoms is original_atoms and request.state_id == original_state
+    assert request.input_parameters.CONTROL.DATASET() == "dos"
     # Preparing the monitor is not sufficient; the backend must accept submit.
     assert controller.has_unsaved_input_parameters
 
+    if edit_timing == "retry":
+        controller.replace_input_parameters(_Parameters(dataset="changed_on_retry"))
+        controller.replace_structure(Atoms("Cu"))
+        launched["on_back_to_setup"]()
+        assert launched["request"].atoms is original_atoms
+        assert launched["request"].state_id == original_state
+        assert launched["request"].input_parameters.CONTROL.DATASET() == "dos"
     if edit_timing == "before_submission_ack":
         controller.replace_input_parameters(_Parameters(dataset="changed_early"))
 
     input_path = tmp_path / "Fe_SCF.inp"
     launched["on_submitted"](str(input_path))
     assert recent.paths("input") == (str(input_path.resolve()),)
-    assert recent.paths("output") == ()
     if edit_timing == "after_submission_ack":
         controller.replace_input_parameters(_Parameters(dataset="changed_later"))
 
@@ -207,10 +250,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     assert controller.has_unsaved_input_parameters is changed
 
     # Postprocessing completion does not change the saved revision again.
-    launched["on_finished"](LoadedResult(
-        result=None, output_path=None, potential_path=None, atoms=None,
-        potential_error=None, directory=str(tmp_path),
-    ))
+    launched["on_finished"](LoadedResult(None))
     assert controller.has_unsaved_input_parameters is changed
 
 
@@ -225,8 +265,8 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
     ))
     monkeypatch.setattr(
         calculation_flow, "_select_profile",
-        lambda *_args, **_kwargs: (
-            True, None, None, str(tmp_path), None, True, False,
+        lambda *_args, **kwargs: (
+            True, None, kwargs["input_parameters"], str(tmp_path), None, True, False,
         ),
     )
     monkeypatch.setattr(
@@ -234,11 +274,14 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
         lambda **_kwargs: pytest.fail("Save-only must not launch"),
     )
 
-    calls = []
+    manager = object()
+    messages = []
+    history = RecentFiles(tmp_path / "recent.json")
 
     class Preparation:
-        def __init__(self, request, cancellation, *, profile_name):
-            calls.append((request.directory, profile_name))
+        def __init__(self, request, cancellation, *, profile_name, execution_manager):
+            assert request.directory == str(tmp_path)
+            assert profile_name is None and execution_manager is manager
 
         def prepare_files(self):
             if not preparation_succeeds:
@@ -249,14 +292,17 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
             return written, str(tmp_path / "dos.inp"), "Fe.pot", None
 
     monkeypatch.setattr(calculation_flow, "SprkkrExecution", Preparation)
-    monkeypatch.setattr(calculation_flow.QMessageBox, "information", lambda *_args: calls.append("reported"))
-    monkeypatch.setattr(calculation_flow.QMessageBox, "critical", lambda *_args: calls.append("failed"))
-    recent = RecentFiles(tmp_path / "recent.json")
+    monkeypatch.setattr(calculation_flow.QMessageBox, "information",
+                        lambda *_args: messages.append("success"))
+    monkeypatch.setattr(calculation_flow.QMessageBox, "critical",
+                        lambda *_args: messages.append("failure"))
     assert controller.has_unsaved_input_parameters
-    assert calculation_flow.run_calculation(controller, recent, object()) is None
+    assert calculation_flow.run_calculation(
+        controller, history, object(), preparation_manager=manager,
+    ) is None
     assert controller.has_unsaved_input_parameters is not preparation_succeeds
-    assert calls == [(str(tmp_path), None), "reported" if preparation_succeeds else "failed"]
-    assert recent.paths("input") == ((str((tmp_path / "dos.inp").resolve()),) if preparation_succeeds else ())
+    assert messages == ["success" if preparation_succeeds else "failure"]
+    assert history.paths("input") == ((str(tmp_path / "dos.inp"),) if preparation_succeeds else ())
 
 
 
@@ -304,6 +350,9 @@ def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_p
     dialog = ProfileSelectionDialog(directory=str(tmp_path), store=store)
     assert dialog._confirm_button.text() == "Run"
     assert not dialog.save_only_selected()
+    assert not dialog.clear_cache_selected()
+    dialog.clear_cache_checkbox.setChecked(True)
+    assert dialog.clear_cache_selected()
     if named:
         assert dialog.profiles.currentText() == dialog.profile_name() == "local"
     assert dialog.profiles.itemText(dialog.profiles.count() - 1) == "<Save input files only>"
@@ -312,8 +361,10 @@ def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_p
     assert dialog.save_only_selected()
     assert dialog.profile_name() is None
     assert dialog._confirm_button.text() == "Save files"
+    assert not dialog.clear_cache_checkbox.isEnabled()
+    assert not dialog.clear_cache_selected()
     assert "without starting" in dialog.description.text()
-    assert dialog.identification() is None
+    assert dialog.dataset_edit is None and dialog.adsi_edit is None
     assert store.names() == (["local", "remote"] if named else [])
     dialog._reload_profiles()
     assert dialog.save_only_selected()
@@ -321,6 +372,8 @@ def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_p
 
     dialog.profiles.setCurrentIndex(0)
     assert not dialog.save_only_selected()
+    assert dialog.clear_cache_checkbox.isEnabled()
+    assert dialog.clear_cache_selected()
     assert dialog._confirm_button.text() == "Run"
     assert ("Profile: local" if named else "Built-in local profile") in dialog.description.text()
     dialog.close()

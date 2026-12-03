@@ -1,149 +1,114 @@
-"""Run short blocking operations without freezing the Qt event loop."""
+"""Run blocking operations without freezing the Qt event loop."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import Future
+from os import _exit
 from typing import Any, TypeVar
 
-from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal, pyqtSlot
-from PyQt6.QtWidgets import QProgressDialog, QWidget
+from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget
+
+from ase2sprkkr_gui.gui.misc.background_task import resolve_operation, start_future
 
 _T = TypeVar("_T")
 _MISSING = object()
 
 
-class _ModalTaskDialog(QProgressDialog):
-    """Progress dialog which can only close after its worker has finished."""
+class _ModalTaskDialog(QDialog):
+    """Wait for an operation and its GUI-thread presentation, or force quit."""
 
-    def __init__(self, parent: QWidget) -> None:
+    completed = pyqtSignal(object)
+
+    def __init__(self, parent, title, label, on_success):
         super().__init__(parent)
-        self._may_close = False
+        self.setWindowTitle(title)
+        self._on_success = on_success
+        self.value = _MISSING
+        self.error: BaseException | None = None
+        self._settled = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(label, self))
+        progress = QProgressBar(self)
+        progress.setRange(0, 0)
+        layout.addWidget(progress)
+        button = QPushButton("Force quit…", self)
+        button.setAutoDefault(False)
+        button.clicked.connect(self.reject)
+        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignRight)
+        self.completed.connect(self.finish, Qt.ConnectionType.QueuedConnection)
 
-    def closeEvent(self, event) -> None:  # type: ignore[override]
-        if not self._may_close:
+    def reject(self) -> None:
+        if self._settled:
+            super().reject()
+            return
+        answer = QMessageBox.question(
+            self, "Force quit?",
+            "The operation is still pending. Force quit the GUI? "
+            "Pending writes may be incomplete and calculations may continue.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if not self._settled and answer == QMessageBox.StandardButton.Yes:
+            _exit(1)
+
+    def closeEvent(self, event) -> None:
+        if not self._settled:
             event.ignore()
+            self.reject()
             return
         super().closeEvent(event)
 
-    def reject(self) -> None:  # type: ignore[override]
-        if self._may_close:
-            super().reject()
-
-    def finish_successfully(self) -> None:
-        self._may_close = True
-        self.accept()
-
-    def finish_with_error(self) -> None:
-        self._may_close = True
-        super().reject()
-
-
-class _ModalTaskWorker(QObject):
-    succeeded = pyqtSignal(object)
-    failed = pyqtSignal(object)
-
-    def __init__(self, operation: Callable[[], Any]) -> None:
-        super().__init__()
-        self._operation = operation
-
-    @pyqtSlot()
-    def run(self) -> None:
-        try:
-            result = self._operation()
-        except Exception as exc:  # noqa: BLE001 - re-raised in the GUI thread
-            self.failed.emit(exc)
-        else:
-            self.succeeded.emit(result)
-
-
-class _ModalTaskReceiver(QObject):
-    """Receive worker completion in the GUI thread and update the dialog."""
-
-    def __init__(
-        self, dialog: _ModalTaskDialog,
-        on_success: Callable[[Any], Any] | None = None,
-    ) -> None:
-        super().__init__(dialog)
-        self._dialog = dialog
-        self._on_success = on_success
-        self.result: Any = _MISSING
-        self.error: Exception | None = None
-
     @pyqtSlot(object)
-    def succeeded(self, value: Any) -> None:
+    def finish(self, future) -> None:
         try:
-            # The worker has finished reading. Keep the wait dialog visible
-            # while any final GUI-thread preparation completes.
-            self.result = self._on_success(value) if self._on_success else value
-        except Exception as exc:  # noqa: BLE001 - pass GUI preparation errors to caller
-            self.failed(exc)
-            return
-        self._dialog.finish_successfully()
+            value = future.result()
+            self.value = self._on_success(value) if self._on_success else value
+        except BaseException as exc:
+            self.error = exc
+        self._settled = True
+        self.done(QDialog.DialogCode.Accepted if self.error is None else QDialog.DialogCode.Rejected)
 
-    @pyqtSlot(object)
-    def failed(self, exc: Exception) -> None:
-        self.error = exc
-        self._dialog.finish_with_error()
+
+def active_modal_task():
+    """Find the visible task that prevents a normal application shutdown."""
+    return next((widget for widget in QApplication.topLevelWidgets()
+                 if isinstance(widget, _ModalTaskDialog) and widget.isVisible()), None)
 
 
 def run_modal_task(
     parent: QWidget | None,
-    operation: Callable[[], _T],
+    operation: Callable[[], _T] | Future[_T],
     *,
     title: str = "Please Wait",
     label: str = "Working…",
     on_success: Callable[[_T], Any] | None = None,
     modality: Qt.WindowModality = Qt.WindowModality.WindowModal,
 ) -> Any:
-    """Run ``operation`` in a worker while showing a responsive modal wait.
-
-    Non-GUI callers may pass ``None``; in that case the operation runs directly.
-    The modal cannot be dismissed while the worker is active because generic
-    operations do not provide a cancellation contract. ``on_success``, if
-    supplied, runs on the GUI thread before the working dialog closes.
-    """
+    """Wait with a responsive GUI. Generic operations cannot be cancelled safely."""
     if parent is None or not isinstance(parent, QWidget):
-        result = operation()
+        result = resolve_operation(operation)
         return on_success(result) if on_success else result
 
-    dialog = _ModalTaskDialog(parent)
-    dialog.setWindowTitle(title)
-    dialog.setLabelText(label)
+    dialog = _ModalTaskDialog(parent, title, label, on_success)
     dialog.setWindowModality(modality)
-    dialog.setRange(0, 0)
-    dialog.setMinimumDuration(0)
-    dialog.setAutoClose(False)
-    dialog.setAutoReset(False)
-    dialog.setCancelButton(None)
+    future = operation if isinstance(operation, Future) else Future()
 
-    thread = QThread()
-    worker = _ModalTaskWorker(operation)
-    worker.moveToThread(thread)
-    receiver = _ModalTaskReceiver(dialog, on_success)
+    def notify(completed):
+        try:
+            dialog.completed.emit(completed)
+        except RuntimeError:
+            pass  # The application may already have shut down.
 
-    worker.succeeded.connect(
-        receiver.succeeded,
-        Qt.ConnectionType.QueuedConnection,
-    )
-    worker.failed.connect(
-        receiver.failed,
-        Qt.ConnectionType.QueuedConnection,
-    )
-    # QThread lives in the GUI thread, so AutoConnection would queue quit()
-    # there. Closing the dialog can leave that call pending when wait() below
-    # blocks the GUI thread. quit() is thread-safe: request it directly from
-    # the worker so shutdown never depends on another GUI event-loop turn.
-    worker.succeeded.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-    worker.failed.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-    worker.succeeded.connect(worker.deleteLater)
-    worker.failed.connect(worker.deleteLater)
-    thread.started.connect(worker.run)
-
-    thread.start()
-    dialog.exec()
-    thread.wait()
-
-    if receiver.error is not None:
-        raise receiver.error
-    if receiver.result is _MISSING:
-        raise RuntimeError("Modal task ended without a result.")
-    return receiver.result
+    future.add_done_callback(notify)
+    if future is not operation:
+        start_future(future, operation, name="ase2sprkkr_gui-modal-task")
+    try:
+        dialog.exec()
+        if dialog.error is not None:
+            raise dialog.error
+        if dialog.value is _MISSING:
+            raise RuntimeError("Modal task ended without a result.")
+        return dialog.value
+    finally:
+        dialog.deleteLater()

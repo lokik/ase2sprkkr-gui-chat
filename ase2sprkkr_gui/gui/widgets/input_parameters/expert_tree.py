@@ -175,16 +175,11 @@ class ExpertInputTreeEditor(QWidget):
         self._runtime.clear()
         self._field_specs = applicable_expert_fields(self.parameters)
         self._suppressed_paths = frozenset(
-            path for spec in self._field_specs.values() for path in spec.related_paths
+            path for spec in self._field_specs.values() for path in spec.placement.related_paths
         )
-        self.tree.clear()
         self._renderer.build(self._field_specs, self._suppressed_paths)
         for path, item in self._runtime.option_items():
-            self._update_changed_style(
-                resolve_option(self.parameters, path),
-                item,
-                refresh_filter=False,
-            )
+            self._update_changed_style(resolve_option(self.parameters, path), item)
         self.tree.expandAll()
         self._collapse_groups()
         self.apply_filter(self.filter_edit.text())
@@ -209,51 +204,40 @@ class ExpertInputTreeEditor(QWidget):
             self._apply_session_changes(changed_paths)
 
     def _apply_session_changes(self, changed_paths: tuple[InputParameterPath, ...]) -> None:
-        refreshed: set[int] = set()
+        rendered = set()
+        styled = set()
         for path in changed_paths:
-            item = self._runtime.option_item(path)
-            if item is None:
+            row = self._runtime.option_row(path)
+            if row is None:
                 continue
+            item, old_shape = row
             option = resolve_option(self.parameters, path)
-            shape = self._renderer.option_shape(option, self._field_specs.get(path))
-            old_shape = self._runtime.option_shape(path)
+            spec = self._field_specs.get(path)
+            shape = self._renderer.option_shape(option, spec)
             if shape != old_shape or (old_shape is not None and old_shape.contains_draft):
                 append_container = self._focused_append_container_path(item)
                 self._renderer.render_option(
-                    option,
-                    path,
-                    item.parent(),
-                    item,
-                    self._field_specs.get(path),
+                    option, path, item.parent(), item=item, spec=spec, shape=shape,
                 )
+                rendered.add(path)
                 self._collapse_groups(item)
                 if append_container is not None:
                     self._pending_append_focus = (path, append_container)
                     self._append_focus_timer.start(0)
-            else:
-                self._refresh_subtree(item, refreshed)
-            self._update_changed_style(option, item, refresh_filter=False)
+            self._update_changed_style(option, item)
+            styled.add(path)
 
-        for registration in self._runtime.editors_depending_on(
-            changed_paths,
-            exclude_ids=refreshed,
-        ):
-            editor = registration.editor
-            item = registration.item
-            editor.refresh()
-            self._renderer.apply_placement_presentation(editor, registration.placement)
-            refreshed.add(id(editor))
-            path = self._runtime.option_path_for_item(item)
-            if path:
-                try:
-                    option = resolve_option(self.parameters, path)
-                except (AttributeError, KeyError):
-                    continue
-                self._update_changed_style(
-                    option,
-                    item,
-                    refresh_filter=False,
-                )
+        for registration in self._runtime.editors_depending_on(changed_paths):
+            path = registration.placement.path
+            if path in rendered:
+                continue
+            registration.editor.refresh()
+            self._renderer.apply_placement_presentation(registration.editor, registration.placement)
+            if path not in styled:
+                item = self._runtime.option_item(path)
+                if item is not None:
+                    self._update_changed_style(resolve_option(self.parameters, path), item)
+                styled.add(path)
         self.apply_filter(self.filter_edit.text())
 
     def _restore_pending_append_focus(self) -> None:
@@ -265,14 +249,6 @@ class ExpertInputTreeEditor(QWidget):
         item = self._runtime.option_item(path)
         if item is not None:
             self._focus_append_editor(item, container_path)
-
-    def _refresh_subtree(self, item: QTreeWidgetItem, refreshed: set[int]) -> None:
-        editor = self.tree.itemWidget(item, 2)
-        if isinstance(editor, ParameterValueEditor) and id(editor) not in refreshed:
-            editor.refresh()
-            refreshed.add(id(editor))
-        for index in range(item.childCount()):
-            self._refresh_subtree(item.child(index), refreshed)
 
     def _focused_append_container_path(
         self,
@@ -362,8 +338,6 @@ class ExpertInputTreeEditor(QWidget):
         self,
         option: Any,
         item: QTreeWidgetItem,
-        *,
-        refresh_filter: bool = True,
     ) -> None:
         changed = bool(option.is_changed())
         related = item.data(0, ExpertTreeRole.RELATED_PATHS) or ()
@@ -374,5 +348,3 @@ class ExpertInputTreeEditor(QWidget):
         font = item.font(0)
         font.setBold(changed)
         item.setFont(0, font)
-        if refresh_filter:
-            self.apply_filter(self.filter_edit.text())

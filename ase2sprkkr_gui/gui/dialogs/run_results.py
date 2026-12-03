@@ -6,19 +6,18 @@ from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QObject, Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTabWidget, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from ase2sprkkr_gui.gui.application.result_presentation import present_result
 from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
-from ase2sprkkr_gui.gui.application.result_store import ResultRecord, ResultStore
+from ase2sprkkr_gui.gui.application.result_store import ResultRecord
 from ase2sprkkr_gui.gui.dialogs.object_view import execute_value_action
 from ase2sprkkr_gui.gui.dialogs.run_display import (
     MAX_OUTPUT_BLOCKS, create_info_page, has_info_page, info_page_settings,
 )
 from ase2sprkkr_gui.gui.widgets.result_actions import (
     ResultActionsWidget,
-    result_action_icon,
-    result_action_tooltip,
+    result_action_buttons,
 )
 
 
@@ -105,7 +104,6 @@ class ResultFilePage(QWidget):
 
     def __init__(
         self, entry: Any, parent: QWidget, action_parent: QWidget,
-        *, file_warning: str | None = None,
     ) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
@@ -123,26 +121,17 @@ class ResultFilePage(QWidget):
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
             layout.addWidget(description)
-        for detail_warning in (file_warning, entry.warning):
-            if detail_warning:
-                warning = QLabel(detail_warning, self)
-                warning.setWordWrap(True)
-                layout.addWidget(warning)
+        if entry.warning:
+            warning = QLabel(entry.warning, self)
+            warning.setWordWrap(True)
+            layout.addWidget(warning)
 
         if entry.actions and entry.value is not None:
-            buttons = QHBoxLayout()
-            for action in entry.actions:
-                button = QToolButton(self)
-                button.setAutoRaise(True)
-                button.setIcon(result_action_icon(self.style(), action))
-                button.setToolTip(result_action_tooltip(action, entry.info))
-                button.clicked.connect(
-                    lambda _checked=False, v=entry.value, a=action:
-                        execute_value_action(v, a, action_parent)
-                )
-                buttons.addWidget(button)
-            buttons.addStretch(1)
-            layout.addLayout(buttons)
+            layout.addLayout(result_action_buttons(
+                self, entry.value, entry.actions,
+                lambda value, action: execute_value_action(value, action, action_parent),
+                info=entry.info, warning=entry.warning,
+            ))
 
         if "plot" in entry.actions and entry.value is not None:
             self.plot_page = ResultPlotPage(entry.value, self)
@@ -194,18 +183,14 @@ class CompletedRunPages(QObject):
         self._plot_timer.timeout.connect(self._render_plot)
         tabs.currentChanged.connect(self._tab_changed)
 
-    def show_result(
-        self,
-        result: Any,
-        *,
-        record: ResultRecord | None = None,
-        store: ResultStore | None = None,
-    ) -> None:
+    def show_result(self, result: Any) -> None:
         # The execution summary must never be filtered to scientific results.
         # It shares both the presenter and the actions widget with the main
         # Results panel, so auxiliary files remain inspectable and exportable.
-        full_presentation = present_result(result, record=record, store=store)
-        if full_presentation is not None and full_presentation.values:
+        presentation = present_result(result, include_scientific=True)
+        if presentation is None:
+            return
+        if presentation.values:
             widget = ResultActionsWidget(
                 lambda value, action: execute_value_action(
                     value, action, self._parent
@@ -216,20 +201,14 @@ class CompletedRunPages(QObject):
                 single_result=True,
                 parent=self._tabs,
             )
-            widget.set_result(full_presentation)
+            widget.set_result(presentation)
             self.execution_widget = widget
             self._tabs.addTab(widget, "Result Overview")
 
-        presentation = present_result(result, result_only=True, record=record, store=store)
-        if presentation is None:
-            return
         first_page = None
-        for entry in presentation.values:
+        for entry in presentation.scientific_values:
             filename, path = _filename_for_entry(entry)
-            page = ResultFilePage(
-                entry, self._tabs, self._parent,
-                file_warning=presentation.file_warning,
-            )
+            page = ResultFilePage(entry, self._tabs, self._parent)
             index = self._tabs.addTab(page, filename)
             self._tabs.setTabToolTip(index, path)
             self.file_pages.append(page)
@@ -266,7 +245,6 @@ class CompletedResultWindow(QDialog):
         *,
         title: str = "Calculation Results",
         record: ResultRecord | None = None,
-        store: ResultStore | None = None,
         saved_output: SavedOutput | None = None,
         task_name: str | None = None,
     ) -> None:
@@ -346,7 +324,7 @@ class CompletedResultWindow(QDialog):
         self._tabs.addTab(self._output, "Output")
 
         self._completed_pages = CompletedRunPages(self._tabs, self)
-        self._completed_pages.show_result(self._result, record=record, store=store)
+        self._completed_pages.show_result(self._result)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         close_button = QPushButton("Close", self)

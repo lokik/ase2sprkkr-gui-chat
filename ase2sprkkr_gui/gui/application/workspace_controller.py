@@ -14,13 +14,9 @@ from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ase2sprkkr_gui.ase.copy import copy_for_edit
-from ase2sprkkr_gui.gui.application.historical_state import (
-    HistoricalStateAlreadyActive,
-    NewHistoricalPotential,
-    resolve_historical_state,
-)
+from ase2sprkkr_gui.gui.application.historical_state import resolve_historical_state
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.result_loading import (
     LoadedResult, PotentialVersionChanged, require_output_version_current,
     require_potential_version_current,
@@ -71,8 +67,7 @@ class CalculationNotReady(RuntimeError):
 class CalculationRequest:
     """Immutable inputs and result-lineage provenance captured at launch.
 
-    Completed calculations are always recorded against ``structure_id`` and
-    ``state_id``. A state-producing output may advance the workspace only while
+    Completed calculations are recorded against ``state_id``. A state-producing output may advance the workspace only while
     that exact input state is still active.
 
     An ordinary launch uses the attached potential of its workspace atoms.
@@ -87,31 +82,28 @@ class CalculationRequest:
     atoms: Atoms
     input_parameters: Any
     directory: str
-    structure_id: int | None
     state_id: int | None
     restart_scf: bool = False
     clear_cache: bool = False
     # An explicit host Potential can be used without rebuilding it from a copy
     # of its atoms (which would lose its native SCFSTATUS).
-    # False selects the backend's existing-POTFIL mode.
     potential: Any | None = None
-    # Parsed and versioned source from an input file, not part of the workspace.
-    file_source: Any | None = None
-    # Exact native POTFIL backing the unchanged workspace state. A runner can
-    # reference its bytes directly instead of serializing the live Atoms again.
-    reusable_potential_version: PotentialFileVersion | None = None
+    # Exact native sources in the parameter snapshot, primary first.
+    # state_id describes provenance, not the native input mode.
+    source_versions: tuple[tuple[Path, FileVersion], ...] = ()
+
+    def __post_init__(self):
+        if self.source_versions and (self.potential is not None or self.restart_scf):
+            raise ValueError("Reused potential files cannot be combined with a replacement or restart.")
 
 
 @dataclass(frozen=True)
 class ResultAdoption:
-    """Artifacts and workspace effect of recording a completed result."""
+    """Published result and its final loading diagnostics."""
 
-    output_path: Path | None = None
-    potential_path: Path | None = None
-    potential_error: Exception | None = None
-    input_parameters_error: Exception | None = None
+    loaded: LoadedResult
+    record: ResultRecord
     workspace_updated: bool = False
-    record: ResultRecord | None = None
 
 
 class WorkspaceController(QObject):
@@ -121,7 +113,7 @@ class WorkspaceController(QObject):
     inputParametersChanged = pyqtSignal(object)
     directoryChanged = pyqtSignal(object)
     activeProjectChanged = pyqtSignal(object)
-    resultChanged = pyqtSignal(object)
+    resultViewChanged = pyqtSignal(object)  # Optional requested result ID.
     resultSelectionRequested = pyqtSignal(int)
 
     def __init__(
@@ -134,9 +126,9 @@ class WorkspaceController(QObject):
         super().__init__(parent)
         self._workspace = workspace or WorkspaceState()
         self._conflict_resolver = conflict_resolver
-        self._results = ResultStore()
+        self._results = self._workspace.result_store
         self._external_result_batch_depth = 0
-        self._pending_external_result = None
+        self._pending_external_result = False
         self._pending_external_selection: int | None = None
         # A native CLUPOT may be opened read-only without its host POTFIL.
         # It is a loaded file, not an editable Atoms document or unsaved work.
@@ -145,23 +137,6 @@ class WorkspaceController(QObject):
         # The loaded or written revision, not merely the presence of a file.
         self._saved_structure_generation: Generation | None = None
         self._saved_input_parameters_generation: Generation | None = None
-
-        structure_lock = self._workspace.structure
-        structure = structure_lock.value
-        if structure.atoms is not None:
-            structure_id, state_id = self._results.new_structure_state(
-                structure.atoms,
-                potential_path=structure.potential_path,
-                empty_spheres=structure.empty_spheres,
-            )
-            self._workspace.structure = OptimisticLocked(
-                replace(
-                    structure,
-                    structure_id=structure_id,
-                    state_id=state_id,
-                ),
-                generation=structure_lock.generation,
-            )
 
     @property
     def unresolved_cluster(self):
@@ -192,7 +167,7 @@ class WorkspaceController(QObject):
         if change is DocumentChange.APPLIED:
             self._unresolved_cluster = potential
             self._unresolved_cluster_path = path
-            self.structureChanged.emit(None)
+            self._publish_structure(None)
         return change
 
     @property
@@ -222,12 +197,13 @@ class WorkspaceController(QObject):
 
     @property
     def potential_path(self) -> str | None:
-        """Return read-only potential provenance/artifact metadata."""
-        return self.structure_state.potential_path
+        state_id = self.state_id
+        return self._results.state(state_id).potential_path if state_id is not None else None
 
     @property
     def structure_id(self) -> int | None:
-        return self.structure_state.structure_id
+        state_id = self.state_id
+        return self._results.state(state_id).structure_id if state_id is not None else None
 
     @property
     def state_id(self) -> int | None:
@@ -295,11 +271,13 @@ class WorkspaceController(QObject):
 
     @property
     def empty_spheres(self) -> EmptySpheresState | None:
-        return self.structure_state.empty_spheres
+        state_id = self.state_id
+        return self._results.state(state_id).empty_spheres if state_id is not None else None
 
     @property
     def empty_spheres_added(self) -> int | None:
-        return self.structure_state.empty_spheres_added
+        state = self.empty_spheres
+        return state.count if state is not None else None
 
     @property
     def restarted(self) -> bool:
@@ -335,7 +313,6 @@ class WorkspaceController(QObject):
         different host reference (or switching away from the cluster) prevents
         adoption. The previous cluster SCF is no longer considered converged.
         """
-        from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
 
         if not isinstance(new_host, PeriodicPotential):
             raise TypeError("Host SCF must produce a periodic SPR-KKR Potential.")
@@ -364,21 +341,17 @@ class WorkspaceController(QObject):
         parent_id = self.state_id
         state_id = self._results.new_child_state(
             parent_id,
+            atoms=updated,
             potential_path=None,
-            structure_snapshot=StructureSnapshot.capture(updated),
             empty_spheres=None,
             new_branch=True,
         )
-        state = self._results.state(state_id)
         self._workspace.structure.force_change(StructureState(
             atoms=updated,
-            potential_path=None,
-            structure_id=state.structure_id,
-            state_id=state.id,
-            empty_spheres=None,
+            state_id=state_id,
             restarted=False,
         ))
-        self.structureChanged.emit(updated)
+        self._publish_structure(updated)
         return True
 
     def can_calculate(self) -> bool:
@@ -417,67 +390,46 @@ class WorkspaceController(QObject):
         return _EmptySpheresAction.ADD
 
     def structure_change_requires_scf_restart(self) -> bool:
-        if self.atoms is None or self.restarted:
-            return False
-        if self.is_scf_converged():
-            return True
-        return self.scf_status() not in (None, "START")
+        return self.is_scf_converged() or self.scf_status() not in (None, "START")
 
-    def reusable_potential_version(self) -> PotentialFileVersion | None:
-        """Return an exact POTFIL source only for an unedited, file-backed state.
-
-        GUI edits create a new state without a source path. A restart must
-        serialize SCFSTATUS=START, so cannot reuse the original file unchanged.
-        The caller must revalidate the captured version at submission time.
-        """
-        structure = self.structure_state
-        if (
-            structure.restarted
-            or structure.state_id is None
-            or structure.potential_path is None
-            # Embedded runs have a distinct POTFIL (host) and POTFIL_CLU.
-            # Reusing one path as a periodic POTFIL would be incorrect.
-            or structure.atoms.info.get(EMBEDDING_HOST) is not None
-            or self.has_unsaved_structure
-        ):
-            return None
-        version = self._results.state(structure.state_id).potential_version
-        if (
-            version is None
-            or not version.available
-            or version.path != Path(structure.potential_path).expanduser().absolute()
-        ):
-            return None
-        return version
-
-    def create_calculation_request(self) -> CalculationRequest:
+    def create_calculation_request(self, owned_parameters=None, *, restart_scf=False) -> CalculationRequest:
+        """Capture workspace inputs or take ownership of an accepted editor draft."""
         atoms = self.atoms
-        parameters = self.input_parameters
         directory = self.directory
-        structure_id = self.structure_id
+        parameters = self.input_parameters if owned_parameters is None else owned_parameters
         state_id = self.state_id
         if (
             atoms is None
             or parameters is None
-            or not directory
-            or structure_id is None
             or state_id is None
         ):
             raise CalculationNotReady(
-                "Structure, input parameters, working directory and calculation state are required."
+                "Structure, input parameters and calculation state are required."
             )
-        if not self.can_calculate():
+        if self.structure_kind() == "0d" and not self.can_run_embedding():
             raise CalculationNotReady(
                 "An embedded calculation requires a host SPR-KKR Potential."
             )
+        restart_scf = self.restarted or restart_scf
+        if owned_parameters is None:
+            parameters = parameters.copy(copy_values=True)
+        sources = ()
+        # Reuse an unchanged periodic POTFIL; embedded or restarted inputs
+        # require native preparation of their current atoms and potentials.
+        if not restart_scf and not self.has_unsaved_structure and atoms.info.get(EMBEDDING_HOST) is None:
+            state = self._results.state(state_id)
+            version = state.potential_version
+            if state.potential_path is not None and version is not None and version.available:
+                path = Path(state.potential_path).expanduser().absolute()
+                parameters.CONTROL.POTFIL = str(path)
+                sources = ((path, version),)
         return CalculationRequest(
             atoms=atoms,
-            input_parameters=parameters.copy(copy_values=True),
-            directory=directory,
-            structure_id=structure_id,
+            input_parameters=parameters,
+            directory=directory or "",
             state_id=state_id,
-            restart_scf=self.restarted,
-            reusable_potential_version=self.reusable_potential_version(),
+            restart_scf=restart_scf,
+            source_versions=sources,
         )
 
     @staticmethod
@@ -549,6 +501,7 @@ class WorkspaceController(QObject):
         atoms: Any,
         *,
         potential_path: str | None = None,
+        potential_version: FileVersion | None = None,
         directory: Any = _KEEP_DIRECTORY,
         expected_structure_generation: Generation | None = None,
         expected_directory_generation: Generation | None = None,
@@ -573,19 +526,17 @@ class WorkspaceController(QObject):
             return rejected
 
         if atoms is None:
-            structure_id = state_id = None
+            state_id = None
         else:
-            structure_id, state_id = self._results.new_structure_state(
+            _, state_id = self._results.new_structure_state(
                 atoms,
                 potential_path=potential_path,
+                potential_version=potential_version,
                 empty_spheres=None,
             )
         structure = StructureState(
             atoms=atoms,
-            potential_path=potential_path,
-            structure_id=structure_id,
             state_id=state_id,
-            empty_spheres=None,
             restarted=restarted,
         )
         self._commit_locked(
@@ -610,7 +561,7 @@ class WorkspaceController(QObject):
         self._unresolved_cluster = None
         self._unresolved_cluster_path = None
         if emit_structure_changed:
-            self.structureChanged.emit(atoms)
+            self._publish_structure(atoms)
         return DocumentChange.APPLIED
 
     def apply_structure_edit(
@@ -649,17 +600,14 @@ class WorkspaceController(QObject):
         if rejected is not None:
             return rejected
 
-        structure_id, state_id = self._results.new_structure_state(
+        _, state_id = self._results.new_structure_state(
             atoms,
             potential_path=None,
             empty_spheres=None,
         )
         structure = StructureState(
             atoms=atoms,
-            potential_path=None,
-            structure_id=structure_id,
             state_id=state_id,
-            empty_spheres=None,
             # New embedded clusters already start with SCFSTATUS=START.
             # Do not request another restart (which would discard radial data).
             restarted="sprkkr_embedding" not in atoms.arrays,
@@ -670,7 +618,7 @@ class WorkspaceController(QObject):
             expected_generation=edit_generation,
             force=force,
         )
-        self.structureChanged.emit(atoms)
+        self._publish_structure(atoms)
         return DocumentChange.APPLIED
 
     def replace_input_parameters(
@@ -818,21 +766,9 @@ class WorkspaceController(QObject):
             expected_active_project_generation=expected_active_project_generation,
         )
 
-    @staticmethod
-    def _result_adoption(
-        loaded: LoadedResult,
-        *,
-        record: ResultRecord | None = None,
-        workspace_updated: bool = False,
-    ) -> ResultAdoption:
-        return ResultAdoption(
-            output_path=loaded.output_path,
-            potential_path=loaded.potential_path,
-            potential_error=loaded.potential_error,
-            input_parameters_error=loaded.input_parameters_error,
-            workspace_updated=workspace_updated,
-            record=record,
-        )
+    def _publish_structure(self, atoms) -> None:
+        self.structureChanged.emit(atoms)
+        self.resultViewChanged.emit(None)
 
     @contextmanager
     def batch_external_results(self):
@@ -845,201 +781,112 @@ class WorkspaceController(QObject):
             if self._external_result_batch_depth == 0:
                 changed = self._pending_external_result
                 selected = self._pending_external_selection
-                self._pending_external_result = None
+                self._pending_external_result = False
                 self._pending_external_selection = None
-                if changed is not None:
-                    self.resultChanged.emit(changed)
-                if selected is not None:
-                    self.resultSelectionRequested.emit(selected)
+                self._notify_external_result(changed, selected)
 
-    def _notify_external_result(self, result: Any | None, selected_id: int | None) -> None:
+    def _notify_external_result(self, changed: bool, selected_id: int | None) -> None:
         if self._external_result_batch_depth:
-            if result is not None:
-                self._pending_external_result = result
+            self._pending_external_result |= changed
             if selected_id is not None:
                 self._pending_external_selection = selected_id
-        else:
-            if result is not None:
-                self.resultChanged.emit(result)
-            if selected_id is not None:
-                self.resultSelectionRequested.emit(selected_id)
+        elif changed:
+            self.resultViewChanged.emit(selected_id)
+        elif selected_id is not None:
+            self.resultSelectionRequested.emit(selected_id)
 
-    def adopt_external_result(
+    def adopt_result(
         self,
         loaded: LoadedResult,
         *,
+        request: CalculationRequest | None = None,
         select_result: bool = False,
     ) -> ResultAdoption:
-        """Record an imported result without implicitly replacing the workspace."""
-        # Worker and GUI publication are separate phases: neither the
-        # parsed stdout nor its structure dependencies may have changed.
-        if loaded.parsed_output_version is not None:
-            require_output_version_current(loaded.parsed_output_version)
-        for version in (
-            (loaded.parsed_potential_version,) + loaded.source_versions
-        ):
-            if version is None or loaded.atoms is None:
-                continue
-            try:
-                require_potential_version_current(version)
-            except PotentialVersionChanged as exc:
-                # Keep the stdout history, but not a structure assembled from
-                # stale bytes. Do not re-snapshot the now overwritten POTFIL.
-                loaded = replace(loaded, atoms=None, potential_error=exc)
-                break
-        previous_count = len(self._results)
-        record = self._results.add_external_result(
-            loaded.result,
-            atoms=loaded.atoms,
-            input_parameters=loaded.input_parameters,
-            directory=loaded.directory,
-            output_path=loaded.output_path,
-            potential_path=loaded.potential_path,
-            persistent_ref=loaded.persistent_ref,
-            source_versions=loaded.source_versions,
-            parsed_potential_version=loaded.parsed_potential_version,
-            cached_record_id=loaded.cached_record_id,
-        )
-        self._notify_external_result(
-            loaded.result if len(self._results) != previous_count else None,
-            record.id if select_result else None,
-        )
-        return self._result_adoption(loaded, record=record)
+        """Publish an imported result or a result with captured launch provenance."""
+        if request is None:
+            # Worker and GUI publication are separate phases: neither the
+            # parsed stdout nor its structure dependencies may have changed.
+            stdout = loaded.stdout
+            output_path = Path(stdout.local_path) if stdout is not None and stdout.local_path is not None else None
+            if output_path is not None and stdout.version is not None:
+                require_output_version_current(output_path, stdout.version)
+            for path, version in (
+                ((loaded.potential_path, loaded.parsed_potential_version),) + loaded.source_dependencies
+            ):
+                if version is None or loaded.atoms is None:
+                    continue
+                try:
+                    require_potential_version_current(path, version)
+                except PotentialVersionChanged as exc:
+                    # Keep the stdout history, but not a structure assembled from
+                    # stale bytes. Do not re-snapshot the now overwritten POTFIL.
+                    loaded = replace(loaded, atoms=None, potential_error=exc)
+                    break
+            previous_count = len(self._results)
+            state_id = None
+            parameters = loaded.input_parameters
+            directory = str(output_path.parent) if output_path is not None else None
+        else:
+            state_id = request.state_id
+            if state_id is None and request.source_versions:
+                path, version = request.source_versions[0]
+                _, state_id = self._results.new_structure_state(
+                    request.atoms,
+                    potential_path=str(path),
+                    potential_version=version,
+                    source_dependencies=request.source_versions[1:],
+                )
+            parameters = request.input_parameters
+            directory = request.directory
 
-    def adopt_calculation_result(
-        self,
-        loaded: LoadedResult,
-        *,
-        request: CalculationRequest,
-    ) -> ResultAdoption:
-        """Record a launched result against its exact captured provenance."""
-        structure_id, state_id = request.structure_id, request.state_id
-        if request.potential is False:
-            source = loaded.file_backed_input
-            if source is None:
-                raise ValueError("File-backed results require a captured launch input.")
-            version = source.potential_version
-            structure_id, state_id = self._results.new_structure_state(
-                source.atoms,
-                potential_path=str(version.path),
-                potential_version=version,
-                source_versions=source.input_versions,
-            )
         record = self._results.add_result(
-            loaded.result,
-            structure_id=structure_id,
+            loaded,
+            imported=request is None,
             input_state_id=state_id,
-            input_parameters=request.input_parameters,
-            directory=request.directory,
-            persistent_ref=loaded.persistent_ref,
-            restart_scf=request.restart_scf,
-            output_path=loaded.output_path,
-            potential_path=loaded.potential_path,
-            output_atoms=loaded.atoms,
-            output_potential_path=(
-                str(loaded.potential_path)
-                if loaded.potential_path is not None
-                else None
-            ),
-            output_potential_version=loaded.output_potential_version,
+            input_parameters=parameters,
+            directory=directory,
+            restart_scf=request.restart_scf if request is not None else False,
         )
+        if request is None:
+            self._notify_external_result(
+                len(self._results) != previous_count,
+                record.id if select_result else None,
+            )
+            return ResultAdoption(loaded, record)
 
         workspace_updated = False
         current = self.structure_state
         if (
             loaded.atoms is not None
             and record.output_state_id is not None
-            and structure_id == current.structure_id
             and state_id == current.state_id
         ):
-            state = self._results.state(record.output_state_id)
             self._workspace.structure.force_change(
                 StructureState(
                     atoms=loaded.atoms,
-                    potential_path=state.potential_path,
-                    structure_id=state.structure_id,
-                    state_id=state.id,
-                    empty_spheres=state.empty_spheres,
+                    state_id=record.output_state_id,
                     restarted=False,
                 )
             )
             workspace_updated = True
-            self._mark_file_backed_structure_saved(state.id)
-            self.structureChanged.emit(loaded.atoms)
-
-        self.resultChanged.emit(loaded.result)
-        return self._result_adoption(
-            loaded,
-            record=record,
-            workspace_updated=workspace_updated,
-        )
+            self._mark_file_backed_structure_saved(record.output_state_id)
+            self._publish_structure(loaded.atoms)
+        else:
+            self.resultViewChanged.emit(None)
+        return ResultAdoption(loaded, record, workspace_updated)
 
     def use_result_state(
         self,
         result_id: int,
-        expected_potential: PotentialFileVersion | None = None,
+        expected_potential: tuple[Path, FileVersion] | None = None,
         *,
         expected_structure_generation: Generation | None = None,
         reusable_loaded: LoadedResult | None = None,
     ) -> DocumentChange:
-        rejected, _ = self._prepare_change(
-            ((
-                "structure",
-                self._workspace.structure,
-                expected_structure_generation,
-            ),)
-        )
-        if rejected is not None:
-            return rejected
-        baseline = self.structure_generation
-
-        resolution = resolve_historical_state(
-            self._results,
-            result_id,
-            active_state_id=self.state_id,
-            expected_potential=expected_potential,
+        return self._activate_calculation_state(
+            result_id, expected_potential, expected_structure_generation,
             reusable_loaded=reusable_loaded,
         )
-        if isinstance(resolution, HistoricalStateAlreadyActive):
-            return DocumentChange.APPLIED
-
-        rejected, force = self._prepare_change(
-            (("structure", self._workspace.structure, baseline),)
-        )
-        if rejected is not None:
-            return rejected
-
-        atoms = resolution.atoms
-        if isinstance(resolution, NewHistoricalPotential):
-            target_state_id = self._results.new_child_state(
-                resolution.parent_state.id,
-                potential_path=str(resolution.potential_version.path),
-                potential_version=resolution.potential_version,
-                empty_spheres=None,
-            )
-            target_state = self._results.state(target_state_id)
-        else:
-            target_state = resolution.state
-
-        structure = StructureState(
-            atoms=atoms,
-            potential_path=target_state.potential_path,
-            structure_id=target_state.structure_id,
-            state_id=target_state.id,
-            empty_spheres=target_state.empty_spheres,
-            restarted=(
-                target_state.parent_id is not None and not _atoms_has_potential(atoms)
-            ),
-        )
-        self._commit_locked(
-            self._workspace.structure,
-            structure,
-            expected_generation=baseline,
-            force=force,
-        )
-        self._mark_file_backed_structure_saved(target_state.id)
-        self.structureChanged.emit(atoms)
-        return DocumentChange.APPLIED
 
     def reset(self) -> None:
         """Clear calculation values while preserving history and active project."""
@@ -1048,10 +895,7 @@ class WorkspaceController(QObject):
         structure = self.structure_state
         if (
             structure.atoms is not None
-            or structure.potential_path is not None
-            or structure.structure_id is not None
             or structure.state_id is not None
-            or structure.empty_spheres is not None
             or structure.restarted
         ):
             self._workspace.structure.force_change(StructureState())
@@ -1059,7 +903,7 @@ class WorkspaceController(QObject):
             self._workspace.input_parameters.force_change(None)
         if self.directory is not None:
             self._workspace.context.directory.force_change(None)
-        self.structureChanged.emit(None)
+        self._publish_structure(None)
         self.inputParametersChanged.emit(None)
         self.directoryChanged.emit(None)
 
@@ -1067,83 +911,78 @@ class WorkspaceController(QObject):
         self,
         *,
         result_id: int | None = None,
-        expected_potential: PotentialFileVersion | None = None,
+        expected_potential: tuple[Path, FileVersion] | None = None,
         expected_structure_generation: Generation | None = None,
     ) -> DocumentChange:
         """Create one new calculation branch from active or historical state."""
-        rejected, _ = self._prepare_change(
-            ((
-                "structure",
-                self._workspace.structure,
-                expected_structure_generation,
-            ),)
+        return self._activate_calculation_state(
+            result_id, expected_potential, expected_structure_generation,
+            new_branch=True,
         )
+
+    def _activate_calculation_state(
+        self,
+        result_id: int | None,
+        expected_potential: tuple[Path, FileVersion] | None,
+        expected_generation: Generation | None,
+        *,
+        new_branch: bool = False,
+        reusable_loaded: LoadedResult | None = None,
+    ) -> DocumentChange:
+        locked = self._workspace.structure
+        rejected, _ = self._prepare_change((("structure", locked, expected_generation),))
         if rejected is not None:
             return rejected
-        baseline = self.structure_generation
-        # Branching a calculation changes provenance, not necessarily geometry.
+        baseline = locked.generation
         source_was_saved = not self.has_unsaved_structure
         source_state_id = self.state_id
+        atoms, parent_state_id = self.atoms, source_state_id
 
-        child_kwargs: dict[str, Any] = {}
-        if result_id is None:
-            atoms = self.atoms
-            parent_state_id = self.state_id
-        else:
+        replacement = None
+        if result_id is not None:
             resolution = resolve_historical_state(
-                self._results,
-                result_id,
-                active_state_id=self.state_id,
+                self._results, result_id,
+                active_state_id=source_state_id,
                 expected_potential=expected_potential,
+                reusable_loaded=reusable_loaded,
             )
-            if isinstance(resolution, HistoricalStateAlreadyActive):
-                atoms = self.atoms
-                parent_state_id = self.state_id
-            elif isinstance(resolution, NewHistoricalPotential):
-                atoms = resolution.atoms
-                parent_state_id = resolution.parent_state.id
-                child_kwargs = {
-                    "potential_path": str(resolution.potential_version.path),
-                    "potential_version": resolution.potential_version,
-                    "empty_spheres": None,
-                }
+            if resolution is None:
+                if not new_branch and locked.is_current(baseline):
+                    return DocumentChange.APPLIED
             else:
-                atoms = resolution.atoms
-                parent_state_id = resolution.state.id
+                atoms, parent = resolution
+                parent_state_id = parent.id
+                if expected_potential is not None and expected_potential[1] != parent.potential_version:
+                    replacement = expected_potential
 
-        rejected, force = self._prepare_change(
-            (("structure", self._workspace.structure, baseline),)
-        )
+        rejected, force = self._prepare_change((("structure", locked, baseline),))
         if rejected is not None:
             return rejected
         if atoms is None or parent_state_id is None:
-            raise ValueError("No calculation state is available for a new branch.")
+            raise ValueError("No calculation state is available.")
 
-        state_id = self._results.new_child_state(
-            parent_state_id,
-            new_branch=True,
-            **child_kwargs,
-        )
-        state = self._results.state(state_id)
-        structure = StructureState(
-            atoms=atoms,
-            potential_path=state.potential_path,
-            structure_id=state.structure_id,
-            state_id=state.id,
-            empty_spheres=state.empty_spheres,
-            restarted=True,
+        state_id = parent_state_id
+        if replacement is not None:
+            state_id = self._results.new_child_state(
+                parent_state_id, new_branch=new_branch, atoms=atoms,
+                potential_path=str(replacement[0]), potential_version=replacement[1],
+                source_dependencies=parent.source_dependencies, empty_spheres=None,
+            )
+        elif new_branch:
+            state_id = self._results.new_child_state(parent_state_id, new_branch=True)
+        restarted = new_branch or (
+            self._results.state(state_id).parent_id is not None
+            and not _atoms_has_potential(atoms)
         )
         self._commit_locked(
-            self._workspace.structure,
-            structure,
-            expected_generation=baseline,
-            force=force,
+            locked, StructureState(atoms=atoms, state_id=state_id, restarted=restarted),
+            expected_generation=baseline, force=force,
         )
-        if source_was_saved and parent_state_id == source_state_id:
+        if new_branch and source_was_saved and parent_state_id == source_state_id:
             self.mark_structure_saved(self.structure_generation)
         else:
-            self._mark_file_backed_structure_saved(state.id)
-        self.structureChanged.emit(atoms)
+            self._mark_file_backed_structure_saved(state_id)
+        self._publish_structure(atoms)
         return DocumentChange.APPLIED
 
     def update_empty_spheres(
@@ -1164,9 +1003,8 @@ class WorkspaceController(QObject):
             return rejected
 
         source = self.atoms
-        structure_id = self.structure_id
         state_id = self.state_id
-        if source is None or structure_id is None or state_id is None:
+        if source is None or state_id is None:
             raise ValueError("No structure is loaded.")
 
         baseline = self.structure_generation
@@ -1181,27 +1019,19 @@ class WorkspaceController(QObject):
             return rejected
 
         empty_spheres = EmptySpheresState(count=count, parameters=parameters or {})
-        result = EmptySpheresResult(found=empty_spheres.count)
         record = self._results.add_result(
-            result,
-            structure_id=structure_id,
+            LoadedResult(EmptySpheresResult(found=empty_spheres.count), atoms=updated if structure_changed else None),
             input_state_id=state_id,
             input_parameters=empty_spheres.parameters,
             directory=self.directory,
-            output_atoms=updated if structure_changed else None,
-            output_potential_path=(None if structure_changed else self.potential_path),
             output_empty_spheres=empty_spheres,
         )
 
         assert record.output_state_id is not None
-        state = self._results.state(record.output_state_id)
         active_atoms = updated if structure_changed else source
         structure = StructureState(
             atoms=active_atoms,
-            potential_path=state.potential_path,
-            structure_id=state.structure_id,
-            state_id=state.id,
-            empty_spheres=state.empty_spheres,
+            state_id=record.output_state_id,
             restarted=self.restarted or structure_changed,
         )
         self._commit_locked(
@@ -1211,6 +1041,7 @@ class WorkspaceController(QObject):
             force=force,
         )
         if structure_changed:
-            self.structureChanged.emit(active_atoms)
-        self.resultChanged.emit(result)
+            self._publish_structure(active_atoms)
+        else:
+            self.resultViewChanged.emit(None)
         return DocumentChange.APPLIED

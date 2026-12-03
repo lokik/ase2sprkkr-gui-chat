@@ -1,3 +1,6 @@
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 import numpy as np
 import pytest
 from PyQt6.QtCore import Qt
@@ -7,6 +10,11 @@ from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from ase2sprkkr.common.warnings import DataValidityWarning
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.widgets.numeric_table import coordinate_text
+
+
+@pytest.fixture
+def application():
+    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture
@@ -102,23 +110,25 @@ def test_add_remove_move_and_atomic_paste(dialog, tmp_path):
     assert dialog._commit_pending()
 
 
-@pytest.mark.parametrize("value", ["nan", "inf", "1/0", "bad", ""])
-def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog, value):
+def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog):
     widget = geometry(dialog)
-    edit(widget, 0, 0, value)
-    assert not dialog.session.is_modified()
-    assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == value
-    assert not dialog._commit_pending()
-    if value == "bad":
-        dialog.session.set_value(("CONTROL", "PRINT"), 1)
-        assert widget.table.item(0, 0).text() == "bad"
-        assert ("TASK", "KA") in dialog.form.errors
-        dialog.session.undo_stack.undo()
-        assert ("TASK", "KA") not in dialog.form.errors
-        assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == -.4999999999999999
+    original = widget._rows()[0][0]
+    for value in ("nan", "inf", "1/0", "bad", ""):
         edit(widget, 0, 0, value)
-    edit(widget, 0, 0, "-1/2")
-    assert dialog._commit_pending()
+        assert not dialog.session.is_modified()
+        assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == value
+        assert not dialog._commit_pending()
+        if value == "bad":
+            dialog.session.set_value(("CONTROL", "PRINT"), 1)
+            assert widget.table.item(0, 0).text() == "bad"
+            assert ("TASK", "KA") in dialog.form.errors
+            dialog.session.undo_stack.undo()
+            assert ("TASK", "KA") not in dialog.form.errors
+            assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == original
+            edit(widget, 0, 0, value)
+        edit(widget, 0, 0, repr(original))
+        assert dialog._commit_pending()
+        assert not dialog.session.is_modified()
 
 
 @pytest.mark.filterwarnings(
@@ -161,3 +171,4 @@ def test_actual_cell_editor_commits_fraction_on_tab(dialog):
     QTest.keyClick(editor, Qt.Key.Key_Tab)
     QApplication.processEvents()
     assert dialog.session.value(("TASK", "KA"))[0, 0] == 1 / 3
+    assert dialog.form.views_for(("TASK", "KA"))[0].label.font().bold()

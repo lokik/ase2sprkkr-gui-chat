@@ -5,7 +5,8 @@ from ase2sprkkr.sprkkr.projects import default_project_repository
 
 import sys
 import logging
-from threading import Event
+from os import _exit
+from time import monotonic
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +21,8 @@ from ase2sprkkr_gui.gui.application.imported_project_results import assign
 from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJobSource, is_session_job_id, job_id_for_record,
 )
-from ase2sprkkr_gui.gui.application.potential_version import PotentialFileVersion
+from kkrunner.files import FileVersion
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 from ase2sprkkr_gui.gui.application.result_loading import (
     PotentialVersionChanged,
     load_result_file,
@@ -40,10 +40,9 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.dialogs.project_browser import ProjectBrowserDialog
 from ase2sprkkr_gui.gui.dialogs.run_calculation import SprkkrRunWindow
-from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
 from ase2sprkkr_gui.gui.dialogs.workflow_window import WorkflowWindow
 from ase2sprkkr_gui.gui.misc.icons import application_icon
-from ase2sprkkr_gui.gui.misc.modal_task import run_modal_task
+from ase2sprkkr_gui.gui.misc.modal_task import active_modal_task, run_modal_task
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 from ase2sprkkr_gui.gui.flows import custom_calculation as custom_flow
 from ase2sprkkr_gui.gui.flows import files as file_flows
@@ -51,6 +50,7 @@ from ase2sprkkr_gui.gui.presenters.result_actions import ResultActionsPresenter
 
 
 logger = logging.getLogger(__name__)
+_SHUTDOWN_TIMEOUT = 5
 
 
 class GuiApplication(QObject):
@@ -92,7 +92,6 @@ class GuiApplication(QObject):
         self.execution_manager.conflict_stores = (self.session_store,)
         self.session_manager = RunManager(
             self.session_store,
-            client_pool=self.execution_manager.client_pool,
             conflict_stores=(self.execution_manager.store,),
         )
         self._run_session_path = self.settings.path.with_suffix(".runstore.json")
@@ -109,7 +108,6 @@ class GuiApplication(QObject):
         )
         self._workflow_window: WorkflowWindow | None = None
         self._project_browser: ProjectBrowserDialog | None = None
-        self._result_windows: dict[int, CompletedResultWindow] = {}
         self.persistent_jobs_controller.resultOpened.connect(self._show_loaded_result)
         self._exit_in_progress = False
         self._exit_approved = False
@@ -152,6 +150,7 @@ class GuiApplication(QObject):
                 settings=self.settings,
                 track_launch_monitor=self._track_launch_monitor,
                 project_repository=self.projects,
+                preparation_manager=self.execution_manager,
             )
             self._wire_window(self._workflow_window)
         return self._workflow_window
@@ -189,6 +188,7 @@ class GuiApplication(QObject):
                 result_id,
                 track_launch_monitor=self._track_launch_monitor,
                 project_repository=self.projects,
+                preparation_manager=self.execution_manager,
             )
         )
         presenter.newCalculationRequested.connect(
@@ -239,47 +239,16 @@ class GuiApplication(QObject):
                 self.persistent_jobs_controller.open_result_window(job_id, parent)
                 return
 
-        existing = self._result_windows.get(result_id)
-        if existing is not None:
-            self._show_window(existing)
-            return
-        saved_output = run_modal_task(
-            parent,
-            lambda: read_saved_output(record.result, record=record),
-            title="Loading Saved Output",
-            label="Restoring output and INFO pages…",
-        )
-        result_window = CompletedResultWindow(
-            record.result,
-            title=f"Results — {record.task_name.upper()}",
-            record=record,
-            store=self.controller.result_store,
-            saved_output=saved_output,
-            task_name=record.task_name,
-        )
-        self._result_windows[result_id] = result_window
-        result_window.destroyed.connect(
-            lambda *_args, key=result_id, target=result_window:
-                self._result_window_destroyed(key, target)
-        )
-        self._show_window(result_window)
-
-    def _result_window_destroyed(
-        self, result_id: int, window: CompletedResultWindow,
-    ) -> None:
-        if self._result_windows.get(result_id) is window:
-            self._result_windows.pop(result_id, None)
+        self.persistent_jobs_controller.open_result_window(result_id, parent, record=record)
 
     def _assign_results_to_project(self, result_ids, parent: QWidget) -> None:
         from ase2sprkkr_gui.gui.dialogs.assign_results import assign_results_to_project
         try:
-            if assign_results_to_project(
+            assign_results_to_project(
                 self.projects, self.controller.result_store, result_ids, parent,
                 run_source=self.persistent_jobs,
-            ):
-                self.persistent_jobs.reload()
+            )
         finally:
-            # Creating a project is independent of confirming the assignment.
             if self._project_browser is not None:
                 self._project_browser.reload_projects()
 
@@ -305,7 +274,7 @@ class GuiApplication(QObject):
         except (OSError, ValueError, KeyError) as exc:
             QMessageBox.warning(browser, "Cannot Add Result", str(exc))
             return
-        self.persistent_jobs.reload()
+        self.persistent_jobs.reload_imports()
 
     def _adopt_job_result(
         self,
@@ -316,9 +285,7 @@ class GuiApplication(QObject):
         """Bridge any tracked execution result into normal workspace history."""
         persistent_ref = None if is_session_job_id(job_id) else job_id
         existing = (None if persistent_ref is None else
-                    self.controller.result_store.result_for_external_source(
-                        None, persistent_ref=persistent_ref,
-                    ))
+                    self.controller.result_store.result_for_persistent_ref(persistent_ref))
         if existing is not None:
             if select_result:
                 self.controller.resultSelectionRequested.emit(existing.id)
@@ -329,7 +296,7 @@ class GuiApplication(QObject):
             fallback_directory=None if job is None else job.directory,
             persistent_ref=persistent_ref,
         )
-        self.controller.adopt_external_result(
+        self.controller.adopt_result(
             loaded,
             select_result=select_result,
         )
@@ -338,7 +305,7 @@ class GuiApplication(QObject):
         self,
         presenter: ResultActionsPresenter,
         result_id: int,
-        expected_potential: PotentialFileVersion | None,
+        expected_potential: tuple[Path, FileVersion] | None,
     ) -> None:
         """Route a presenter-validated restore intent to the workspace mutation."""
         try:
@@ -361,7 +328,7 @@ class GuiApplication(QObject):
         """Capture execution/project context before the monitor starts its worker."""
         project_id = monitor_window.launch_project_id
         manager = self.session_manager if project_id is None else self.execution_manager
-        monitor_window.set_execution_context(manager, project_id=project_id)
+        monitor_window.set_execution_context(manager)
         monitor_window.conflictJobChanged.connect(self.persistent_jobs.job_changed)
         self.persistent_jobs_controller.track_launch_window(monitor_window)
 
@@ -422,6 +389,7 @@ class GuiApplication(QObject):
                 self.controller, self.recent_files, parent, path,
                 track_launch_monitor=self._track_launch_monitor,
                 project_repository=self.projects,
+                preparation_manager=self.execution_manager,
             )
         loaders = {
             "structure": file_flows.load_structure,
@@ -536,31 +504,29 @@ class GuiApplication(QObject):
                         if recoverable_session_run(record))
         recoverable_ids = {record.id for record in records}
         windows = []
-        for job_id in self.persistent_jobs_controller.visible_run_ids():
-            if not is_session_job_id(job_id):
-                windows.append(WindowReference("persistent", job_id))
-                continue
-            try:
-                record = self.persistent_jobs.record(job_id)
-            except FileNotFoundError:
-                continue
-            if record.state.is_terminal:
-                reference = output_reference(record)
-                if reference is not None:
-                    windows.append(reference)
-            elif record.id in recoverable_ids:
-                windows.append(WindowReference("memory", record.id))
-        for result_id, window in self._result_windows.items():
-            if not window.isVisible():
-                continue
-            try:
-                record = self.controller.result_store.result(result_id)
-            except KeyError:
-                continue
-            if record.persistent_ref is not None:
-                windows.append(WindowReference("persistent", record.persistent_ref))
-            elif record.output_version is not None and record.output_version.is_current():
-                windows.append(WindowReference.output(record.output_version))
+        for key in self.persistent_jobs_controller.visible_window_ids():
+            if isinstance(key, int):
+                try:
+                    record = self.controller.result_store.result(key)
+                except KeyError:
+                    continue
+                if record.persistent_ref is not None:
+                    windows.append(WindowReference("persistent", record.persistent_ref))
+                elif record.output_version is not None and record.output_version.is_current(record.output_path):
+                    windows.append(WindowReference.output(record.output_path, record.output_version))
+            elif not is_session_job_id(key):
+                windows.append(WindowReference("persistent", key))
+            else:
+                try:
+                    record = self.persistent_jobs.record(key)
+                except FileNotFoundError:
+                    continue
+                if record.id in recoverable_ids:
+                    windows.append(WindowReference("memory", record.id))
+                elif record.state.is_terminal:
+                    reference = output_reference(record)
+                    if reference is not None:
+                        windows.append(reference)
         try:
             save_session(self._run_session_path, records, windows)
         except (OSError, TypeError, ValueError):
@@ -577,18 +543,16 @@ class GuiApplication(QObject):
                 elif reference.kind == "memory":
                     record = self.session_store.get(reference.value)
                     self.persistent_jobs_controller.restore_window(job_id_for_record(record), parent)
-                elif reference.version.is_current():
-                    version = reference.version
+                elif reference.version.is_current(reference.value):
+                    version, path = reference.version, Path(reference.value)
                     def load():
-                        loaded = load_result_file(version.path)
-                        if not version.is_current():
+                        loaded = load_result_file(path)
+                        if not version.is_current(path):
                             raise ValueError("Saved output changed during session restore")
                         return loaded
                     loaded = run_modal_task(parent, load, title="Restoring Results")
-                    self.controller.adopt_external_result(loaded, select_result=False)
-                    record = self.controller.result_store.result_for_external_source(version.path)
-                    if record is not None:
-                        self._show_result_window(record.id)
+                    record = self.controller.adopt_result(loaded, select_result=False).record
+                    self._show_result_window(record.id)
             except Exception:
                 logger.warning("Could not restore result window %s", reference.value, exc_info=True)
         self.persistent_jobs_controller.recover_incomplete()
@@ -604,18 +568,13 @@ class GuiApplication(QObject):
                     return True
             return False
 
-        def active_monitors(monitors):
-            return [(monitor, thread) for monitor in monitors
-                    if (thread := monitor.active_thread) is not None]
-
         if monitor_dialog_open():
             return False
         monitors = self.persistent_jobs_controller.monitor_windows()
         if not monitors:
             return True
-        active = active_monitors(monitors)
         parent = self._workflow_window or monitors[0]
-        if any(monitor.shutdown_cancels_job for monitor, _ in active):
+        if any(monitor.shutdown_cancels_job for monitor in monitors):
             answer = QMessageBox.question(
                 parent, "Exit While Calculations Are Running",
                 "Calculations tied to this GUI will be stopped. Independent jobs will "
@@ -630,67 +589,45 @@ class GuiApplication(QObject):
             if monitor_dialog_open():
                 return False
             monitors = self.persistent_jobs_controller.monitor_windows()
-            active = active_monitors(monitors)
 
-        # Qt delivers finished signals on the GUI thread. The modal worker
-        # waits for a single event, not on widgets or individual QThreads.
-        done = Event()
-        pending = {thread for _, thread in active}
-        if not pending:
-            done.set()
-        connections = []
+        operations = [event for monitor in monitors for event in monitor.request_shutdown()]
+        if all(event.is_set() for event in operations):
+            return True
 
-        def finished(thread):
-            pending.discard(thread)
-            if not pending:
-                done.set()
+        def wait_for_shutdown():
+            deadline = monotonic() + _SHUTDOWN_TIMEOUT
+            return all(event.wait(max(0, deadline - monotonic()))
+                       for event in operations)
 
-        try:
-            for _, thread in active:
-                callback = lambda thread=thread: finished(thread)
-                thread.finished.connect(callback)
-                connections.append((thread, callback))
-                if not thread.isRunning():
-                    finished(thread)
-            # An idle conflict dialog closes immediately; an ongoing action
-            # is allowed to finish before its signal receiver is destroyed.
-            operations = [event for monitor in monitors
-                          for event in monitor.request_shutdown()]
-            if done.is_set() and all(event.is_set() for event in operations):
-                return True
-
-            def wait_for_shutdown():
-                for event in operations:
-                    event.wait()
-                return done.wait(5)
-
-            completed = run_modal_task(
-                parent, wait_for_shutdown,
-                title="Closing GUI", label="Finishing pending operations and stopping calculation monitors…",
-                modality=Qt.WindowModality.ApplicationModal,
+        completed = run_modal_task(
+            parent, wait_for_shutdown,
+            title="Closing GUI", label="Finishing pending operations and stopping calculation monitors…",
+            modality=Qt.WindowModality.ApplicationModal,
+        )
+        if not completed:
+            answer = QMessageBox.question(
+                parent, "Force quit?",
+                "Shutdown timed out. Force quit the GUI without waiting for its workers? "
+                "Running calculations may continue, and pending file operations or "
+                "session saving may be interrupted.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
             )
-            if not completed:
-                QMessageBox.warning(
-                    parent, "Calculations Still Active",
-                    "Shutdown was requested, but some monitors have not stopped yet. "
-                    "Some jobs may already have stopped or detached. Close the GUI again "
-                    "after the remaining monitors settle.",
-                )
-            if completed and not monitor_dialog_open():
-                return True
-            for monitor in self.persistent_jobs_controller.monitor_windows():
-                monitor.resume_after_aborted_shutdown()
-            return False
-        finally:
-            for thread, callback in connections:
-                try:
-                    thread.finished.disconnect(callback)
-                except (TypeError, RuntimeError):
-                    pass  # The monitor may have closed after its worker finished.
+            if answer == QMessageBox.StandardButton.Yes:
+                _exit(1)
+        if completed and not monitor_dialog_open():
+            return True
+        for monitor in self.persistent_jobs_controller.monitor_windows():
+            monitor.resume_after_aborted_shutdown()
+        return False
 
     def request_exit(self) -> bool:
         """Quit only after the unsaved-work check, closing auxiliary windows."""
         if self._exit_in_progress:
+            return False
+        if (dialog := active_modal_task()) is not None:
+            dialog.raise_()
+            dialog.activateWindow()
             return False
         self._exit_in_progress = True
         try:

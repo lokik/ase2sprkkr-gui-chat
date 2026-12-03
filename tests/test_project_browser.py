@@ -20,7 +20,7 @@ from ase2sprkkr_gui.gui.dialogs.project_browser import ProjectBrowserDialog
 def _job(job_id: str, *, dataset: str, project_id=None, profile=None) -> PersistentJob:
     return PersistentJob(
         id=job_id,
-        state="finished",
+        state="finished", file_state="done",
         created_at="2026-10-13T08:00:00+00:00",
         updated_at="2026-10-13T08:45:00+00:00",
         finished_at="2026-10-13T08:45:00+00:00",
@@ -56,20 +56,17 @@ class _JobSource:
     def replace_jobs(self, jobs, changed_id):
         self._jobs = tuple(jobs)
         for listener in tuple(self._listeners):
-            listener(changed_id)
+            listener((changed_id,))
 
     def refresh(self):
         return self._jobs
-
-    def check_result_files(self, job_id):
-        return self.job(job_id)
 
     def load_result(self, job_id):
         raise OSError(f"No result fixture for {job_id}")
 
     def job_changed(self, job_id):
         for listener in tuple(self._listeners):
-            listener(job_id)
+            listener((job_id,))
         return self.job(job_id)
 
 
@@ -205,7 +202,15 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     assert not dialog.jobs.add_result_button.isEnabled()
     source.replace_jobs(source.jobs() + (_job("free-2", dataset="Second"),), "free-2")
     QApplication.instance().processEvents()
-    assert _find_project_item(dialog, "Unassigned").text(1) == "2"
+    unassigned = _find_project_item(dialog, "Unassigned")
+    assert unassigned.text(1) == "2"
+    dialog.project_tree.setCurrentItem(unassigned)
+    row = dialog.jobs.tree.topLevelItem(0).child(0)
+    updated = replace(source.job("free"), updated_at="2026-12-01T10:00:00+00:00")
+    source.replace_jobs(tuple(updated if job.id == updated.id else job for job in source.jobs()), updated.id)
+    QApplication.instance().processEvents()
+    assert _find_project_item(dialog, "Unassigned") is unassigned
+    assert dialog.jobs.tree.topLevelItem(0).child(0) is row
     dialog.project_tree.clearSelection()
     dialog.project_tree.setCurrentItem(None)
     assert not dialog.jobs.add_result_button.isEnabled()
@@ -324,15 +329,14 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
             super().__init__(jobs)
             self.calls = []
 
-        def reassign_runs(self, _projects, run_ids, destination, *, expected_project_ids):
-            self.calls.append((tuple(run_ids), destination, expected_project_ids))
+        def reassign_runs(self, destination, *, expected_project_ids):
+            self.calls.append((destination, expected_project_ids))
             self._jobs = tuple(
-                replace(job, project_id=destination) if job.id in run_ids else job
+                replace(job, project_id=destination) if job.id in expected_project_ids else job
                 for job in self._jobs
             )
-            for job_id in run_ids:
-                for listener in tuple(self._listeners):
-                    listener(job_id)
+            for listener in tuple(self._listeners):
+                listener(tuple(expected_project_ids))
 
     source = MovingSource((
         _job("run-1", dataset="A", project_id=origin.id, profile="local"),
@@ -391,19 +395,14 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     assert "without grouping" in jobs.tree.headerItem().toolTip(0)
     assert set(browser.jobs.selected_persistent_refs) == {"run-1", "run-2"}
     assert browser.jobs.move_jobs_button.isEnabled()
-    source.replace_jobs(tuple(replace(job, state="running") for job in source.jobs()), "run-1")
+    source.replace_jobs(tuple(replace(job, state="running", file_state="waiting") if job.id == "run-1" else job
+                              for job in source.jobs()), "run-1")
     application.processEvents()
     assert browser.jobs.move_jobs_button.isEnabled()
-    source.replace_jobs(tuple(replace(job, state="finished") for job in source.jobs()), "run-1")
-    application.processEvents()
-    browser.jobs.select_all_jobs_button.click()
     browser.jobs.move_jobs_button.click()
 
     assert len(source.calls) == 1
-    run_ids, destination, expected = source.calls[0]
-    assert set(run_ids) == {"run-1", "run-2"}
-    assert destination == target.id
-    assert expected == {"run-1": origin.id, "run-2": origin.id}
+    assert source.calls == [(target.id, {"run-1": origin.id, "run-2": origin.id})]
     assert browser.active_project_id is None  # Moving records does not activate a project.
     assert {job.project_id for job in browser.jobs.visible_jobs} == {target.id}
     browser.close()

@@ -2,14 +2,10 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-from threading import Lock, Thread
+from threading import Lock
 from typing import Any, Protocol
 
-from kkrunner import ExecutionOutcome, Run
-
-
-logger = logging.getLogger(__name__)
+from kkrunner import ExecutionOutcome, Run, RunState
 
 
 class ExecutionCancelled(Exception):
@@ -26,35 +22,32 @@ class Cancellation(Protocol):
 
 
 def register_runner(cancellation: Cancellation, runner: Run) -> None:
-    """Register a runner or cancel it when cancellation was already latched."""
+    """Register a runner or release it if the worker will not submit it."""
     if cancellation.register(runner):
         return
-    runner.cancel()
+    runner.close()
     raise ExecutionCancelled
 
 
-def wait_for_runner(cancellation: Cancellation, runner: Run) -> Any:
+def wait_for_runner(cancellation: Cancellation, runner: Run, operation=None) -> Any:
     """Wait for an interpreted result, reporting raw failures before adoption."""
     try:
-        result = runner.wait()
+        result = runner.wait() if operation is None else operation()
     except asyncio.CancelledError as exc:
         raise ExecutionCancelled from exc
-    except Exception as exc:
-        if cancellation.requested:
-            raise ExecutionCancelled from exc
-        raise
-
-    if cancellation.requested:
-        raise ExecutionCancelled
     if isinstance(result, ExecutionOutcome):
-        # Failed or unobserved native exits deliberately bypass task parsers.
+        if result.state == RunState.CANCELLED or (
+            cancellation.requested and not result.state.is_terminal
+        ):
+            raise ExecutionCancelled
+        # No parsed task result is available for this execution.
         # Their raw facts are diagnostics, not a result the workspace can adopt.
         code = result.return_code
         message = (
             f"SPR-KKR execution failed (exit code {code})." if code not in (None, 0)
             else "SPR-KKR execution ended without a parsed calculation result."
         )
-        reason = runner.failure_message
+        reason = runner.record.message
         if reason:
             message += f"\n{reason}"
         for label, path in (("Output", result.output_file), ("Error output", result.error_file)):
@@ -96,32 +89,32 @@ class RunCancellation:
             self._runner = runner
             return True
 
-    def _cancel_runner(self, runner: Run) -> None:
-        try:
-            if self._observation_only:
-                runner.stop_observation()
-            else:
-                runner.cancel()
-        except Exception:  # noqa: BLE001 - backend observer/cancellation boundary
-            logger.exception(
-                "Failed to stop observing calculation" if self._observation_only
-                else "Failed to cancel calculation"
-            )
+    def request(self, *, shutdown=False):
+        """Latch withdrawal before registration, or return the runner operation.
 
-    def request(self, *, shutdown=False) -> None:
-        """Latch cancellation; on shutdown only observe-stop detached jobs."""
+        The caller owns execution of the returned operation. A native cancel
+        request alone does not withdraw the result or establish cancellation.
+        """
         with self._lock:
-            if self._requested:
-                return
+            runner = self._runner
+            if runner is None:
+                self._requested = True
+                return None
+            if shutdown and runner.detached:
+                self._observation_only = True
+            if self._observation_only:
+                return self._stop_observation
+            return runner.cancel
+
+    def _stop_observation(self) -> None:
+        # Record withdrawal before invoking the runner: its observer may
+        # return an active outcome before stop_observation() returns.
+        with self._lock:
             self._requested = True
             runner = self._runner
-            if shutdown and runner is not None and runner.detached:
-                self._observation_only = True
-
-        if runner is not None:
-            Thread(
-                target=self._cancel_runner,
-                args=(runner,),
-                name="run-cancel",
-                daemon=True,
-            ).start()
+        try:
+            runner.stop_observation()
+        except BaseException:
+            with self._lock:
+                self._requested = False
+            raise

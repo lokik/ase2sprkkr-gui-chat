@@ -6,7 +6,11 @@ No Qt objects are created here; file checks and bounded I/O run in a worker.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
+
+from kkrunner.files import FileFingerprint, FileVersion
+from kkrunner.files.fingerprints import file_fingerprint
 from ase2sprkkr import TaskResult
 from .result_store import ResultRecord
 from .operation_results import EmptySpheresResult
@@ -43,27 +47,18 @@ def read_saved_output(
     path = Path(path).expanduser().absolute()
     version = record.output_version if record is not None else None
 
-    def verify() -> None:
-        if version is not None and not version.is_current():
-            raise OSError("The recorded output was overwritten or removed")
-        result.require_current_file(path)
-
     try:
-        verify()
-        before = path.stat()
-        if not path.is_file():
-            raise OSError("The saved output path is not a regular file")
+        before = (result.require_current_file(path) if version is None else
+                  FileVersion.capture(path, expected=version, digest=version.digest is not None).fingerprint)
         with path.open("rb") as stream:
-            truncated = before.st_size > max_bytes
+            if FileFingerprint.from_stat(os.fstat(stream.fileno())) != before:
+                raise OSError("The output changed before its text could be read")
+            truncated = before.size > max_bytes
             if truncated:
-                stream.seek(before.st_size - max_bytes)
+                stream.seek(before.size - max_bytes)
             data = stream.read(max_bytes + 1)
-        after = path.stat()
-        if (before.st_size, before.st_mtime_ns, before.st_ino) != (
-            after.st_size, after.st_mtime_ns, after.st_ino
-        ):
+        if file_fingerprint(path) != before:
             raise OSError("The output changed while its text was being read")
-        verify()
     except (OSError, ValueError) as exc:
         return SavedOutput(warning=f"Saved SPR-KKR output is unavailable ({path}): {exc}")
 

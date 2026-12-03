@@ -7,6 +7,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QWidget
 
 from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath
+from ase2sprkkr_gui.gui.widgets.input_parameters.commit import apply_validation_style
 
 
 class ParameterValueEditor:
@@ -18,6 +19,7 @@ class ParameterValueEditor:
     """
 
     validationChanged: Any
+    error: str
     dependencies: tuple[InputParameterPath, ...] = ()
     full_width = False
     help_text = ""
@@ -31,7 +33,7 @@ class ParameterValueEditor:
         atoms: Any = None,
         parent: QWidget | None = None,
     ) -> "ParameterValueEditor":
-        """Construct an editor from the common model adapter."""
+        """Construct an editor with its initial model value already displayed."""
         return cls(binding, placement, atoms=atoms, parent=parent)
 
     def refresh(self) -> None:
@@ -59,3 +61,10 @@ class ParameterValueEditorWidget(QWidget, ParameterValueEditor):
     """Convenience base for value editors composed from child widgets."""
 
     validationChanged = pyqtSignal(str)
+    error = ""
+
+    def _set_error(self, message: str) -> None:
+        if message != self.error:
+            self.error = message
+            apply_validation_style(self, message)
+            self.validationChanged.emit(message)

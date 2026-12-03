@@ -22,20 +22,18 @@ class WindowReference:
     version: FileVersion | None = None
 
     @classmethod
-    def output(cls, version):
-        return cls("output", str(version.path), version)
+    def output(cls, path, version):
+        return cls("output", str(path), version)
 
     def to_dict(self):
         version = None if self.version is None else asdict(self.version)
-        if version is not None:
-            version["path"] = str(self.version.path)
         return {"kind": self.kind, "value": self.value, "version": version}
 
 
 def recoverable_session_run(record):
-    """Only accepted, independently running native jobs belong in a snapshot."""
+    """Keep accepted independent runs until their file lifecycle is settled."""
     return (
-        record.project_id is None and record.detached and not record.state.is_terminal
+        record.project_id is None and record.detached and record.is_active
         and record.execution.backend_id is not None
     )
 
@@ -43,7 +41,7 @@ def recoverable_session_run(record):
 def save_session(path: Path, records, windows):
     """Last clean exit wins. No live session registry or inter-GUI coordination."""
     data = {
-        "version": 1,
+        "version": 2,
         "runs": [record.to_dict() for record in records if recoverable_session_run(record)],
         "windows": [window.to_dict() for window in dict.fromkeys(windows)],
     }
@@ -66,16 +64,16 @@ def take_session(path: Path, store):
     except (OSError, UnicodeError, ValueError):
         logger.warning("Cannot restore GUI run session %s", path, exc_info=True)
         return ()
-    if not isinstance(data, dict) or data.get("version") != 1:
+    if not isinstance(data, dict) or data.get("version") != 2:
         return ()
     records = data.get("runs")
     if isinstance(records, list):
         for raw in records:
             try:
-                record = RunRecord(**raw)
+                record = RunRecord.from_dict(raw)
                 if recoverable_session_run(record):
                     store.save(record)
-            except (TypeError, ValueError, RuntimeError):
+            except (TypeError, ValueError, KeyError, RuntimeError):
                 logger.warning("Skipping invalid session run", exc_info=True)
     windows = []
     entries = data.get("windows")
@@ -86,10 +84,8 @@ def take_session(path: Path, store):
                 if not isinstance(value, str) or not value:
                     continue
                 if kind == "output":
-                    version = FileVersion(**raw["version"])
-                    if str(version.path) != value:
-                        continue
-                    windows.append(WindowReference.output(version))
+                    version = FileVersion.from_dict(raw["version"])
+                    windows.append(WindowReference.output(value, version))
                 elif kind in ("persistent", "memory"):
                     if kind == "memory":
                         store.get(value)
@@ -101,10 +97,9 @@ def take_session(path: Path, store):
 
 def output_reference(record):
     """Use the recorded output version, never a fresh snapshot of changed data."""
-    if record.files is None or record.files.output_file is None:
-        return None
-    path = Path(record.files.output_file).absolute()
-    for version in record.files.output_versions:
-        if version.path == path and version.is_current():
-            return WindowReference.output(version)
+    outputs = record.files.outputs
+    entry = outputs.stdout
+    if (outputs.captured_at is not None and entry is not None and entry.local_path is not None
+            and entry.version is not None and entry.version.is_current(entry.local_path)):
+        return WindowReference.output(entry.local_path, entry.version)
     return None

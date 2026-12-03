@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 from ase import Atoms
 from PyQt6.QtCore import QThread, QTimer
@@ -9,7 +7,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from kkrunner.projects import ProjectRepository
 
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.result_loading import LoadedResult, OutputVersionChanged
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.flows import files as file_flows
 from ase2sprkkr_gui.gui.misc.modal_task import _ModalTaskDialog
@@ -17,14 +15,9 @@ from ase2sprkkr_gui.gui.workflow.model import RunTask
 from ase2sprkkr_gui.main import GuiApplication
 
 
-def _loaded_scf(path, *, atoms=None) -> LoadedResult:
+def _loaded_scf(path, native_output_result, *, atoms=None) -> LoadedResult:
     return LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf",
-            produces_potential=True,
-            output_values={},
-        ),
-        output_path=path,
+        result=native_output_result(path),
         potential_path=None,
         atoms=(
             atoms
@@ -32,7 +25,6 @@ def _loaded_scf(path, *, atoms=None) -> LoadedResult:
             else Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True)
         ),
         potential_error=None,
-        directory=str(path.parent),
         input_parameters=None,
     )
 
@@ -45,49 +37,7 @@ def _commands(window):
     )
 
 
-def test_continue_output_activates_state_and_reuses_same_result(tmp_path, monkeypatch):
-    output = tmp_path / "SCF.out"
-    output.write_text("first calculation", encoding="utf-8")
-    loaded = _loaded_scf(output)
-    monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
-
-    def unexpected_warning(_parent, title, message):
-        raise AssertionError(f"Unexpected {title} dialog: {message}")
-
-    monkeypatch.setattr(file_flows.QMessageBox, "warning", unexpected_warning)
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-
-    assert file_flows.continue_output(controller, recent, output, None)
-    assert len(controller.result_store.results) == 1
-    record = controller.result_store.results[0]
-    assert controller.state_id == record.output_state_id
-    assert controller.atoms is not None
-    assert not controller.has_unsaved_structure
-    assert controller.directory == str(tmp_path)
-
-    # The second import uses a lightweight cached result without atoms:
-    # its structure is already recorded, not missing or unreadable.
-    cached = file_flows._cached_output(controller, output)
-    assert cached is not None
-    assert cached.result is record.result
-    assert cached.atoms is None
-    assert cached.cached_record_id == record.id
-    assert cached.parsed_output_version == record.output_version
-
-    structure_generation = controller.structure_generation
-    directory_generation = controller.directory_generation
-    assert file_flows.continue_output(controller, recent, output, None)
-    assert len(controller.result_store.results) == 1
-    assert controller.state_id == record.output_state_id
-    assert controller.structure_generation == structure_generation
-    assert controller.directory_generation == directory_generation
-    assert not controller.has_unsaved_structure
-
-
-def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(
-    tmp_path, monkeypatch
-):
+def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkeypatch, native_output_result):
     application = QApplication.instance() or QApplication([])
     # This test checks workflow planning, not the QThread/Working lifecycle.
     # Keep the actual publish logic and GUI signals, but run its synthetic
@@ -105,7 +55,7 @@ def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(
     monkeypatch.setattr(file_flows.QMessageBox, "warning", unexpected_dialog)
     output = tmp_path / "SCF.out"
     output.write_text("calculation", encoding="utf-8")
-    loaded = _loaded_scf(output)
+    loaded = _loaded_scf(output, native_output_result)
     monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
 
     gui = GuiApplication(
@@ -120,109 +70,76 @@ def test_workflow_keeps_semantic_scf_action_after_continue_and_restart(
     window._continue_recent("output", str(output))
     application.processEvents()
     assert scf_command in _commands(window)
+    controller = gui.controller
+    record, = controller.result_store.results
+    assert controller.state_id == record.output_state_id
+    assert controller.atoms is not None and not controller.has_unsaved_structure
+    assert controller.directory == str(tmp_path)
+    generations = controller.structure_generation, controller.directory_generation
+
+    assert file_flows.continue_output(controller, gui.recent_files, output, None)
+    assert tuple(controller.result_store.results) == (record,)
+    assert controller.state_id == record.output_state_id
+    assert (controller.structure_generation, controller.directory_generation) == generations
+    assert not controller.has_unsaved_structure
 
     gui.controller.use_for_new_calculation(
         expected_structure_generation=gui.controller.structure_generation,
     )
     application.processEvents()
+    assert controller.restarted and controller.scf_status() == "START"
     assert scf_command in _commands(window)
-    assert gui.controller.restarted
-    assert gui.controller.scf_status() == "START"
     window.close()
 
 
-def test_new_unusable_parse_does_not_inherit_cached_structure(tmp_path):
-    """Even the same TaskResult object is not a cache hit without its marker."""
+def test_import_distinguishes_changed_output_and_unusable_structure(tmp_path, native_output_result):
     output = tmp_path / "SCF.out"
-    output.write_text("unchanged output", encoding="utf-8")
+    output.write_text("first calculation")
     controller = WorkspaceController()
-
-    first = controller.adopt_external_result(_loaded_scf(output)).record
-    assert first is not None
+    first = controller.adopt_result(_loaded_scf(output, native_output_result)).record
     assert first.output_state_id is not None
 
-    missing_structure = LoadedResult(
-        result=first.result,
-        output_path=output,
-        potential_path=None,
-        atoms=None,
-        potential_error=ValueError("no structure"),
-        directory=str(tmp_path),
-        input_parameters=None,
-    )
-    second = controller.adopt_external_result(missing_structure).record
-
-    assert second is not None
+    missing = LoadedResult(first.result, None, None, ValueError("no structure"))
+    second = controller.adopt_result(missing).record
     assert second.id != first.id
     assert controller.result_store.state_for_result(second) is None
     assert controller.result_store.state_for_result(first) is not None
 
-
-def test_cached_output_rejects_rewrite_between_lookup_and_publication(tmp_path):
-    output = tmp_path / "SCF.out"
-    output.write_text("historical output", encoding="utf-8")
-    controller = WorkspaceController()
-    record = controller.adopt_external_result(_loaded_scf(output)).record
-    assert record is not None
-
-    cached = file_flows._cached_output(controller, output)
-    assert cached is not None
-    assert cached.cached_record_id == record.id
-    assert cached.parsed_output_version is record.output_version
-
-    output.write_text("another calculation in the same file", encoding="utf-8")
-    with pytest.raises(OutputVersionChanged, match="changed after it was read"):
-        controller.adopt_external_result(cached)
-    assert controller.result_store.results == (record,)
-    second = controller.adopt_external_result(_loaded_scf(output)).record
-    assert second is not None
-    assert second.id != record.id
-    assert len(controller.result_store.results) == 2
+    output.write_text("different second calculation")
+    third = controller.adopt_result(_loaded_scf(output, native_output_result)).record
+    assert third.output_state_id is not None
+    assert controller.result_store.results == (third, second, first)
 
 
-@pytest.mark.parametrize("broken", [True, False])
-def test_continue_output_reports_missing_state_once(tmp_path, monkeypatch, broken):
+@pytest.mark.parametrize("potential_error", [None, ValueError("invalid POT section")])
+def test_continue_output_reports_missing_structure_once(tmp_path, monkeypatch, native_output_result, potential_error):
     output = tmp_path / "SCF.out"
     output.write_text("calculation", encoding="utf-8")
-    broken_potential = tmp_path / "SCF.pot" if broken else None
     loaded = LoadedResult(
-        result=SimpleNamespace(
-            task_name="scf",
-            produces_potential=True,
-            output_values={},
-        ),
-        output_path=output,
-        potential_path=broken_potential,
+        result=native_output_result(output),
+        potential_path=tmp_path / "SCF.pot" if potential_error else None,
         atoms=None,
-        potential_error=ValueError("invalid POT section") if broken else None,
-        directory=str(tmp_path),
-        input_parameters=None,
+        potential_error=potential_error,
     )
     monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
     warnings = []
-    monkeypatch.setattr(
-        file_flows.QMessageBox,
-        "warning",
-        lambda _parent, title, message: warnings.append((title, message)),
-    )
-
+    monkeypatch.setattr(file_flows.QMessageBox, "warning",
+                        lambda _parent, title, message: warnings.append((title, message)))
     controller = WorkspaceController()
     recent = RecentFiles(tmp_path / "recent.json")
     assert not file_flows.continue_output(controller, recent, output, None)
-
-    assert len(warnings) == 1
-    title, message = warnings[0]
+    (title, message), = warnings
     assert title == "Cannot Continue Calculation"
     assert "no reusable calculation state" in message
-    if broken:
-        assert message.index("invalid POT section") < message.index("no reusable calculation state")
-    else:
-        assert "potential could not be loaded" not in message
+    assert ("potential could not be loaded" in message) == (potential_error is not None)
+    if potential_error:
+        assert message.index(str(potential_error)) < message.index("no reusable calculation state")
     assert len(controller.result_store.results) == 1
     assert controller.state_id is None
+    assert recent.paths("output") == (str(output),)
 
 
-def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monkeypatch):
+def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monkeypatch, native_output_result):
     app = QApplication.instance() or QApplication([])
     parent = QWidget()
     # An unexpected Qt error dialog is otherwise modal and stalls headless
@@ -234,7 +151,7 @@ def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monk
     monkeypatch.setattr(file_flows.QMessageBox, "warning", unexpected_dialog)
     output = tmp_path / "SCF.out"
     output.touch()
-    loaded = _loaded_scf(output)
+    loaded = _loaded_scf(output, native_output_result)
     controller = WorkspaceController()
     recent = RecentFiles(tmp_path / "recent.json")
     events = []
@@ -252,7 +169,7 @@ def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monk
         events.append(label)
 
     monkeypatch.setattr(file_flows, "load_result_file", read)
-    controller.resultChanged.connect(lambda *_args: check("result"))
+    controller.resultViewChanged.connect(lambda *_args: check("result"))
     controller.structureChanged.connect(lambda *_args: check("structure"))
     recent.changed.connect(lambda: check("history"))
 

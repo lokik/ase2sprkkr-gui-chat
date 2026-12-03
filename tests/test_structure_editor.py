@@ -87,32 +87,19 @@ def test_noop_and_cancel_do_not_modify_source():
     np.testing.assert_array_equal(source.get_array("spacegroup_kinds"), [0, 0])
 
 
-def test_site_and_lattice_edits_commit_together():
-    source = _atoms()
-    dialog = _dialog(source)
-    dialog._letter_widgets[0].break_btn.click()
-    dialog.tabs.setCurrentIndex(2)
-    dialog.lattice_spinboxes[0][0].setValue(2.0)
-    dialog._on_ok()
-    result = dialog._result
-    assert result is not None and result is not source
-    np.testing.assert_allclose(result.cell[0, 0], 2.0)
-    np.testing.assert_array_equal(result.get_array("spacegroup_kinds"), [0, 1])
-    np.testing.assert_allclose(source.cell[0, 0], 1.0)
-    dialog.close()
-
-
 def test_transform_uses_staged_edit_and_no_early_publication(monkeypatch):
     source = _atoms()
     seen = []
     def scale(candidate, *, parent=None):
         seen.append(candidate)
         np.testing.assert_allclose(candidate.cell[0, 0], 2.0)
+        np.testing.assert_array_equal(candidate.get_array("spacegroup_kinds"), [0, 1])
         out = candidate.copy()
         out.set_cell([3, 1, 1], scale_atoms=True)
         return out
     monkeypatch.setattr(editor_module, "scale_atoms", scale)
     dialog = _dialog(source)
+    dialog._letter_widgets[0].break_btn.click()
     dialog.lattice_spinboxes[0][0].setValue(2.0)
     monkeypatch.setattr(editor_module, "scale_atoms", lambda atoms, parent=None: None)
     dialog.scale_button.click()
@@ -124,6 +111,8 @@ def test_transform_uses_staged_edit_and_no_early_publication(monkeypatch):
     np.testing.assert_allclose(source.cell[0, 0], 1.0)
     dialog._on_ok()
     np.testing.assert_allclose(dialog._result.cell[0, 0], 3.0)
+    np.testing.assert_array_equal(dialog._result.get_array("spacegroup_kinds"), [0, 1])
+    np.testing.assert_array_equal(source.get_array("spacegroup_kinds"), [0, 0])
     dialog.close()
 
 

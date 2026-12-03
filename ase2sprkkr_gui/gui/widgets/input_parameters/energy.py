@@ -80,6 +80,7 @@ class EnergyEditor(ParameterValueEditorWidget):
             self._shown = (self.number.value(), state.relative)
         finally:
             self._refreshing = False
+        self._set_error("")
 
     def _unit_changed(self):
         if not self._refreshing:
@@ -104,7 +105,6 @@ class EnergyEditor(ParameterValueEditorWidget):
             self._apply_value(value, self.units.currentData(), relative)
             self.refresh()
         except Exception as error:
-            self.validationChanged.emit(str(error))
+            self._set_error(str(error))
             return False
-        self.validationChanged.emit('')
         return True

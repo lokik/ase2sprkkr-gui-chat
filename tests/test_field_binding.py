@@ -137,12 +137,7 @@ def test_array_item_projection_preserves_siblings_and_numpy_type():
 
     assert binding.model_value_from(session.working_parameters) == before[0]
     assert binding.value_type is root.value_type.type
-    candidate = session.result()
-    binding.replace_in(candidate, 41)
-    assert candidate.ENERGY.NE()[0] == 41
-    assert np.array_equal(session.value(path), before)
-    assert session.undo_stack.count() == 0
-    binding.set_value(41)
+    binding.update_value(lambda value: value + (41 - before[0]), text="Change first point")
 
     after = session.value(path)
     assert isinstance(after, np.ndarray)

@@ -68,15 +68,14 @@ def describe_value(
         minimum = grammar.min_length
         maximum = grammar.max_length
         fixed = minimum is not None and minimum == maximum
-        display = list(values)
         if fixed:
-            display.extend([None] * max(0, minimum - len(display)))
-        children = tuple(describe_value(grammar.type, child) for child in display)
+            values.extend([None] * max(0, minimum - len(values)))
+        children = tuple(describe_value(grammar.type, child) for child in values)
         append = allow_append and not fixed and (maximum is None or len(values) < maximum)
-        incomplete = fixed and any(child is None for child in display)
+        incomplete = fixed and any(child is None for child in values)
         return ValueShape(
             "array",
-            (len(display), fixed, append, incomplete, children),
+            (append, incomplete, children),
             incomplete or _children_contain_draft(children),
         )
 
@@ -145,7 +144,7 @@ def describe_repeated(
         return ValueShape("repeated-dict", shapes, contains_draft)
 
     shapes = tuple(
-        describe_value(grammar, item, repeated_editor)
+        describe_value(grammar, item, repeated_editor, allow_append=not _array_children(grammar))
         for item in value_items(value)
     )
     return ValueShape(
@@ -165,41 +164,25 @@ def _describe_table(grammar: Table, value: Any) -> ValueShape:
     if not isinstance(array, np.ndarray):
         return ValueShape("table", "opaque")
 
-    sequence = grammar.sequence
-    rows = []
-    if array.dtype.names:
-        names = list(array.dtype.names)
-        for row in range(len(array)):
-            rows.append(
-                tuple(
-                    describe_value(
-                        sequence.types[index] if index < len(sequence.types) else String(),
-                        array[row][name],
-                    )
-                    for index, name in enumerate(names)
-                )
+    types = grammar.sequence.types
+    names = array.dtype.names
+    if not names:
+        if array.ndim == 1 and len(types) == 1:
+            array = array.reshape((-1, 1))
+        if array.ndim != 2:
+            return ValueShape("table")
+    row_shapes = tuple(
+        tuple(
+            describe_value(types[index] if index < len(types) else String(), cell)
+            for index, cell in enumerate(
+                (row[name] for name in names) if names else row
             )
-    else:
-        data = np.asarray(array)
-        if data.ndim == 1 and len(sequence.types) == 1:
-            data = data.reshape((-1, 1))
-        if data.ndim != 2:
-            return ValueShape("table", (data.shape, "opaque"))
-        for row in range(data.shape[0]):
-            rows.append(
-                tuple(
-                    describe_value(
-                        sequence.types[column] if column < len(sequence.types) else String(),
-                        data[row, column],
-                    )
-                    for column in range(data.shape[1])
-                )
-            )
-
-    row_shapes = tuple(rows)
+        )
+        for row in array
+    )
     return ValueShape(
         "table",
-        (array.shape, array.dtype.names, row_shapes),
+        (names, row_shapes),
         any(_children_contain_draft(row) for row in row_shapes),
     )
 

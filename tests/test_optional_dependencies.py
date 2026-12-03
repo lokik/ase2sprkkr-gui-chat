@@ -35,22 +35,22 @@ def test_relevant_missing_module_only():
     assert extras.action_extra("open", h5py) is None
     broken = ModuleNotFoundError("No module named 'unrelated'", name="unrelated")
     assert extras.action_extra("plot", broken) is None
-    assert extras.action_extra("export_nexus", broken) is None
+    matplotlib = ModuleNotFoundError(name="matplotlib")
+    assert extras.action_extra("plot", matplotlib) == extras.action_extra("plot_unverified", matplotlib) == "plot"
+    assert extras.action_extra("plot_unverified", h5py) is None
 
 
-def test_environment_chooses_user_pip_outside_venv(monkeypatch):
+def test_install_command_respects_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(extras, "requirements_for_extra", lambda extra: ("scipy",))
-    monkeypatch.setattr(extras, "_in_environment", lambda: False)
-    monkeypatch.setattr(extras.sysconfig, "get_path", lambda _: "/unlikely-stdlib-path")
+    monkeypatch.setattr(extras.sysconfig, "get_path", lambda _: str(tmp_path))
     monkeypatch.setattr(extras.site, "ENABLE_USER_SITE", True)
     monkeypatch.setattr(extras.importlib.util, "find_spec", lambda _: object())
+    monkeypatch.setattr(extras, "_in_environment", lambda: False)
     assert extras.pip_command("plot")[-2:] == ("--user", "scipy")
-
-
-def test_environment_omits_user_pip_in_venv(monkeypatch):
-    monkeypatch.setattr(extras, "requirements_for_extra", lambda extra: ("scipy",))
+    (tmp_path / "EXTERNALLY-MANAGED").touch()
+    with pytest.raises(RuntimeError, match="externally managed"):
+        extras.pip_command("plot")
     monkeypatch.setattr(extras, "_in_environment", lambda: True)
-    monkeypatch.setattr(extras.importlib.util, "find_spec", lambda _: object())
     assert "--user" not in extras.pip_command("plot")
 
 
@@ -58,7 +58,6 @@ def test_declining_install_does_not_start_a_process(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
     monkeypatch.setattr(extras, "pip_command", lambda extra: ("python", "-m", "pip", "install", "scipy"))
-    monkeypatch.setattr(extras, "requirements_for_extra", lambda extra: ("scipy",))
     monkeypatch.setattr(
         extras.QMessageBox, "question",
         lambda *args: QMessageBox.StandardButton.No,
@@ -69,12 +68,3 @@ def test_declining_install_does_not_start_a_process(monkeypatch):
     )
     assert extras.install_extra("plot", None) is False
 
-
-def test_pep668_environment_is_not_modified(monkeypatch, tmp_path):
-    marker = tmp_path / "EXTERNALLY-MANAGED"
-    marker.write_text("managed", encoding="utf-8")
-    monkeypatch.setattr(extras, "requirements_for_extra", lambda extra: ("scipy",))
-    monkeypatch.setattr(extras, "_in_environment", lambda: False)
-    monkeypatch.setattr(extras.sysconfig, "get_path", lambda _: str(tmp_path))
-    with pytest.raises(RuntimeError, match="externally managed"):
-        extras.pip_command("plot")

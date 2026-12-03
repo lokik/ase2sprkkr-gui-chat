@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import inspect
 from types import SimpleNamespace
 
 import numpy as np
 from ase import Atoms
+from kkrunner.files import FileVersion
 
-from ase2sprkkr_gui.gui.application.result_store import ResultStore
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
@@ -22,63 +22,37 @@ def _atoms() -> Atoms:
     return atoms
 
 
-def test_historical_snapshot_can_restore_structure_without_retaining_live_atoms():
+def test_historical_state_keeps_only_the_snapshot_or_potential_and_restores_structure(tmp_path):
+    potential = tmp_path / "Fe.pot"
+    potential.write_text("potential", encoding="utf-8")
     original = _atoms()
     original.potential = object()
     controller = WorkspaceController(WorkspaceState(atoms=original))
-    structure_id = controller.structure_id
+    store = controller.result_store
     state_id = controller.state_id
-    assert structure_id is not None
-    assert state_id is not None
+    assert controller.structure_id is not None and state_id is not None
+    state = store.state(state_id)
+    assert not hasattr(state, "atoms") and state.structure_snapshot is not None
+    version = FileVersion.capture(potential)
+    _, backed_id = store.new_structure_state(original, potential_path=str(potential), potential_version=version)
+    backed = store.state(backed_id)
+    assert not hasattr(backed, "atoms")
+    assert backed.potential_version == version and version.available
+    assert backed.structure_snapshot is None
 
-    record = controller.result_store.add_result(
-        SimpleNamespace(
-            task_name="dos",
-            produces_potential=False,
-            output_values={},
-        ),
-        structure_id=structure_id,
-        input_state_id=state_id,
-        input_parameters={},
-        directory=None,
+    record = store.add_result(
+        LoadedResult(SimpleNamespace(task_name="dos", produces_potential=False, output_values={})),
+        input_state_id=state_id, input_parameters={}, directory=None,
     )
-    state = controller.result_store.state(state_id)
-    assert not hasattr(state, "atoms")
-    assert state.structure_snapshot is not None
+    controller.replace_structure(Atoms("Cu"))
     original.positions[:] = 9
     original.info["occupancy"]["0"]["Fe"] = 0.0
-    controller.replace_structure(Atoms("Cu"))
-
     controller.use_result_state(record.id)
-
-    assert controller.atoms is not original
-    assert controller.atoms.get_chemical_symbols() == ["Fe", "Ni"]
-    assert controller.atoms.info["occupancy"]["0"] == {"Fe": 0.75, "Co": 0.25}
-    assert np.allclose(controller.atoms.positions, ((0, 0, 0), (1, 1, 1)))
-    assert controller.atoms.arrays["spacegroup_kinds"].tolist() == [0, 1]
-    assert controller.atoms.arrays["labels"].tolist() == ["a", "b"]
-    assert not hasattr(controller.atoms, "potential")
-
-
-def test_output_file_version_reuses_already_captured_digest(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.application import result_store
-
-    stdout = tmp_path / "Fe_SCF.out"
-    stdout.write_text("some stdout")
-    from ase2sprkkr.outputs import TaskResult
-    result = TaskResult(None, None, tmp_path, output_file=stdout, task_name="DOS")
-    def repeated_capture(*_args, **_kwargs):
-        raise AssertionError("stdout digest should be reused, not captured twice")
-
-    monkeypatch.setattr(result_store, "result_file_version", repeated_capture)
-    store = ResultStore()
-    record = store.add_result(
-        result,
-        structure_id=None,
-        input_state_id=None,
-        input_parameters=None,
-        directory=str(tmp_path),
-        output_path=stdout,
-    )
-    assert record.output_version is record.result_files["output"]
-    assert record.output_version.is_current()
+    restored = controller.atoms
+    assert restored is not original
+    assert restored.get_chemical_symbols() == ["Fe", "Ni"]
+    assert np.allclose(restored.positions, ((0, 0, 0), (1, 1, 1)))
+    assert restored.arrays["spacegroup_kinds"].tolist() == [0, 1]
+    assert restored.arrays["labels"].tolist() == ["a", "b"]
+    assert restored.info["occupancy"]["0"] == {"Fe": 0.75, "Co": 0.25}
+    assert not getattr(restored, "has_potential", lambda: False)()

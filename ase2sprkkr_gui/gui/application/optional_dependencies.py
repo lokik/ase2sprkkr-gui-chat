@@ -180,11 +180,10 @@ def install_extra(extra: str, parent: QWidget) -> bool:
     except (RuntimeError, ValueError, metadata.PackageNotFoundError) as exc:
         QMessageBox.warning(parent, "Cannot Install Optional Feature", str(exc))
         return False
-    requirements = ", ".join(requirements_for_extra(extra))
     answer = QMessageBox.question(
         parent,
         "Install Optional Dependencies?",
-        f"Install {EXTRA_LABELS[extra]} ({requirements})?\n\n"
+        f"Install {EXTRA_LABELS[extra]}?\n\n"
         "The following command will modify this Python environment only "
         "after your confirmation:\n\n" + " ".join(command),
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -207,7 +206,7 @@ def install_extra(extra: str, parent: QWidget) -> bool:
 
 def action_extra(action: str, exc: ModuleNotFoundError) -> str | None:
     """Prompt only for a missing module belonging to this action's extra."""
-    extra = {"plot": "plot", "export_nexus": "nexus"}.get(action)
+    extra = {"plot": "plot", "plot_unverified": "plot", "export_nexus": "nexus"}.get(action)
     if extra is None or not exc.name:
         return None
     return extra if exc.name.split(".", 1)[0] in OPTIONAL_MODULES[extra] else None

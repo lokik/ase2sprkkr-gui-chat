@@ -8,6 +8,11 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from ase2sprkkr.outputs import ResultLoader
+from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
+from ase2sprkkr.potentials.potential_base import require_unchanged_potential
+from kkrunner.files import FileVersion
+from kkrunner.files.fingerprints import file_fingerprint
 from ase2sprkkr_gui.ase.io import read as ase_read, write as ase_write
 from ase2sprkkr import InputParameters, PeriodicPotential, Potential, SPRKKRAtoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_ARRAY, EMBEDDING_HOST, host_atoms
@@ -17,14 +22,11 @@ from ase2sprkkr_gui.ase.copy import copy_for_edit
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles, RecentKind
 from ase2sprkkr_gui.gui.application.result_loading import (
     LoadedResult,
-    ResultImportCache,
-    disambiguate_scf_potentials,
     PotentialVersionChanged,
-    load_potential_atoms,
     load_result_file,
     load_companion_scf_result,
 )
-from ase2sprkkr_gui.gui.application.workspace_controller import DocumentChange, ResultAdoption, WorkspaceController
+from ase2sprkkr_gui.gui.application.workspace_controller import DocumentChange, WorkspaceController
 from ase2sprkkr_gui.gui.flows.input_parameters import save_input_parameters_to_path
 from ase2sprkkr_gui.gui.flows.structure_candidates import (
     load_structure_candidate,
@@ -44,36 +46,25 @@ def _companion_host_path(cluster_path: str | Path) -> Path:
     return path.with_name(f"{path.stem}.host.pot")
 
 
-def _read_structure_file(path: Path):
-    """Read a structure, keeping a POT file's potential authoritative in atoms."""
-    if path.suffix.lower() in _POTENTIAL_SUFFIXES and path.exists():
-        # The caller has already ruled out a native CLUPOT. Avoid probing
-        # the same POTFIL a second time in load_potential_atoms().
-        return PeriodicPotential.from_file(
-            str(path), check_file_unchanged=True,
-        ).atoms
-    return ase_read(path)
-
-
-def _show_potential_warning(adoption: ResultAdoption, parent: QWidget) -> None:
-    if adoption.potential_error is None:
+def _show_potential_warning(loaded: LoadedResult, parent: QWidget) -> None:
+    if loaded.potential_error is None:
         return
     QMessageBox.warning(
         parent,
         "Potential Load Warning",
         "The result was loaded, but its potential could not be loaded:\n"
-        f"{adoption.potential_error}",
+        f"{loaded.potential_error}",
     )
 
 
-def _show_input_parameters_warning(adoption: ResultAdoption, parent: QWidget) -> None:
-    if adoption.input_parameters_error is None:
+def _show_input_parameters_warning(loaded: LoadedResult, parent: QWidget) -> None:
+    if loaded.input_parameters_error is None:
         return
     QMessageBox.warning(
         parent,
         "Input Parameters Load Warning",
         "The result was loaded, but its input parameters could not be loaded:\n"
-        f"{adoption.input_parameters_error}",
+        f"{loaded.input_parameters_error}",
     )
 
 
@@ -96,40 +87,108 @@ def load_structure(
     recent_files: RecentFiles,
     file_path: str | Path,
     parent: QWidget,
+    *,
+    host_only: bool = False,
+    host_path: str | Path | None = None,
+    host_potential=None,
 ) -> bool:
-    structure_generation = controller.structure_generation
-    directory_generation = controller.directory_generation
-    path = Path(file_path).resolve()
-    try:
-        if path.suffix.lower() in {*_POTENTIAL_SUFFIXES, ".clu"} and Potential.is_cluster_file(path):
-            return load_embedded_cluster(controller, recent_files, path, parent)
-    except OSError as exc:
-        QMessageBox.critical(parent, "Load Error", str(exc))
-        return False
-    change = None
+    """Load one structure, dispatching native POTFIL/CLUPOT through the parser."""
+    generations = dict(expected_structure_generation=controller.structure_generation,
+                       expected_directory_generation=controller.directory_generation)
+    path = Path(file_path).expanduser().resolve()
 
-    def apply_loaded_structure(candidate):
-        nonlocal change
+    def publish_atoms(atoms, version=None):
         change = controller.replace_structure(
-            candidate.atoms,
-            potential_path=str(path) if path.suffix.lower() in _POTENTIAL_SUFFIXES else None,
-            directory=str(path.parent),
-            expected_structure_generation=structure_generation,
-            expected_directory_generation=directory_generation,
+            atoms, potential_path=str(path) if version is not None else None,
+            potential_version=version, directory=str(path.parent), **generations,
         )
-        if change is DocumentChange.APPLIED:
-            controller.mark_structure_saved(controller.structure_generation)
-            recent_files.remember("structure", file_path)
+        if not document_change_applied(parent, change):
+            return False
+        controller.mark_structure_saved(controller.structure_generation)
+        recent_files.remember("structure", path)
+        return True
 
-    candidate = load_structure_candidate(
-        path, parent, reader=_read_structure_file, on_loaded=apply_loaded_structure,
-    )
-    if candidate is None:
+    if not (host_only or host_path is not None or host_potential is not None
+            or path.suffix.lower() in {*_POTENTIAL_SUFFIXES, ".clu"}):
+        applied = False
+
+        def apply_candidate(candidate):
+            nonlocal applied
+            applied = publish_atoms(candidate.atoms)
+
+        candidate = load_structure_candidate(
+            path, parent, reader=ase_read, on_loaded=apply_candidate,
+        )
+        if applied:
+            warn_if_structure_kind_is_unknown(candidate.atoms, parent)
+        return applied
+
+    current_host = (_current_host_potential(controller)
+                    if not host_only and host_path is None and host_potential is None else None)
+
+    def read_native():
+        fingerprint = file_fingerprint(path)
+        potential = Potential.from_file(path)
+        if isinstance(potential, ClusterPotential):
+            if not host_only:
+                companion = _companion_host_path(path)
+                selected = host_path
+                if selected is None and host_potential is None and companion.is_file():
+                    selected = companion
+                host = host_potential if host_potential is not None else current_host
+                if selected is not None:
+                    host = PeriodicPotential.from_file(Path(selected).expanduser().resolve(), check_file_unchanged=True)
+                potential.host = host
+                if potential.host is not None and potential.atoms is None:
+                    raise ValueError("Cluster potential did not contain embedded atoms")
+            require_unchanged_potential(path, fingerprint)
+            return potential, None, potential.host_geometry_warning()
+        if host_path is not None or host_potential is not None:
+            raise ValueError("Expected an embedded CLUPOT")
+        return potential, FileVersion.capture(path, expected=FileVersion(fingerprint)), None
+
+    def publish_native(loaded):
+        potential, version, geometry_warning = loaded
+        embedded = isinstance(potential, ClusterPotential)
+        if embedded:
+            if host_only:
+                QMessageBox.warning(parent, "Not a Host Potential",
+                                    "This file contains an embedded cluster, not a periodic POTFIL.")
+                return False
+            if potential.host is None:
+                change = controller.load_unresolved_cluster(potential, path, **generations)
+                if not document_change_applied(parent, change):
+                    return False
+                recent_files.remember("structure", path)
+                QMessageBox.information(
+                    parent, "Embedded Potential Loaded (Read-Only)",
+                    "CLUPOT was loaded without its host POTFIL. The file is read-only "
+                    "and does not require saving on exit. Use Load Host Potential or "
+                    "Create Host Potential to complete the structure.",
+                )
+                return True
+            if geometry_warning and QMessageBox.question(
+                parent, "Host Potential May Not Match",
+                geometry_warning + "\n\nUse this host potential anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            ) != QMessageBox.StandardButton.Yes:
+                return False
+        atoms = potential.atoms
+        if embedded and EMBEDDING_ARRAY in atoms.arrays:
+            from ase2sprkkr_gui.ase.embedding import reset_cluster_center
+            reset_cluster_center(atoms)
+        applied = publish_atoms(atoms, version)
+        if applied and not embedded:
+            warn_if_structure_kind_is_unknown(atoms, parent)
+        return applied
+
+    try:
+        return run_modal_task(parent, read_native, title="Loading Potential",
+                              label="Reading native potential…", on_success=publish_native)
+    except Exception as exc:  # noqa: BLE001 - native parsers expose varied errors
+        QMessageBox.critical(parent, "Potential Load Error", str(exc))
         return False
-    if not document_change_applied(parent, change):
-        return False
-    warn_if_structure_kind_is_unknown(candidate.atoms, parent)
-    return True
 
 
 def _current_host_potential(controller: WorkspaceController):
@@ -144,116 +203,6 @@ def _current_host_potential(controller: WorkspaceController):
         potential = atoms.potential
         return potential if isinstance(potential, PeriodicPotential) else None
     return None
-
-
-def load_embedded_cluster(
-    controller: WorkspaceController,
-    recent_files: RecentFiles,
-    file_path: str | Path,
-    parent: QWidget,
-    *,
-    host_path: str | Path | None = None,
-    host_potential=None,
-) -> bool:
-    """Load native CLUPOT read-only, or attach a supplied host for editing.
-
-    Missing host is valid for an existing *file*, but not for an editable
-    structure. Only convert to SPRKKRAtoms once a host Potential is available.
-    """
-    structure_generation = controller.structure_generation
-    directory_generation = controller.directory_generation
-    path = Path(file_path).expanduser().resolve()
-    if host_path is None and host_potential is None and _companion_host_path(path).is_file():
-        host_path = _companion_host_path(path)
-    host = (host_potential if host_potential is not None
-            else None if host_path is not None else _current_host_potential(controller))
-    if host is None and host_path is None:
-        # A hostless native CLUPOT can be parsed, displayed and retained,
-        # but must never be converted into editable embedded Atoms.
-        try:
-            from ase2sprkkr import ClusterPotential
-
-            potential = run_modal_task(
-                parent, lambda: ClusterPotential.from_file(path),
-                title="Loading Embedded Potential", label="Reading CLUPOT…",
-            )
-        except Exception as exc:  # noqa: BLE001 - native file validation
-            QMessageBox.critical(parent, "Embedded Cluster Load Error", str(exc))
-            return False
-        change = controller.load_unresolved_cluster(
-            potential, path,
-            expected_structure_generation=structure_generation,
-            expected_directory_generation=directory_generation,
-        )
-        if not document_change_applied(parent, change):
-            return False
-        recent_files.remember("structure", path)
-        QMessageBox.information(
-            parent, "Embedded Potential Loaded (Read-Only)",
-            "CLUPOT was loaded without its host POTFIL. The file is read-only "
-            "and does not require saving on exit. Use Load Host Potential or "
-            "Create Host Potential to complete the structure.",
-        )
-        return True
-    if host is None:
-        try:
-            host = run_modal_task(
-                parent,
-                lambda: Potential.from_file(str(Path(host_path).expanduser().resolve())),
-                title="Loading Host Potential",
-                label="Reading host POTFIL…",
-            )
-        except Exception as exc:  # noqa: BLE001 - native file validation
-            QMessageBox.critical(parent, "Host Potential Load Error", str(exc))
-            return False
-    try:
-        from ase2sprkkr import ClusterPotential
-        def read_cluster():
-            potential = ClusterPotential.from_file(path, host=host)
-            return potential.atoms, potential.host_geometry_warning()
-
-        cluster, geometry_warning = run_modal_task(
-            parent,
-            read_cluster,
-            title="Loading Embedded Cluster",
-            label="Reading CLUPOT…",
-        )
-        if cluster is None:
-            raise ValueError("Cluster potential did not contain embedded atoms")
-    except Exception as exc:  # noqa: BLE001 - native file validation boundary
-        QMessageBox.critical(parent, "Embedded Cluster Load Error", str(exc))
-        return False
-
-    if geometry_warning:
-        # The native file does not carry complete host-cell identity, so a
-        # geometry discrepancy is an advisory check. Do not accept a potentially
-        # incorrect host *silently*, especially when the host was just created.
-        decision = QMessageBox.question(
-            parent, "Host Potential May Not Match",
-            geometry_warning + "\n\nUse this host potential anyway?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if decision != QMessageBox.StandardButton.Yes:
-            return False
-
-    # A freshly parsed CLUPOT has no GUI centre. Assign its geometrical
-    # centre on load; metadata stays on these cluster atoms, not on the host.
-    if EMBEDDING_ARRAY in cluster.arrays:
-        from ase2sprkkr_gui.ase.embedding import reset_cluster_center
-        reset_cluster_center(cluster)
-
-    change = controller.replace_structure(
-        cluster,
-        directory=str(path.parent),
-        expected_structure_generation=structure_generation,
-        expected_directory_generation=directory_generation,
-    )
-    if not document_change_applied(parent, change):
-        return False
-    controller.mark_structure_saved(controller.structure_generation)
-    recent_files.remember("structure", path)
-    return True
 
 
 def choose_and_load_input_parameters(
@@ -334,71 +283,49 @@ def choose_and_load_output(
     return bool(file_path and load_output(controller, recent_files, file_path, parent))
 
 
-def _read_output_batch(
-    paths: tuple[Path, ...] | list[Path], *, cache: ResultImportCache | None = None,
-):
-    """One parse/cache/SCF-association pipeline for recent and directory imports."""
-    if cache is None:
-        cache = ResultImportCache()
-    loaded, failures = [], []
-    for path in paths:
-        try:
-            loaded.append((path, load_result_file(path, cache=cache)))
-        except Exception as exc:  # independent outputs need not block the batch
-            failures.append((path.name, str(exc)))
-    loaded, ambiguous = disambiguate_scf_potentials(loaded, cache=cache)
-    return loaded, failures, ambiguous
-
-
-def load_all_recent_outputs(
-    controller: WorkspaceController,
-    recent_files: RecentFiles,
-    parent: QWidget,
-) -> tuple[Path, ...]:
-    """Import current recent results in one batch, preserving the workspace.
-
-    Parse off the GUI thread and adopt each result on the GUI thread.
-    Process oldest first, so the newest successful result is selected.
-    """
-    paths = tuple(Path(path) for path in reversed(recent_files.paths("output")))
-    if not paths:
-        return ()
+def _import_outputs(controller, recent_files, parent, paths, *, cache=None, folder=None):
+    """Parse once, publish independent results, then update recent files once."""
+    title = "Loading Recent Results" if folder is None else "Output Directory"
 
     def read_all():
-        return _read_output_batch(paths)
+        loader = cache if cache is not None else ResultLoader()
+        loaded, failures = [], []
+        for path in paths:
+            try:
+                loaded.append((path, load_result_file(path, cache=loader)))
+            except Exception as exc:  # independent outputs need not block the batch
+                failures.append((path.name, str(exc)))
+        return loaded, failures
 
     def publish(read_results):
-        loaded, failures, ambiguous = read_results
-        imported: list[Path] = []
-        potential_entries: list[tuple[RecentKind, Path]] = []
-        selected_id = None
+        loaded, failures = read_results
+        imported, entries, ambiguous = [], [], []
         with controller.batch_external_results():
             for path, result in loaded:
                 try:
-                    adoption = controller.adopt_external_result(result)
-                    if adoption.record is not None:
-                        selected_id = adoption.record.id
-                    if adoption.potential_path is not None and adoption.potential_error is None:
-                        potential_entries.append(("structure", adoption.potential_path))
-                    imported.append(path)
-                except Exception as exc:  # noqa: BLE001 - independent results
+                    adoption = controller.adopt_result(result, select_result=True)
+                except Exception as exc:  # independent outputs need not block the batch
                     failures.append((path.name, str(exc)))
-
-        # One result-tree rebuild, followed by one recent-files update.
-        recent_files.remember_many(potential_entries, preserve_last_kind=True)
-        if selected_id is not None:
-            controller.resultSelectionRequested.emit(selected_id)
+                    continue
+                if adoption.loaded.potential_error is not None:
+                    ambiguous.append((path.name, str(adoption.loaded.potential_error)))
+                elif adoption.loaded.potential_path is not None:
+                    entries.append(("structure", adoption.loaded.potential_path))
+                if folder is not None:
+                    entries.append(("output", path))
+                imported.append(path)
+        recent_files.remember_many(entries, preserve_last_kind=folder is None)
         return imported, failures, ambiguous
 
     try:
         imported, failures, ambiguous = run_modal_task(
             parent, read_all,
-            title="Loading Recent Results",
-            label="Reading recent SPR-KKR results…",
+            title="Loading Recent Results" if folder is None else "Importing Results",
+            label="Reading SPR-KKR results…",
             on_success=publish,
         )
-    except Exception as exc:  # noqa: BLE001 - reader or presentation error
-        QMessageBox.critical(parent, "Loading Recent Results Failed", str(exc))
+    except Exception as exc:  # reader or presentation error
+        QMessageBox.critical(parent, "Loading Recent Results Failed" if folder is None else "Directory Import Failed", str(exc))
         return ()
 
     if failures or ambiguous:
@@ -408,14 +335,23 @@ def load_all_recent_outputs(
             messages.append(f"Skipped {len(failures)} file(s):\n{summary}")
         if ambiguous:
             messages.append(
-                "Multiple SCF outputs reference the same potential. "
-                "Only the uniquely newest .out (by modification time) "
-                "keeps the potential; older or tied outputs have no reusable "
-                "structure:\n"
-                + "\n".join(ambiguous[:8])
+                "Results without a reusable structure:\n"
+                + "\n".join(f"{name}: {reason}" for name, reason in ambiguous[:8])
             )
-        QMessageBox.warning(parent, "Loading Recent Results", "\n\n".join(messages))
+        QMessageBox.warning(parent, title, "\n\n".join(messages))
+    elif folder is not None and imported:
+        QMessageBox.information(parent, title, f"Imported {len(imported)} result(s) from:\n{folder}")
     return tuple(imported)
+
+
+def load_all_recent_outputs(
+    controller: WorkspaceController,
+    recent_files: RecentFiles,
+    parent: QWidget,
+) -> tuple[Path, ...]:
+    """Import recent results oldest first, preserving the workspace."""
+    paths = tuple(Path(path) for path in reversed(recent_files.paths("output")))
+    return _import_outputs(controller, recent_files, parent, paths) if paths else ()
 
 
 def load_output_directory(
@@ -428,71 +364,14 @@ def load_output_directory(
     folder = Path(directory).expanduser().resolve()
     if not folder.is_dir():
         raise NotADirectoryError(folder)
-    # Use the backend's directory index for both discovery and parsing.
-    # The cache is handed to the worker only after this GUI-side selection.
-    cache = ResultImportCache()
-    candidates = cache.loader.find_outputs(folder)
+    cache = ResultLoader()
+    candidates = cache.find_outputs(folder)
     if not candidates:
         QMessageBox.information(
             parent, "No Output Files", f"No output files found in:\n{folder}"
         )
         return ()
-
-    def read_all():
-        return _read_output_batch(candidates, cache=cache)
-
-    def publish(read_results):
-        loaded, failures, ambiguous = read_results
-        imported = []
-        entries: list[tuple[RecentKind, Path]] = []
-        with controller.batch_external_results():
-            for index, (path, result) in enumerate(loaded):
-                try:
-                    adoption = controller.adopt_external_result(
-                        result, select_result=index == len(loaded) - 1
-                    )
-                except Exception as exc:  # noqa: BLE001 - independent outputs
-                    failures.append((path.name, str(exc)))
-                    continue
-                if adoption.potential_path is not None and adoption.potential_error is None:
-                    entries.append(("structure", adoption.potential_path))
-                entries.append(("output", path))
-                imported.append(path)
-        recent_files.remember_many(entries)
-        return imported, failures, ambiguous
-
-    try:
-        imported, failures, ambiguous = run_modal_task(
-            parent, read_all,
-            title="Importing Results",
-            label="Reading SPR-KKR outputs…",
-            on_success=publish,
-        )
-    except Exception as exc:  # noqa: BLE001 - backend or presentation errors
-        QMessageBox.critical(parent, "Directory Import Failed", str(exc))
-        return ()
-
-    if failures or ambiguous:
-        messages = [f"Imported {len(imported)} result(s)."]
-        if failures:
-            summary = "\n".join(
-                f"{name}: {reason}" for name, reason in failures[:8]
-            )
-            messages.append(f"Skipped {len(failures)} file(s):\n{summary}")
-        if ambiguous:
-            messages.append(
-                "Multiple SCF outputs reference the same potential. "
-                "Only the uniquely newest .out (by modification time) "
-                "keeps it. Older or tied outputs were imported without "
-                "a reusable structure:\n" + "\n".join(ambiguous[:8])
-            )
-        QMessageBox.warning(parent, "Output Directory", "\n\n".join(messages))
-    elif imported:
-        QMessageBox.information(
-            parent, "Output Directory",
-            f"Imported {len(imported)} result(s) from:\n{folder}",
-        )
-    return tuple(imported)
+    return _import_outputs(controller, recent_files, parent, candidates, cache=cache, folder=folder)
 
 
 def choose_and_load_output_directory(
@@ -521,72 +400,23 @@ def choose_and_load_output_directory(
     )
 
 
-def _cached_output(
-    controller: WorkspaceController, file_path: str | Path,
-) -> LoadedResult | None:
-    """Reuse an imported file only if its output and structural source remain current."""
-    record = controller.result_store.result_for_external_source(file_path)
-    if record is None:
-        return None
-    # Scientific result files can change without the stdout changing.
-    # Do not reuse parsed values when any captured artifact is now stale.
-    if any(not version.is_current() for version in record.result_files.values()):
-        return None
-    if record.potential_path is not None:
-        state = controller.result_store.state_for_result(record)
-        if (
-            state is None or state.potential_version is None
-            or not state.potential_version.is_current()
-            or any(not version.is_current() for version in state.source_dependencies)
-        ):
-            return None
-    return LoadedResult(
-        result=record.result,
-        output_path=record.output_path,
-        potential_path=record.potential_path,
-        atoms=None,  # The already-recorded structure state is authoritative.
-        potential_error=None,
-        directory=record.directory,
-        input_parameters=record.input_parameters,
-        persistent_ref=record.persistent_ref,
-        # Revalidate the same stdout version at publication time: a cache hit
-        # must never adopt new bytes written between lookup and GUI signals.
-        parsed_output_version=record.output_version,
-        cached_record_id=record.id,
-    )
-
-
-def _existing_scf_potentials(controller: WorkspaceController) -> frozenset[Path]:
-    """Snapshot GUI history before starting a worker; never read the store from it."""
-    return frozenset(
-        record.potential_path for record in controller.result_store.results
-        if record.task_name == "scf" and record.potential_path is not None
-    )
-
-
 def _read_output(
     file_path: str | Path,
     parent: QWidget,
     *,
-    known_scf_potentials: frozenset[Path],
     on_success,
-    cached_loaded: LoadedResult | None = None,
 ):
     """Read result and optional SCF off-thread, then publish before Working closes."""
     def read():
-        if cached_loaded is not None:
-            return cached_loaded, None
         # One short-lived loader for the selected result and its companion.
         # Parsed native potentials are reused without storing a batch cache in
         # either TaskResult or the GUI's persistent result history.
-        cache = ResultImportCache()
+        cache = ResultLoader()
         loaded = load_result_file(file_path, cache=cache)
-        companion = None
-        if loaded.potential_path not in known_scf_potentials:
-            try:
-                companion = load_companion_scf_result(loaded, cache=cache)
-            except Exception:  # noqa: BLE001 - companion history is best effort
-                pass
+        try:
+            companion = load_companion_scf_result(loaded, cache=cache)
+        except Exception:  # noqa: BLE001 - companion history is best effort
+            companion = None
         return loaded, companion
 
     publishing = False
@@ -615,42 +445,36 @@ def _read_output(
 
 
 def _remember_output_load(
-    adoption: ResultAdoption, recent_files: RecentFiles, file_path: str | Path,
+    loaded: LoadedResult, recent_files: RecentFiles, file_path: str | Path,
 ) -> None:
     recent_files.remember_result(
         file_path,
         potential_path=(
-            adoption.potential_path if adoption.potential_error is None else None
+            loaded.potential_path if loaded.potential_error is None else None
         ),
     )
 
 
 def _show_output_warnings(
-    adoption: ResultAdoption,
+    loaded: LoadedResult,
     parent: QWidget,
     *,
     show_potential_warning: bool = True,
 ) -> None:
     if show_potential_warning:
-        _show_potential_warning(adoption, parent)
-    _show_input_parameters_warning(adoption, parent)
+        _show_potential_warning(loaded, parent)
+    _show_input_parameters_warning(loaded, parent)
 
 
-def _adopt_companion_scf(
-    controller: WorkspaceController, companion: LoadedResult | None,
-) -> None:
-    """Adopt companion history on the GUI thread, at most once, without failing load."""
-    if companion is None:
-        return
-    try:
-        if any(
-            record.task_name == "scf" and record.potential_path == companion.potential_path
-            for record in controller.result_store.results
-        ):
-            return
-        controller.adopt_external_result(companion)
-    except Exception:  # noqa: BLE001 - optional import never blocks primary result
-        pass
+def _adopt_output(controller, loaded, companion):
+    """Publish the primary result and optional SCF using captured result identity."""
+    with controller.batch_external_results():
+        if companion is not None:
+            try:
+                controller.adopt_result(companion)
+            except Exception:  # optional import never blocks primary result
+                pass
+        return controller.adopt_result(loaded, select_result=True)
 
 
 def load_output(
@@ -661,20 +485,17 @@ def load_output(
 ) -> bool:
     """Import an output into result history without changing the workspace."""
     def publish(loaded: LoadedResult, companion: LoadedResult | None):
-        _adopt_companion_scf(controller, companion)
-        adoption = controller.adopt_external_result(loaded, select_result=True)
-        _remember_output_load(adoption, recent_files, file_path)
+        adoption = _adopt_output(controller, loaded, companion)
+        _remember_output_load(adoption.loaded, recent_files, file_path)
         return adoption
 
     adoption = _read_output(
         file_path, parent,
-        known_scf_potentials=_existing_scf_potentials(controller),
         on_success=publish,
-        cached_loaded=_cached_output(controller, file_path),
     )
     if adoption is None:
         return False
-    _show_output_warnings(adoption, parent)
+    _show_output_warnings(adoption.loaded, parent)
     return True
 
 
@@ -688,17 +509,10 @@ def continue_output(
     structure_generation = controller.structure_generation
     directory_generation = controller.directory_generation
 
-    def publish(loaded: LoadedResult, companion: LoadedResult | None):
-        _adopt_companion_scf(controller, companion)
-        adoption = controller.adopt_external_result(loaded, select_result=True)
-        record = adoption.record
-        if record is None:
-            return adoption, False, ("missing_record", None)
-
+    def restore(loaded, record):
         state = controller.result_store.state_for_result(record)
         if state is None:
-            _remember_output_load(adoption, recent_files, file_path)
-            return adoption, False, ("missing_state", None)
+            return ("missing_state", None)
 
         if controller.state_id != state.id:
             try:
@@ -708,65 +522,55 @@ def continue_output(
                     reusable_loaded=loaded,
                 )
             except (ValueError, PotentialVersionChanged) as exc:
-                _remember_output_load(adoption, recent_files, file_path)
-                return adoption, False, ("restore_error", str(exc))
+                return ("restore_error", str(exc))
             if change is not DocumentChange.APPLIED:
-                _remember_output_load(adoption, recent_files, file_path)
-                return adoption, False, ("document_change", change)
+                return ("document_change", change)
 
-        if loaded.directory is not None:
+        if record.directory is not None:
             change = controller.change_directory(
-                loaded.directory,
+                record.directory,
                 expected_directory_generation=directory_generation,
             )
             if change is not DocumentChange.APPLIED:
-                _remember_output_load(adoption, recent_files, file_path)
-                return adoption, False, ("document_change", change)
+                return ("document_change", change)
 
         # A restored file-backed structure is a saved baseline, not an edit.
         controller.mark_structure_saved(controller.structure_generation)
-        _remember_output_load(adoption, recent_files, file_path)
-        return adoption, True, None
+        return None
+
+    def publish(loaded: LoadedResult, companion: LoadedResult | None):
+        adoption = _adopt_output(controller, loaded, companion)
+        problem = restore(adoption.loaded, adoption.record)
+        _remember_output_load(adoption.loaded, recent_files, file_path)
+        return adoption, problem
 
     outcome = _read_output(
         file_path, parent,
-        known_scf_potentials=_existing_scf_potentials(controller),
         on_success=publish,
-        cached_loaded=_cached_output(controller, file_path),
     )
     if outcome is None:
         return False
-    adoption, succeeded, problem = outcome
-    if problem is not None:
-        kind, detail = problem
-        if kind == "missing_state":
-            if adoption.potential_error is not None:
-                message = (
-                    "Cannot continue calculation because the potential could not be loaded:\n"
-                    f"{adoption.potential_error}\n\n"
-                    "The result was imported into history, but no reusable "
-                    "calculation state could be reconstructed."
-                )
-            else:
-                message = (
-                    "The result was imported into history, but no reusable "
-                    "calculation state could be reconstructed from it."
-                )
-            QMessageBox.warning(parent, "Cannot Continue Calculation", message)
-            _show_output_warnings(adoption, parent, show_potential_warning=False)
-            return False
-        if kind == "restore_error":
-            QMessageBox.warning(
-                parent, "Cannot Continue Calculation",
-                f"The selected result cannot be restored:\n{detail}",
+    adoption, problem = outcome
+    kind, detail = problem or (None, None)
+    if kind == "missing_state":
+        message = "The result was imported into history, but no reusable calculation state could be reconstructed."
+        if adoption.loaded.potential_error is not None:
+            message = (
+                "Cannot continue calculation because the potential could not be loaded:\n"
+                f"{adoption.loaded.potential_error}\n\n" + message
             )
-        elif kind == "document_change":
-            document_change_applied(parent, detail)
-        _show_output_warnings(adoption, parent)
-        return False
-
-    _show_output_warnings(adoption, parent)
-    return succeeded
+        else:
+            message = message.removesuffix(".") + " from it."
+        QMessageBox.warning(parent, "Cannot Continue Calculation", message)
+    elif kind == "restore_error":
+        QMessageBox.warning(
+            parent, "Cannot Continue Calculation",
+            f"The selected result cannot be restored:\n{detail}",
+        )
+    elif kind == "document_change":
+        document_change_applied(parent, detail)
+    _show_output_warnings(adoption.loaded, parent, show_potential_warning=kind != "missing_state")
+    return problem is None
 
 
 def save_structure(
@@ -915,6 +719,7 @@ def ensure_embedded_host_potential(
     """Attach a geometrically matching native host to an existing 0D cluster."""
     if controller.can_run_embedding():
         return True
+    generation = controller.structure_generation
     cluster = controller.atoms
     old_host = cluster.info.get(EMBEDDING_HOST) if cluster is not None else None
     if old_host is None:
@@ -932,7 +737,7 @@ def ensure_embedded_host_potential(
             return False
         try:
             host_potential = run_modal_task(
-                parent, lambda: Potential.from_file(path),
+                parent, lambda: PeriodicPotential.from_file(path, check_file_unchanged=True),
                 title="Loading Host Potential", label="Reading host POTFIL…",
             )
         except Exception as exc:  # noqa: BLE001 - native user file
@@ -952,7 +757,8 @@ def ensure_embedded_host_potential(
                 "The selected host POTFIL has different site ordering, "
                 "positions or lattice vectors. Select the matching host potential."
             )
-        generation = controller.structure_generation
+        if controller.structure_generation != generation:
+            raise ValueError("The structure changed while loading the host potential.")
 
         def attach(candidate):
             candidate.embedding_host = host_potential
@@ -979,19 +785,7 @@ def load_host_potential(
     )
     if not file_path:
         return False
-    path = Path(file_path).expanduser().resolve()
-    try:
-        if Potential.is_cluster_file(path):
-            QMessageBox.warning(
-                parent, "Not a Host Potential",
-                "This file contains an embedded cluster, not a periodic "
-                "host potential. Use Load a Structure to open a CLUPOT.",
-            )
-            return False
-    except Exception as exc:  # noqa: BLE001 - native file identification
-        QMessageBox.critical(parent, "Host Potential Load Error", str(exc))
-        return False
-    return load_structure(controller, recent_files, path, parent)
+    return load_structure(controller, recent_files, file_path, parent, host_only=True)
 
 
 def attach_host_potential(
@@ -1007,7 +801,7 @@ def attach_host_potential(
         parent, "Load Host POTFIL for CLUPOT", str(source.parent),
         "SPR-KKR host POTFIL (*.pot *.pot_new);;All Files (*)",
     )
-    return bool(file_path and load_embedded_cluster(
+    return bool(file_path and load_structure(
         controller, recent_files, source, parent, host_path=file_path,
     ))
 
@@ -1058,7 +852,7 @@ def create_host_potential(
         QMessageBox.warning(parent, "Cannot Create Host Potential", str(exc))
         return False
     if source is not None:
-        return load_embedded_cluster(
+        return load_structure(
             controller, recent_files, source, parent, host_potential=potential,
         )
     return ensure_embedded_host_potential(

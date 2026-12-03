@@ -172,11 +172,11 @@ def magnetism_group() -> GroupSpec:
 def orientation_group() -> GroupSpec:
     return GroupSpec("Magnetisation orientation", (
         field("MODE", "MDIR", "Direction vector [x, y, z]:", "literal", enabled_when=magnetic_enabled),
-        field("MODE", "MALF", "Alpha angle:", "real", minimum=-360., maximum=360., step=1., nullable=True,
+        field("MODE", "MALF", "Alpha angle:", "real", minimum=-360., maximum=360., step=1.,
               enabled_when=magnetic_enabled),
-        field("MODE", "MBET", "Beta angle:", "real", minimum=-360., maximum=360., step=1., nullable=True,
+        field("MODE", "MBET", "Beta angle:", "real", minimum=-360., maximum=360., step=1.,
               enabled_when=magnetic_enabled),
-        field("MODE", "MGAM", "Gamma angle:", "real", minimum=-360., maximum=360., step=1., nullable=True,
+        field("MODE", "MGAM", "Gamma angle:", "real", minimum=-360., maximum=360., step=1.,
               enabled_when=magnetic_enabled),
     ), collapsed=True, id="orientation")
 
@@ -209,8 +209,8 @@ def cpa_group() -> GroupSpec:
     ), collapsed=True, note="Relevant for substitutionally disordered systems.", id="cpa")
 
 
-def kkr_groups(is_2d: bool) -> tuple[GroupSpec, ...]:
-    kpoints = (
+def kpoint_fields(is_2d: bool) -> tuple[FieldPlacement, ...]:
+    return (
         field("TAU", "NKTAB2D", "2D-region k-points:", "integer", minimum=1, maximum=100000, step=10,
               enabled_when=points_integration_enabled),
         field("TAU", "NKTAB3D", "3D-region k-points:", "integer", minimum=1, maximum=100000, step=10,
@@ -219,6 +219,9 @@ def kkr_groups(is_2d: bool) -> tuple[GroupSpec, ...]:
         field("TAU", "NKTAB", "Special k-points:", "integer", minimum=1, maximum=100000, step=10,
               enabled_when=points_integration_enabled),
     )
+
+
+def kkr_groups(kpoints: tuple[FieldPlacement, ...]) -> tuple[GroupSpec, ...]:
     return (
         GroupSpec("KKR representation and basis", (
             KKRMODE,
@@ -235,26 +238,26 @@ def kkr_groups(is_2d: bool) -> tuple[GroupSpec, ...]:
             field("MODE", "LLOYD", "Use Lloyd formula:", "boolean"),
         ), id="bz_integration"),
         GroupSpec("Cluster extent and centre", (
-            field("TAU", "NSHLCLU", "Cluster shells:", "integer", minimum=1, maximum=100, nullable=True,
+            field("TAU", "NSHLCLU", "Cluster shells:", "integer", minimum=1, maximum=100,
                   enabled_when=cluster_extent_enabled, disabled_reason_when=cluster_extent_reason),
             field("TAU", "CLURAD", "Cluster radius:", "real", minimum=0., maximum=100., step=.1,
-                  nullable=True, enabled_when=cluster_extent_enabled,
+                  enabled_when=cluster_extent_enabled,
                   disabled_reason_when=cluster_extent_reason),
-            field("TAU", "IQCNTR", "Central site:", "integer", minimum=1, maximum=999999, nullable=True,
+            field("TAU", "IQCNTR", "Central site:", "integer", minimum=1, maximum=999999,
                   enabled_when=cluster_active, disabled_reason_when=cluster_centre_reason),
-            field("TAU", "ITCNTR", "Central atomic type:", "integer", minimum=1, maximum=999999, nullable=True,
+            field("TAU", "ITCNTR", "Central atomic type:", "integer", minimum=1, maximum=999999,
                   enabled_when=cluster_active, disabled_reason_when=cluster_centre_reason),
             field("TAU", "NLOUT", "Cluster angular cutoff:", "integer", minimum=1, maximum=12,
                   enabled_when=cluster_active, disabled_reason_when=cluster_centre_reason),
         ), id="cluster_extent", note="Set the extent using shells or radius.", note_when=cluster_note),
         GroupSpec("Structure constants", (
             field("STRCONST", "ETA", "Ewald parameter:", "real", minimum=0., maximum=100., step=.01,
-                  nullable=True, enabled_when=structure_constants_enabled),
+                  enabled_when=structure_constants_enabled),
             field("STRCONST", "RMAX", "Real-space convergence radius:", "real",
-                  minimum=0., maximum=100., step=.1, nullable=True,
+                  minimum=0., maximum=100., step=.1,
                   enabled_when=structure_constants_enabled),
             field("STRCONST", "GMAX", "Reciprocal-space convergence radius:", "real",
-                  minimum=0., maximum=100., step=.1, nullable=True,
+                  minimum=0., maximum=100., step=.1,
                   enabled_when=structure_constants_enabled),
         ), collapsed=True, id="structure_constants"),
     )
@@ -282,16 +285,12 @@ def _energy_grid_groups(ne: FieldPlacement) -> tuple[GroupSpec, ...]:
                 label="Single-site energy grid (contour):",
                 enabled_when=single_site_mesh_enabled,
                 disabled_reason_when=single_site_mesh_reason,
-                required_when=single_site_mesh_enabled,
-                required_message="A separate single-site contour requires a grid value.",
             ),
             ne,
             field("ENERGY", "NE", "Single-site energy points:", "integer",
-                  index=1, minimum=1, maximum=100000, nullable=True,
+                  index=1, minimum=1, maximum=100000,
                   enabled_when=single_site_mesh_enabled,
-                  disabled_reason_when=single_site_mesh_reason,
-                  required_when=single_site_mesh_enabled,
-                  required_message="A separate single-site contour requires an energy-point value."),
+                  disabled_reason_when=single_site_mesh_reason),
         ), layout="paired", id="energy_grids"),
     )
 

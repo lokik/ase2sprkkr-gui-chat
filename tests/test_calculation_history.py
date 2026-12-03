@@ -1,6 +1,7 @@
 """Qt tests for reusable persistent calculation-job browsing."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 import os
 
@@ -28,7 +29,6 @@ def _job(
     target: str = "SSH · cluster",
     attachable: bool | None = None,
     result_files_state: str | None = None,
-    result_files_verified: bool = False,
 ) -> PersistentJob:
     if attachable is None:
         attachable = state not in {"finished", "failed", "cancelled"}
@@ -37,6 +37,7 @@ def _job(
     return PersistentJob(
         id=job_id,
         state=state,
+        file_state="done" if state in {"finished", "failed", "cancelled"} else "waiting",
         created_at=created_at,
         updated_at=created_at,
         finished_at=finished_at,
@@ -48,7 +49,6 @@ def _job(
         message=None,
         result_files_state=result_files_state,
         attachable=attachable,
-        result_files_verified=result_files_verified,
     )
 
 
@@ -78,7 +78,7 @@ class _Source:
             replacement if job.id == replacement.id else job for job in self._jobs
         )
         for listener in tuple(self._listeners):
-            listener(replacement.id)
+            listener((replacement.id,))
 
     def refresh(self):
         self.refresh_calls += 1
@@ -86,15 +86,12 @@ class _Source:
 
     def job_changed(self, job_id):
         for listener in tuple(self._listeners):
-            listener(job_id)
+            listener((job_id,))
         return self.job(job_id)
 
     def attach(self, job_id, *, callback=None, output_listener=None):
         self.attach_calls.append(job_id)
         return self.runners.setdefault(job_id, object())
-
-    def check_result_files(self, job_id):
-        return self.job(job_id)
 
     def load_result(self, job_id):
         self.loaded.append(job_id)
@@ -111,16 +108,7 @@ def _view(dialog):
 
 def test_history_groups_jobs_and_shows_selected_metadata():
     application = QApplication.instance() or QApplication([])
-    from dataclasses import replace
-
-    class Source(_Source):
-        checked = []
-        def check_result_files(self, job_id):
-            self.checked.append(job_id)
-            return replace(self.job(job_id), result_files_state="overwritten",
-                           result_files_verified=True)
-
-    source = Source(
+    source = _Source(
         (
             _job(
                 "newer-running",
@@ -169,18 +157,11 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     assert view.tree.topLevelItem(1).text(0) == "2026-10-12"
     header.sectionClicked.emit(4)  # Task
     assert view.tree.topLevelItem(0).text(0) == "SCF"
-    running = source.job("newer-running")
-    source.replace_job(replace(running, attachable=False))
+    source.replace_job(replace(source.job("newer-running"), attachable=False))
     application.processEvents()
     assert not view.monitor_button.isHidden()
     assert not view.monitor_button.isEnabled()
     assert view.monitor_button.toolTip() == "Reattachment is not available for this calculation."
-    assert source.checked == []
-    view.tree.setCurrentItem(view.tree.topLevelItem(1).child(0))
-    application.processEvents()
-    assert source.checked == ["older-dos"]
-    assert view.result_files_value.text() == "Overwritten"
-    assert view._jobs_by_id["older-dos"].result_files_verified
     dialog.close()
 
 
@@ -209,16 +190,27 @@ def test_source_change_rebuilds_view_without_widget_owned_recovery():
     source.replace_job(finished)
     application.processEvents()
 
-    assert view._jobs_by_id[finished.id].state == "finished"
+    assert view.all_jobs == (finished,)
     timestamp = _local_timestamp(finished.finished_at)
     assert view.finished_value.text() == timestamp
     assert view.tree.topLevelItem(0).child(0).text(3) == timestamp
     assert view.result_files_value.text() == "Current (stored, not checked)"
     assert view.monitor_button.isHidden()
     assert not view.load_result_button.isHidden()
-    assert not hasattr(view, "_recovery")
     view.load_result_button.click()
     assert source.loaded == [finished.id]
+
+    # Warning changes must be delivered even without a changed job.
+    source.history_warning = "Unreadable run record"
+    for listener in source._listeners:
+        listener(())
+    application.processEvents()
+    assert view.backend_notice.text() == source.history_warning
+    source.history_warning = None
+    for listener in source._listeners:
+        listener(())
+    application.processEvents()
+    assert view.backend_notice.isHidden()
     dialog.close()
 
 

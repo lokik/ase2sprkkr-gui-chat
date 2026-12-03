@@ -60,17 +60,13 @@ class FieldPlacement:
     decimals: int = 6
     choices: tuple[Choice, ...] = ()
     special_value_text: str | None = None
-    nullable: bool = False
     index: int | None = None
     descriptions: bool = False
     related_paths: tuple[InputParameterPath, ...] = ()
     visible_when: Predicate | None = None
     enabled_when: Predicate | None = None
     label_when: TextRule | None = None
-    tooltip_when: TextRule | None = None
     disabled_reason_when: TextRule | None = None
-    required_when: Predicate | None = None
-    required_message: str | TextRule | None = None
 
     @property
     def paths(self):
@@ -125,7 +121,7 @@ class TaskDialogSpec:
                             raise ValueError(
                                 f"Mirror {'.'.join(field.path)} is only allowed on Quick setup."
                             )
-                        mirrors.add(field.path)
+                        mirrors.update(field.paths)
                     elif ((field.path, field.index) in placements
                           or (field.path in result and result[field.path] != page.id)):
                         raise ValueError(f"Duplicate primary field {'.'.join(field.path)}")

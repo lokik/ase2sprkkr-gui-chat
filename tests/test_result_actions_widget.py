@@ -9,11 +9,12 @@ from ase import Atoms
 from ase2sprkkr.outputs.task_result import TaskResult
 from PyQt6.QtWidgets import QApplication, QToolButton
 
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresCount, EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_presentation import (
     ResultPresentation,
     ResultValuePresentation,
-    present_result_tree,
+    present_result, present_result_tree,
 )
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
@@ -200,7 +201,7 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown():
 def test_result_collection_failure_becomes_one_error_row(result, error, caplog):
     widget = _widget()
 
-    widget.set_result(result)
+    widget.set_result(present_result(result))
 
     assert widget._row_count == 1
     name = widget._grid.itemAtPosition(0, 0).widget()
@@ -217,7 +218,7 @@ def test_broken_output_value_does_not_hide_other_rows(caplog):
     result = _Result({"good": good, "bad": _Value(broken_label=True),
                       "bad_actions": _Value(broken_actions=True)})
 
-    widget.set_result(result)
+    widget.set_result(present_result(result))
 
     assert widget._row_count == 3
     assert widget._grid.itemAtPosition(0, 0).widget().text() == "Display value"
@@ -251,7 +252,7 @@ def test_result_offers_reuse_of_historical_structure_or_potential(tmp_path, same
         historical_state = root
         current_structure, current_state = store.new_structure_state(Atoms("Cu"), potential_path=str(p2))
     record = store.add_result(
-        _record_result("dos"), structure_id=structure_id, input_state_id=historical_state,
+        LoadedResult(_record_result("dos")), input_state_id=historical_state,
         input_parameters=object(), directory=None,
     )
     widget = _widget()
@@ -276,7 +277,7 @@ def test_recompute_availability_is_independent_of_show_all_values():
         Atoms("Fe"), potential_path="Fe.pot"
     )
     record = store.add_result(
-        _record_result("dos"), structure_id=structure_id,
+        LoadedResult(_record_result("dos")),
         input_state_id=state_id, input_parameters=object(), directory=None,
     )
     widget = _widget(show_values_without_actions=False)
@@ -305,8 +306,7 @@ def test_empty_spheres_is_not_presented_as_recomputable_task():
     store = ResultStore()
     structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path=None)
     record = store.add_result(
-        EmptySpheresResult(found=7),
-        structure_id=structure_id,
+        LoadedResult(EmptySpheresResult(found=7)),
         input_state_id=state_id,
         input_parameters={"min_radius": 0.8},
         directory=None,
@@ -335,7 +335,7 @@ def test_file_without_available_actions_is_still_shown_in_main_result_list(tmp_p
     missing = result.files.add_file("auxiliary", "missing/Fe.pot_new")
     assert missing.actions() == ()
     widget = _widget(show_values_without_actions=False)
-    widget.set_result(result)
+    widget.set_result(present_result(result))
     assert widget._row_count == 1
     assert widget._grid.itemAtPosition(0, 0).widget().text() == missing.display_name
     assert not widget.show_all_values_checkbox.isEnabled()

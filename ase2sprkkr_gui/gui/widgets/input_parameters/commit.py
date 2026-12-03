@@ -27,6 +27,11 @@ def _weak_callable(callback):
     return call
 
 
+def apply_validation_style(widget, message):
+    widget.setStyleSheet('border: 2px solid palette(highlight);' if message else '')
+    widget.setToolTip(message)
+
+
 class EditorCommit(QObject):
     """Keep presentation drafts separate from storage and report input errors.
 
@@ -62,10 +67,10 @@ class EditorCommit(QObject):
         self._set_error('')
 
     def _set_error(self, message):
+        if message == self.error:
+            return
         self.error = message
-        widget = self.widget
-        widget.setStyleSheet('border: 2px solid palette(highlight);' if message else '')
-        widget.setToolTip(message)
+        apply_validation_style(self.widget, message)
         self.validationChanged.emit(message)
 
     def commit(self, *_args):

@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from ase import Atoms
+from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr.sprkkr import build as backend_build
 import pytest
 
@@ -14,6 +15,8 @@ from ase2sprkkr_gui.gui.flows.structure_candidates import StructureCandidate
 def test_build_2d_replacement_uses_shared_structure_source(monkeypatch, tmp_path):
     loaded = Atoms("Fe")
     path = tmp_path / "replacement.cif"
+    workspace = WorkspaceState(atoms=Atoms("Cu"), potential_path="Cu.pot")
+    before = workspace.structure.value, workspace.structure.generation
     recent_files = object()
     assigned = []
     calls = []
@@ -35,6 +38,7 @@ def test_build_2d_replacement_uses_shared_structure_source(monkeypatch, tmp_path
     build_2d_dialog.Build2DStructureDialog._on_choose_right(dialog)
 
     assert assigned == [loaded]
+    assert (workspace.structure.value, workspace.structure.generation) == before
     assert calls == [
         (
             (dialog,),

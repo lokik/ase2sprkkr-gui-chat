@@ -4,8 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from PyQt6 import sip
-from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem
+from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem, QWidget
 
 from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldPlacement
@@ -25,9 +24,8 @@ class ExpertTreeRuntime:
     """Own live Qt-editor registries associated with one Expert tree.
 
     Rendering decides *what* belongs in the tree. This object tracks the
-    resulting live option rows and shapes, editors, their dependencies and
-    validation errors, and tears down cell widgets before rendered subtrees are
-    detached from the Qt item model.
+    resulting live option rows, shapes and editor dependencies, and tears down
+    cell widgets before rendered subtrees are detached from the Qt item model.
     """
 
     def __init__(
@@ -38,38 +36,29 @@ class ExpertTreeRuntime:
     ) -> None:
         self.tree = tree
         self._errors_changed = errors_changed
-        self._option_rows: dict[InputParameterPath, QTreeWidgetItem] = {}
-        self._option_shapes: dict[InputParameterPath, ValueShape | None] = {}
+        self._option_rows: dict[InputParameterPath, tuple[QTreeWidgetItem, ValueShape | None]] = {}
         self._option_paths: dict[int, InputParameterPath] = {}
         self._editors: dict[int, EditorRegistration] = {}
-        self._errors: dict[int, tuple[QTreeWidgetItem, str, str]] = {}
 
     @property
     def has_errors(self) -> bool:
-        return bool(self._errors)
+        return any(reg.editor.error for reg in self._editors.values())
 
     @property
     def error_messages(self) -> tuple[str, ...]:
-        return tuple(f"{label}: {error}" for _, label, error in self._errors.values())
+        return tuple(f"{reg.item.text(0)}: {reg.editor.error}"
+                     for reg in self._editors.values() if reg.editor.error)
 
     def option_items(self) -> tuple[tuple[InputParameterPath, QTreeWidgetItem], ...]:
         """Return a stable snapshot of currently registered option rows."""
-        self.prune()
-        return tuple(self._option_rows.items())
+        return tuple((path, row[0]) for path, row in self._option_rows.items())
+
+    def option_row(self, path: InputParameterPath) -> tuple[QTreeWidgetItem, ValueShape | None] | None:
+        return self._option_rows.get(path)
 
     def option_item(self, path: InputParameterPath) -> QTreeWidgetItem | None:
-        item = self._option_rows.get(path)
-        if item is not None and sip.isdeleted(item):
-            self._remove_option(path, item)
-            return None
-        return item
-
-    def option_path_for_item(self, item: QTreeWidgetItem) -> InputParameterPath | None:
-        """Return a path only when ``item`` is itself a registered option row."""
-        return self._option_paths.get(id(item))
-
-    def option_shape(self, path: InputParameterPath) -> ValueShape | None:
-        return self._option_shapes.get(path)
+        row = self.option_row(path)
+        return row[0] if row is not None else None
 
     def register_option(
         self,
@@ -78,58 +67,58 @@ class ExpertTreeRuntime:
         shape: ValueShape | None = None,
     ) -> None:
         previous = self._option_rows.get(path)
-        if previous is not None and previous is not item:
-            self._option_paths.pop(id(previous), None)
-        old_path = self._option_paths.get(id(item))
-        if old_path is not None and old_path != path:
-            self._option_rows.pop(old_path, None)
-            self._option_shapes.pop(old_path, None)
-        self._option_rows[path] = item
-        self._option_shapes[path] = shape
+        if previous is not None:
+            self._remove_option(previous[0])
+        self._remove_option(item)
+        self._option_rows[path] = item, shape
         self._option_paths[id(item)] = path
 
-    def register_editor(
+    def set_value_widget(self, item: QTreeWidgetItem, widget: QWidget) -> None:
+        """Replace a value cell and retire its editor registration immediately."""
+        removed = self._editors.pop(id(item), None)
+        had_error = removed is not None and bool(removed.editor.error)
+        self.tree.setItemWidget(item, 2, widget)
+        if had_error:
+            self._publish_errors()
+
+    def install_editor(
         self,
         editor: ParameterValueEditor,
         item: QTreeWidgetItem,
         placement: FieldPlacement,
     ) -> None:
-        dependencies = set(placement.paths)
-        dependencies.update(editor.dependencies)
-        self._editors[id(editor)] = EditorRegistration(
-            editor,
-            item,
-            frozenset(dependencies),
-            placement,
+        key = id(item)
+        previous = self._editors.get(key)
+        changed = previous is None or previous.editor is not editor
+        if changed:
+            self.set_value_widget(item, editor)
+            editor.validationChanged.connect(
+                lambda _message, editor_id=id(editor): self._editor_error(key, editor_id)
+            )
+            item.setSizeHint(2, editor.sizeHint())
+        self._editors[key] = EditorRegistration(
+            editor, item, frozenset((*placement.paths, *editor.dependencies)), placement,
         )
+        if changed and editor.error:
+            self._publish_errors()
 
     def live_editors(self) -> tuple[EditorRegistration, ...]:
-        self.prune()
         return tuple(self._editors.values())
 
     def editors_depending_on(
         self,
         paths: tuple[InputParameterPath, ...],
-        *,
-        exclude_ids: set[int] | None = None,
     ) -> tuple[EditorRegistration, ...]:
         changed = set(paths)
-        excluded = exclude_ids or set()
         return tuple(
-            registration
-            for registration in self.live_editors()
-            if id(registration.editor) not in excluded
-            and registration.dependencies.intersection(changed)
+            registration for registration in self.live_editors()
+            if registration.dependencies.intersection(changed)
         )
 
-    def set_error(self, item: QTreeWidgetItem, label: str, message: str) -> None:
-        before = self.error_messages
-        key = id(item)
-        if message:
-            self._errors[key] = (item, label, message)
-        else:
-            self._errors.pop(key, None)
-        self._publish_errors_if_changed(before)
+    def _editor_error(self, key: int, editor_id: int) -> None:
+        registration = self._editors.get(key)
+        if registration is not None and id(registration.editor) == editor_id:
+            self._publish_errors()
 
     def unregister_subtree(
         self,
@@ -144,67 +133,35 @@ class ExpertTreeRuntime:
         model indexes are still valid; otherwise the view can retain widgets
         associated with detached rows.
         """
-        before = self.error_messages
-        self._unregister_subtree(item, include_root=include_root)
-        self._publish_errors_if_changed(before)
+        if self._unregister_subtree(item, include_root=include_root):
+            self._publish_errors()
 
     def clear(self) -> None:
-        before = self.error_messages
+        had_errors = self.has_errors
         self._option_rows.clear()
-        self._option_shapes.clear()
         self._option_paths.clear()
         self._editors.clear()
-        self._errors.clear()
-        self._publish_errors_if_changed(before)
-
-    def prune(self) -> None:
-        before = self.error_messages
-        live_options = {
-            path: item
-            for path, item in self._option_rows.items()
-            if not sip.isdeleted(item)
-        }
-        self._option_rows = live_options
-        self._option_shapes = {
-            path: self._option_shapes.get(path)
-            for path in live_options
-        }
-        self._option_paths = {id(item): path for path, item in live_options.items()}
-        self._editors = {
-            key: registration
-            for key, registration in self._editors.items()
-            if not sip.isdeleted(registration.editor)
-            and not sip.isdeleted(registration.item)
-            and self.tree.itemWidget(registration.item, 2) is registration.editor
-        }
-        live_editor_items = {id(registration.item) for registration in self._editors.values()}
-        self._errors = {
-            key: (item, label, error)
-            for key, (item, label, error) in self._errors.items()
-            if not sip.isdeleted(item) and key in live_editor_items
-        }
-        self._publish_errors_if_changed(before)
+        self.tree.clear()
+        if had_errors:
+            self._publish_errors()
 
     def _unregister_subtree(
         self,
         item: QTreeWidgetItem,
         *,
         include_root: bool,
-    ) -> None:
+    ) -> bool:
+        removed_error = False
         for index in range(item.childCount()):
-            self._unregister_subtree(item.child(index), include_root=True)
+            removed_error |= self._unregister_subtree(item.child(index), include_root=True)
         if include_root:
-            self._unregister_item(item)
+            removed_error |= self._unregister_item(item)
+        return removed_error
 
-    def _unregister_item(self, item: QTreeWidgetItem) -> None:
-        editor = self.tree.itemWidget(item, 2)
-        if editor is not None:
-            self._editors.pop(id(editor), None)
-        self._errors.pop(id(item), None)
-        path = self._option_paths.pop(id(item), None)
-        if path is not None and self._option_rows.get(path) is item:
-            self._option_rows.pop(path, None)
-            self._option_shapes.pop(path, None)
+    def _unregister_item(self, item: QTreeWidgetItem) -> bool:
+        removed = self._editors.pop(id(item), None)
+        had_error = removed is not None and bool(removed.editor.error)
+        self._remove_option(item)
 
         # QTreeWidget owns widgets installed with setItemWidget().  Remove them
         # while the item's model index is still valid; the renderer detaches
@@ -212,14 +169,13 @@ class ExpertTreeRuntime:
         for column in range(self.tree.columnCount()):
             if self.tree.itemWidget(item, column) is not None:
                 self.tree.removeItemWidget(item, column)
+        return had_error
 
-    def _remove_option(self, path: InputParameterPath, item: QTreeWidgetItem) -> None:
-        if self._option_rows.get(path) is item:
-            self._option_rows.pop(path, None)
-            self._option_shapes.pop(path, None)
-        self._option_paths.pop(id(item), None)
+    def _remove_option(self, item: QTreeWidgetItem) -> None:
+        path = self._option_paths.pop(id(item), None)
+        if path is not None:
+            self._option_rows.pop(path)
 
-    def _publish_errors_if_changed(self, before: tuple[str, ...]) -> None:
-        current = self.error_messages
-        if current != before and self._errors_changed is not None:
-            self._errors_changed(current)
+    def _publish_errors(self) -> None:
+        if self._errors_changed is not None:
+            self._errors_changed(self.error_messages)

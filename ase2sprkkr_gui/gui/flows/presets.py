@@ -110,57 +110,52 @@ def load_preset(
         else {str(task).upper() for task in compatible_tasks}
     )
 
+    required_task = next(iter(allowed)) if allowed and len(allowed) == 1 else None
+
     def apply(candidate):
         candidate.load_preset(
-            name, clear_first=clear_first, store=store,
-            required_task=(next(iter(allowed)) if allowed and len(allowed) == 1 else None),
+            name, clear_first=clear_first, store=store, required_task=required_task,
         )
-        if allowed is not None and candidate.task_name not in allowed:
+        if required_task is None and allowed is not None and candidate.task_name not in allowed:
             raise ValueError(
                 f"Preset selects {candidate.task_name}, expected "
                 + "/".join(sorted(allowed))
             )
 
     try:
-        if clear_first:
-            candidate = session.result()
-            apply(candidate)
-            session.replace_parameters(
-                candidate, text=f"Replace with preset {name}", source_page="preset",
-                preserve_explicit=True,
-            )
-        else:
-            session.mutate(
-                apply, text=f"Merge preset {name}", source_page="preset",
-                preserve_explicit=True,
-            )
+        session.mutate(
+            apply, text=f"{'Replace with' if clear_first else 'Merge'} preset {name}",
+            source_page="preset", reset_dormant=clear_first,
+        )
     except Exception as exc:
         QMessageBox.critical(parent, "Load preset failed", str(exc))
         return False
     return True
 
 
-def save_preset(session: InputParametersSession, parent: QWidget | None) -> bool:
-    """Save explicit values, choosing task scope automatically where needed.
-
-    Qualified names let users force a particular scope, including in shared
-    JXC/DMI schemas where 'jxc' is both an IPD name and a task name.
-    """
+def save_preset(session: InputParametersSession, parent: QWidget | None, *, scope=None) -> bool:
+    """Save explicit values; a fixed management scope permits new names only."""
     store = PresetStore()
-    schema = session.working_parameters.definition_name
-    task = session.working_parameters.task_name
-    name, ok = QInputDialog.getText(
-        parent, "Save as preset",
-        f"Preset name (or input_parameters:{schema}.name"
-        + (f" / task:{task.lower()}.name" if task else "")
-        + "):",
-    )
+    if scope is None:
+        parameters = session.working_parameters
+        schema, task = parameters.definition_name, parameters.task_name
+        prompt = (f"Preset name (or input_parameters:{schema}.name"
+                  + (f" / task:{task.lower()}.name" if task else "") + "):")
+    else:
+        prompt = f"Preset name for {scope}:"
+    name, ok = QInputDialog.getText(parent, "Save as preset", prompt)
     if not ok or not name.strip():
         return False
     name = name.strip()
+    if scope is not None:
+        name = f"{scope}.{name}"
+    parameters = session.result()
     try:
-        session.result().save_preset(name, store=store)
-    except FileExistsError:
+        parameters.save_preset(name, store=store)
+    except FileExistsError as exc:
+        if scope is not None:
+            QMessageBox.warning(parent, "Preset already exists", str(exc))
+            return False
         reply = QMessageBox.question(
             parent, "Replace preset?",
             f"A preset named {name!r} already exists in the selected scope. Replace it?",
@@ -170,7 +165,7 @@ def save_preset(session: InputParametersSession, parent: QWidget | None) -> bool
         if reply != QMessageBox.StandardButton.Yes:
             return False
         try:
-            session.result().save_preset(name, overwrite=True, store=store)
+            parameters.save_preset(name, overwrite=True, store=store)
         except Exception as exc:
             QMessageBox.critical(parent, "Save preset failed", str(exc))
             return False

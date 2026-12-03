@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ase2sprkkr import InputParameters
+from ase2sprkkr.common.warnings import DataValidityError
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -32,10 +33,6 @@ from ase2sprkkr_gui.gui.input_parameters.session import (
 )
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import TaskDialogSpec
 from ase2sprkkr_gui.gui.input_parameters.specs.shared import file_source_page
-from ase2sprkkr_gui.gui.input_parameters.validation import (
-    InputParametersValidationError,
-    validate_setup,
-)
 from ase2sprkkr_gui.gui.widgets.input_parameters.dataset import DatasetEditor
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree import ExpertInputTreeEditor
 from ase2sprkkr_gui.gui.widgets.input_parameters.form import GuidedFormRenderer
@@ -56,9 +53,15 @@ class InputParametersDialog(QDialog):
         file_source_directory=None,
         directory: str | Path | None = None,
         recent_files: RecentFiles | None = None,
+        preset_scope: str | None = None,
+        allow_incomplete: bool = False,
     ) -> None:
         super().__init__(parent)
         self.recent_files = recent_files
+        self._preset_scope = preset_scope
+        self._allow_incomplete = not calculation_mode and (
+            allow_incomplete or isinstance(parameters, InputParametersSession)
+        )
         self.atoms = atoms
         self.directory = directory or file_source_directory
         self._calculation_mode = calculation_mode
@@ -68,7 +71,7 @@ class InputParametersDialog(QDialog):
         else:
             self.session = create_input_parameters_session(parameters, self)
 
-        self.setWindowTitle('Edit Input Parameters')
+        self.setWindowTitle('Create preset' if preset_scope else 'Edit Input Parameters')
         manage_window_geometry(
             self,
             "expert-input",
@@ -135,39 +138,44 @@ class InputParametersDialog(QDialog):
         self.replace_preset_menu.aboutToShow.connect(self._refresh_preset_menus)
         self.merge_preset_menu.aboutToShow.connect(self._refresh_preset_menus)
         self.save_preset_btn = add_button('Save as preset…', self._save_preset)
+        self.save_preset_btn.setVisible(preset_scope is None and not allow_incomplete)
         self._refresh_preset_menus()
         self.edit_input_btn = add_button('Edit input file…', self._edit_input_file)
         file_actions.addStretch(1)
         self.cancel_btn = add_button('Cancel', self.reject, finish=True)
         self.ok_btn = add_button(
-            'Calculate' if calculation_mode else 'OK', self._on_ok, finish=True
+            'Save preset' if preset_scope else 'Calculate' if calculation_mode else 'OK',
+            self._on_ok, finish=True
         )
         self.calculate_button = self.ok_btn if calculation_mode else None
-        self.tree_editor.validationChanged.connect(
-            lambda _invalid: self._update_calculation_availability()
-        )
-        self.session.valueChanged.connect(self._update_calculation_availability)
-        self.session.parametersReplaced.connect(self._update_calculation_availability)
+        if self.file_source_form is None:
+            self.session.parametersReplaced.connect(self._update_calculation_availability)
         self._update_calculation_availability()
 
-    def _update_calculation_availability(self, *_args) -> None:
+    def _setup_error(self) -> str | None:
+        return "\n".join(
+            str(issue) for issue in self.session.working_parameters.validate("setup", report_invalid="ignore")
+            if isinstance(issue, DataValidityError)
+        ) or None
+
+    def _update_calculation_availability(self, *_args) -> str | None:
         if not self._calculation_mode:
             return
         parameters = self.session.working_parameters
-        try:
-            validate_setup(parameters)
-            reason = (
-                self._calculation_unavailable_reason(parameters)
-                if self._calculation_unavailable_reason is not None else None
-            )
-        except (InputParametersValidationError, ValueError) as error:
-            reason = str(error)
         if self.file_source_form is not None and self.file_source_form.errors:
             reason = "Correct the highlighted input values before calculating."
+        else:
+            try:
+                reason = self._setup_error()
+                if not reason and self._calculation_unavailable_reason is not None:
+                    reason = self._calculation_unavailable_reason(parameters)
+            except (ValueError, DataValidityError) as error:
+                reason = str(error)
         self.ok_btn.setEnabled(not reason)
         self.ok_btn.setToolTip(
             reason or "Run a calculation with the current input parameters"
         )
+        return reason
 
     def _load_input(self) -> None:
         if choose_and_load_input_parameters(self.session, self):
@@ -187,11 +195,8 @@ class InputParametersDialog(QDialog):
     def _commit_pending(self) -> bool:
         if self.dataset_editor is not None:
             self.dataset_editor.commit()
-        if self.file_source_form is not None:
-            for view in self.file_source_form.field_views:
-                view.editor.commit()
-            if self.file_source_form.errors:
-                return False
+        if self.file_source_form is not None and not self.file_source_form.commit_pending():
+            return False
         return self.tree_editor.commit_pending()
 
     def _refresh_preset_menus(self) -> None:
@@ -219,15 +224,17 @@ class InputParametersDialog(QDialog):
         self._validation_error.hide()
         if not self._commit_pending():
             return
-        try:
-            validate_setup(self.session.working_parameters)
-        except InputParametersValidationError as error:
-            self._validation_error.setText(str(error))
-            self._validation_error.show()
+        if self._preset_scope is not None:
+            if preset_flows.save_preset(self.session, self, scope=self._preset_scope):
+                self.accept()
             return
-        self._update_calculation_availability()
-        if self._calculation_mode and not self.ok_btn.isEnabled():
-            self._validation_error.setText(self.ok_btn.toolTip())
+        if self._allow_incomplete:
+            self.accept()
+            return
+        reason = (self._update_calculation_availability() if self._calculation_mode
+                  else self._setup_error())
+        if reason:
+            self._validation_error.setText(reason)
             self._validation_error.show()
             return
         self.accept()
@@ -247,42 +254,39 @@ def edit_input_parameters(
     recent_files: RecentFiles | None = None,
 ) -> InputParameters | None:
     """Open the expert editor and return its accepted isolated draft."""
-    session = create_input_parameters_session(params)
     accepted = edit_input_parameters_session(
-        session,
+        params,
         parent=parent,
         show_changed_only=show_changed_only,
         atoms=atoms,
         directory=directory,
         recent_files=recent_files,
+        allow_incomplete=True,
     )
-    if accepted is None:
-        return None
-    return accepted.result()
+    return accepted.result() if accepted is not None else None
 
 
 def edit_input_parameters_session(
-    session: InputParametersSession,
+    parameters: InputParameters | InputParametersSession,
     parent: QWidget | None = None,
     *,
     show_changed_only: bool = False,
     atoms: Any = None,
     directory: str | Path | None = None,
     recent_files: RecentFiles | None = None,
+    allow_incomplete: bool = False,
 ) -> InputParametersSession | None:
-    """Run Expert over an isolated fork and return the fork only on Accept."""
+    """Let Expert create its isolated session and return it only on Accept."""
     dialog = InputParametersDialog(
-        session,
+        parameters,
         parent=parent,
         show_changed_only=show_changed_only,
         atoms=atoms,
         directory=directory,
         recent_files=recent_files,
+        allow_incomplete=allow_incomplete,
     )
-    code = dialog.exec()
-    if code == QDialog.DialogCode.Accepted:
-        return dialog.session
-    return None
+    return dialog.session if dialog.exec() == QDialog.DialogCode.Accepted else None
 
 
 def select_input_parameters(

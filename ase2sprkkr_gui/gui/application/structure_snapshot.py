@@ -48,11 +48,9 @@ def _thaw(value: Any) -> Any:
 class StructureSnapshot:
     """Small ASE-level structure state, deliberately excluding SPR-KKR runtime data.
 
-    A snapshot is kept only when a calculation state has no usable POTFIL version
-    from which its structure can later be reconstructed. It stores geometry and
-    the small pieces of ASE metadata Ase2sprkkr needs to preserve mixed sites and
-    labels; attached ``Potential`` objects, radial data, charges, convergence
-    state, caches and runtime site objects are intentionally absent.
+    A snapshot is kept when native source files cannot reconstruct the state.
+    It stores geometry and ASE metadata, not the cluster's radial data or runtime
+    site objects. An embedded snapshot may retain its in-memory host Potential.
     """
 
     numbers: tuple[int, ...]

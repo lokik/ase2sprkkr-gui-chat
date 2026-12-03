@@ -230,8 +230,7 @@ def test_file_input_prepares_without_workspace_structure(tmp_path, monkeypatch, 
     def prepare(execution):
         request = execution.request
         assert request.directory == str(run_path)
-        assert request.potential is False
-        assert request.structure_id is None
+        assert request.source_versions
         assert request.state_id is None
         assert request.input_parameters.CONTROL.DATASET() == ("CoFe6" if embedded else "Fe")
         files = prepare_files(execution)
@@ -245,9 +244,9 @@ def test_file_input_prepares_without_workspace_structure(tmp_path, monkeypatch, 
         assert saved.CONTROL.ADSI() == ""
         return files
 
-    def select_profile(_parent, *, directory, **_options):
+    def select_profile(_parent, *, directory, input_parameters, **_options):
         assert directory == str(tmp_path)
-        return True, None, None, str(run_path), None, True, False
+        return True, None, input_parameters, str(run_path), None, True, False
 
     monkeypatch.setattr(dialog_type, "exec", configure)
     monkeypatch.setattr(custom_flow.calculation_flow, "_select_profile", select_profile)
@@ -264,7 +263,6 @@ def test_file_input_prepares_without_workspace_structure(tmp_path, monkeypatch, 
     assert controller.atoms is None
     assert controller.input_parameters is None
     assert all(path.read_bytes() == content for path, content in original.items())
-
 
 
 def test_file_input_keeps_working_dialog_until_editor_is_prepared(tmp_path, monkeypatch):
@@ -349,14 +347,47 @@ def test_expert_input_supports_independent_save_and_calculation_reason(tmp_path,
     assert not dialog.ok_btn.isEnabled()
     assert "No structure loaded" in dialog.ok_btn.toolTip()
     assert dialog.save_btn.isEnabled()
+    validated = []
+    validate = InputParameters.validate
+    def observe(parameters, why="save", **kwargs):
+        if why == "setup":
+            validated.append(parameters)
+        return validate(parameters, why, **kwargs)
+    monkeypatch.setattr(InputParameters, "validate", observe)
+    original = dialog.dataset_editor.edit.text()
+    dialog.session.set_value(("CONTROL", "DATASET"), "new-dataset")
+    assert dialog.dataset_editor.edit.text() == "new-dataset"
+    dialog.session.undo_stack.undo()
+    assert dialog.dataset_editor.edit.text() == original
+    assert len(validated) == 2 and validated[-1] is dialog.session.working_parameters
+    validated.clear()
+    monkeypatch.setattr(dialog, "_commit_pending", lambda: True)
+    dialog._on_ok()
+    assert validated == [dialog.session.working_parameters]
+    assert dialog.result() == 0
     from ase2sprkkr_gui.gui.flows import input_parameters as input_flows
     target = tmp_path / "expert_scf.inp"
     monkeypatch.setattr(input_flows.QFileDialog, "getSaveFileName",
                         lambda *_args, **_kwargs: (str(target), ""))
+    saved = []
+    save = expert_input.choose_and_save_input_parameters
+
+    def observe_save(params, parent, **options):
+        saved.append(params)
+        assert parent is dialog
+        return save(params, parent, **options)
+
+    monkeypatch.setattr(expert_input, "choose_and_save_input_parameters", observe_save)
     dialog.save_btn.click()
+    assert len(saved) == 1 and saved[0] is not dialog.session.working_parameters
     assert target.is_file()
     assert dialog.recent_files.paths("input") == (str(target.resolve()),)
     assert dialog.result() == 0
+    incomplete = dialog.session.result()
+    incomplete.ENERGY.SPLITSS.set(True)
+    dialog.session.replace_parameters(incomplete)
+    reason = dialog.ok_btn.toolTip()
+    assert "ENERGY.GRID" in reason and "ENERGY.NE" in reason
     dialog.close()
 
 def test_expert_schema_load_accepts_task_switch_but_guided_restricts_it(
@@ -404,6 +435,3 @@ def test_native_2d_applicability_uses_registered_task_metadata():
     bulk_choices = {row.name: row for row in task_metadata.task_choices(bulk)}
     assert bulk_choices["CHILANDAU"].applicable == "Yes"
     assert bulk_choices["BONDING"].applicable == "No"
-
-
-

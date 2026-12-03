@@ -7,8 +7,7 @@ def keyword_allows_unset(option, value_type):
     if option is None or option._definition.type is not value_type:
         # An optional array is not the same as an optional element of it.
         return False
-    optional = option._definition.is_optional
-    return bool(optional(option) if callable(optional) else optional) and option.default_value is None
+    return option._definition.is_optional_for(option) and option.default_value is None
 
 
 def choice_description(description):

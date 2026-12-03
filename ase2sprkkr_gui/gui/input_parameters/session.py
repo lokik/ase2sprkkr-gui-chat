@@ -40,18 +40,6 @@ class _SessionSnapshot:
     dormant: dict[DormantKey, Any]
 
 
-def _parameters_equal(left: InputParameters, right: InputParameters) -> bool:
-    """Compare effective editable values, excluding derived/generated options."""
-    if left.task_name != right.task_name:
-        return False
-    # Generated getters are deliberately excluded.  The non-generated effective
-    # values are the editable state; generated values are reconstructed by
-    # ase2sprkkr from that state.
-    left_values = left.as_dict(only_changed=False, generated=False, copy=True)
-    right_values = right.as_dict(only_changed=False, generated=False, copy=True)
-    return values_equal(left_values, right_values)
-
-
 def _option_values_equal(value_type: Any, left: Any, right: Any) -> bool:
     """Compare complete option values without feeding occurrence maps to a type.
 
@@ -75,19 +63,16 @@ def _option_values_equal(value_type: Any, left: Any, right: Any) -> bool:
     return bool(result)
 
 
-def _changed_values(before: InputParameters, after: InputParameters) -> dict:
-    """Describe effective edits and changes to explicitly assigned defaults."""
-    changes = {}
-    for mode in (False, "explicit"):
-        left = before.as_dict(only_changed=mode, copy=True) or {}
-        right = after.as_dict(only_changed=mode, copy=True) or {}
-        for section in dict.fromkeys((*left, *right)):
-            old, new = left.get(section, {}), right.get(section, {})
-            for name in dict.fromkeys((*old, *new)):
-                a, b = old.get(name), new.get(name)
-                if not values_equal(a, b):
-                    changes.setdefault((section, name), (a, b))
-    return changes
+def _changed_values(before: InputParameters, after: InputParameters, mode=False):
+    """Yield differences in one projection of the non-generated parameters."""
+    left = before.as_dict(only_changed=mode, copy=True) or {}
+    right = after.as_dict(only_changed=mode, copy=True) or {}
+    for section in dict.fromkeys((*left, *right)):
+        old, new = left.get(section, {}), right.get(section, {})
+        for name in dict.fromkeys((*old, *new)):
+            a, b = old.get(name), new.get(name)
+            if not values_equal(a, b):
+                yield (section, name), (a, b)
 
 
 def _history_value(value: Any) -> str:
@@ -105,6 +90,7 @@ class _ReplaceParametersCommand(QUndoCommand):
         session: "InputParametersSession",
         before: _SessionSnapshot,
         after: _SessionSnapshot,
+        changes: dict,
         *,
         text: str,
         source_page: str | None,
@@ -118,7 +104,7 @@ class _ReplaceParametersCommand(QUndoCommand):
         self.source_page = source_page
         self.path = path
         self.field_index = field_index
-        self.changes = _changed_values(before.parameters, after.parameters)
+        self.changes = changes
         self._first_redo = True
 
     def description(self, *, undo: bool) -> str:
@@ -152,13 +138,13 @@ class _ReplaceParametersCommand(QUndoCommand):
         self._session.historyApplied.emit(paths, self.source_page, indices)
 
     def undo(self) -> None:
-        self._session._install(self._before, self.path, reset=True)
+        self._session._install(self._before, self.changes, reset=True)
         self._notify_navigation()
 
     def redo(self) -> None:
         self._session._install(
             self._after,
-            self.path,
+            self.changes,
             reset=not self._first_redo or self.path is None,
         )
         # QUndoStack.push() calls redo too. Ordinary edits must not navigate.
@@ -170,10 +156,8 @@ class _ReplaceParametersCommand(QUndoCommand):
 class InputParametersSession(QObject):
     """Own an isolated working copy and its undo/redo history."""
 
-    valueChanged = pyqtSignal(object)
-    parametersReplaced = pyqtSignal()
     editApplied = pyqtSignal(object, bool)  # changed paths, discard all drafts
-    modifiedChanged = pyqtSignal(bool)
+    parametersReplaced = pyqtSignal()  # after synchronous editor refresh
     historyApplied = pyqtSignal(object, object, object)
 
     def __init__(
@@ -185,18 +169,14 @@ class InputParametersSession(QObject):
     ) -> None:
         super().__init__(parent)
         self._initial = parameters.copy(copy_values=True)
-        self._working = parameters.copy(copy_values=True)
+        self._snapshot = _SessionSnapshot(self._initial, {})
         self._plugins = tuple(plugins)
-        # Non-serialized field values belong to editing state. Commands retain
-        # them with the parameter snapshot, including across history branches.
-        self._dormant: dict[DormantKey, Any] = {}
-        self._modified = False
         self.undo_stack = QUndoStack(self)
         self.undo_stack.setUndoLimit(100)
 
     @property
     def task_name(self) -> str:
-        return self._working.task_name
+        return self._snapshot.parameters.task_name
 
     @property
     def working_parameters(self) -> InputParameters:
@@ -209,24 +189,26 @@ class InputParametersSession(QObject):
         methods for edits, and :meth:`result` when an independently mutable copy
         is required.
         """
-        return self._working
+        return self._snapshot.parameters
 
     def result(self) -> InputParameters:
         """Return an independently mutable copy of the current parameters."""
-        return self._working.copy(copy_values=True)
+        return self._snapshot.parameters.copy(copy_values=True)
 
     def fork(self, parent: QObject | None = None) -> "InputParametersSession":
         """Create an independent session with the complete current edit state."""
         session = InputParametersSession(
-            self._working,
+            self._snapshot.parameters,
             parent,
             plugins=self._plugins,
         )
-        session._dormant = deepcopy(self._dormant)
+        session._snapshot = _SessionSnapshot(
+            session.working_parameters, deepcopy(self._snapshot.dormant),
+        )
         return session
 
     def option(self, path: InputParameterPath) -> Any:
-        return resolve_option(self._working, path)
+        return resolve_option(self._snapshot.parameters, path)
 
     def value(self, path: InputParameterPath) -> Any:
         """Read the complete option, including global and per-type overrides."""
@@ -242,7 +224,7 @@ class InputParametersSession(QObject):
                 return value[index]
         except (TypeError, IndexError):
             pass
-        return self._dormant.get((path, index))
+        return self._snapshot.dormant.get((path, index))
 
     def history_description(self, *, undo: bool) -> str:
         """Describe the next history command, with old/new values for its tooltip."""
@@ -255,7 +237,7 @@ class InputParametersSession(QObject):
 
     def is_changed(self, path: InputParameterPath) -> bool:
         left = resolve_option(self._initial, path)(all_values=True)
-        current = resolve_option(self._working, path)
+        current = resolve_option(self._snapshot.parameters, path)
         right = current(all_values=True)
         return not _option_values_equal(current._definition.type, right, left)
 
@@ -263,7 +245,11 @@ class InputParametersSession(QObject):
         return {path for path in paths if self.is_changed(path)}
 
     def is_modified(self) -> bool:
-        return not _parameters_equal(self._initial, self._working)
+        """Whether effective calculation values differ; history also tracks explicit assignments."""
+        return self._initial.task_name != self.task_name or not values_equal(
+            self._initial.as_dict(only_changed=False),
+            self._snapshot.parameters.as_dict(only_changed=False),
+        )
 
     def set_value(
         self,
@@ -288,7 +274,7 @@ class InputParametersSession(QObject):
         source_page: str | None = None,
         path: InputParameterPath | None = None,
         field_index: int | None = None,
-        preserve_explicit: bool = False,
+        reset_dormant: bool = False,
     ) -> bool:
         """Apply a compound edit to a copy and record it as one command.
 
@@ -296,16 +282,19 @@ class InputParametersSession(QObject):
         without installing the candidate; an unchanged candidate adds no command.
         Return whether a command was added. Page/path/index identify the field
         to reveal on undo or redo, not a separate store of parameter values.
+        Full replacement starts with empty dormant state and skips edit plugins.
         """
-        candidate = self._working.copy(copy_values=True)
+        candidate = self.result()
         callback(candidate)
-        return self._push(
-            candidate,
-            text=text,
-            source_page=source_page,
-            path=path,
+        dormant = {}
+        if not reset_dormant:
+            dormant = deepcopy(self._snapshot.dormant)
+            for plugin in self._plugins:
+                plugin.apply(self._snapshot.parameters, candidate, dormant)
+        return self._push_snapshot(
+            _SessionSnapshot(candidate, dormant),
+            text=text, source_page=source_page, path=path,
             field_index=field_index,
-            preserve_explicit=preserve_explicit,
         )
 
     def replace_parameters(
@@ -314,33 +303,21 @@ class InputParametersSession(QObject):
         *,
         text: str = "Replace input parameters",
         source_page: str | None = None,
-        preserve_explicit: bool = False,
     ) -> bool:
         """Install same-schema serialized input as one undoable full replacement.
 
         The effective task may change when one schema represents a task family
         (currently BSFEK/BSFKK). Dormant values are session-only editing state and
         therefore do not belong to a newly loaded/reparsed ``InputParameters``
-        object. A full replacement starts with empty dormant state; undo still
-        restores the complete previous snapshot. Use :meth:`replace_from_session`
+        object. A full replacement preserves the input as supplied, without
+        edit plugins or dormant values; undo restores the previous snapshot. Use :meth:`replace_from_session`
         when importing another editing session whose dormant state is intentionally
         part of the transfer.
         """
-        expected = self._working.definition_name
-        actual = parameters.definition_name
-        if actual.casefold() != expected.casefold():
-            raise ValueError(
-                f"Expected {expected.upper()} input-parameter schema, "
-                f"got {actual.upper()}."
-            )
-        candidate = parameters.copy(copy_values=True)
-        return self._push(
-            candidate,
-            text=text,
-            source_page=source_page,
-            path=None,
-            initial_dormant={},
-            preserve_explicit=preserve_explicit,
+        self._check_schema(parameters)
+        return self._push_snapshot(
+            _SessionSnapshot(parameters.copy(copy_values=True), {}),
+            text=text, source_page=source_page, path=None,
         )
 
     def replace_from_session(
@@ -357,78 +334,43 @@ class InputParametersSession(QObject):
         without applying the plugins a second time. The two sessions must share
         one input-parameter schema, while their effective tasks may differ.
         """
-        parameters = session.result()
-        expected = self._working.definition_name
+        self._check_schema(session.working_parameters)
+        return self._push_snapshot(
+            _SessionSnapshot(session.result(), deepcopy(session._snapshot.dormant)),
+            text=text, source_page=source_page, path=None,
+        )
+
+    def _check_schema(self, parameters: InputParameters) -> None:
+        expected = self._snapshot.parameters.definition_name
         actual = parameters.definition_name
         if actual.casefold() != expected.casefold():
             raise ValueError(
                 f"Expected {expected.upper()} input-parameter schema, "
                 f"got {actual.upper()}."
             )
-        return self._push_snapshot(
-            parameters,
-            deepcopy(session._dormant),
-            text=text,
-            source_page=source_page,
-            path=None,
-            preserve_explicit=True,
-        )
-
-    def _push(
-        self,
-        candidate: InputParameters,
-        *,
-        text: str,
-        source_page: str | None,
-        path: InputParameterPath | None,
-        field_index: int | None = None,
-        initial_dormant: dict[DormantKey, Any] | None = None,
-        preserve_explicit: bool = False,
-    ) -> bool:
-        dormant = deepcopy(
-            self._dormant if initial_dormant is None else initial_dormant
-        )
-        for plugin in self._plugins:
-            plugin.apply(self._working, candidate, dormant)
-        return self._push_snapshot(
-            candidate,
-            dormant,
-            text=text,
-            source_page=source_page,
-            path=path,
-            field_index=field_index,
-            preserve_explicit=preserve_explicit,
-        )
 
     def _push_snapshot(
         self,
-        candidate: InputParameters,
-        dormant: dict[DormantKey, Any],
+        snapshot: _SessionSnapshot,
         *,
         text: str,
         source_page: str | None,
         path: InputParameterPath | None,
         field_index: int | None = None,
-        preserve_explicit: bool = False,
     ) -> bool:
-        if (
-            _parameters_equal(candidate, self._working)
-            and values_equal(dormant, self._dormant)
-            # A default assigned explicitly still changes a sparse preset.
-            and (
-                not preserve_explicit or values_equal(
-                    candidate.as_dict(only_changed="explicit"),
-                    self._working.as_dict(only_changed="explicit"),
-                )
-            )
-        ):
+        candidate = snapshot.parameters
+        changes = dict(_changed_values(self._snapshot.parameters, candidate))
+        # A default assigned explicitly is part of every edit's state.
+        for key, values in _changed_values(self._snapshot.parameters, candidate, "explicit"):
+            changes.setdefault(key, values)
+        if (not changes and candidate.task_name == self.task_name
+                and values_equal(snapshot.dormant, self._snapshot.dormant)):
             return False
-        before = _SessionSnapshot(self._working, deepcopy(self._dormant))
-        after = _SessionSnapshot(candidate, deepcopy(dormant))
         command = _ReplaceParametersCommand(
             self,
-            before,
-            after,
+            self._snapshot,
+            snapshot,
+            changes,
             text=text,
             source_page=source_page,
             path=path,
@@ -440,24 +382,16 @@ class InputParametersSession(QObject):
     def _install(
         self,
         snapshot: _SessionSnapshot,
-        path: InputParameterPath | None,
+        changes: Iterable[InputParameterPath],
         *,
         reset: bool = False,
     ) -> None:
         """Install an immutable-by-convention snapshot and notify all editors."""
         # Snapshots placed on the undo stack are never mutated: every user edit
         # starts from a fresh copy. Reusing the snapshot here is therefore safe.
-        changes = tuple(_changed_values(self._working, snapshot.parameters))
-        self._working = snapshot.parameters
-        self._dormant = snapshot.dormant
-        self.editApplied.emit(changes, reset)
-        if path is not None:
-            self.valueChanged.emit(path)
+        self._snapshot = snapshot
+        self.editApplied.emit(tuple(changes), reset)
         self.parametersReplaced.emit()
-        modified = self.is_modified()
-        if modified != self._modified:
-            self._modified = modified
-            self.modifiedChanged.emit(modified)
 
 
 def default_input_parameter_plugins() -> tuple[SessionTransactionPlugin, ...]:

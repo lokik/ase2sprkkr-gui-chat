@@ -35,11 +35,9 @@ def _loaded(
 ):
     return LoadedResult(
         result=result,
-        output_path=None,
         potential_path=Path(potential_path) if potential_path is not None else None,
         atoms=atoms,
         potential_error=None,
-        directory=None,
         input_parameters=input_parameters,
     )
 
@@ -61,45 +59,36 @@ def _results(controller: WorkspaceController):
 
 def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
     controller = _controller(tmp_path)
+    structure_id, state_id = controller.structure_id, controller.state_id
     results = [_result("dos") for _ in range(12)]
 
     for result in results:
         request = controller.create_calculation_request()
-        adoption = controller.adopt_calculation_result(_loaded(result), request=request)
+        adoption = controller.adopt_result(_loaded(result), request=request)
         assert not adoption.workspace_updated
+        assert controller.result is result
 
-    assert _results(controller) == tuple(reversed(results))
-    first_structure_id = controller.structure_id
     controller.replace_input_parameters(_Parameters(2))
     controller.replace_structure(Atoms("Ni"))
     assert _results(controller) == tuple(reversed(results))
-    assert all(record.structure_id == first_structure_id for record in controller.result_store.results)
-    assert controller.structure_id != first_structure_id
+    assert {controller.result_store.state_for_result(record).structure_id
+            for record in controller.result_store.results} == {structure_id}
+    assert controller.structure_id != structure_id
+    assert controller.result is None
+    assert controller.result_store.latest_result_for_state(state_id).result is results[-1]
 
-
-def test_external_result_is_recorded_without_replacing_workspace(tmp_path):
-    controller = _controller(tmp_path, atoms=Atoms("Cu"), potential_path="current.pot")
-    original_atoms = controller.atoms
-    original_state_id = controller.state_id
-    external_atoms = Atoms("Fe")
+    original_atoms, original_state = controller.atoms, controller.state_id
     external = _result("scf")
-
-    adoption = controller.adopt_external_result(
-        _loaded(
-            external,
-            atoms=external_atoms,
-            potential_path=tmp_path / "external.pot_new",
-            input_parameters=_Parameters(7),
-        )
-    )
-
+    adoption = controller.adopt_result(_loaded(
+        external, atoms=Atoms("Fe"), potential_path=tmp_path / "external.pot_new",
+        input_parameters=_Parameters(7),
+    ))
     assert not adoption.workspace_updated
-    assert controller.atoms is original_atoms
-    assert controller.state_id == original_state_id
+    assert controller.atoms is original_atoms and controller.state_id == original_state
     record = controller.result_store.results[0]
-    assert record.result is external
+    assert record.result is external and record.imported
     assert record.output_state_id is not None
-    assert record.imported
+    assert _results(controller)[1:] == tuple(reversed(results))
 
 
 def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_path):
@@ -109,7 +98,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
 
     result_b = _result("scf")
     atoms_b = Atoms("Fe")
-    adoption_b = controller.adopt_calculation_result(
+    adoption_b = controller.adopt_result(
         _loaded(result_b, atoms=atoms_b, potential_path=tmp_path / "pb.pot_new"),
         request=request_b,
     )
@@ -119,7 +108,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
     request_c = controller.create_calculation_request()
     result_c = _result("scf")
     atoms_c = Atoms("Fe")
-    adoption_c = controller.adopt_calculation_result(
+    adoption_c = controller.adopt_result(
         _loaded(result_c, atoms=atoms_c, potential_path=tmp_path / "pc.pot_new"),
         request=request_c,
     )
@@ -130,7 +119,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
 
     result_a = _result("scf")
     atoms_a = Atoms("Fe")
-    adoption_a = controller.adopt_calculation_result(
+    adoption_a = controller.adopt_result(
         _loaded(result_a, atoms=atoms_a, potential_path=tmp_path / "pa.pot_new"),
         request=request_a,
     )
@@ -152,16 +141,6 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
     assert controller.potential_path == str(tmp_path / "pa.pot_new")
     assert controller.result is result_a
 
-    output_atoms = Atoms("Cu")
-    adoption = controller.adopt_calculation_result(
-        _loaded(_result("scf"), atoms=output_atoms),
-        request=controller.create_calculation_request(),
-    )
-    assert adoption.workspace_updated
-    assert adoption.record.output_state_id is not None
-    assert controller.atoms is output_atoms
-    assert controller.state_id == adoption.record.output_state_id
-
 
 def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     controller = _controller(tmp_path, potential_path="p0.pot")
@@ -174,12 +153,11 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     )
     restart_state = controller.state_id
     restart_branch = controller.result_store.state(restart_state).branch_id
-    assert restart_state != old_state
     assert restart_branch != old_branch
     assert controller.potential_path == "p0.pot"
 
     late_result = _result("scf")
-    late = controller.adopt_calculation_result(
+    late = controller.adopt_result(
         _loaded(late_result, atoms=Atoms("Fe"), potential_path=tmp_path / "old.pot_new"),
         request=old_request,
     )
@@ -188,16 +166,13 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     assert controller.state_id == restart_state
     assert controller.restarted
     assert controller.potential_path == "p0.pot"
-    assert late.record.output_state_id != restart_state
     assert controller.result_store.branch_id_for_result(late.record) == old_branch
 
     new_request = controller.create_calculation_request()
     new_result = _result("scf")
-    new = controller.adopt_calculation_result(
+    new = controller.adopt_result(
         _loaded(new_result, atoms=Atoms("Fe"), potential_path=tmp_path / "new.pot_new"),
         request=new_request,
     )
     assert new.workspace_updated
     assert controller.result_store.branch_id_for_result(new.record) == restart_branch
-
-

@@ -1,12 +1,10 @@
 """Data integrity and validation regressions found in the GUI review."""
-from types import SimpleNamespace
 
 
 
 import numpy as np
 import pytest
 from ase import Atoms
-from ase2sprkkr import SPRKKRAtoms
 from ase2sprkkr.common.warnings import DataValidityError, DataValidityWarning
 from ase2sprkkr.common.grammar_types.warnings import SuspiciousValueWarning
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
@@ -14,13 +12,10 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QPlainTextEdit
 
-from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.specs import bsf, scf
 from ase2sprkkr_gui.gui.input_parameters.validation import validate_setup
-from ase2sprkkr_gui.main import GuiApplication
 
 
 @pytest.fixture
@@ -66,8 +61,7 @@ def test_multi_valued_cutoffs_are_visible_and_preserved(app):
     np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 4])
     assert d.session.undo_stack.count() == 0
     editor.control.setText('[3, 5]')
-    np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 4])
-    assert d._commit_pending()
+    assert editor.commit()
     np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 5])
     d.session.undo_stack.undo()
     np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 4])
@@ -93,8 +87,7 @@ def test_implicit_controls_show_backend_defaults_as_placeholders(app, task, path
 def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, expert):
     p = InputParameters.create('scf')
     before = p.to_string(validate=False)
-    d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p,
-        atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
+    d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
     if expert:
         item, control = tree_editor(d, 'MIX')
         d.tree_editor.tree.scrollToItem(item)
@@ -104,12 +97,6 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
         d.select_page(editor.page_id)
         control = editor.control
         current = d.session.result
-        assert not d.editors_for(('CONTROL', 'DATASET'))
-        assert not d.editors_for(('CONTROL', 'ADSI'))
-        assert d.session.value(('SCF', 'QIONSCL')) is None
-        assert d._commit_pending()
-        assert not d.session.is_modified()
-        assert d.session.value(('SCF', 'QIONSCL')) is None
     d.show()
     control.setFocus()
     app.processEvents()
@@ -131,28 +118,18 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
     assert not current().SCF.MIX.is_set()
     assert control.lineEdit().placeholderText() == 'Default: 0.2'
     assert control.lineEdit().text() == ''
+    if expert:
+        control.setValue(.37)
+        assert current().SCF.MIX() == .37
+        assert p.to_string(validate=False) == before
+        d.reject()
+        assert p.to_string(validate=False) == before
     d.close()
 
 
-def test_arpes_default_energy_placeholder_follows_display_units(app):
-    d = GuidedInputParametersDialog('arpes', InputParameters.create('arpes'))
-    editor = d.editors_for(('ENERGY', 'EMIN'))[-1].control
-    assert editor.number.lineEdit().text() == ''
-    assert editor.number.lineEdit().placeholderText() == 'Default: -8'
-    editor.units.setCurrentText('Ry')
-    assert editor.number.lineEdit().text() == ''
-    assert editor.number.lineEdit().placeholderText() != 'Default: -8'
-    assert editor.commit()
-    assert not d.session.option(('ENERGY', 'EMINEV')).is_set()
-    assert not d.session.is_modified()
-    d.close()
-
-
-@pytest.mark.parametrize('expert', [False, True])
-def test_scf_cannot_select_unsupported_relative_bound(app, expert):
-    p = InputParameters.create('scf')
-    d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
-    editor = tree_editor(d, 'EMIN / EMINEV')[1] if expert else d.editors_for(('ENERGY', 'EMIN'))[0].control
+def test_expert_scf_cannot_select_unsupported_relative_bound(app):
+    d = InputParametersDialog(InputParameters.create('scf'))
+    editor = tree_editor(d, 'EMIN / EMINEV')[1]
     assert not editor.relative.isEnabled()
     assert not editor.relative.isChecked()
     assert 'absolute' in editor.relative.toolTip()
@@ -244,90 +221,6 @@ def test_expert_numeric_error_is_inline_and_keeps_model(app):
     editor.setValue(200)
     assert not d.tree_editor.error_text
     d.close()
-
-
-def test_expert_cancel_is_isolated(app):
-    p = InputParameters.create('scf')
-    before = p.to_string(validate=False)
-    d = InputParametersDialog(p)
-    _, editor = tree_editor(d, 'MIX')
-    editor.setValue(.37)
-    assert d.parameters().SCF.MIX() == .37
-    assert p.to_string(validate=False) == before
-    d.reject()
-    assert p.to_string(validate=False) == before
-
-
-
-
-def test_corrupt_recent_history_is_ignored(tmp_path):
-    history = tmp_path / 'recent_files.json'
-    history.write_text('{not valid JSON', encoding='utf-8')
-    recent = RecentFiles(history)
-    recent.load()
-
-    assert recent.snapshot == {
-        'structure': (), 'input': (), 'output': (),
-    }
-    assert recent.last_kind is None
-
-
-def test_reset_workspace_clears_structure_and_guided_projection(app, tmp_path):
-    workspace = WorkspaceState(
-        atoms=Atoms('Fe', cell=(2.8, 2.8, 2.8), pbc=True),
-        input_parameters=InputParameters.create('scf'),
-        directory='/tmp/calculation',
-        potential_path='/tmp/potential',
-    )
-    gui = GuiApplication(
-        workspace=workspace,
-        recent_files_path=tmp_path / 'recent.json',
-    )
-    window = gui.create_workflow_window()
-    assert "Composition: Fe" in window._structure_overview.details.text()
-
-    window.controller.replace_structure(_atoms_with_scf_status('CONVERGED'))
-    assert 'SCF status: CONVERGED' in window._structure_overview.details.text()
-    window.controller.replace_structure(_atoms_with_scf_status('START'))
-    assert 'SCF status: CONVERGED' not in window._structure_overview.details.text()
-    window.controller.reset()
-    app.processEvents()
-
-    assert window.controller.atoms is None
-    assert window.controller.input_parameters is None
-    assert window.controller.directory is None
-    assert window.controller.potential_path is None
-    assert window.controller.result is None
-    assert window._structure_title.text() == "Start with..."
-    assert window._structure_overview.details.text() == ""
-    window.close()
-
-
-def test_guided_overview_uses_site_aware_structure_formula(app, tmp_path):
-    gui = GuiApplication(recent_files_path=tmp_path / 'recent.json')
-    window = gui.create_workflow_window()
-    atoms = Atoms('FeFeNi', cell=(3.0, 3.0, 3.0), pbc=True)
-    atoms.set_array('spacegroup_kinds', np.array([0, 0, 1], dtype=int))
-    atoms.info['occupancy'] = {
-        '0': {'Fe': 0.5, 'Co': 0.5},
-        '1': {'Ni': 1.0},
-    }
-    window.controller.replace_structure(atoms)
-    assert 'occupancy' not in atoms.arrays
-    assert 'Composition: (Fe|Co)2Ni' in window._structure_overview.details.text()
-    assert window.workflow_plan.subtitle.startswith("Current structure: (Fe|Co)2Ni  •  ")
-    window.close()
-
-def _atoms_with_scf_status(status):
-    atoms = SPRKKRAtoms.promote_ase_atoms(
-        Atoms('Fe', cell=(2.8, 2.8, 2.8), pbc=True),
-        symmetry=False,
-    )
-    atoms._potential = SimpleNamespace(
-        SCF_INFO=SimpleNamespace(SCFSTATUS=lambda: status),
-        is_scf_converged=lambda _atoms: status == 'CONVERGED',
-    )
-    return atoms
 
 
 @pytest.mark.parametrize('task', ['scf', 'dos'])

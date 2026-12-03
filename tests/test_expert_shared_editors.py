@@ -206,7 +206,6 @@ def test_modal_scaling_add_and_remove_refreshes_its_rows(application):
     parameters = InputParameters.create('scf')
     modal = ExpertFieldEditorDialog(
         parameters,
-        ('MODE', 'SOC'),
         EXPERT_FIELDS[('MODE', 'SOC')],
     )
     control = modal.editor
@@ -420,7 +419,23 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
     dialog.session.undo_stack.redo()
     application.processEvents()
     assert 2 not in dialog.parameters().MODE.MDIR(all_values=True)
-    assert dialog.tree_editor.option_item(("MODE", "MDIR")).child(1).text(0) == "[3]"
+    item = dialog.tree_editor.option_item(("MODE", "MDIR"))
+    assert item.child(1).text(0) == "[3]"
+    tree.itemWidget(item.child(1), 3).click()
+    application.processEvents()
+    item = dialog.tree_editor.option_item(("MODE", "MDIR"))
+    append = item.child(item.childCount() - 1)
+    assert append.text(0) == "[1]" and append.childCount() == 3
+    components = [tree.itemWidget(append.child(i), 2) for i in range(3)]
+    assert all(isinstance(component, RealEditor) for component in components)
+    assert [component.value() for component in components] == [0., 0., 1.]
+    count = dialog.session.undo_stack.index()
+    components[0].setValue(.25)
+    application.processEvents()
+    np.testing.assert_array_equal(dialog.session.value(("MODE", "MDIR"))[1], [.25, 0., 1.])
+    assert dialog.session.undo_stack.index() == count + 1
+    item = dialog.tree_editor.option_item(("MODE", "MDIR"))
+    assert item.child(item.childCount() - 1).text(0) == "[2]"
     dialog.close()
 
 

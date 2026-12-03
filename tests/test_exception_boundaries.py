@@ -95,7 +95,7 @@ def test_workspace_load_reports_backend_errors_but_not_controller_errors(monkeyp
     else:
         reader, reader_name = workspace_file_flows, "load_result_file"
         loaded = SimpleNamespace(potential_path=None, output_path=None)
-        method, load, path = "adopt_external_result", workspace_file_flows.load_output, tmp_path / "Fe.out"
+        method, load, path = "adopt_result", workspace_file_flows.load_output, tmp_path / "Fe.out"
         message = "Failed to load SPR-KKR output:"
     messages = []
     monkeypatch.setattr(workspace_file_flows.QMessageBox, "critical", lambda _parent, _title, text: messages.append(text))

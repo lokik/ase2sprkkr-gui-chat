@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QCloseEvent, QIcon, QPaintEvent
@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 )
 from kkrunner.projects import Project, ProjectConflictError, ProjectDeleteError, ProjectRepository, ProjectRepositoryError
 
+from ase2sprkkr_gui.gui.misc.background_task import start_future
 from ase2sprkkr_gui.gui.application.window_geometry import manage_window_geometry
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.dialogs.assign_results import AssignResultsDialog
@@ -67,7 +68,6 @@ class ProjectBrowserDialog(QWidget):
         )
         self._repository = repository
         self._persistent_jobs_controller = persistent_jobs_controller
-        self._projects: tuple[Project, ...] = ()
         self._projects_by_id: dict[str, Project] = {}
         self._selected_project_id: str | None = None
         self._active_project_id = active_project_id
@@ -82,14 +82,6 @@ class ProjectBrowserDialog(QWidget):
         self._initial_load_timer.timeout.connect(self._start_initial_load)
         self._initial_load_pending = False
         self._initial_future: Future[tuple[Project, ...]] | None = None
-        self._project_executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="ase2sprkkr_gui-project-browser"
-        )
-        self.destroyed.connect(
-            lambda *_args, pool=self._project_executor: pool.shutdown(
-                wait=False, cancel_futures=True
-            )
-        )
 
         self._repository_signals = _RepositorySignals(self)
         self._repository_signals.initialLoaded.connect(
@@ -133,12 +125,13 @@ class ProjectBrowserDialog(QWidget):
             auto_load_results=True,
             show_project_actions=True,
         )
+        self.jobs.set_visible_refs(())
         self.jobs.backend_notice.setText("Loading saved calculations…")
         self.jobs.backend_notice.show()
         self.jobs.tree.setEnabled(False)
         self.jobs.moveRunsRequested.connect(self._move_selected_runs)
         self.jobs.addResultRequested.connect(self._request_add_result)
-        self.jobs.jobsChanged.connect(self._refresh_project_projection)
+        self.jobs.membershipChanged.connect(self._refresh_project_projection)
 
 
         project_layout.addWidget(self.project_tree, 1)
@@ -285,7 +278,7 @@ class ProjectBrowserDialog(QWidget):
             # A subsequent show/paint will restart the timer.
             self._initial_paint_seen = False
             return
-        future = self._project_executor.submit(self._repository.projects)
+        future = Future()
         self._initial_future = future
         signals = self._repository_signals
 
@@ -297,6 +290,7 @@ class ProjectBrowserDialog(QWidget):
                 pass
 
         future.add_done_callback(notify)
+        start_future(future, self._repository.projects, name="ase2sprkkr_gui-project-browser")
 
     @pyqtSlot(object)
     def _initial_projects_loaded(self, future: Future[tuple[Project, ...]]) -> None:
@@ -314,9 +308,8 @@ class ProjectBrowserDialog(QWidget):
         self.jobs.tree.setEnabled(True)
         try:
             projects = tuple(future.result())
-        except (ProjectRepositoryError, OSError, ValueError) as exc:
+        except BaseException as exc:  # Always settle the loading placeholder.
             error = str(exc)
-            self._projects = ()
             self._projects_by_id = {}
         else:
             error = None
@@ -350,7 +343,6 @@ class ProjectBrowserDialog(QWidget):
             if preserve_on_error:
                 QMessageBox.warning(self, "Project Refresh Failed", str(exc))
                 return
-            self._projects = ()
             self._projects_by_id = {}
             self.project_tree.clear()
             self.project_notice.setText(f"Project repository unavailable: {exc}")
@@ -365,7 +357,6 @@ class ProjectBrowserDialog(QWidget):
         self.set_active_project(self._active_project_id)
 
     def _remember_projects(self, projects: tuple[Project, ...]) -> None:
-        self._projects = projects
         self._projects_by_id = {project.id: project for project in projects}
         if (
             self._active_project_id is not None
@@ -375,23 +366,25 @@ class ProjectBrowserDialog(QWidget):
             self.activeProjectRequested.emit(None)
 
     def _refresh_project_projection(self) -> None:
-        self._populate_project_tree()
-        self._apply_project_selection()
+        members = self._project_members()
+        self._populate_project_tree(members)
+        self._apply_project_selection(members)
         self._refresh_action_availability()
 
-    def _populate_project_tree(self) -> None:
+    def _project_members(self):
+        members = defaultdict(list)
+        for job in self.jobs.all_jobs:
+            project_id = job.project_id if job.project_id in self._projects_by_id else _UNASSIGNED
+            members[project_id].append(job.id)
+        return members
+
+    def _populate_project_tree(self, members) -> None:
         previous = self._selected_project_id
-        available_refs = {job.id for job in self.jobs.all_jobs}
         children: dict[str | None, list[Project]] = defaultdict(list)
-        for project in self._projects:
+        for project in self._projects_by_id.values():
             children[project.parent_id].append(project)
         for siblings in children.values():
             siblings.sort(key=lambda project: project.name.casefold())
-
-        unassigned_refs = {
-            job.id for job in self.jobs.all_jobs
-            if job.project_id not in self._projects_by_id
-        }
 
         self.project_tree.blockSignals(True)
         try:
@@ -400,10 +393,7 @@ class ProjectBrowserDialog(QWidget):
 
             def add_project(project: Project, parent: QTreeWidgetItem | None) -> None:
                 nonlocal selected_item
-                total = sum(
-                    job.project_id == project.id for job in self.jobs.all_jobs
-                )
-                item = QTreeWidgetItem([project.name, str(total)])
+                item = QTreeWidgetItem([project.name, str(len(members.get(project.id, ())))])
                 item.setData(0, _PROJECT_ID_ROLE, project.id)
                 item.setToolTip(0, project.id)
                 if parent is None:
@@ -418,8 +408,8 @@ class ProjectBrowserDialog(QWidget):
             for project in children.get(None, ()):
                 add_project(project, None)
 
-            if unassigned_refs:
-                item = QTreeWidgetItem(["Unassigned", str(len(unassigned_refs))])
+            if _UNASSIGNED in members:
+                item = QTreeWidgetItem(["Unassigned", str(len(members[_UNASSIGNED]))])
                 item.setData(0, _PROJECT_ID_ROLE, _UNASSIGNED)
                 self.project_tree.addTopLevelItem(item)
                 if previous == _UNASSIGNED:
@@ -445,31 +435,13 @@ class ProjectBrowserDialog(QWidget):
     ) -> None:
         value = None if current is None else current.data(0, _PROJECT_ID_ROLE)
         self._selected_project_id = None if value is None else str(value)
-        self._apply_project_selection()
+        self._apply_project_selection(self._project_members())
         self._refresh_action_availability()
 
-    def _apply_project_selection(self) -> None:
-        if self._closed:
-            return
-        project_id = self._selected_project_id
-        if project_id is None:
-            refs = ()
-        elif project_id == _UNASSIGNED:
-            refs = tuple(
-                job.id for job in self.jobs.all_jobs
-                if job.project_id not in self._projects_by_id
-            )
-        else:
-            project = self._projects_by_id.get(project_id)
-            refs = tuple(
-                job.id for job in self.jobs.all_jobs
-                if project is not None and job.project_id == project.id
-            )
-        self.jobs.set_visible_refs(refs)
-        self._persistent_jobs_controller.preload_results(
-            job.id for job in self.jobs.visible_jobs
-        )
-        self.project_notice.hide()
+    def _apply_project_selection(self, members) -> None:
+        if not self._closed:
+            self.jobs.set_visible_refs(members.get(self._selected_project_id, ()))
+            self.project_notice.hide()
 
     def _selected_project(self) -> Project | None:
         project_id = self._selected_project_id
@@ -478,22 +450,21 @@ class ProjectBrowserDialog(QWidget):
         return self._projects_by_id.get(project_id)
 
     def _move_selected_runs(self, job_ids: tuple[str, ...]) -> None:
-        selected = {job.id: job for job in self.jobs.visible_jobs if job.id in job_ids}
-        if not selected:
+        selected_ids = set(job_ids)
+        expected = {job.id: job.project_id for job in self.jobs.visible_jobs if job.id in selected_ids}
+        if not expected:
             return
         dialog = AssignResultsDialog(
-            self._repository, len(selected), self,
+            self._repository, len(expected), self,
             item_description="calculation record(s)", allow_unassigned=True,
         )
         try:
             if dialog.exec() != dialog.DialogCode.Accepted:
                 return
             destination = dialog.project.currentData()
-            expected = {job_id: job.project_id for job_id, job in selected.items()}
             try:
                 self._persistent_jobs_controller.reassign_runs(
-                    self._repository, tuple(selected), destination,
-                    expected_project_ids=expected,
+                    destination, expected_project_ids=expected,
                 )
             except (OSError, RuntimeError, ValueError, KeyError) as exc:
                 QMessageBox.warning(self, "Cannot Move Calculation Records", str(exc))
@@ -501,7 +472,6 @@ class ProjectBrowserDialog(QWidget):
                 return
             self._selected_project_id = _UNASSIGNED if destination is None else destination
         finally:
-            # The dialog can create a project even if reassignment is cancelled.
             self.reload_projects()
 
     def _request_add_result(self) -> None:
@@ -566,7 +536,7 @@ class ProjectBrowserDialog(QWidget):
         project = self._selected_project()
         if project is None:
             return
-        candidates = [item for item in self._projects if item.id != project.id]
+        candidates = [item for item in self._projects_by_id.values() if item.id != project.id]
         labels = ["(root)"] + [
             f"{item.name} [{item.id[:8]}]" for item in candidates
         ]

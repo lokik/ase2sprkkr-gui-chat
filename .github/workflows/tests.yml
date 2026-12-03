@@ -4,6 +4,8 @@ on:
   push:
     branches-ignore:
       - 'chatgpt-**'
+      # Audit branches are tested as PRs against the integration snapshot.
+      - 'audit8-*'
   pull_request:
 
 concurrency:
@@ -48,31 +50,34 @@ jobs:
       - name: Check Python 3.9 source compatibility
         run: python tests/test_python39_compat.py
 
-      # The embedding and editor branches use the native cluster backend,
-      # including its DATASET and ADSI validation and filename escaping.
+      # The development mirror uses the matching unreleased backend snapshot.
       - name: Checkout ASE2SPRKKR
         uses: actions/checkout@v7
         with:
           repository: lokik/ase2sprkkr-chat
-          ref: >-
-            ${{ (github.base_ref == 'cluster' || github.base_ref == 'embedding-host-scf' || github.base_ref == 'editor'
-                || github.head_ref == 'cluster' || github.head_ref == 'embedding-host-scf'
-                || github.head_ref == 'guided-structure-type' || github.head_ref == 'editor'
-                || github.head_ref == 'editor-native-identifiers'
-                || github.ref_name == 'cluster' || github.ref_name == 'embedding-host-scf'
-                || github.ref_name == 'guided-structure-type' || github.ref_name == 'editor'
-                || github.ref_name == 'editor-native-identifiers') && 'cluster' || 'develop' }}
+          # Keep the integration snapshot independent of the GUI branch name.
+          # This is the merged ASE2SPRKKR #345, not its former draft head.
+          ref: ${{ github.repository == 'lokik/ase2sprkkr-gui-chat' && 'ff7f6e8f0f384046335662042e90ead7519c9201' || 'develop' }}
           path: .ci/ase2sprkkr
+
+      - name: Checkout matching KKRunner refactor
+        if: github.repository == 'lokik/ase2sprkkr-gui-chat'
+        uses: actions/checkout@v7
+        with:
+          repository: lokik/kkrunner-chat
+          ref: 01e0be04d1d8d6cf6857bd7eb44f1d601d2ab71d
+          path: .ci/kkrunner
 
       - name: Install package and test dependencies
         run: |
           python -m pip install --upgrade pip
-          # Resolve both local projects in one transaction, using their declared
-          # KKRunner dependency from PyPI. Otherwise
-          # pip may look on PyPI for the not-yet-published backend beta7 when
-          # installing the GUI, despite its local editable installation.
-          # Package identity tests also need setuptools at runtime.
-          python -m pip install -e ./.ci/ase2sprkkr -e . pytest 'setuptools>=61'
+          # Resolve the selected local projects together; the official build
+          # uses the declared KKRunner dependency from PyPI.
+          backend=()
+          if [ -d .ci/kkrunner ]; then
+            backend=(-e ./.ci/kkrunner)
+          fi
+          python -m pip install "${backend[@]}" -e ./.ci/ase2sprkkr -e . pytest 'setuptools>=61'
 
       - name: Run tests
         run: python -m pytest -v --tb=short

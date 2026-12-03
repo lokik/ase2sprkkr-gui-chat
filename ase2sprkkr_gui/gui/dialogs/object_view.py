@@ -15,9 +15,7 @@ from ase2sprkkr.common.repeated_configuration_containers import (
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QFileDialog,
-    QHBoxLayout,
     QMessageBox,
-    QToolButton,
     QTreeWidgetItem,
     QWidget,
 )
@@ -26,7 +24,7 @@ from ase2sprkkr_gui.gui.dialogs._tree_base import _TreeDialogBase
 from ase2sprkkr_gui.gui.application.optional_dependencies import (
     action_extra, install_extra,
 )
-from ase2sprkkr_gui.gui.widgets.result_actions import result_action_icon, result_action_tooltip
+from ase2sprkkr_gui.gui.widgets.result_actions import result_action_buttons
 
 
 class ReadOnlyObjectDialog(_TreeDialogBase):
@@ -145,27 +143,19 @@ class ReadOnlyObjectDialog(_TreeDialogBase):
             return
         try:
             actions = tuple(actions_method())
+            info = str(getattr(value, 'info', '') or '')
         except Exception:
             return
         if not actions:
             return
 
         holder = QWidget(self._tree)
-        layout = QHBoxLayout(holder)
+        layout = result_action_buttons(holder, value, actions,
+                                       lambda v, a: execute_value_action(v, a, self), info=info)
+        holder.setLayout(layout)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
-        for action in actions:
-            button = QToolButton(holder)
-            button.setAutoRaise(True)
-            button.setIcon(result_action_icon(self.style(), action))
-            button.setToolTip(result_action_tooltip(value, action))
-            button.clicked.connect(lambda _checked=False, v=value, a=action: self._execute_action(v, a))
-            layout.addWidget(button)
-        layout.addStretch(1)
         self._tree.setItemWidget(item, 4, holder)
-
-    def _execute_action(self, value: Any, action: str) -> None:
-        execute_value_action(value, action, self)
 
 
 def execute_value_action(
@@ -175,6 +165,11 @@ def execute_value_action(
 
     GUI owns file selection and retains the destination for an optional retry.
     """
+    if action in {"open_unverified", "plot_unverified"} and QMessageBox.question(
+        parent, "Inspect unverified file",
+        "This file may belong to a different calculation. Inspect the current file independently?",
+    ) != QMessageBox.StandardButton.Yes:
+        return
     destination: str | None = None
 
     def invoke() -> None:

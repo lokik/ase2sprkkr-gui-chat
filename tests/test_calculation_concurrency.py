@@ -5,9 +5,9 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 from ase import Atoms
-from ase2sprkkr import SPRKKRAtoms, TaskResult
+from ase2sprkkr import SPRKKRAtoms
 import pytest
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QWidget
 
 from ase2sprkkr_gui.ase.element_assignment import ElementAssignmentDraft
 from ase2sprkkr_gui.gui.application import result_loading as result_loading_module
@@ -40,7 +40,8 @@ class _Cancellation:
         return True
 
 
-def test_confirmed_structure_edit_is_copy_on_write():
+@pytest.mark.parametrize("fails", [False, True])
+def test_structure_edit_is_atomic_copy_on_write(fails):
     atoms = Atoms("Fe")
     controller = WorkspaceController(
         WorkspaceState(atoms=atoms, potential_path="Fe.pot")
@@ -48,13 +49,23 @@ def test_confirmed_structure_edit_is_copy_on_write():
     structures = []
     results = []
     controller.structureChanged.connect(structures.append)
-    controller.resultChanged.connect(results.append)
+    controller.resultViewChanged.connect(results.append)
     generation = controller.structure_generation
 
     def edit(candidate):
         assert candidate is not atoms
         candidate.symbols = "Cu"
+        if fails:
+            raise RuntimeError("edit failed")
         return candidate
+
+    if fails:
+        with pytest.raises(RuntimeError, match="edit failed"):
+            controller.apply_structure_edit(edit, expected_structure_generation=generation)
+        assert controller.atoms is atoms and controller.structure_generation == generation
+        assert atoms.get_chemical_symbols() == ["Fe"]
+        assert controller.potential_path == "Fe.pot" and not structures and not results
+        return
 
     returned = controller.apply_structure_edit(
         edit,
@@ -69,7 +80,7 @@ def test_confirmed_structure_edit_is_copy_on_write():
     assert controller.potential_path is None
     assert controller.structure_generation == generation.next()
     assert structures == [controller.atoms]
-    assert results == []
+    assert results == [None]
 
 
 @pytest.mark.parametrize("promoted", [False, True])
@@ -108,19 +119,17 @@ def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path, promoted)
     assert request.input_parameters is not parameters
     assert request.input_parameters.value == 7
     assert parameters.copy_calls == [True]
-    assert request.structure_id == controller.structure_id
     assert request.state_id == controller.state_id
 
 
-@pytest.mark.parametrize("structure_changed", [False, True])
 def test_backend_preparation_does_not_block_new_workspace_version(
-    monkeypatch, tmp_path, structure_changed
+    monkeypatch, tmp_path
 ):
     preparation_entered = Event()
     release_preparation = Event()
     process_entered = Event()
     release_process = Event()
-    atoms = Atoms("Fe", cell=(1, 1, 1), pbc=True)
+    atoms = Atoms("Fe")
     parameters = _Parameters(1)
     controller = WorkspaceController(
         WorkspaceState(
@@ -130,21 +139,15 @@ def test_backend_preparation_does_not_block_new_workspace_version(
         )
     )
     request = controller.create_calculation_request()
-    draft = ElementAssignmentDraft(atoms)
-    source_generation = controller.structure_generation
     execution = SprkkrExecution(request, _Cancellation())
-    result = TaskResult(None, None, tmp_path, task_name="DOS")
-    loaded = load_result(result, fallback_directory=tmp_path)
-    completed = []
 
     class Runner:
         record = None
         id = "concurrency-test"
 
-        def submit(self):
-            pass
-
-        def wait(self):
+        def run(self, *, validate_inputs=None, on_submitted=None):
+            if on_submitted is not None:
+                on_submitted(self)
             process_entered.set()
             assert release_process.wait(5)
             return object()
@@ -159,38 +162,23 @@ def test_backend_preparation_does_not_block_new_workspace_version(
             return Runner()
 
     monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: loaded)
+    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
 
-    thread = Thread(target=lambda: completed.append(execution.run()))
+    thread = Thread(target=execution.run)
     thread.start()
     assert preparation_entered.wait(5)
 
-    replacement = Atoms("Ni") if structure_changed else atoms
-    if structure_changed:
-        assert controller.replace_structure(replacement) is DocumentChange.APPLIED
-        assert controller.structure_generation == source_generation.next()
-    else:
-        controller.change_directory(str(tmp_path / "next"))
+    replacement = Atoms("Ni")
+    generation = controller.structure_generation
+    assert controller.replace_structure(replacement) is DocumentChange.APPLIED
     assert controller.atoms is replacement
+    assert controller.structure_generation == generation.next()
 
     release_preparation.set()
     assert process_entered.wait(5)
     release_process.set()
     thread.join(5)
     assert not thread.is_alive()
-    assert completed == [loaded]
-    adoption = controller.adopt_calculation_result(loaded, request=request)
-    assert not adoption.workspace_updated
-    assert controller.atoms is replacement
-    assert controller.result_store.results[0].result is result
-    assert controller.result_store.results[0].structure_id == request.structure_id
-    assert controller.directory == str(tmp_path if structure_changed else tmp_path / "next")
-    if structure_changed:
-        assert controller.apply_structure_edit(
-            lambda atoms: draft.apply(atoms),
-            expected_structure_generation=source_generation,
-        ) is DocumentChange.STALE
-        assert controller.atoms is replacement
 
 
 def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
@@ -213,27 +201,46 @@ def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
         execution.run()
 
 
-def test_reset_advances_each_changed_revision_independently():
+@pytest.mark.parametrize("structure_changed", [False, True])
+def test_completed_result_retains_launch_state_and_directory(tmp_path, native_output_result, structure_changed):
+    original = Atoms("Fe", cell=(1, 1, 1), pbc=True)
     controller = WorkspaceController(
         WorkspaceState(
-            atoms=Atoms("Fe"),
+            atoms=original,
             input_parameters=_Parameters(1),
-            directory="run",
-            active_project_id="project",
+            directory=str(tmp_path),
         )
     )
-    structure = controller.structure_generation
-    inputs = controller.input_parameters_generation
-    directory = controller.directory_generation
-    project = controller.active_project_generation
+    source_generation = controller.structure_generation
+    draft = ElementAssignmentDraft(controller.atoms)
+    request = controller.create_calculation_request()
+    replacement = Atoms("Cu")
+    if structure_changed:
+        controller.replace_structure(replacement)
+    else:
+        controller.change_directory(str(tmp_path / "next"))
 
-    controller.reset()
+    output = tmp_path / "Fe.out"
+    output.touch()
+    result = native_output_result(output, "DOS")
+    loaded = load_result(result, fallback_directory=tmp_path)
+    adoption = controller.adopt_result(loaded, request=request)
+    assert not adoption.workspace_updated
+    assert controller.atoms is (replacement if structure_changed else original)
+    assert adoption.record.directory == str(tmp_path)
+    assert controller.result_store.results[0].result is result
+    assert controller.result_store.results[0].input_state_id == request.state_id
+    assert (controller.result_store.state_for_result(adoption.record).structure_id != controller.structure_id) is structure_changed
+    if not structure_changed:
+        assert controller.directory == str(tmp_path / "next")
+        return
 
-    assert controller.structure_generation == structure.next()
-    assert controller.input_parameters_generation == inputs.next()
-    assert controller.directory_generation == directory.next()
-    assert controller.active_project_generation == project
-    assert controller.active_project_id == "project"
+    change = controller.apply_structure_edit(
+        lambda atoms: draft.apply(atoms),
+        expected_structure_generation=source_generation,
+    )
+    assert change is DocumentChange.STALE
+    assert controller.atoms is replacement
 
 
 @pytest.mark.parametrize("structure_changed", [False, True])
@@ -264,12 +271,10 @@ def test_structure_file_load_checks_only_its_own_revision(monkeypatch, tmp_path,
     parent.close()
 
 
-def test_external_result_load_survives_intervening_workspace_change(monkeypatch, tmp_path):
-    result = TaskResult(None, None, tmp_path, task_name="DOS")
-    # External loading now goes through ResultLoader and fingerprints the
-    # output. Supply a real file while replacing only scientific parsing.
+def test_external_result_load_survives_intervening_workspace_change(monkeypatch, tmp_path, native_output_result):
     output_path = tmp_path / "Fe.out"
     output_path.write_text("synthetic output\n")
+    result = native_output_result(output_path, "DOS")
     monkeypatch.setattr(
         result_loading_module.ResultLoader,
         "load_file",
@@ -280,7 +285,7 @@ def test_external_result_load_survives_intervening_workspace_change(monkeypatch,
     loaded_result = load_result_file(output_path)
 
     controller.replace_input_parameters(object())
-    adoption = controller.adopt_external_result(loaded_result)
+    adoption = controller.adopt_result(loaded_result)
 
     assert not adoption.workspace_updated
     assert controller.atoms is original_structure

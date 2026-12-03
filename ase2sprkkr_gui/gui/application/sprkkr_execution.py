@@ -3,15 +3,11 @@ from __future__ import annotations
 
 import logging
 import warnings
-from dataclasses import replace
 from typing import Any, Callable
 
 from ase2sprkkr import SPRKKR
 from kkrunner.backends.contracts import SubmissionNotStarted
-from kkrunner.files import FileManifest
-from kkrunner.runs import MpiNotFoundWarning, Run, RunRecord, RunState
-from kkrunner.projects import ProjectRunManager
-from kkrunner.runs.manager import RunManager
+from kkrunner.runs import MpiNotFoundWarning, RunRecord, RunFileState
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import (
     Cancellation,
@@ -19,7 +15,7 @@ from ase2sprkkr_gui.gui.application.execution_cancellation import (
     wait_for_runner,
 )
 from ase2sprkkr_gui.gui.application.result_loading import (
-    FileBackedInput, LoadedResult, PotentialVersionChanged, load_result,
+    LoadedResult, PotentialVersionChanged, load_result,
 )
 from ase2sprkkr_gui.gui.application.workspace_controller import CalculationRequest
 from ase2sprkkr_gui.gui.input_parameters.dataset import dataset_value
@@ -54,7 +50,6 @@ class SprkkrExecution:
         self._warning = warning or (lambda _text: None)
         self._persistent_job_changed = persistent_job_changed
         self._submitted = submitted
-        self._file_backed_input = None
 
     def file_names(self) -> tuple[str, str, str]:
         """Return input, potential and output filename templates for the request."""
@@ -87,155 +82,105 @@ class SprkkrExecution:
     def _calculator(self) -> SPRKKR:
         return SPRKKR() if self.profile_name is None else SPRKKR(profile=self.profile_name)
 
-    def _project_context(self):
-        if self.project_id is None:
-            if isinstance(self.execution_manager, RunManager) and not isinstance(self.execution_manager, ProjectRunManager):
-                return self.execution_manager
-            return None
-        if self.execution_manager is None:
-            return self.project_id
-        return self.execution_manager.for_project(self.project_id)
-
-    def _create_runner(self, calculator: SPRKKR):
+    def _file_arguments(self, *, prepare_only=False):
         input_file, potential_file, output_file = self.file_names()
-        # The backend Potential.from_atoms factory recognizes embedded Atoms.
-        # Keep the same public atoms= path as periodic calculations.
-        return self._with_mpi_warnings(
-            lambda: calculator.create_run(
-                **self._input_source(potential_file),
-                input_parameters=self.request.input_parameters,
-                directory=self.request.directory,
-                input_file=input_file,
-                output_file=output_file,
-                empty_spheres=False,
-                read_callback=self._output,
-                print_output=False,
-                project=self._project_context(),
-                restart_scf=self.request.restart_scf,
-                clear_cache=self.request.clear_cache,
-                create_subdirs=True,
-            )
-        )
-
-    def prepare_files(self):
-        """Write native input/potential files without submitting a runner."""
-        input_file, potential_file, _output_file = self.file_names()
-        return self._calculator().save_input(
+        return dict(
             **self._input_source(potential_file),
             input_parameters=self.request.input_parameters,
             directory=self.request.directory,
             input_file=input_file,
-            output_file=False,
+            output_file=False if prepare_only else output_file,
             empty_spheres=False,
             restart_scf=self.request.restart_scf,
             create_subdirs=True,
         )
 
-    def _input_source(self, potential_file):
-        if self.request.potential is False:
-            # The parsed atoms establish geometry, but the native POTFIL files
-            # remain authoritative and must never be regenerated from them.
-            return {"potential": False, "atoms": self.request.atoms}
-        if self.request.potential is not None:
-            return {"potential": self.request.potential, "potential_file": potential_file}
-        source = self.request.reusable_potential_version
-        if source is not None and not self.request.restart_scf:
-            # A string without potential_file selects ASE2SPRKKR's existing
-            # POTFIL path: it references the original bytes without rewriting.
-            if not source.available or not source.is_current():
-                raise PotentialVersionChanged(
-                    f"Source potential changed before calculation: {source.path}"
-                )
-            return {"potential": str(source.path)}
-        return {"atoms": self.request.atoms, "potential_file": potential_file}
+    def _create_runner(self, calculator: SPRKKR):
+        return self._with_mpi_warnings(
+            lambda: calculator.create_run(
+                **self._file_arguments(),
+                read_callback=self._output,
+                print_output=False,
+                project=self.project_id,
+                execution_manager=self.execution_manager,
+                clear_cache=self.request.clear_cache,
+            )
+        )
 
-    def _notify_persistent_job_changed(self, runner: Run) -> None:
+    def prepare_files(self):
+        """Write native input/potential files without submitting a runner."""
+        return self._calculator().save_input(
+            **self._file_arguments(prepare_only=True),
+            run_manager=self.execution_manager,
+        )
+
+    def _input_source(self, potential_file):
+        request = self.request
+        if request.source_versions:
+            for path, version in request.source_versions:
+                if not version.available or not version.is_current(path):
+                    raise PotentialVersionChanged(f"Source potential changed before calculation: {path}")
+            return {"potential": False, "atoms": request.atoms}
+        if request.potential is not None:
+            return {"potential": request.potential, "potential_file": potential_file}
+        return {"atoms": request.atoms, "potential_file": potential_file}
+
+    def _notify_persistent_job_changed(self, record: RunRecord | None) -> None:
         callback = self._persistent_job_changed
-        record = runner.record
         if callback is None or record is None:
             return
         # A rejected reservation has an in-memory NEW record, but was never
         # inserted into the store. Do not bind the monitor to that attempt.
-        if record.state == RunState.NEW:
+        if record.file_state == RunFileState.NEW:
             return
         try:
             callback(record)
         except Exception:  # noqa: BLE001 - observer must never fail execution
-            logger.exception("Persistent-job change observer failed for %s", runner.id)
+            logger.exception("Persistent-job change observer failed for %s", record.id)
 
-    def _submit(self, calculator: SPRKKR):
+    def _execute(self, calculator: SPRKKR):
+        validate = self._validate_file_input if self.request.source_versions else None
         runner = self._create_runner(calculator)
         register_runner(self.cancellation, runner)
 
-        try:
-            if (
-                self.request.potential is False
-                or (self.request.potential is None
-                    and self.request.reusable_potential_version is not None
-                    and not self.request.restart_scf)
-            ):
-                self._with_mpi_warnings(lambda: runner.submit(validate_inputs=self._validate_file_input))
+        def submitted(current):
+            record = current.record
+            self._notify_persistent_job_changed(record)
+            if self._submitted is not None:
+                try:
+                    path = record.files.input_path
+                    self._submitted(str(path) if path is not None else None)
+                except Exception:
+                    logger.exception("Submission observer failed")
+            if record is not None and not record.execution.target.is_local:
+                self._status(f"Running on {record.execution.target.host}…")
             else:
-                self._with_mpi_warnings(runner.submit)
+                self._status("Running…")
+
+        try:
+            # The GUI already owns the worker thread. Run must execute here.
+            result = self._with_mpi_warnings(lambda: wait_for_runner(
+                self.cancellation, runner,
+                lambda: runner.run(validate_inputs=validate, on_submitted=submitted),
+            ))
         finally:
-            # Submission is the first point at which ASE2SPRKKR may have written
-            # the RunRecord. The observer receives its identity and reloads
-            # authoritative metadata from the owning store.
-            self._notify_persistent_job_changed(runner)
-        # submit() returned successfully: ASE2SPRKKR has prepared its input
-        # files and handed the calculation to the backend. Result completion
-        # and parsing are unrelated to whether those inputs were saved.
-        if self._submitted is not None:
-            try:
-                # Exact staged input, not an inferred filename template.
-                path = FileManifest.from_spec(runner.spec).input_file
-                self._submitted(str(path) if path is not None else None)
-            except Exception:  # noqa: BLE001 - observers must not fail a launched job
-                logger.exception("Submission observer failed")
-        # A successfully accepted run owns files and a completion observer.
-        # Even cancellation/detachment must wait for that lifecycle to settle.
-        return runner
+            self._notify_persistent_job_changed(runner.record)
+        return runner, result
 
     def _validate_file_input(self, manifest):
         """Verify all reused source bytes against their staged manifest entries."""
-        if self.request.potential is False:
-            source = self.request.file_source
-            if source is None:
-                raise SubmissionNotStarted("File-backed calculation has no validated input source.")
-            expected_versions = source.versions
-        else:
-            source = None
-            version = self.request.reusable_potential_version
-            if version is None or self.request.restart_scf or self.request.potential is not None:
-                raise SubmissionNotStarted("Calculation has no reusable source potential.")
-            expected_versions = (version,)
-
-        for expected in expected_versions:
-            staged = manifest.input_version(expected.path)
-            if staged is None or staged != expected or not expected.is_current():
+        for path, expected in self.request.source_versions:
+            staged = next((entry.version for entry in manifest.input_members
+                           if entry.local_path == str(path)), None)
+            if staged is None or staged != expected or not expected.is_current(path):
                 raise SubmissionNotStarted(
-                    f"Source potential does not match the launch input: {expected.path}"
+                    f"Source potential does not match the launch input: {path}"
                 )
-        if source is not None:
-            self._file_backed_input = FileBackedInput(source.potential.atoms, source.versions)
 
     def run(self) -> LoadedResult:
         """Execute the request and return its loaded result."""
         self._status("Preparing calculation…")
-        runner = self._submit(self._calculator())
-
-        record = runner.record
-        if record is not None and not record.execution.transport.is_local:
-            transport = record.execution.transport
-            self._status(f"Running on {transport.host}…")
-        else:
-            self._status("Running…")
-
-        try:
-            result = wait_for_runner(self.cancellation, runner)
-        finally:
-            # A project runner persists its terminal record while waiting.
-            self._notify_persistent_job_changed(runner)
+        runner, result = self._execute(self._calculator())
 
         self._status("Loading result…")
         loaded = load_result(
@@ -243,7 +188,5 @@ class SprkkrExecution:
             fallback_directory=self.request.directory,
             persistent_ref=runner.id if self.project_id is not None else None,
         )
-        if self._file_backed_input is not None:
-            loaded = replace(loaded, file_backed_input=self._file_backed_input)
         self._status("Finished")
         return loaded
