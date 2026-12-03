@@ -8,7 +8,6 @@ from ase.build import bulk
 from ase2sprkkr import InputParameters
 from kkrunner import ExecutionSpec, Run
 from kkrunner.backends import DirectBackend
-from kkrunner.client import ExecutionClient
 from kkrunner.execution import MpiSpec
 from PyQt6.QtCore import QEventLoop, QTimer
 from PyQt6.QtWidgets import QMessageBox, QWidget
@@ -50,13 +49,13 @@ def test_missing_executable_shows_error_then_reopens_same_run_setup(monkeypatch,
 
     class Calculator:
         def create_run(self, **_kwargs):
-            spec = ExecutionSpec(
+            spec = ExecutionSpec.from_declarations(
                 argv=(sys.executable,) if use_mpi else (str(missing),),
                 mpi_argv=(str(missing),) if use_mpi else None,
                 mpi=MpiSpec(required=True, launcher=(sys.executable,)) if use_mpi else MpiSpec(),
                 directory=str(tmp_path), output_file=str(tmp_path / "output.txt"),
             )
-            runner = ExecutionClient(DirectBackend).create_run(spec, tracked=False)
+            runner = Run.create(spec, backend=DirectBackend, tracked=False)
             launched.append(runner)
             return runner
 
