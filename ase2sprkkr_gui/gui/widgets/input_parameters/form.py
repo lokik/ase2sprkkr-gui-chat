@@ -92,7 +92,6 @@ class GroupView:
     spec: GroupSpec
     widget: QGroupBox
     toggle: QToolButton | None = None
-    note: QLabel | None = None
 
     def apply_presentation(self, context: PresentationContext) -> None:
         if self.spec.visible_when:
@@ -101,8 +100,6 @@ class GroupView:
             (self.widget.setTitle if self.toggle is None else self.toggle.setText)(
                 self.spec.title_when(context)
             )
-        if self.spec.note_when:
-            self.note.setText(self.spec.note_when(context))
 
 
 @dataclass(eq=False)
@@ -155,7 +152,7 @@ class GuidedFormRenderer(QObject):
 
     def _error_entries(self):
         for view in self.field_views:
-            if message := view.editor.error:
+            if view.editor.control.isEnabled() and (message := view.editor.error):
                 yield view.editor.path, view, message
 
     def commit_pending(self) -> bool:
@@ -249,11 +246,10 @@ class GuidedFormRenderer(QObject):
                 column=row % 2 if paired else None,
             )
 
-        if spec.note or spec.note_when:
-            note = QLabel(spec.note or "", fields)
+        if spec.note:
+            note = QLabel(spec.note, fields)
             note.setWordWrap(True)
             grid.addWidget(note, len(spec.fields), 0, 1, 3)
-            group.note = note
             if spec.id:
                 self._group_notes[spec.id] = note
         return group
@@ -391,15 +387,21 @@ class GuidedFormRenderer(QObject):
 
         for view in self.field_views:
             placement = view.placement
-            if placement.visible_when:
-                view.set_visible(bool(placement.visible_when(context)))
-            if placement.enabled_when:
-                enabled = bool(placement.enabled_when(context))
-                reason = (
-                    placement.disabled_reason_when(context)
-                    if not enabled and placement.disabled_reason_when else None
-                )
-                view.set_enabled(enabled, reason)
+            option = self.session.option(placement.path)
+            applicable = option.is_applicable()
+            visible = not placement.visible_when or bool(placement.visible_when(context))
+            if placement.hide_when_inapplicable:
+                visible = visible and bool(applicable)
+            if placement.visible_when or placement.hide_when_inapplicable:
+                view.set_visible(visible)
+            enabled = visible and bool(applicable) and (
+                not placement.enabled_when or bool(placement.enabled_when(context)))
+            reason = None
+            if not applicable:
+                reason = str(applicable)
+            elif not enabled and placement.disabled_reason_when:
+                reason = placement.disabled_reason_when(context)
+            view.set_enabled(enabled, reason)
             if placement.label_when:
                 view.set_label(placement.label_when(context))
             self._update_field_tooltip(view)

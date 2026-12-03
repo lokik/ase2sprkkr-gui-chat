@@ -120,8 +120,8 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
     assert current.ENERGY.EMIN() == 1.
     assert current.ENERGY.EMAX() == 1.
     assert current.TASK.NK1() == current.TASK.NK2() == 60
-    for name in ("KPATH", "NK", "KE"):
-        assert not current.TASK[name].is_set()
+    assert current.TASK.NK() == 250 and not current.TASK.NK.is_applicable()
+    assert not current.TASK["KE"].is_set()
     current.validate(why="set")
     dialog.select_page("output")
     dialog.undo_button.click()
@@ -135,12 +135,13 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
     dialog.session.undo_stack.redo()
     application.processEvents()
     assert bsf_mode(dialog.session.working_parameters) == "KK"
+    dialog.session.set_value(("TASK", "NK1"), 80)
     switch(dialog, "EK")
     current = dialog.session.working_parameters
-    assert current.TASK.KPATH() == "1"
-    for name in ("NK1", "NK2", "K1", "K2"):
-        assert not current.TASK[name].is_set()
-    current.validate(why="set")
+    assert current.TASK.KPATH() == "1" and current.TASK.NK() == 250
+    assert current.TASK.NK1() == 80 and not current.TASK.NK1.is_applicable()
+    switch(dialog, "KK")
+    assert dialog.session.value(("TASK", "NK1")) == 80
     dialog.close()
 
 
@@ -292,20 +293,12 @@ def test_bsf_dependencies_follow_model_and_kkr_choices(application):
     def set_value(section, name, value):
         dialog.session.set_value((section, name), value)
 
-    assert enabled("STRCONST", "ETA") and not enabled("TAU", "CLURAD")
-    set_value("TAU", "KKRMODE", "TB")
-    assert enabled("TAU", "NSHLCLU") and not enabled("STRCONST", "ETA")
-    set_value("TAU", "BZINT", "WEYL")
-    assert enabled("TAU", "NKMIN") and not enabled("TAU", "NKTAB")
-    set_value("TAU", "CLUSTER", True)
-    assert enabled("TAU", "IQCNTR") and not enabled("TAU", "NKMIN")
-    assert not enabled("TAU", "BZINT")
     set_value("CONTROL", "NONMAG", True)
-    assert not enabled("MODE", "MDIR")
-    set_value("MODE", "OP", "LDA+U")
-    assert enabled("MODE", "LOPT") and enabled("MODE", "UEFF")
-    set_value("MODE", "IEREF", -1)
-    assert enabled("MODE", "EREF")
+    assert enabled("MODE", "MDIR")  # Orientation can also rotate the lattice.
+    for method in ("LDA+U", "DMFT"):
+        set_value("MODE", "OP", method)
+        assert enabled("MODE", "LOPT") and enabled("MODE", "UEFF")
+        assert enabled("MODE", "EREF")
     set_value("MODE", "OP", "NONE")
     assert not enabled("MODE", "UEFF") and not enabled("MODE", "EREF")
     dialog.close()

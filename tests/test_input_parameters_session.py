@@ -125,7 +125,11 @@ def test_scf_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structu
     atoms = (semiinfinite_system(bulk("Cu", "sc", a=2.0), (0, 0)) if layered
              else Atoms("Fe", cell=(2.8, 2.8, 12.0), pbc=(True, True, False)))
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"), atoms=atoms)
-    assert bool(dialog.editors_for(("TAU", "NKTAB"))) is not layered
+    nktab = dialog.editors_for(("TAU", "NKTAB"))[-1]
+    assert nktab.isHidden() is layered
+    if layered:
+        dialog.session.set_value(("TAU", "BZINT"), "WEYL")
+        assert not nktab.isHidden() and nktab.control.isEnabled()
     for name in ("NKTAB2D", "NKTAB3D"):
         assert bool(dialog.editors_for(("TAU", name))) is layered
     dialog.close()
@@ -229,16 +233,24 @@ def test_kkr_controls_follow_integration_mode_without_losing_values():
     nkmin, = dialog.editors_for(("TAU", "NKMIN"))
     nktab = dialog.editors_for(("TAU", "NKTAB"))[-1]
     original = nkmin.control.value()
+    history, = dialog.editors_for(("SCF", "ITDEPT"))
+    dialog.session.set_value(("SCF", "ALG"), "TCHEBY")
+    assert not history.control.isEnabled()
+    dialog.session.set_value(("SCF", "ALG"), "ANDERSON")
+    assert history.control.isEnabled()
     bzint.control.setCurrentIndex(bzint.control.findData("WEYL"))
-    assert nkmin.control.isEnabled()
+    assert nkmin.control.isEnabled() and nktab.control.isEnabled()
+    dialog.session.set_value(("TAU", "NKMIN"), original + 20)
     assert not nktab.control.isEnabled()
     cluster, = dialog.editors_for(("TAU", "CLUSTER"))
     cluster.control.setChecked(True)
+    assert nkmin.control.isEnabled() and bzint.control.isEnabled()
+    assert not dialog.editors_for(("TAU", "IQCNTR"))[0].control.isEnabled()
+    bzint.control.setCurrentIndex(bzint.control.findData("CLUSTER"))
     assert not nkmin.control.isEnabled()
     assert dialog.editors_for(("TAU", "IQCNTR"))[0].control.isEnabled()
     dialog.session.undo_stack.undo()
-    assert nkmin.control.isEnabled()
-    assert nkmin.control.value() == original
+    assert nkmin.control.isEnabled() and nkmin.control.value() == original + 20
     dialog.close()
     application.processEvents()
 
@@ -533,47 +545,24 @@ def test_requested_task_provenance_does_not_force_single_site_contour(monkeypatc
     assert list(session.value(("ENERGY", "NE"))) == [32]
 
 
-@pytest.mark.parametrize("task", ["scf", "bsf"])
-def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
+def test_cluster_applicability_and_explanations():
     application = QApplication.instance()
-    dialog = GuidedInputParametersDialog(task, InputParameters.create(_backend_task(task)))
-    note = dialog.group_note("cluster_extent")
-    radius = dialog.editors_for(("TAU", "CLURAD"))[0]
-    centre = dialog.editors_for(("TAU", "IQCNTR"))[0]
-    assert note.isEnabled()
-    assert "Disabled: STANDARD" in note.text()
-    assert '"KKR representation"' in note.text()
-    assert not radius.control.isEnabled() and not centre.control.isEnabled()
-    assert 'Disabled: Choose TB or IMPURITY' in radius.toolTip()
-    assert '"Use cluster mode"' in centre.toolTip()
-    assert not dialog.session.is_modified()
-    assert dialog.session.undo_stack.count() == 0
-
-    dialog.session.set_value(("TAU", "KKRMODE"), "TB")
-    assert dialog.session.undo_stack.count() == 1
-    assert "shells and radius are active" in note.text()
+    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
+    radius, = dialog.editors_for(("TAU", "CLURAD"))
+    centre, = dialog.editors_for(("TAU", "IQCNTR"))
     assert radius.control.isEnabled() and not centre.control.isEnabled()
-    assert "Disabled:" not in radius.toolTip()
-    assert "Disabled:" in centre.control.toolTip()
-
+    dialog.session.set_value(("TAU", "KKRMODE"), "STANDARD")
+    assert not radius.control.isEnabled() and "Requires real-space" in radius.toolTip()
+    eta, = dialog.editors_for(("STRCONST", "ETA"))
+    dialog.session.set_value(("TAU", "KKRMODE"), "TB")
+    assert radius.control.isEnabled() and not eta.control.isEnabled()
     dialog.session.set_value(("TAU", "CLUSTER"), True)
-    assert "Cluster settings are active" in note.text()
+    assert radius.control.isEnabled() and centre.control.isEnabled()
+    dialog.session.set_value(("TAU", "NSHLCLU"), 3)
+    assert not radius.control.isEnabled() and "NSHLCLU takes precedence" in radius.toolTip()
+    dialog.session.set_value(("TAU", "MOL"), True)
+    assert not centre.control.isEnabled() and "MOL automatically selects" in centre.toolTip()
+    dialog.session.undo_stack.undo()
     assert centre.control.isEnabled()
-    assert "Disabled:" not in centre.toolTip()
-    dialog.session.undo_stack.undo()
-    assert "shells and radius are active" in note.text()
-    dialog.session.undo_stack.undo()
-    assert "Disabled: STANDARD" in note.text()
-    assert not radius.control.isEnabled()
-    assert not dialog.session.is_modified()
-    dialog.session.undo_stack.redo()
-    assert "shells and radius are active" in note.text()
-
-    # All three ways to activate cluster controls have the same explanation.
-    for flag, value in (("MOL", True), ("BZINT", "CLUSTER")):
-        dialog.session.set_value(("TAU", flag), value)
-        assert "Cluster settings are active" in note.text()
-        assert centre.control.isEnabled()
-        dialog.session.undo_stack.undo()
     dialog.close()
     application.processEvents()

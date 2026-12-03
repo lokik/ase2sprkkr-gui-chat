@@ -266,6 +266,23 @@ def test_composite_fixed_array_draft_components_are_leaf_editors(application, mo
     dialog.close()
 
 
+def test_expert_applicability_warns_without_disabling_editor(application):
+    dialog = InputParametersDialog(InputParameters.create("SCF"))
+    item = _option(dialog, ("SCF", "ITDEPT"))
+    editor = dialog.tree_editor.tree.itemWidget(item, 2)
+    dialog.session.set_value(("SCF", "ALG"), "TCHEBY")
+    application.processEvents()
+    assert editor.isEnabled() and "Requires Broyden" in item.text(4)
+    assert "Warning:" not in item.text(4)
+    dialog.session.set_value(("SCF", "ITDEPT"), 20)
+    application.processEvents()
+    assert "Warning:" in item.text(4)
+    dialog.session.set_value(("SCF", "ALG"), "ANDERSON")
+    application.processEvents()
+    assert "Warning:" not in item.text(4)
+    dialog.close()
+
+
 def test_expert_flag_is_taken_from_native_option_definition(application):
     parameters = InputParameters.create("SCF")
     assert parameters.TAU.NLOUT._definition.is_expert
