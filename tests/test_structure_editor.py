@@ -95,7 +95,7 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
 
     cluster = _cluster()
     host = Potential.from_atoms(cluster.embedding_host)
-    host.SCF_INFO.SCFSTATUS = "CONVERGED"
+    host.atoms.sprkkr_scf["SCFSTATUS"] = "CONVERGED"
     cluster.embedding_host = host
     dialog = _dialog(cluster)
     monkeypatch.setattr(editor_module.QMessageBox, "question",
@@ -112,7 +112,7 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
     assert dialog._result is None
     assert "sprkkr_embedding" in cluster.arrays
     assert cluster.embedding_host is host
-    assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
+    assert host.atoms.sprkkr_scf["SCFSTATUS"] == "CONVERGED"
     if edit == "before":
         np.testing.assert_allclose(dialog._working_atoms.cell[0, 0], 3.5)
         np.testing.assert_allclose(host.atoms.cell[0, 0], 2.0)
@@ -133,7 +133,7 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
     else:
         assert dialog._result is host.atoms
         assert dialog._result.potential is host
-    assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
+    assert host.atoms.sprkkr_scf["SCFSTATUS"] == "CONVERGED"
     dialog.close()
 
 
