@@ -36,6 +36,8 @@ def test_database_prototypes_preload_and_representative_structures_can_be_create
     assert sum(len(prototype.sites) for prototype in prototypes) == 104
     assert any(prototype.is_rhombohedral_setting for prototype in prototypes)
     assert any(prototype.name.startswith("A1") for prototype in prototypes)
+    assert any("ZrSi2" in prototype.name for prototype in prototypes)
+    assert prototypes[0].name == "Molecular Perovskite x"
     created = set()
     for prototype in prototypes:
         if prototype.name.startswith("C4 "):
