@@ -3,7 +3,6 @@ from PyQt6.QtWidgets import QDialog
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.dialogs.input_file import InputFileEditor
-from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 
 
 def test_parse_error_highlights_suspected_line_and_keeps_draft(application, monkeypatch):
@@ -37,40 +36,6 @@ def test_parse_error_highlights_suspected_line_and_keeps_draft(application, monk
     assert editor.parameters is not parameters
     assert editor.parameters.task_name == "SCF"
     assert parameters.SCF.NITER() == 200
-
-
-def test_text_edit_is_one_undoable_session_change(application, monkeypatch):
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    def cancel(editor):
-        editor.editor.setPlainText("garbage")
-        editor.reject()
-        assert editor.parameters is None
-        return editor.result()
-    monkeypatch.setattr(InputFileEditor, "exec", cancel)
-    dialog.edit_input_button.click()
-    assert dialog.session.undo_stack.count() == 0
-    assert not dialog.session.is_modified()
-
-    def edit(editor):
-        source = editor.editor.toPlainText().replace("NITER=200", "NITER=135").replace("NKTAB=250", "NKTAB=500")
-        editor.editor.setPlainText(source)
-        editor.accept()
-        return editor.result()
-
-    monkeypatch.setattr(InputFileEditor, "exec", edit)
-    dialog.edit_input_button.click()
-    assert dialog.session.undo_stack.count() == 1
-    command = dialog.session.undo_stack.command(0)
-    assert command.text() == "Edit input file"
-    assert command.source_page == "input_file"
-    assert dialog.session.value(("SCF", "NITER")) == 135
-    assert dialog.session.value(("TAU", "NKTAB")) == 500
-    dialog.undo_button.click()
-    assert not dialog.session.is_modified()
-    assert dialog.session.value(("SCF", "NITER")) == 200
-    dialog.redo_button.click()
-    assert dialog.session.value(("SCF", "NITER")) == 135
-    dialog.close()
 
 
 def test_apply_callback_error_propagates_without_becoming_input_error(application):

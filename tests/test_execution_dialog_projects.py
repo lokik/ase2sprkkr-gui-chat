@@ -250,9 +250,25 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
     assert repository.project(project.id).directory is None
     dialog.close()
 
-    dialog = ProfileSelectionDialog(project_repository=repository, directory=directory)
+    from ase2sprkkr import InputParameters
+
+    parameters = InputParameters.create("scf")
+    parameters.CONTROL.DATASET = "original"
+    parameters.CONTROL.ADSI = "SCF"
+    dialog = ProfileSelectionDialog(project_repository=repository, input_parameters=parameters)
     assert not dialog.assign_directory_checkbox.isEnabled()
+    warnings = []
+    with monkeypatch.context() as patch:
+        patch.setattr(profiles_module.QMessageBox, "warning",
+                      lambda _dialog, title, message: warnings.append(title))
+        dialog.accept()
+        assert warnings == ["Calculation Directory Required"]
+        assert dialog.result() == dialog.DialogCode.Rejected
+        patch.setattr(profiles_module.QFileDialog, "getExistingDirectory", lambda *_args: directory)
+        dialog._browse_directory()
+    assert dialog.directory_name() == directory
     dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted
     assert repository.project(project.id).directory is None
     dialog.close()
 

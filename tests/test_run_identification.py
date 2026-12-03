@@ -71,7 +71,7 @@ def test_run_dialog_rejects_unsafe_identifiers(application, monkeypatch, tmp_pat
     ("Železo", "běh"), (".Fe", ""), ("../Fe", "-3"),
     ("Fe_bcc_02", "relaxed"), ("", "SCF"),
 ])
-def test_run_dialog_accepts_native_identifiers(application, tmp_path, dataset, adsi):
+def test_run_dialog_accepts_native_identifiers(application, monkeypatch, tmp_path, dataset, adsi):
     parameters = _Parameters()
     dialog = ProfileSelectionDialog(
         input_parameters=parameters, store=_Profiles(), directory=str(tmp_path),
@@ -82,35 +82,31 @@ def test_run_dialog_accepts_native_identifiers(application, tmp_path, dataset, a
     assert "ADSI" in dialog.adsi_edit.toolTip()
     dialog.dataset_edit.setText(dataset)
     dialog.adsi_edit.setText(adsi)
+    if dataset == "Fe_bcc_02":
+        from ase2sprkkr.common.options import Option
+        from ase2sprkkr.common.warnings import DataValidityError
+        from ase2sprkkr_gui.gui.dialogs import profiles
+
+        original_validate = Option.validate
+        def validate(option, *args, **kwargs):
+            if option.name == "ADSI":
+                raise DataValidityError("Native option validation message")
+            return original_validate(option, *args, **kwargs)
+
+        warnings = []
+        with monkeypatch.context() as patch:
+            patch.setattr(Option, "validate", validate)
+            patch.setattr(profiles.QMessageBox, "warning", lambda *args: warnings.append(args))
+            dialog.accept()
+        assert warnings[0][2] == "Native option validation message"
+        assert dialog.result() == dialog.DialogCode.Rejected
+        assert dialog.input_parameters is parameters
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     assert parameters.CONTROL.DATASET() == "original"
     assert parameters.CONTROL.ADSI() == "SCF"
     assert dialog.input_parameters is not parameters
     assert (dataset_value(dialog.input_parameters), dialog.input_parameters.CONTROL.ADSI() or "") == (dataset or None, adsi)
-
-
-def test_run_dialog_displays_option_validation_error(application, monkeypatch, tmp_path):
-    from ase2sprkkr.common.options import Option
-    from ase2sprkkr.common.warnings import DataValidityError
-    from ase2sprkkr_gui.gui.dialogs import profiles
-
-    original_validate = Option.validate
-
-    def validate(option, *args, **kwargs):
-        if option.name == "ADSI":
-            raise DataValidityError("Native option validation message")
-        return original_validate(option, *args, **kwargs)
-
-    warnings = []
-    monkeypatch.setattr(Option, "validate", validate)
-    monkeypatch.setattr(profiles.QMessageBox, "warning", lambda *args: warnings.append(args))
-    dialog = ProfileSelectionDialog(
-        input_parameters=_Parameters(), store=_Profiles(), directory=str(tmp_path),
-    )
-    dialog.accept()
-    assert warnings[0][2] == "Native option validation message"
-    assert dialog.result() == dialog.DialogCode.Rejected
 
 
 @pytest.mark.parametrize("retry_accepted", [False, True])
@@ -304,34 +300,6 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
     assert messages == ["success" if preparation_succeeds else "failure"]
     assert history.paths("input") == ((str(tmp_path / "dos.inp"),) if preparation_succeeds else ())
 
-
-
-def test_execution_dialog_requires_working_directory_and_can_browse(
-    application, monkeypatch, tmp_path
-):
-    from ase2sprkkr_gui.gui.dialogs import profiles
-
-    dialog = ProfileSelectionDialog(
-        input_parameters=_Parameters(), store=_Profiles()
-    )
-    warnings = []
-    monkeypatch.setattr(
-        profiles.QMessageBox, "warning",
-        lambda _dialog, title, message: warnings.append((title, message)),
-    )
-    dialog.accept()
-    assert warnings and warnings[0][0] == "Calculation Directory Required"
-    assert dialog.result() == dialog.DialogCode.Rejected
-
-    monkeypatch.setattr(
-        profiles.QFileDialog, "getExistingDirectory",
-        lambda *_args: str(tmp_path),
-    )
-    dialog._browse_directory()
-    assert dialog.directory_name() == str(tmp_path)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
 
 
 @pytest.mark.parametrize("named", [False, True])
