@@ -24,6 +24,7 @@ class _Atoms:
             SimpleNamespace(site_type=independent),
         ], dtype=object)
         self.arrays = {"sprkkr_sites_data": sites}
+        self.info = {}
         self._symbols = ["Fe", "Fe", "Fe"]
 
     def __len__(self):
