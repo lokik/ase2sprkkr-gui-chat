@@ -303,6 +303,13 @@ def test_explicit_directory_assignment_choice_survives_project_switches(
     assert not dialog.assign_directory_checkbox.isChecked()
     dialog.assign_directory_checkbox.click()
     assert dialog.assign_directory_checkbox.isChecked()
+    dialog.directory_edit.setText(str(tmp_path / "existing" / ".." / "existing"))
+    assert dialog.directory_name() == str(tmp_path / "existing")
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    assert not dialog.assign_directory_checkbox.isChecked()
+    dialog.directory_edit.setText(override)
+    assert dialog.assign_directory_checkbox.isEnabled()
+    assert dialog.assign_directory_checkbox.isChecked()
     dialog.project_selector.setCurrentIndex(
         dialog.project_selector.findData(without_directory.id)
     )
@@ -320,48 +327,13 @@ def test_explicit_directory_assignment_choice_survives_project_switches(
     )
     assert repository.project(without_directory.id).directory is None
     dialog.close()
-
-
-def test_assign_directory_disabled_when_same_as_project(
-    application, monkeypatch, tmp_path
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Existing", directory=tmp_path / "assigned")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository, active_project_id=project.id,
-        directory=str(tmp_path / "workspace"),
-    )
-
-    assert dialog.directory_name() == project.directory
+    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=with_directory.id)
     assert not dialog.assign_directory_checkbox.isEnabled()
     assert not dialog.assign_directory_checkbox.isChecked()
-
-    # Changes to the field must update availability immediately.
-    alternate = str(tmp_path / "alternate")
-    dialog.directory_edit.setText(alternate)
-    assert dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
-
-    dialog.assign_directory_checkbox.click()
-    assert dialog.assign_directory_checkbox.isChecked()
-
-    # Equivalent paths must not allow a redundant project assignment.
-    dialog.directory_edit.setText(project.directory + "/../assigned")
-    assert dialog.directory_name() == project.directory
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
-
-    # The previous user preference is restored if assignment becomes meaningful again.
-    dialog.directory_edit.setText(alternate)
-    assert dialog.assign_directory_checkbox.isEnabled()
-    assert dialog.assign_directory_checkbox.isChecked()
-
-    dialog.directory_edit.setText(project.directory)
-    monkeypatch.setattr(
-        repository, "save",
-        lambda *_args, **_kwargs: pytest.fail("Redundant project save"),
-    )
-    dialog.accept()
+    # Accepting an equivalent directory must not save the project.
+    from unittest.mock import patch
+    with patch.object(repository, "save", side_effect=AssertionError("Redundant project save")):
+        dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
 

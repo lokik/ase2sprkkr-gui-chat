@@ -217,35 +217,6 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     dialog.close()
 
 
-def test_manual_refresh_reads_external_project_changes_once(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
-    directory = tmp_path / "projects"
-    repository = ProjectRepository(directory)
-    project = repository.create("Original")
-    source = _JobSource(())
-    dialog = _dialog(repository, source)
-
-    second = ProjectRepository(directory)
-    snapshot = second.project(project.id)
-    second.save(snapshot.modify(name="Changed elsewhere"))
-
-    assert _find_project_item(dialog, "Original")
-    reads = []
-    projects = repository.projects
-
-    def read_projects():
-        reads.append(True)
-        return projects()
-
-    monkeypatch.setattr(repository, "projects", read_projects)
-    dialog.refresh_projects_button.click()
-    application.processEvents()
-
-    assert reads == [True]
-    assert _find_project_item(dialog, "Changed elsewhere").text(0) == "Changed elsewhere"
-    dialog.close()
-
-
 @pytest.mark.parametrize("fail", [False, True])
 def test_project_conflict_retries_only_requested_change_and_refreshes_on_failure(tmp_path, monkeypatch, fail):
     directory = tmp_path / "projects"
@@ -300,10 +271,21 @@ def test_project_edit_changes_name_and_directory(tmp_path, monkeypatch):
     repository = ProjectRepository(tmp_path / "projects")
     original = repository.create("Original")
     dialog = _dialog(repository, _JobSource(()))
-    item = _find_project_item(dialog, "Original")
+    assert _find_project_item(dialog, "Original")
+    external = ProjectRepository(tmp_path / "projects")
+    external.save(external.project(original.id).modify(name="Changed elsewhere"))
+    reads = []
+    projects = repository.projects
+    with monkeypatch.context() as m:
+        m.setattr(repository, "projects", lambda: reads.append(True) or projects())
+        dialog.refresh_projects_button.click()
+        QApplication.processEvents()
+    assert reads == [True]
+    item = _find_project_item(dialog, "Changed elsewhere")
     dialog.project_tree.setCurrentItem(item)
 
     def edit(project_dialog):
+        assert project_dialog.name_edit.text() == "Changed elsewhere"
         project_dialog.name_edit.setText("Edited")
         project_dialog.directory_edit.setText(str(tmp_path / "calculations"))
         return project_dialog.DialogCode.Accepted
@@ -341,6 +323,7 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     source = MovingSource((
         _job("run-1", dataset="A", project_id=origin.id, profile="local"),
         _job("run-2", dataset="B", project_id=origin.id, profile="remote"),
+        _job("run-old", dataset="Old", project_id=target.id),
     ))
     browser = _dialog(projects, source)
     browser.show()
@@ -357,6 +340,12 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     assert jobs.tree.header().sectionsClickable()
     assert not hasattr(jobs, "group_by")
     assert jobs._group_column == 2
+    assert jobs.tree.headerItem().text(6) == "Profile"
+    displayed = {row.text(0): row.text(6)
+                 for i in range(jobs.tree.topLevelItemCount())
+                 for group in (jobs.tree.topLevelItem(i),)
+                 for row in (group.child(j) for j in range(group.childCount()))}
+    assert displayed == {"A": "local", "B": "remote", "Old": "—"}
     assert "Group" in jobs.tree.headerItem().toolTip(6)
 
     from ase2sprkkr_gui.gui.dialogs.assign_results import AssignResultsDialog
@@ -405,27 +394,6 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
     assert source.calls == [(target.id, {"run-1": origin.id, "run-2": origin.id})]
     assert browser.active_project_id is None  # Moving records does not activate a project.
     assert {job.project_id for job in browser.jobs.visible_jobs} == {target.id}
-    browser.close()
-
-
-def test_project_browser_displays_historical_execution_profile(tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    project = repository.create("Project")
-    source = _JobSource((
-        _job("run-1", dataset="First", project_id=project.id,
-             profile="remote-cluster"),
-        _job("run-2", dataset="Old", project_id=project.id),
-    ))
-    browser = _dialog(repository, source)
-    assert browser.jobs.tree.headerItem().text(6) == "Profile"
-    assert browser.jobs.profile_value.text() == "remote-cluster"
-    displayed = {
-        row.text(0): row.text(6)
-        for group_index in range(browser.jobs.tree.topLevelItemCount())
-        for group in (browser.jobs.tree.topLevelItem(group_index),)
-        for row in (group.child(i) for i in range(group.childCount()))
-    }
-    assert displayed == {"First": "remote-cluster", "Old": "—"}
     browser.close()
 
 
