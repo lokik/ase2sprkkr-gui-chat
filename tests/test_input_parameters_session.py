@@ -419,18 +419,6 @@ def test_single_site_history_branch_does_not_reuse_future_cache(task):
     flag = ("ENERGY", "SPLITSS")
     ne = ("ENERGY", "NE")
     original = int(session.value(ne)[0])
-    force = ("CONTROL", "FSOHFF")
-    session.set_value(flag, True)
-    session.set_value(force, True)
-    session.set_value(flag, False)
-    assert len(session.value(("ENERGY", "GRID"))) == 2
-    session.set_value(force, False)
-    assert len(session.value(("ENERGY", "GRID"))) == 1
-    assert not session.is_modified()
-    session.undo_stack.undo()
-    assert len(session.value(("ENERGY", "GRID"))) == 2
-    session.undo_stack.redo()
-    session.undo_stack.clear()
     session.set_value(flag, True)
     session.set_value(ne, [original, 87])
     session.set_value(flag, False)
@@ -442,6 +430,15 @@ def test_single_site_history_branch_does_not_reuse_future_cache(task):
     session.set_value(flag, True)
     assert list(session.value(ne)) == [original, original]
     assert not session.undo_stack.canRedo()
+    force = ("CONTROL", "FSOHFF")
+    session.set_value(force, True)
+    session.set_value(flag, False)
+    assert len(session.value(("ENERGY", "GRID"))) == 2
+    session.set_value(force, False)
+    assert len(session.value(("ENERGY", "GRID"))) == 1
+    assert not session.is_modified()
+    session.undo_stack.undo()
+    assert len(session.value(("ENERGY", "GRID"))) == 2
     application.processEvents()
 
 
