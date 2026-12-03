@@ -148,6 +148,9 @@ def test_source_round_trips_through_backend_manifest_and_submission_validation(t
                 if entry.local_path == str(path) else entry for entry in members)))
 
         (tmp_path / "host.pot").write_text("overwritten after staging")
+        from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
+        with pytest.raises(PotentialVersionChanged, match="Source potential changed"):
+            execution.prepare_files()
         with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
             execution._execute(calculator)
         assert launched == [True]
