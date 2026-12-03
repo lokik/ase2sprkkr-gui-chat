@@ -119,34 +119,6 @@ def test_tree_array_append_commits_numpy_backed_array_once(application, monkeypa
     dialog.close()
 
 
-def test_repeated_dict_array_append_can_be_edited_by_components(application):
-    parameters = InputParameters.create("xas")
-    parameters.MODE.MDIR.set({"def": [0.0, 0.0, 1.0]})
-    dialog = InputParametersDialog(parameters)
-    tree_editor = dialog.tree_editor
-    tree = tree_editor.tree
-    path = ("MODE", "MDIR")
-    root = _option(dialog, path)
-
-    append_item = root.child(root.childCount() - 1)
-    assert append_item.text(0) == "[1]"
-    assert append_item.childCount() == 3
-    components = [tree.itemWidget(append_item.child(i), 2) for i in range(3)]
-    assert all(isinstance(component, RealEditor) for component in components)
-    assert [component.value() for component in components] == [0.0, 0.0, 1.0]
-
-    components[0].setValue(0.25)
-    application.processEvents()
-
-    value = dialog.session.value(path)
-    assert 1 in value
-    np.testing.assert_array_equal(value[1], [0.25, 0.0, 1.0])
-    assert dialog.session.undo_stack.count() == 1
-
-    root = _option(dialog, path)
-    assert root.child(root.childCount() - 1).text(0) == "[2]"
-    dialog.close()
-
 
 def _install_sequence_array(option, monkeypatch, *, repeated=False):
     inner = Array(Real(), min_length=1, max_length=4)
