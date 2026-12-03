@@ -78,18 +78,6 @@ def switch(dialog, mode):
     return editor
 
 
-@pytest.mark.parametrize("factory, expected_mode", [(ek_parameters, "EK"), (kk_parameters, "KK")])
-def test_import_preserves_bsf_geometry_and_mode(application, factory, expected_mode):
-    parameters = factory()
-    dialog = GuidedInputParametersDialog("bsf", parameters)
-    assert bsf_mode(dialog.session.working_parameters) == expected_mode
-    np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), parameters.TASK.KA())
-    assert dialog.session.value(("TASK", "KPATH")) is None
-    assert not dialog.session.is_modified()
-    assert dialog._commit_pending()
-    dialog.close()
-
-
 @pytest.mark.parametrize("points", [None, 100001])
 def test_mesh_commit_preserves_imported_count_and_explicitness(application, points):
     parameters = InputParameters.create("bsfek")
@@ -105,6 +93,7 @@ def test_mesh_commit_preserves_imported_count_and_explicitness(application, poin
     assert dialog.session.option(("ENERGY", "NE")).is_set() == (points is not None)
     assert dialog.session.undo_stack.count() == 0
     assert dialog.session.value(("TASK", "KPATH")) == "6"
+    assert bsf_mode(dialog.session.working_parameters) == "EK"
     dialog.close()
 
 
@@ -177,9 +166,15 @@ def test_custom_path_and_plane_origin_editors(application):
     dialog.close()
 
 
-@pytest.mark.parametrize("factory", [ek_parameters, kk_parameters])
-def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, factory, tmp_path):
-    dialog = GuidedInputParametersDialog("bsf", factory())
+@pytest.mark.parametrize("factory, expected_mode", [(ek_parameters, "EK"), (kk_parameters, "KK")])
+def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, factory, expected_mode, tmp_path):
+    parameters = factory()
+    dialog = GuidedInputParametersDialog("bsf", parameters)
+    assert bsf_mode(dialog.session.working_parameters) == expected_mode
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), parameters.TASK.KA())
+    assert dialog.session.value(("TASK", "KPATH")) is None
+    assert not dialog.session.is_modified()
+    assert dialog._commit_pending()
     for mode in ("EK", "KK"):
         switch(dialog, mode)
         result = dialog.session.result()
