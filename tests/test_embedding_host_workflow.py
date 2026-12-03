@@ -31,7 +31,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
             source = original_host.atoms
         else:
             original_host = SPRKKRAtoms.promote_ase_atoms(source).potential
-        original_host.SCF_INFO.SCFSTATUS = host_status
+        original_host.atoms.sprkkr_scf["SCFSTATUS"] = host_status
     elif source_kind == "geometry_cluster":
         draft = EmbeddingDraft(source)
         draft.include([draft.center])
@@ -132,7 +132,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
         assert ConvergeHostScf(restart_scf=True) in [a.command for a in plan.group(WorkflowSection.OTHER).actions]
     if host_status == "ITR":
         assert "may be unreliable" in next(a.description for a in actions if a.command == RunTask("scf"))
-    assert hosts[0].SCF_INFO.SCFSTATUS() == host_status
+    assert hosts[0].atoms.sprkkr_scf["SCFSTATUS"] == host_status
     assert [a.command for a in plan.group(WorkflowSection.CREATE).actions] == [BuildEmbedding()]
     if host_status != "START":
         return
@@ -167,7 +167,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     ) is None
     assert messages and messages[0][0] == "Host SCF Required"
     assert not launched
-    hosts[0].SCF_INFO.SCFSTATUS = "CONVERGED"
+    hosts[0].atoms.sprkkr_scf["SCFSTATUS"] = "CONVERGED"
     assert calculation.configure_and_run_task(
         controller, recent, None,
         "scf", dataset_default_mode="auto",
@@ -177,10 +177,13 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
 
 
 def test_completed_embedded_scf_output_unlocks_post_scf_tasks_when_clupot_still_iterating(
-    tmp_path,
+    tmp_path, monkeypatch,
 ):
     """An SCF OUT reporting convergence overrides native ITERATING in memory."""
+    from ase2sprkkr import ResultLoader
     from ase2sprkkr.outputs.readers.scf import ScfResult
+    from kkrunner.files import FileManifest
+    from kkrunner.files.availability import capture_local_manifest
     from ase2sprkkr_gui.gui.application.result_loading import load_result
     from ase2sprkkr_gui.gui.workflow.model import WorkflowSection, RunTask
     from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
@@ -188,35 +191,41 @@ def test_completed_embedded_scf_output_unlocks_post_scf_tasks_when_clupot_still_
     host = SPRKKRAtoms.promote_ase_atoms(
         bulk("Fe", "bcc", a=2.87, cubic=True)
     ).potential
-    host.SCF_INFO.SCFSTATUS = "CONVERGED"
+    host.atoms.sprkkr_scf["SCFSTATUS"] = "CONVERGED"
     draft = EmbeddingDraft(host)
     draft.include([draft.center])
     cluster = draft.to_atoms()
     native_cluster = cluster.potential
-    native_cluster.SCF_INFO.SCFSTATUS = "ITERATING"
+    cluster.sprkkr_scf["SCFSTATUS"] = "ITERATING"
     assert not cluster.sprkkr_is_scf_converged()
 
     parameters = InputParameters.create("SCF")
     parameters.CONTROL.CLUTYPE = "embedded"
     parameters.CONTROL.POTFIL = "host.pot"
     parameters.CONTROL.POTFIL_CLU = "cluster.pot"
-    result = ScfResult(parameters, None, tmp_path)
+    output = tmp_path / "cluster.out"
+    output.write_text("SCF fixture")
+    result = ScfResult(parameters, None, tmp_path, output_file=output)
+    result.return_code = 0
     result.iterations = [{"converged": lambda: True}]
     # Real dependency paths are required by the GUI provenance check, even
     # when the backend potential parser itself is mocked.
     (tmp_path / "host.pot").write_bytes(b"host fixture")
     (tmp_path / "cluster.pot_new").write_bytes(b"cluster fixture")
-    result.require_current_file = lambda _path: None
-    result._read_potential = lambda _path: native_cluster
+    result.file_manifest = capture_local_manifest(FileManifest.from_declarations(
+        directory=tmp_path, input_files=[tmp_path / "host.pot"],
+        output_file=output, output_files=[tmp_path / "cluster.pot_new"],
+    ))
+    monkeypatch.setattr(ResultLoader, "potential", lambda *args, **kwargs: native_cluster)
 
     loaded = load_result(result, fallback_directory=tmp_path)
     assert loaded.potential_error is None
     assert loaded.atoms is not None
     assert loaded.atoms is not cluster
     assert not cluster.sprkkr_is_scf_converged()
-    assert native_cluster.SCF_INFO.SCFSTATUS() == "ITERATING"
+    assert cluster.sprkkr_scf["SCFSTATUS"] == "ITERATING"
     assert loaded.atoms.sprkkr_is_scf_converged()
-    assert loaded.atoms.info["sprkkr_embedding_scf_status"] == "CONVERGED"
+    assert loaded.atoms.sprkkr_scf["SCFSTATUS"] == "CONVERGED"
     assert loaded.atoms.embedding_host is host
 
     workspace = WorkspaceController(WorkspaceState(atoms=loaded.atoms))
@@ -252,12 +261,12 @@ def test_embedded_iteration_allows_post_scf_without_changing_native_status(
     host = SPRKKRAtoms.promote_ase_atoms(
         bulk("Fe", "bcc", a=2.87, cubic=True)
     ).potential
-    host.SCF_INFO.SCFSTATUS = host_status
+    host.atoms.sprkkr_scf["SCFSTATUS"] = host_status
 
     draft = EmbeddingDraft(host)
     draft.include([draft.center])
     atoms = draft.to_atoms()
-    atoms.potential.SCF_INFO.SCFSTATUS = cluster_status
+    atoms.sprkkr_scf["SCFSTATUS"] = cluster_status
     workspace = WorkspaceController(WorkspaceState(atoms=atoms))
     plan = WorkflowPlanner().for_workspace(workspace)
     actions = plan.group(WorkflowSection.CALCULATE).actions
@@ -271,8 +280,8 @@ def test_embedded_iteration_allows_post_scf_without_changing_native_status(
     if cluster_status == "CONVERGED":
         assert "SCF status: CONVERGED" in plan.subtitle
     assert workspace.scf_status() == cluster_status
-    assert atoms.potential.SCF_INFO.SCFSTATUS() == cluster_status
-    assert host.SCF_INFO.SCFSTATUS() == host_status
+    assert atoms.sprkkr_scf["SCFSTATUS"] == cluster_status
+    assert host.atoms.sprkkr_scf["SCFSTATUS"] == host_status
 
 
 
@@ -317,14 +326,21 @@ def test_host_scf_result_updates_a_cluster_edited_while_host_was_running(monkeyp
     controller.replace_structure(edited)
     expected_positions = edited.positions.copy()
     new_host = Potential.from_atoms(host.atoms.copy())
-    new_host.SCF_INFO.SCFSTATUS = "CONVERGED"
+    new_host.atoms.sprkkr_scf["SCFSTATUS"] = "CONVERGED"
     monkeypatch.setattr(controller, "adopt_result", lambda _loaded: "record")
+    def unexpected_dialog(_parent, title, message):
+        pytest.fail(f"{title}: {message}")
+
+    monkeypatch.setattr(calculation.QMessageBox, "warning", unexpected_dialog)
+    monkeypatch.setattr(calculation.QMessageBox, "information", unexpected_dialog)
     assert captured["on_result_loaded"](
         SimpleNamespace(result=SimpleNamespace(potential=new_host)), request
     ) == "record"
     assert controller.atoms.embedding_host is new_host
     np.testing.assert_allclose(controller.atoms.positions, expected_positions)
     assert not controller.is_scf_converged()
+    assert controller.atoms.sprkkr_scf["SCFSTATUS"] == "START"
+    assert controller.atoms.potential.host is new_host
 
     # The result of an embedded calculation is not a valid replacement host.
     with pytest.raises(TypeError, match="periodic"):
@@ -335,6 +351,7 @@ def test_host_scf_result_updates_a_cluster_edited_while_host_was_running(monkeyp
     third_host = Potential.from_atoms(host.atoms.copy())
     current = controller.atoms.copy()
     current.embedding_host = third_host
+    current._potential = None
     controller.replace_structure(current)
     assert not controller.replace_embedding_host_if_current(host, new_host)
     assert controller.atoms.embedding_host is third_host
