@@ -1,4 +1,5 @@
 """Composition-root and shared GUI-session regressions."""
+import json
 import os
 
 import pytest
@@ -20,8 +21,11 @@ def test_workspace_result_window_routes_to_shared_controller(monkeypatch, tmp_pa
     from kkrunner.runs import RunRecord
     from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json",
+    history = tmp_path / "recent.json"
+    history.write_text(json.dumps({"recent_files": {"structure": ["/tmp/Fe.cif"], "input": [], "output": []}, "last_recent_kind": "structure"}))
+    gui = GuiApplication(recent_files_path=history,
                          settings_path=tmp_path / "settings.json")
+    assert gui.recent_files.paths("structure") == ("/tmp/Fe.cif",)
     result = TaskResult(None, None, tmp_path, task_name="DOS")
     record = SimpleNamespace(result=result, persistent_ref=None)
     opened = []

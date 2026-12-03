@@ -263,15 +263,18 @@ def test_embedded_live_edits_and_host_geometry_are_composed_at_final_apply():
     original = widget.draft.entries[site].displacement.copy()
     original_positions = cluster.positions.copy()
     original_host_cell = cluster.embedding_host.cell.copy()
-    fractions = cluster.embedding_host.get_scaled_positions(wrap=False).copy()
+    from ase2sprkkr.sprkkr.embedding import host_atoms
+    old_host = host_atoms(cluster.embedding_host)
+    fractions = old_host.get_scaled_positions(wrap=False).copy()
     widget.draft.set_occupation([site], {"Fe": 1.0})
     dialog.tabs.setCurrentWidget(dialog._lattice_page)
     assert "HOST POTENTIAL" in dialog.footer_hint.text()
     assert "Host potential" in dialog.lattice_group.title()
     dialog.cell_parameter_spins["a"].setValue(4.0)
     candidate = dialog._candidate()
-    np.testing.assert_allclose(candidate.embedding_host.get_scaled_positions(wrap=False), fractions, atol=1e-8)
-    assert not np.allclose(candidate.embedding_host.positions, cluster.embedding_host.positions)
+    new_host = host_atoms(candidate.embedding_host)
+    np.testing.assert_allclose(new_host.get_scaled_positions(wrap=False), fractions, atol=1e-8)
+    assert not np.allclose(new_host.positions, old_host.positions)
     assert not np.array_equal(candidate.positions, cluster.positions)
     assert candidate is not cluster
     assert candidate.embedding_host is not cluster.embedding_host
