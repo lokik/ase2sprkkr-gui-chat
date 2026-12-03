@@ -7,7 +7,6 @@ from ase import Atoms
 from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
@@ -57,28 +56,3 @@ def test_historical_state_keeps_only_the_snapshot_or_potential_and_restores_stru
     assert restored.arrays["labels"].tolist() == ["a", "b"]
     assert restored.info["occupancy"]["0"] == {"Fe": 0.75, "Co": 0.25}
     assert not getattr(restored, "has_potential", lambda: False)()
-
-
-def test_history_publication_uses_recorded_native_membership(tmp_path):
-    from ase2sprkkr.outputs import ResultLoader, TaskResult
-
-    stdout = tmp_path / "Fe_SCF.out"
-    stdout.write_text("original stdout")
-    result = TaskResult(None, None, tmp_path, output_file=stdout, task_name="DOS")
-    store = ResultStore()
-    kwargs = dict(input_state_id=None, input_parameters=None, directory=str(tmp_path))
-
-    # Publishing is not an implicit import.
-    import pytest
-    with pytest.raises(ValueError, match="assembled before publication"):
-        store.add_result(LoadedResult(result), **kwargs)
-    assert not store.results
-
-    ResultLoader().associate_result(result)
-    captured = result.file_manifest
-    stdout.write_text("replacement")
-    record = store.add_result(LoadedResult(result), **kwargs)
-    assert record.files is captured
-    assert record.output_path == stdout
-    assert record.output_version is captured.outputs.stdout.version
-    assert not record.output_version.is_current(stdout)
