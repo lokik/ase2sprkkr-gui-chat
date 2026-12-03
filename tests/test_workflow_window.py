@@ -180,37 +180,31 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monke
     window.close()
 
 
-def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
+@pytest.mark.parametrize("suffix", [".pot", ".pot_new"])
+def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch, suffix, native_embedded_potentials):
     """Changing a recent position must not rebuild the loaded structure twice."""
     from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
     from ase2sprkkr_gui.gui.workflow.model import WorkflowSection
     history = RecentFiles(tmp_path / "recent.json")
-    old_path, other_path, missing = (tmp_path / name for name in ("old.pot", "other.pot", "deleted.cif"))
-    old_path.touch()
+    host, _ = native_embedded_potentials
+    old_path, other_path, missing = (tmp_path / name for name in ("Fe" + suffix, "other.pot", "deleted.cif"))
+    old_path.write_bytes(host.read_bytes())
     other_path.touch()
     for path in (missing, old_path, other_path):
         history.remember("structure", path)
-    gui, window = _workflow(tmp_path)
+    from ase2sprkkr import InputParameters
+    parameters = InputParameters.for_task("SCF")
+    gui, window = _workflow(tmp_path, workspace=WorkspaceState(input_parameters=parameters))
     assert window.workflow_plan.group(WorkflowSection.LOAD) is not None
     wait_until(lambda: gui.recent_files.paths("structure") == (str(other_path), str(old_path)), timeout=2)
     recent = next(a for a in window.workflow_plan.group(WorkflowSection.LOAD).actions
                   if isinstance(a.command, ContinueRecent))
     assert tuple(item.command.path for item in recent.menu[0].items) == (str(other_path), str(old_path))
 
-    atoms = Atoms("Fe", cell=(3, 3, 3), pbc=True)
-    monkeypatch.setattr(
-        workflow_module.file_flows.Potential, "is_cluster_file",
-        staticmethod(lambda _path: False),
-    )
-
-    def load_candidate(_path, _parent, *, reader, on_loaded):
-        candidate = SimpleNamespace(atoms=atoms)
-        on_loaded(candidate)
-        return candidate
-
-    monkeypatch.setattr(
-        workflow_module.file_flows, "load_structure_candidate", load_candidate,
-    )
+    native_read = workflow_module.file_flows.Potential.from_file
+    reads = []
+    monkeypatch.setattr(workflow_module.file_flows.Potential, "from_file",
+                        lambda value: reads.append(value) or native_read(value))
 
     rendered = []
     for widget in (window._structure_actions, window._actions):
@@ -223,7 +217,16 @@ def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
         monkeypatch.setattr(widget, "set_plan", count)
 
     window._continue_recent("structure", str(old_path))
-    assert gui.controller.atoms is atoms
+    controller = gui.controller
+    assert reads == [old_path.resolve()]
+    assert controller.atoms is not None
+    state = controller.result_store.state(controller.state_id)
+    assert state.potential_version.is_current(old_path)
+    assert state.structure_snapshot is None
+    assert controller.directory == str(tmp_path.resolve())
+    assert controller.potential_path == str(old_path.resolve())
+    assert not controller.has_unsaved_structure
+    assert controller.input_parameters is parameters
     assert gui.recent_files.paths("structure")[0] == str(old_path)
     assert len(rendered) == 2  # One refresh, two action columns.
     gui.controller.resultViewChanged.emit(None)
