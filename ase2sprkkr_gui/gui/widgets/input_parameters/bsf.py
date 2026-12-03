@@ -20,7 +20,6 @@ from ase2sprkkr_gui.gui.input_parameters.bsf import (
     EK,
     KK,
     bsf_mode,
-    select_path,
     set_energy_points,
 )
 from ase2sprkkr_gui.gui.input_parameters.keyword_choices import keyword_items
@@ -192,9 +191,14 @@ class BsfKPathEditor(ParameterValueEditorWidget):
         if self._refreshing:
             return
         value = self.path_combo.currentData()
+        updates = {"KPATH": value}
+        if value is not None:
+            updates.update(KA=None, KE=None)
+        elif not self.binding.value_at(("TASK", "NKDIR")):
+            updates["NKDIR"] = 1
         try:
             self.binding.mutate(
-                lambda parameters: select_path(parameters, value),
+                lambda parameters: parameters.TASK.set(updates),
                 path=self.placement.path,
                 text=(
                     "Select custom K-path"
@@ -210,7 +214,7 @@ class BsfKPathEditor(ParameterValueEditorWidget):
     def refresh(self) -> None:
         self._refreshing = True
         try:
-            value = self.binding.value_at(self.placement.path)
+            value = None if self.binding.value_at(("TASK", "NKDIR")) else self.binding.value_at(self.placement.path)
             self._set_combo_value(value)
             self.path_edit.setEnabled(value is None)
             if value is not None:

@@ -1,11 +1,8 @@
 """SCF guided setup pages and their parameter-driven presentation rules."""
-from dataclasses import replace
-
 from .schema import (
     Choice,
     GroupSpec,
     PageSpec,
-    PresentationContext,
     TaskDialogSpec,
     energy_bound,
     field,
@@ -32,21 +29,15 @@ from .shared import (
     VXC,
     _energy_grid_groups,
     _output_page,
-    beyond_dft_enabled,
     beyond_dft_group,
     cpa_group,
     kkr_groups,
-    magnetic_enabled,
     magnetism_group,
     orientation_group,
     kpoint_fields,
     relativistic_scaling_group,
 )
 
-
-def broyden_enabled(context: PresentationContext) -> bool:
-    """Broyden history settings apply only to the BROYDEN2 mixer."""
-    return context.value("SCF", "ALG") == "BROYDEN2"
 
 
 def build_spec(is_2d: bool) -> TaskDialogSpec:
@@ -81,18 +72,16 @@ def build_spec(is_2d: bool) -> TaskDialogSpec:
                       minimum=0., maximum=10., step=.01),
             ), note="Charges are ordered by atomic type in the potential file, not by site. Leave empty to use defaults."),
             GroupSpec("Initial magnetisation density", (
-                field("SCF", "MSPIN", "Spin moments by atomic type:", "literal", enabled_when=magnetic_enabled),
+                field("SCF", "MSPIN", "Spin moments by atomic type:", "literal"),
             ), note="One value per atomic type, in potential-file order. Leave empty to use defaults."),
         ), INITIAL_COLOR),
         PageSpec("convergence", "SCF convergence", (
             GroupSpec("Stopping criteria", (NITER, TOL)),
             GroupSpec("Potential mixing", (
                 ALG, MIX,
-                replace(ISTBRY, enabled_when=broyden_enabled),
-                replace(ITDEPT, enabled_when=broyden_enabled),
+                ISTBRY, ITDEPT,
                 field("SCF", "MIXOP", "Orbital-potential mixing:", "real",
-                      minimum=.001, maximum=1., step=.01, decimals=4,
-                      enabled_when=beyond_dft_enabled),
+                      minimum=.001, maximum=1., step=.01, decimals=4),
             )),
             GroupSpec("Fermi energy", (
                 field("SCF", "EFGUESS", "Initial Fermi-energy guess:", "energy",

@@ -36,13 +36,8 @@ def ek_mode(context: PresentationContext) -> bool:
     return bsf_mode(context.parameters) == EK
 
 
-def kk_mode(context: PresentationContext) -> bool:
-    return not ek_mode(context)
-
-
 def vectors_visible(context: PresentationContext) -> bool:
-    task = context.parameters["TASK"]
-    return task["KA"]._definition.allowed(task)
+    return bool(context.parameters.TASK["KA"].is_applicable())
 
 
 def vectors_title(context: PresentationContext) -> str:
@@ -92,13 +87,13 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
     bsf_emax = replace(energy_bound("EMAX", "Maximum energy:"), visible_when=ek_mode)
     bsf_ne = main_energy_mesh_field("NE", "BSF mode / energy points:", editor="bsf_mesh")
     bsf_im = field("ENERGY", "ImE", "Imaginary broadening:", "energy", minimum=0.)
-    kpath = field("TASK", "KPATH", "Path:", editor="bsf_kpath", visible_when=ek_mode)
+    kpath = field("TASK", "KPATH", "Path:", editor="bsf_kpath", hide_when_inapplicable=True)
     nk = field("TASK", "NK", "Total points along path:", "integer", maximum=100000,
-               step=10, visible_when=ek_mode)
+               step=10, hide_when_inapplicable=True)
     nk1 = field("TASK", "NK1", "Points along K1:", "integer", maximum=100000,
-                visible_when=kk_mode)
+                hide_when_inapplicable=True)
     nk2 = field("TASK", "NK2", "Points along K2:", "integer", maximum=100000,
-                visible_when=kk_mode)
+                hide_when_inapplicable=True)
     physical, kkr = _bsf_pages(is_2d)
     return TaskDialogSpec("BSF Calculation Setup", (
         PageSpec("quick", "Quick setup", (GroupSpec("Common BSF settings", (
@@ -107,7 +102,7 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
         )),), QUICK_COLOR, quick=True),
         PageSpec("energy", "Mode & energy", _energy_grid_groups(bsf_ne) + (
             GroupSpec("Energy range / fixed energy", (bsf_emin, bsf_emax, bsf_im),
-                      note="The main energy grid defines BSF sampling: NE > 1 gives an E–k path; NE = 1 a k–k map. Switching mode resets its geometry and energy settings; Undo restores them."),
+                      note="The main energy grid defines BSF sampling: NE > 1 gives an E–k path; NE = 1 a k–k map. Switching mode resets vectors and energy range; mesh counts and predefined path selection are retained."),
         ), ENERGY_COLOR),
         PageSpec("path", "K-space geometry", (
             GroupSpec("E–k path", (
@@ -116,12 +111,11 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
             ), id="ek_path", visible_when=ek_mode),
             GroupSpec("Explicit k-vectors", (
                 field("TASK", "KA", "Path segments / plane origin:", editor="bsf_vectors",
-                      related_paths=(("TASK", "KE"),), label_when=vectors_label,
-                      enabled_when=vectors_visible),
+                      related_paths=(("TASK", "KE"),), label_when=vectors_label),
                 field("TASK", "K1", "First spanning vector (2π/a):", "vector",
-                      visible_when=kk_mode), nk1,
+                      hide_when_inapplicable=True), nk1,
                 field("TASK", "K2", "Second spanning vector (2π/a):", "vector",
-                      visible_when=kk_mode), nk2,
+                      hide_when_inapplicable=True), nk2,
             ), id="vectors", visible_when=vectors_visible, title_when=vectors_title),
         ), SPECIAL_COLOR),
         physical,
