@@ -211,6 +211,24 @@ def test_batch_result_import_reuses_versioned_potential_and_invalidates(
     assert a.atoms is not None and a.atoms is b.atoms
     assert seen == [pot.resolve()]
 
+    scf_path = tmp_path / "Fe_SCF.out"
+    scf_path.touch()
+    scf = TaskResult(None, None, tmp_path, output_file=scf_path, task_name="SCF")
+    scf.produces_potential = True
+    scf.files.add_file("converged", pot)
+    cache.associate_result(scf)
+    companions = []
+    def companion(self, result):
+        assert self is cache
+        companions.append(result)
+        return scf
+    monkeypatch.setattr(result_loading.ResultLoader, "companion_scf", companion)
+    companion_loaded = result_loading.load_companion_scf_result(a, cache=cache)
+    assert companion_loaded.stdout.local_path == str(scf_path.resolve())
+    assert companion_loaded.atoms is a.atoms
+    assert companions == [a.result]
+    assert seen == [pot.resolve()]
+
     pot.write_text("changed version, not the same bytes")
     # A new filesystem observation scope is required after an external edit.
     cache.file_operations.invalidate()

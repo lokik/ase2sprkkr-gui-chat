@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 from ase import Atoms
+from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application import historical_state
 from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
@@ -14,7 +15,8 @@ from gui_test_support import Parameters as _Parameters, workspace_controller as 
 
 
 def _calculation_result(atoms, potential):
-    return LoadedResult(task_result("SCF", produces_potential=True), atoms=atoms, potential_path=potential)
+    return LoadedResult(task_result("SCF", produces_potential=True), atoms=atoms, potential_path=potential,
+                        parsed_potential_version=FileVersion.capture(potential))
 
 
 def test_file_backed_result_restoration_and_failed_submission_keep_structure_clean(tmp_path, monkeypatch):
@@ -35,7 +37,7 @@ def test_file_backed_result_restoration_and_failed_submission_keep_structure_cle
     controller.replace_structure(Atoms("Cu"))
     assert controller.has_unsaved_structure
     monkeypatch.setattr(
-        historical_state, "load_potential_version", lambda _version: Atoms("Fe")
+        historical_state, "load_potential_version", lambda path, version, **kwargs: Atoms("Fe")
     )
 
     controller.use_result_state(adoption.record.id)

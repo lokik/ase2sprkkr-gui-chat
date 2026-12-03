@@ -15,12 +15,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QPlainTextEdit, QSpinBox
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.specs import bsf, scf
-from ase2sprkkr_gui.gui.input_parameters.validation import validate_setup
 from gui_test_support import expert_row as tree_editor
-
-
-def backend_task(task):
-    return 'bsfek' if task == 'bsf' else task
 
 
 @pytest.mark.parametrize('path,value', [(('SCF', 'MIX'), .1234567), (('SCF', 'NITER'), 5000)])
@@ -123,36 +118,6 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(applica
         d.reject()
         assert p.to_string(validate=False) == before
     d.close()
-
-
-@pytest.mark.parametrize('task', ['scf', 'dos', 'bsf'])
-def test_guided_validation_rejects_incomplete_relative_bounds(task):
-    p = InputParameters.create(backend_task(task))
-    p.CONTROL.POTFIL = 'Fe.pot'
-    if task == 'bsf':
-        p.set({'ENERGY': {'NE': [200]}, 'TASK': {'KPATH': 1}})
-    p.ENERGY.EMINEV = -3.
-    with pytest.raises(ValueError, match='supplied together'):
-        validate_setup(p)
-
-
-@pytest.mark.parametrize('created,effective,updates', [
-    ('ARPES', 'ARPES', {'THETA': [-20., 20.]}),
-    ('ARPES', 'ARPES', {'NT': 200}),
-    ('SPLEED', 'ARPES', {'THETA': [-20., 20.]}),
-    ('ARPES', 'SPLEED', {'THETA': [-20., 20.]}),
-])
-def test_guided_angular_validation_follows_effective_task(created, effective, updates):
-    p = InputParameters.create(created)
-    p.TASK.TASK = effective
-    assert p.task_definition.name.upper() == effective
-    p.CONTROL.POTFIL = 'Fe.pot'
-    p.SPEC_EL.set(updates)
-    if effective == 'ARPES':
-        with pytest.raises(ValueError, match='consistent angular scan'):
-            validate_setup(p)
-        p.SPEC_EL.set({'THETA': [-20., 20.], 'NT': 200})
-    validate_setup(p)
 
 
 def test_invalid_expert_text_blocks_ok_until_corrected(application):

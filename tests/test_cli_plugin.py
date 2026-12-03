@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import importlib
 import pkgutil
-import subprocess
 import sys
 from types import ModuleType
 
@@ -24,19 +23,6 @@ def test_gui_command_is_discoverable():
     command.parser(command_parser)
     assert command_parser.parse_args([]) == argparse.Namespace(
         file=None, open_last=False, structure=None, input=None, output=None, job=None
-    )
-
-
-def test_importing_gui_command_does_not_load_qt():
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; import ase2sprkkr_gui.cli.gui; "
-            "assert 'ase2sprkkr_gui.main' not in sys.modules; "
-            "assert 'PyQt6' not in sys.modules",
-        ],
-        check=True,
     )
 
 

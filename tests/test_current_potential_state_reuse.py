@@ -3,83 +3,64 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 
+import pytest
 from ase import Atoms
 
-from gui_test_support import display_result as _result, result_widget, set_result_store, add_result
+from gui_test_support import display_result as _result, result_widget, add_result
 
-from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
+from ase2sprkkr_gui.gui.application.result_loading import LoadedResult, PotentialVersionChanged
 from ase2sprkkr_gui.gui.application import result_loading
 from kkrunner.files import FileVersion
-from ase2sprkkr_gui.gui.application.result_presentation import (
-    present_result_record,
-    present_result_tree,
-)
+from ase2sprkkr_gui.gui.presenters.result_actions import ResultActionsPresenter
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
-
-
-def _make_two_scf_versions(controller, potential, tmp_path):
-    store = controller.result_store
-    structure_id = controller.structure_id
-    initial_state_id = controller.state_id
-    assert structure_id is not None
-    assert initial_state_id is not None
-
-    parent = initial_state_id
-    results = []
-    for contents in ("version one", "version two is deliberately longer"):
-        potential.write_text(contents, encoding="utf-8")
-        record = add_result(store, LoadedResult(
-            _result("scf"), atoms=Atoms("Fe"), potential_path=potential,
-            parsed_potential_version=FileVersion.capture(potential),
-        ), parent, directory=str(tmp_path))
-        assert record.output_state_id is not None
-        parent = record.output_state_id
-        results.append(record)
-    return tuple(results)
 
 
 def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     potential = tmp_path / "Fe.pot"
     controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    scf1, scf2 = _make_two_scf_versions(controller, potential, tmp_path)
     store = controller.result_store
+    initial = controller.state_id
 
+    def add_scf(contents, parent):
+        potential.write_text(contents, encoding="utf-8")
+        return add_result(store, LoadedResult(
+            _result("scf"), atoms=Atoms("Fe"), potential_path=potential,
+            parsed_potential_version=FileVersion.capture(potential),
+        ), parent, directory=str(tmp_path))
+
+    scf1 = add_scf("version one", initial)
+    version1 = FileVersion.capture(potential)
+    widget = result_widget()
+    presenter = ResultActionsPresenter(controller, widget)
+    presenter.select_result(scf1.id)
+    intents = []
+    presenter.useStateRequested.connect(lambda *args: intents.append(args))
+    assert widget._use_state_button.toolTip() == "Use this potential"
+
+    scf2 = add_scf("version two is deliberately longer", scf1.output_state_id)
     scf2_state = store.state(scf2.output_state_id)
     version2 = FileVersion.capture(potential)
     assert scf2_state.potential_version == version2
     assert scf2_state.potential_source_result_id == scf2.id
     assert scf2_state.structure_snapshot is None
 
-    loaded_atoms = Atoms("Fe")
-    monkeypatch.setattr(
-        result_loading,
-        "load_potential_atoms",
-        lambda path, **_kwargs: loaded_atoms,
-    )
-
-    widget = result_widget()
-
-    def refresh():
-        set_result_store(widget, store, structure_id=controller.structure_id,
-                         state_id=controller.state_id, selected_result_id=scf1.id)
-
-    refresh()
-    action = present_result_record(
-        store, scf1, current_structure_id=controller.structure_id,
-        current_state_id=controller.state_id,
-    ).actions.use_state
-    assert action.label == "Continue with current version of this potential"
-    assert action.expected_potential == (potential.resolve(), version2)
-    selected = []
-    widget.useStateRequested.connect(selected.append)
     widget._use_state_button.click()
-    assert selected == [scf1.id]
+    assert intents == [(scf1.id, (potential.resolve(), version1))]
+    with pytest.raises(PotentialVersionChanged):
+        controller.use_result_state(*intents[-1])
+    assert controller.state_id == initial
 
+    loaded_atoms = Atoms("Fe")
+    monkeypatch.setattr(result_loading, "load_potential_atoms",
+                        lambda path, **kwargs: loaded_atoms)
+    presenter.refresh()
+    assert widget._use_state_button.toolTip() == "Continue with current version of this potential"
+    widget._use_state_button.click()
+    assert intents[-1] == (scf1.id, (potential.resolve(), version2))
     structures_before = store.structures
     generation_before = controller.structure_generation
-    controller.use_result_state(selected[0], action.expected_potential)
-
+    controller.use_result_state(*intents[-1])
     assert controller.state_id == scf2.output_state_id
     assert controller.structure_id == scf2_state.structure_id
     assert controller.atoms is loaded_atoms
@@ -87,13 +68,12 @@ def test_continue_current_version_reuses_scf2_state(tmp_path, monkeypatch):
     assert controller.structure_generation != generation_before
     assert store.potential_source_result(controller.state_id) is scf2
 
-    refresh()
+    presenter.refresh()
     assert widget.selected_result_id == scf1.id
     assert not widget._use_state_button.isEnabled()
     widget.close()
-
     generation_after = controller.structure_generation
-    controller.use_result_state(scf1.id, (potential.resolve(), version2))
+    controller.use_result_state(*intents[-1])
     assert controller.state_id == scf2.output_state_id
     assert controller.structure_generation == generation_after
     assert store.structures == structures_before

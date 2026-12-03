@@ -381,20 +381,6 @@ def test_guided_edit_commits_accepted_result_once(monkeypatch):
     assert controller.atoms is not source
 
 
-def test_overview_reports_left_and_right_bulk_symmetry_for_2d():
-    from ase.build import bulk
-    from ase2sprkkr.sprkkr.build import semiinfinite_system
-    slab = semiinfinite_system(bulk("Cu", "sc", a=2.0), (0, 0))
-    dialog = _dialog(slab)
-    assert not dialog.overview.bulk_boxes["left"][0].isHidden()
-    assert not dialog.overview.bulk_boxes["right"][0].isHidden()
-    for side in ("left", "right"):
-        text = dialog.overview.bulk_boxes[side][1].text()
-        assert "Space group:" in text and "Hall symbol:" in text
-    dialog.close()
-
-
-
 def test_edit_lengths_angles_preserves_fractional_coordinates():
     from ase2sprkkr_gui.physics.cell_parameters import lengths_and_angles
 

@@ -13,16 +13,25 @@ from ase2sprkkr_gui.gui.dialogs.structures import embedding as embedding_dialog
 from ase2sprkkr_gui.gui.flows import calculation, files, structures
 
 
-@pytest.mark.parametrize("source_kind", [
-    "python_bulk", "native_host", "geometry_cluster", "layered_geometry",
+@pytest.mark.parametrize("source_kind,host_status", [
+    ("python_bulk", "START"), ("geometry_cluster", "START"), ("layered_geometry", "START"),
+    *((kind, status) for kind in ("native_host", "native_layered")
+      for status in ("START", "ITR", "CONVERGED")),
 ])
-def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, source_kind):
+def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, source_kind, host_status):
     from ase import Atoms
     source = (Atoms("Cu", cell=[2., 2., 2.], positions=[[0, 0, 0]], pbc=True)
               if source_kind == "python_bulk" else bulk("Fe", "bcc", a=2.87, cubic=True))
     original_host = None
-    if source_kind == "native_host":
-        original_host = SPRKKRAtoms.promote_ase_atoms(source).potential
+    if source_kind in ("native_host", "native_layered"):
+        if source_kind == "native_layered":
+            from pathlib import Path
+            import ase2sprkkr
+            original_host = Potential.from_file(Path(ase2sprkkr.__file__).parent / "potentials/examples/GeTe.pot")
+            source = original_host.atoms
+        else:
+            original_host = SPRKKRAtoms.promote_ase_atoms(source).potential
+        original_host.SCF_INFO.SCFSTATUS = host_status
     elif source_kind == "geometry_cluster":
         draft = EmbeddingDraft(source)
         draft.include([draft.center])
@@ -65,6 +74,8 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
         host, existing = embedding_source(candidate)
         assert isinstance(host, Potential)
         hosts.append(host)
+        if original_host is not None:
+            assert host is original_host and existing is None
         if source_kind == "python_bulk":
             dialog = embedding_dialog.BuildEmbeddingDialog(candidate)
             dialog.occupation.set_occupation({"Fe": 1.0})
@@ -107,6 +118,24 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     else:
         # Creating a START host must not mutate the original structure.
         assert not isinstance(source, SPRKKRAtoms) or not source.has_potential()
+
+    from ase2sprkkr_gui.gui.workflow.model import BuildEmbedding, ConvergeHostScf, RunTask, WorkflowSection
+    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
+
+    assert not controller.can_calculate() and not controller.is_scf_converged()
+    plan = WorkflowPlanner().for_workspace(controller)
+    actions = plan.group(WorkflowSection.CALCULATE).actions
+    expected = {"START": {ConvergeHostScf()}, "ITR": {ConvergeHostScf(), RunTask("scf")},
+                "CONVERGED": {RunTask("scf")}}
+    assert {action.command for action in actions} == expected[host_status]
+    if host_status != "START":
+        assert ConvergeHostScf(restart_scf=True) in [a.command for a in plan.group(WorkflowSection.OTHER).actions]
+    if host_status == "ITR":
+        assert "may be unreliable" in next(a.description for a in actions if a.command == RunTask("scf"))
+    assert hosts[0].SCF_INFO.SCFSTATUS() == host_status
+    assert [a.command for a in plan.group(WorkflowSection.CREATE).actions] == [BuildEmbedding()]
+    if host_status != "START":
+        return
 
     parameters = InputParameters.create("SCF")
     recent = RecentFiles(tmp_path / "recent.json")
@@ -266,11 +295,7 @@ def test_host_scf_result_updates_a_cluster_edited_while_host_was_running(monkeyp
     draft.include([draft.center])
     cluster = draft.to_atoms()
     controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    plan = WorkflowPlanner().for_workspace(controller)
-    assert [action.command for action in plan.group(WorkflowSection.CALCULATE).actions] == [
-        ConvergeHostScf()
-    ]
-    assert "Host SCF: START" in plan.subtitle
+    assert "Host SCF: START" in WorkflowPlanner().for_workspace(controller).subtitle
 
     parameters = InputParameters.create("SCF")
     monkeypatch.setattr(calculation, "select_guided_input_parameters",

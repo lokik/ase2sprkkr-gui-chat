@@ -1,12 +1,13 @@
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from ase import Atoms
 from ase2sprkkr import Potential, SPRKKRAtoms
 from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
+from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState, WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import (
     DocumentChange,
     WorkspaceController,
@@ -31,15 +32,33 @@ def _loaded_result(task, atoms):
                         potential_path=Path("Fe.pot"), atoms=atoms)
 
 
-def test_structure_edit_restart_override_cleared_only_by_active_scf(tmp_path):
+@pytest.mark.parametrize("new_calculation", [False, True])
+def test_restart_override_cleared_only_by_active_scf(tmp_path, new_calculation):
     atoms = _scf_atoms()
-    controller = WorkspaceController(WorkspaceState(atoms=atoms, input_parameters=_Parameters(), directory="calculation"))
+    empty_spheres = EmptySpheresState(3, {"min_radius": .8, "mesh": (20, 20, 20)})
+    controller = WorkspaceController(WorkspaceState(
+        atoms=atoms, input_parameters=_Parameters(), directory=str(tmp_path),
+        potential_path="Fe.pot" if new_calculation else None,
+        empty_spheres=empty_spheres if new_calculation else None,
+    ))
     assert controller.scf_status() == "CONVERGED"
     assert controller.is_scf_converged()
     assert controller.structure_change_requires_scf_restart()
     previous_state_id = controller.state_id
     generation = controller.structure_generation
-    change = controller.apply_structure_edit(lambda current: current, expected_structure_generation=generation)
+    old_request = controller.create_calculation_request()
+    store = controller.result_store
+    old_branch = store.state(previous_state_id).branch_id
+    if new_calculation:
+        change = controller.use_for_new_calculation(expected_structure_generation=generation)
+        assert controller.atoms is atoms
+        assert atoms.potential.SCF_INFO.SCFSTATUS() == "CONVERGED"
+        assert atoms.sprkkr_is_scf_converged()
+        assert controller.empty_spheres is empty_spheres
+        assert controller.empty_spheres_added == 3
+        assert controller.potential_path == "Fe.pot"
+    else:
+        change = controller.apply_structure_edit(lambda current: current, expected_structure_generation=generation)
     assert change is DocumentChange.APPLIED
     assert controller.restarted
     assert controller.scf_status() == "START"
@@ -65,6 +84,22 @@ def test_structure_edit_restart_override_cleared_only_by_active_scf(tmp_path):
     assert scf.title == guided_task_definition("scf").workflow.label
     assert UseForNewCalculation() not in commands(WorkflowSection.OTHER)
     assert commands(WorkflowSection.OTHER)[-1] == StartOver()
+
+    assert controller.structure_generation == generation.next()
+    restart_state = controller.state_id
+    restart_branch = store.state(restart_state).branch_id
+    if new_calculation:
+        assert store.state(restart_state).parent_id == previous_state_id
+        assert restart_branch != old_branch
+        late = controller.adopt_result(
+            LoadedResult(task_result("scf", produces_potential=True), atoms=Atoms("Fe"),
+                         potential_path=tmp_path / "old.pot_new"), request=old_request,
+        )
+        assert not late.workspace_updated
+        assert controller.state_id == restart_state
+        assert controller.restarted
+        assert controller.potential_path == "Fe.pot"
+        assert store.branch_id_for_result(late.record) == old_branch
 
     request = controller.create_calculation_request()
     assert request.restart_scf is True
@@ -104,5 +139,6 @@ def test_structure_edit_restart_override_cleared_only_by_active_scf(tmp_path):
     assert controller.state_id == adoption.record.output_state_id
     assert adoption.workspace_updated
     assert controller.atoms is new_atoms
+    assert store.branch_id_for_result(adoption.record) == restart_branch
     assert not controller.restarted
     assert controller.is_scf_converged()

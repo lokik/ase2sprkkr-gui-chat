@@ -130,6 +130,7 @@ def test_editor_registry_dispatches_known_grammar_types():
     ("from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation; assert RunCancellation", ("dialogs.",)),
     ("import ase2sprkkr_gui.gui.application.execution_profiles", ("dialogs.", "widgets.")),
     ("import ase2sprkkr_gui.ase.element_assignment", None),
+    ("import ase2sprkkr_gui.cli.gui; assert 'ase2sprkkr_gui.main' not in sys.modules", None),
 ])
 def test_lightweight_imports_do_not_load_ui_layers(statement, forbidden):
     prefixes = ["PyQt6"] + (["ase2sprkkr_gui.gui"] if forbidden is None else [
@@ -137,6 +138,33 @@ def test_lightweight_imports_do_not_load_ui_layers(statement, forbidden):
     ])
     program = "import sys; " + statement + "; assert not any(name.startswith(" + repr(tuple(prefixes)) + ") for name in sys.modules)"
     subprocess.run([sys.executable, "-c", program], cwd=ROOT, check=True, timeout=30)
+
+
+@pytest.mark.parametrize("program", [
+    """from ase2sprkkr_gui.gui.dialogs.structures import spacegroup_selector
+assert spacegroup_selector.SpaceGroupSelectorDialog is not None
+assert "pyxtal" not in sys.modules
+assert "pyxtal.symmetry" not in sys.modules""",
+    """import traceback
+def trace_integrate(event, args):
+    if event == "import" and args[0] == "scipy.integrate":
+        traceback.print_stack(file=sys.stderr)
+sys.addaudithook(trace_integrate)
+from ase2sprkkr_gui.gui.application.viewers import viewer_unavailability
+assert "ase.visualize.viewers" not in sys.modules
+assert viewer_unavailability("ase") is None
+assert "ase.visualize.viewers" not in sys.modules
+from ase2sprkkr_gui.gui.dialogs.workflow_window import WorkflowWindow
+assert WorkflowWindow is not None
+assert "ase2sprkkr_gui.gui.dialogs.settings" not in sys.modules
+assert "ase.visualize.viewers" not in sys.modules
+assert "scipy.integrate" not in sys.modules""",
+])
+def test_ui_import_does_not_eagerly_load_optional_dependencies(program):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", MPLBACKEND="Agg",
+               ASE2SPRKKR_NO_USER_PROFILE="1")
+    subprocess.run([sys.executable, "-c", "import sys\n" + program],
+                   cwd=ROOT, env=env, check=True, timeout=90)
 
 
 def test_all_gui_modules_import_in_a_fresh_process():

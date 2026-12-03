@@ -1,18 +1,15 @@
 """GUI-only companion integration; SCF matching is tested in ASE2SPRKKR."""
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 from PyQt6.QtCore import QThread
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from ase2sprkkr_gui.gui.misc.modal_task import _ModalTaskDialog
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.application.result_loading import (
-    LoadedResult, load_companion_scf_result,
+    LoadedResult,
 )
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
-from ase2sprkkr_gui.gui.application import result_loading
 from ase2sprkkr_gui.gui.flows import files as file_flows
 
 
@@ -68,53 +65,3 @@ def test_companion_import_uses_captured_identity_and_one_publication(
     assert load() == ["dos", "scf", "dos", "scf"]
     assert len({id(loader) for loader in loaders}) == 4
     parent.close()
-
-
-def test_companion_loading_delegates_to_backend_without_rereading_potential(
-    tmp_path, monkeypatch, native_output_result,
-):
-    from ase2sprkkr.outputs.task_result import TaskResult
-
-    dos_path = tmp_path / "Fe_DOS.out"
-    scf_path = tmp_path / "Fe_SCF.out"
-    potential = tmp_path / "Fe.pot_new"
-    dos_path.touch()
-    scf_path.touch()
-    potential.write_text("reusable")
-    atoms = object()
-    selected = LoadedResult(
-        native_output_result(dos_path, "DOS"), potential, atoms, None,
-        parsed_potential_version=result_loading.FileVersion.capture(potential),
-    )
-
-    scf = TaskResult(None, None, tmp_path, output_file=scf_path, task_name="SCF")
-    scf.produces_potential = True
-    scf.files.add_file("converged", potential)
-
-    seen = []
-    def companion(self, result):
-        seen.append(result)
-        return scf
-
-    monkeypatch.setattr(result_loading.ResultLoader, "companion_scf", companion)
-    cache = result_loading.ResultLoader()
-    cache.associate_result(scf)
-    parses = []
-
-    def raw_potential(_cls, path, *, atoms, check_file_unchanged, host=None):
-        parses.append(path)
-        assert atoms is False and check_file_unchanged
-        return SimpleNamespace(atoms=selected.atoms)
-
-    monkeypatch.setattr(
-        result_loading.Potential, "from_file", classmethod(raw_potential)
-    )
-    # An earlier result loaded this same POTFIL into the batch cache.
-    assert cache.potential(potential).atoms is atoms
-
-    companion_loaded = load_companion_scf_result(selected, cache=cache)
-    assert companion_loaded is not None
-    assert companion_loaded.stdout.local_path == str(scf_path.resolve())
-    assert companion_loaded.atoms is atoms
-    assert len(parses) == 1
-    assert seen == [selected.result]

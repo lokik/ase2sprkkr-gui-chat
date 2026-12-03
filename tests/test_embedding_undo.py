@@ -58,26 +58,6 @@ def shortcut(dialog, key):
     QTest.keySequence(widget, QKeySequence(key))
 
 
-def test_draft_snapshots_restore_independent_arrays_and_original_cluster(atoms):
-    draft = EmbeddingDraft(atoms)
-    draft.include([draft.center])
-    draft.entries[draft.center].magnetisation[:] = [15., 30.]
-    original = draft.to_atoms()
-    draft = EmbeddingDraft(atoms, original)
-    before = draft.snapshot()
-    draft.entries[draft.center].occupation["Cu"] = .5
-    draft.entries[draft.center].displacement[0] = .2
-    draft.entries[draft.center].magnetisation[0] = 90.
-    draft.restore(before)
-    assert draft.is_unchanged()
-    assert draft.host is atoms
-    assert draft.original_cluster is original
-    draft.entries[draft.center].displacement[0] = .7
-    np.testing.assert_array_equal(before.entries[before.center].displacement, [0, 0, 0])
-    draft.restore(before)
-    np.testing.assert_array_equal(draft.entries[draft.center].magnetisation, [15, 30])
-
-
 def test_history_rolls_back_failed_edits_and_removes_net_noop(atoms):
     draft = EmbeddingDraft(atoms)
     stack = EmbeddingUndoStack(draft)
@@ -335,6 +315,18 @@ def test_undo_to_original_cluster_preserves_unchanged_acceptance(atoms):
     draft.include([draft.center])
     original = draft.to_atoms()
     original.sites[0].magnetisation = np.array([0.1, 0.25])
+    draft = EmbeddingDraft(atoms, original)
+    before = draft.snapshot()
+    entry = draft.entries[draft.center]
+    entry.occupation["Cu"] = .5
+    entry.displacement[0] = .2
+    entry.magnetisation[0] = 90.
+    draft.restore(before)
+    assert draft.is_unchanged() and draft.host is atoms and draft.original_cluster is original
+    draft.entries[draft.center].displacement[0] = .7
+    np.testing.assert_array_equal(before.entries[before.center].displacement, [0, 0, 0])
+    draft.restore(before)
+    np.testing.assert_array_equal(draft.entries[draft.center].magnetisation, [.1, .25])
     dialog = BuildEmbeddingDialog(original)
     assert dialog.draft.is_unchanged()
     assert dialog.draft.to_atoms() is original

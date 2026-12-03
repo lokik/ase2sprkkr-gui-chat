@@ -18,6 +18,13 @@ def _parameters_for_guided_task(task):
 @pytest.mark.parametrize('task, mode', [('scf', None), ('bsf', 'KK'), ('bsf', 'EK'), ('dos', None), ('arpes', None)])
 def test_energy_pair_open_and_display_conversion_do_not_change_parameters(application, task, mode):
     parameters = InputParameters.create('bsfek') if mode == 'EK' else _parameters_for_guided_task(task)
+    if task in ("scf", "dos"):
+        from ase2sprkkr_gui.gui.input_parameters.expert_fields import applicable_expert_fields
+        fields = applicable_expert_fields(parameters)
+        assert ("ENERGY", "EMIN") in fields
+        assert (("ENERGY", "EMAX") in fields) == (task == "dos")
+        if task == "scf":
+            assert {("MODE", "C"), ("MODE", "SOC")} <= set(fields)
     if mode == 'EK':
         parameters.ENERGY.NE = [200]
     value = -.2345678912345
@@ -61,6 +68,13 @@ def test_energy_pair_open_and_display_conversion_do_not_change_parameters(applic
         assert dialog.session.undo_stack.count() == 1
         dialog.session.undo_stack.undo()
         assert not dialog.session.is_modified()
+    if task == "scf":
+        imaginary = dialog.editors_for(("ENERGY", "ImE"))[0].control
+        assert isinstance(imaginary, EnergyEditor) and imaginary.relative.isHidden()
+        imaginary.units.setCurrentText("eV")
+        imaginary.number.setValue(.02)
+        assert imaginary.commit()
+        assert float(dialog.session.value(("ENERGY", "ImE")).to_value("eV")) == pytest.approx(.02)
     dialog.close()
 
 
@@ -100,18 +114,6 @@ def test_all_unit_reference_combinations_roundtrip(application, unit, relative, 
         current = dialog.parameters() if expert else dialog.session.result()
         assert current.ENERGY.EMIN() == pytest.approx(convert_energy(expected, 'eV', 'Ry'))
         assert current.ENERGY.EMINEV() is None
-    dialog.close()
-
-
-def test_imaginary_energy_has_units_without_relative_checkbox(application):
-    dialog = GuidedInputParametersDialog('scf', InputParameters.create('scf'))
-    editor = dialog.editors_for(('ENERGY', 'ImE'))[0].control
-    assert isinstance(editor, EnergyEditor)
-    assert editor.relative.isHidden()
-    editor.units.setCurrentText('eV')
-    editor.number.setValue(.02)
-    assert editor.commit()
-    assert float(dialog.session.value(('ENERGY', 'ImE')).to_value('eV')) == pytest.approx(.02)
     dialog.close()
 
 
