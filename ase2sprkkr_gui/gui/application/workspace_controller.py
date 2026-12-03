@@ -86,7 +86,7 @@ class CalculationRequest:
     restart_scf: bool = False
     clear_cache: bool = False
     # An explicit host Potential can be used without rebuilding it from a copy
-    # of its atoms (which would lose its native SCFSTATUS).
+    # of its atoms.
     potential: Any | None = None
     # Exact native sources in the parameter snapshot, primary first.
     # state_id describes provenance, not the native input mode.
@@ -303,8 +303,7 @@ class WorkspaceController(QObject):
         host = self.embedding_host_potential
         if host is None:
             return None
-        status = host.SCF_INFO.SCFSTATUS()
-        return str(status).strip().upper() if status is not None else None
+        return host.atoms.sprkkr_scf.get("SCFSTATUS", "START")
 
     def replace_embedding_host_if_current(self, expected_host, new_host) -> bool:
         """Attach a completed host SCF to the *latest* embedded cluster.
@@ -328,15 +327,10 @@ class WorkspaceController(QObject):
         # does not affect the original or lose edits to sites/occupations.
         updated = copy_for_edit(atoms)
         updated.embedding_host = new_host
-        # A different host invalidates the earlier embedded SCF, even if
-        # the cluster sites still carry a full set of radial data. Attach an
-        # explicit START ClusterPotential rather than allowing the atom data
-        # to be misinterpreted as an already converged cluster.
-        from ase2sprkkr import ClusterPotential
-
+        # Keep radial starting data, but invalidate the old host-bound
+        # serialization and convergence status. Atoms own the SCF state.
         updated._potential = None
-        updated.info["sprkkr_embedding_scf_status"] = "START"
-        updated._potential = ClusterPotential.from_atoms(updated, scf_status="START")
+        updated.sprkkr_scf["SCFSTATUS"] = "START"
 
         parent_id = self.state_id
         state_id = self._results.new_child_state(
