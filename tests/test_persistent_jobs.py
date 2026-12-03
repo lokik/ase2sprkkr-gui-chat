@@ -67,38 +67,31 @@ def test_record_metadata_maps_canonical_backend_contract():
     assert supervised.attachable and not supervised.is_final
 
 
-def test_persistent_job_projects_validated_run_record():
-    native = record(RunState.FINISHED, file_state=RunFileState.FAILED,
-                    file_failure_phase=FailurePhase.DOWNLOAD, return_code=0)
-    item = replace(RunRecord.new(directory=native.execution.directory, target=native.execution.target,
-                                 backend=native.execution.backend, metadata=native.metadata),
-                   execution=native.execution, state=native.state, file_state=native.file_state,
-                   file_failure_phase=native.file_failure_phase, return_code=0)
-    job = PersistentJob.from_run_record(item)
-    assert job.state == "finished"
-    assert job.file_state == "failed"
-    assert job.result_files_state == "pending"
-    assert job.file_failure_phase == "download"
-    assert job.target == "SSH · cluster · PSI/J slurm"
-    assert job.can_retry_download and not job.attachable
-    assert not job.can_retry_postprocessing
-
-
-@pytest.mark.parametrize("state, file_state, failure, code, retry", [
-    (RunState.FINISHED, RunFileState.DONE, None, 0, False),
-    (RunState.FAILED, RunFileState.DONE, FailurePhase.EXECUTION, 1, False),
-    (RunState.CANCELLED, RunFileState.DONE, None, -15, False),
-    (RunState.CANCELLED, RunFileState.FAILED, FailurePhase.POSTPROCESSING, -15, True),
+@pytest.mark.parametrize("state, file_state, failure, code, retry_download, retry_processing", [
+    (RunState.FINISHED, RunFileState.FAILED, FailurePhase.DOWNLOAD, 0, True, False),
+    (RunState.FINISHED, RunFileState.DONE, None, 0, False, False),
+    (RunState.FAILED, RunFileState.DONE, FailurePhase.EXECUTION, 1, False, False),
+    (RunState.CANCELLED, RunFileState.DONE, None, -15, False, False),
+    (RunState.CANCELLED, RunFileState.FAILED, FailurePhase.POSTPROCESSING, -15, False, True),
 ])
-def test_terminal_run_retry_capabilities(state, file_state, failure, code, retry):
-    job = PersistentJob.from_run_record(record(
-        state, file_state=file_state, return_code=code,
-        failure_phase=failure if failure == FailurePhase.EXECUTION else None,
-        file_failure_phase=failure if failure == FailurePhase.POSTPROCESSING else None,
-    ))
+def test_terminal_run_retry_capabilities(state, file_state, failure, code, retry_download, retry_processing):
+    native = record(state, file_state=file_state, return_code=code,
+                    failure_phase=failure if failure == FailurePhase.EXECUTION else None,
+                    file_failure_phase=failure if failure in (FailurePhase.DOWNLOAD, FailurePhase.POSTPROCESSING) else None)
+    if retry_download:
+        # Exercise the actual validated record as well as the projection.
+        native = replace(RunRecord.new(directory=native.execution.directory, target=native.execution.target,
+                                       backend=native.execution.backend, metadata=native.metadata),
+                         execution=native.execution, state=state, file_state=file_state,
+                         file_failure_phase=failure, return_code=code)
+    job = PersistentJob.from_run_record(native)
+    assert job.state == state.value and job.file_state == file_state.value
+    assert job.result_files_state == "pending"
+    assert job.file_failure_phase == (native.file_failure_phase.value if native.file_failure_phase else None)
+    assert job.target == "SSH · cluster · PSI/J slurm"
     assert job.is_final and not job.attachable
-    assert not job.can_retry_download
-    assert job.can_retry_postprocessing is retry
+    assert job.can_retry_download is retry_download
+    assert job.can_retry_postprocessing is retry_processing
 
 
 def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypatch):
@@ -173,29 +166,6 @@ def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypa
     assert updates[-1] == () and source.history_warning is None and len(updates) == 4
 
 
-@pytest.mark.parametrize("operation, state, file_state, failure", [
-    ("retry_postprocessing", RunState.CANCELLED, RunFileState.FAILED, FailurePhase.POSTPROCESSING),
-    ("finish_files", RunState.FINISHED, RunFileState.FINALIZING, None),
-])
-def test_file_processing_delegates_and_refreshes_record(monkeypatch, make_job_source, operation, state, file_state, failure):
-    item = record(state, file_state=file_state, file_failure_phase=failure)
-    store = Store(item)
-    manager = SimpleNamespace(store=store)
-    result = object()
-    calls = []
-
-    def process(owner, job_id):
-        calls.append((owner, job_id))
-        return result
-
-    backend = "retry_project_postprocessing" if failure else "finish_project_files"
-    monkeypatch.setattr(module, backend, process)
-    source = make_job_source(manager)
-    assert getattr(source, operation)(item.id) is result
-    assert calls == [(manager, item.id)]
-    assert store.calls == [item.id]
-
-
 @pytest.mark.parametrize("backend", ["kkrunner", "direct"])
 def test_unknown_ssh_run_explains_backend_reattachment_capability(backend):
     item = record(RunState.UNKNOWN)
@@ -266,10 +236,25 @@ def test_source_operations_delegate_to_owning_manager(make_job_source, monkeypat
     assert source.attach(item.id) is runner
     assert source.load_result(item.id) is result
     assert source.cancel(item.id) is not None
+    for operation, backend, state, file_state, failure in (
+        ("finish_files", "finish_project_files", RunState.FINISHED, RunFileState.FINALIZING, None),
+        ("retry_postprocessing", "retry_project_postprocessing", RunState.CANCELLED,
+         RunFileState.FAILED, FailurePhase.POSTPROCESSING),
+    ):
+        store.current = record(state, file_state=file_state, file_failure_phase=failure)
+        source.job_changed(item.id)
+        store.calls.clear()
+        monkeypatch.setattr(module, backend,
+                            lambda owner, job_id, op=operation: calls.append((op, owner, job_id)) or result)
+        assert getattr(source, operation)(item.id) is result
+        assert store.calls == [item.id]
+    store.current = item
+    source.job_changed(item.id)
     source.forget(item.id, force=True)
     assert source.job(item.id) is None
     assert calls == [("attach", manager, item.id), ("load", manager, item.id, {"allow_unparsed": True}),
-                     ("cancel", item.id), ("forget", item.id, True)]
+                     ("cancel", item.id), ("finish_files", manager, item.id),
+                     ("retry_postprocessing", manager, item.id), ("forget", item.id, True)]
 
 
 def test_file_only_results_join_project_history_without_fake_run(tmp_path, monkeypatch, make_job_source):
