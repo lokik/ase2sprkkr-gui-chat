@@ -176,6 +176,23 @@ def test_native_result_using_imported_scf_stays_under_import_directory(tmp_path)
     assert scf_item.childCount() == 1
     assert scf_item.child(0).text(0).startswith("DOS")
     assert widget._find_result_item(dos.id).parent() is scf_item
+
+    visible_structure, visible_state = store.new_structure_state(
+        Atoms("Fe"),
+        potential_path=None,
+    )
+    store.add_result(
+        LoadedResult(_result("dos", "visible")),
+        input_state_id=visible_state,
+        input_parameters=object(),
+        directory="visible-run",
+    )
+
+    _set_store(widget, store)
+
+    assert widget._selector.topLevelItemCount() == 2
+    assert widget._selector.topLevelItem(0).text(0) == "Fe"
+    assert widget._selector.topLevelItem(1).text(0) == directory
     widget.close()
 
 
@@ -231,45 +248,3 @@ def test_imported_results_do_not_infer_execution_lineage(tmp_path):
         assert all(not node.children for node in before.children)
         (tmp_path / str(index) / "New" / "Fe2.pot_new").write_text("replacement")
         assert tree() == before
-
-
-def test_hidden_import_only_structure_does_not_consume_formula_number(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    store = ResultStore()
-    directory = str(tmp_path / "imported")
-    potential = Path(directory) / "Fe.pot"
-    potential.parent.mkdir()
-    potential.write_text("potential")
-    imported_scf = store.add_result(
-        LoadedResult(_result("scf", "imported"), atoms=Atoms("Fe"), potential_path=potential, parsed_potential_version=FileVersion.capture(potential)),
-        imported=True, input_state_id=None,
-        input_parameters=object(),
-        directory=directory,
-    )
-    imported_state = imported_scf.output_state_id
-    assert imported_state is not None
-    store.add_result(
-        LoadedResult(_result("dos", "native-from-import")),
-        input_state_id=imported_state,
-        input_parameters=object(),
-        directory="new-run",
-    )
-
-    visible_structure, visible_state = store.new_structure_state(
-        Atoms("Fe"),
-        potential_path=None,
-    )
-    store.add_result(
-        LoadedResult(_result("dos", "visible")),
-        input_state_id=visible_state,
-        input_parameters=object(),
-        directory="visible-run",
-    )
-
-    widget = _widget()
-    _set_store(widget, store)
-
-    assert widget._selector.topLevelItemCount() == 2
-    assert widget._selector.topLevelItem(0).text(0) == "Fe"
-    assert widget._selector.topLevelItem(1).text(0) == directory
-    widget.close()

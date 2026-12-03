@@ -779,15 +779,36 @@ def test_completed_job_reuses_open_result_window_and_recreates_closed_window(mon
 def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatch, tmp_path, make_job_source):
     from kkrunner import MemoryRunStore, RunManager, RunStore, RunState, RunFileState
     from kkrunner.runs import RunRecord
-    from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
+    from ase2sprkkr_gui.gui.application import persistent_jobs as source_module
 
     app = QApplication.instance()
     disk, memory = RunManager(RunStore(tmp_path / "runs")), RunManager(MemoryRunStore())
     same = RunRecord.new(directory=tmp_path).id
     for manager in (disk, memory):
-        manager.store.save(replace(RunRecord.new(run_id=same, directory=tmp_path,
-                           metadata={"ase2sprkkr": {"task": "SCF"}}), state=RunState.RUNNING, file_state=RunFileState.WAITING))
+        manager.store.save(RunRecord.new(run_id=same, directory=tmp_path,
+                           metadata={"ase2sprkkr": {"task": "SCF"}}))
     source = make_job_source(disk, session_manager=memory)
+    assert {job.id for job in source.jobs()} == {same, f"session/{same}"}
+    changes = []
+    source.subscribe(changes.append)
+    updated = memory.store._update(memory.store.get(same), lambda current: replace(
+        current, state=RunState.RUNNING, file_state=RunFileState.WAITING,
+        updated_at=datetime.now(timezone.utc).isoformat(),
+    ))
+    assert source.job_changed(updated).id == f"session/{same}"
+    assert changes == [(f"session/{same}",)]
+    assert source.job(same).state == "new"
+    calls = []
+    with monkeypatch.context() as patch:
+        patch.setattr(source_module, "attach_project_run",
+                      lambda manager, run_id, **kwargs: calls.append((manager, run_id)))
+        source.attach(f"session/{same}")
+        source.attach(same)
+    assert calls == [(memory, same), (disk, same)]
+    updated = disk.store._update(disk.store.get(same), lambda current: replace(
+        current, state=RunState.RUNNING, file_state=RunFileState.WAITING,
+    ))
+    source.job_changed(updated)
     controller = PersistentJobsController(source)
     view = _view()
     controller.bind_view(view)
@@ -815,6 +836,10 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     controller.refresh_views(view)
     assert {job.id for job in view.all_jobs} == {same}
     view.close()
+    source.forget(f"session/{same}", force=True)
+    assert source.job(f"session/{same}") is None
+    assert source.job(same).state == "running"
+    assert disk.store.get(same).state == RunState.RUNNING
 
 
 @pytest.mark.parametrize("file_state", ["discovering", "collecting"])

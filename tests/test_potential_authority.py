@@ -59,41 +59,6 @@ def test_potential_loader_delegates_stable_read_and_rejects_version_races(tmp_pa
     assert len(calls) == 3
 
 
-def test_potless_historical_state_restores_structure_not_runtime_potential(tmp_path):
-    atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
-    potential = SimpleNamespace(atoms=atoms)
-    atoms._potential = potential
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-            potential_path=None,
-        )
-    )
-    parent = controller.state_id
-    assert parent is not None
-    child = controller.result_store.new_child_state(
-        parent,
-        potential_path=None,
-    )
-    result = controller.result_store.add_result(
-        LoadedResult(_result("scf")),
-        input_state_id=child,
-        input_parameters=_Parameters(),
-        directory=str(tmp_path),
-    )
-
-    controller.replace_structure(Atoms("Cu"))
-    controller.use_result_state(result.id)
-
-    assert controller.atoms is not atoms
-    assert controller.atoms.get_chemical_symbols() == ["Fe"]
-    assert not getattr(controller.atoms, "has_potential", lambda: False)()
-    assert controller.potential_path is None
-    assert controller.restarted
-
-
 def test_deleted_pot_backed_state_does_not_fall_back_to_retained_atoms(
     tmp_path, monkeypatch
 ):

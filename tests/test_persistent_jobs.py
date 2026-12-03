@@ -350,37 +350,6 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert source.jobs() == (source.job(native.id),)
 
 
-def test_one_source_routes_equal_run_ids_to_their_own_store(tmp_path, monkeypatch, make_job_source):
-    from kkrunner import MemoryRunStore, RunManager, RunStore
-    disk = RunManager(RunStore(tmp_path / "history"))
-    session = RunManager(MemoryRunStore())
-    same = RunRecord.new(directory=tmp_path).id
-    for manager in (disk, session):
-        manager.store.save(RunRecord.new(
-            run_id=same, directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
-        ))
-    source = make_job_source(disk, session_manager=session)
-    assert {job.id for job in source.jobs()} == {same, f"session/{same}"}
-    changes = []
-    source.subscribe(changes.append)
-    record = session.store.get(same)
-    record = session.store._update(record, lambda current: replace(current, state=RunState.RUNNING,
-                                    updated_at=datetime.now(timezone.utc).isoformat()))
-    assert source.job_changed(record).id == f"session/{same}"
-    assert changes == [(f"session/{same}",)]
-    assert source.job(same).state == "new"
-    calls = []
-    monkeypatch.setattr(module, "attach_project_run",
-                        lambda manager, run_id, **kwargs: calls.append((manager, run_id)))
-    source.attach(f"session/{same}")
-    source.attach(same)
-    assert calls == [(session, same), (disk, same)]
-    source.forget(f"session/{same}", force=True)
-    assert source.job(f"session/{same}") is None
-    assert source.job(same) is not None
-    assert disk.store.get(same).state == RunState.NEW
-
-
 def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkeypatch, make_job_source):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
