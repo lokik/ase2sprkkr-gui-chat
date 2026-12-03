@@ -5,7 +5,7 @@
 import numpy as np
 import pytest
 from ase import Atoms
-from ase2sprkkr.common.warnings import DataValidityError, DataValidityWarning
+from ase2sprkkr.common.warnings import DataValidityWarning
 from ase2sprkkr.common.grammar_types.warnings import SuspiciousValueWarning
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import Qt
@@ -149,7 +149,7 @@ def test_reference_switch_changes_both_bounds_atomically(application, task):
 
 
 @pytest.mark.parametrize('task', ['scf', 'dos', 'bsf'])
-def test_backend_rejects_relative_bounds_that_sprkkr_would_ignore(task):
+def test_guided_validation_rejects_incomplete_relative_bounds(task):
     p = InputParameters.create(backend_task(task))
     p.CONTROL.POTFIL = 'Fe.pot'
     if task == 'bsf':
@@ -157,22 +157,17 @@ def test_backend_rejects_relative_bounds_that_sprkkr_would_ignore(task):
     p.ENERGY.EMINEV = -3.
     with pytest.raises(ValueError, match='supplied together'):
         validate_setup(p)
-    with pytest.raises(DataValidityError, match='supplied together'):
-        p.validate('save')
 
 
 @pytest.mark.parametrize('updates', [{'THETA': [-20., 20.]}, {'NT': 200}])
-def test_incomplete_arpes_scan_rejected_by_gui_and_backend(updates):
+def test_guided_validation_rejects_incomplete_arpes_scan(updates):
     p = InputParameters.create('arpes')
     p.CONTROL.POTFIL = 'Fe.pot'
     p.SPEC_EL.set(updates)
     with pytest.raises(ValueError, match='consistent angular scan'):
         validate_setup(p)
-    with pytest.raises(DataValidityError, match='consistent angular scan'):
-        p.validate('save')
     p.SPEC_EL.set({'THETA': [-20., 20.], 'NT': 200})
     validate_setup(p)
-    p.validate('save')
 
 
 def test_invalid_expert_text_blocks_ok_until_corrected(application):

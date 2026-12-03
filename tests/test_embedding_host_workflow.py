@@ -287,35 +287,3 @@ def test_host_scf_result_updates_a_cluster_edited_while_host_was_running(monkeyp
     controller.replace_structure(current)
     assert not controller.replace_embedding_host_if_current(host, new_host)
     assert controller.atoms.embedding_host is third_host
-
-
-@pytest.mark.parametrize("status", ["ITR", "CONVERGED"])
-def test_partially_converged_host_actions_and_restart(status):
-    from ase2sprkkr_gui.gui.workflow.model import (
-        ConvergeHostScf, RunTask, WorkflowSection,
-    )
-    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
-
-    host = SPRKKRAtoms.promote_ase_atoms(
-        bulk("Fe", "bcc", a=2.87, cubic=True)
-    ).potential
-    host.SCF_INFO.SCFSTATUS = status
-    draft = EmbeddingDraft(host)
-    draft.include([draft.center])
-    controller = WorkspaceController(WorkspaceState(atoms=draft.to_atoms()))
-    plan = WorkflowPlanner().for_workspace(controller)
-    calculate = plan.group(WorkflowSection.CALCULATE)
-    commands = [action.command for action in calculate.actions]
-    assert RunTask("scf") in commands
-    if status == "ITR":
-        assert ConvergeHostScf() in commands
-        assert "may be unreliable" in next(
-            action.description for action in calculate.actions
-            if action.command == RunTask("scf")
-        )
-    else:
-        assert ConvergeHostScf() not in commands
-    assert ConvergeHostScf(restart_scf=True) in [
-        action.command
-        for action in plan.group(WorkflowSection.OTHER).actions
-    ]

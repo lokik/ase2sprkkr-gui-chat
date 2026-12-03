@@ -407,7 +407,7 @@ def test_active_cluster_potential_is_not_mistaken_for_a_periodic_host():
 
 
 @pytest.mark.parametrize("dimension", [2, 3])
-@pytest.mark.parametrize("host_status", ["START", "CONVERGED"])
+@pytest.mark.parametrize("host_status", ["START", "ITR", "CONVERGED"])
 def test_building_cluster_from_regular_potential_offers_required_scf(
     monkeypatch, gete_host, dimension, host_status,
 ):
@@ -442,8 +442,20 @@ def test_building_cluster_from_regular_potential_offers_required_scf(
     plan = WorkflowPlanner().for_workspace(controller)
     calculation = plan.group(WorkflowSection.CALCULATE)
     assert calculation is not None
-    expected = ConvergeHostScf() if host_status == "START" else RunTask("scf")
-    assert [action.command for action in calculation.actions] == [expected]
+    expected = {
+        "START": {ConvergeHostScf()},
+        "ITR": {ConvergeHostScf(), RunTask("scf")},
+        "CONVERGED": {RunTask("scf")},
+    }[host_status]
+    assert {action.command for action in calculation.actions} == expected
+    if host_status != "START":
+        assert ConvergeHostScf(restart_scf=True) in [
+            action.command for action in plan.group(WorkflowSection.OTHER).actions
+        ]
+    if host_status == "ITR":
+        assert "may be unreliable" in next(
+            action.description for action in calculation.actions if action.command == RunTask("scf")
+        )
     assert potential.SCF_INFO.SCFSTATUS() == host_status
     from ase2sprkkr_gui.gui.workflow.model import BuildEmbedding
     assert [action.command for action in plan.group(WorkflowSection.CREATE).actions] == [BuildEmbedding()]

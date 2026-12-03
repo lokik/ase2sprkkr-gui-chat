@@ -52,46 +52,18 @@ def _job(
     )
 
 
-class _Source:
-    history_warning = None
+from gui_test_support import JobSource
 
+
+class _Source(JobSource):
     def __init__(self, jobs):
-        self._jobs = tuple(jobs)
-        self._listeners = []
+        super().__init__(jobs)
         self.loaded = []
-        self.refresh_calls = 0
         self.attach_calls = []
-        self.runners = {}
 
-    def subscribe(self, listener):
-        self._listeners.append(listener)
-        return lambda: self._listeners.remove(listener) if listener in self._listeners else None
-
-    def jobs(self):
-        return self._jobs
-
-    def job(self, job_id):
-        return next((job for job in self._jobs if job.id == job_id), None)
-
-    def replace_job(self, replacement):
-        self._jobs = tuple(
-            replacement if job.id == replacement.id else job for job in self._jobs
-        )
-        for listener in tuple(self._listeners):
-            listener((replacement.id,))
-
-    def refresh(self):
-        self.refresh_calls += 1
-        return self._jobs
-
-    def job_changed(self, job_id):
-        for listener in tuple(self._listeners):
-            listener((job_id,))
-        return self.job(job_id)
-
-    def attach(self, job_id, *, callback=None, output_listener=None):
+    def attach(self, job_id, **kwargs):
         self.attach_calls.append(job_id)
-        return self.runners.setdefault(job_id, object())
+        return object()
 
     def load_result(self, job_id):
         self.loaded.append(job_id)
@@ -118,8 +90,8 @@ def test_history_groups_jobs_and_shows_selected_metadata():
                    created_at="2026-10-13T08:00:00+00:00")
     older = _job("older-dos", state="finished", task="DOS", dataset="Fe-DOS",
                  created_at="2026-10-12T08:00:00+00:00", finished_at="2026-10-12T08:45:00+00:00")
-    source._jobs = (running, older)
-    for listener in tuple(source._listeners):
+    source._jobs = {job.id: job for job in (running, older)}
+    for listener in tuple(source.listeners):
         listener((running.id, older.id))
     application.processEvents()
 
@@ -150,7 +122,7 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     assert view.tree.topLevelItem(1).text(0) == "2026-10-12"
     header.sectionClicked.emit(4)  # Task
     assert view.tree.topLevelItem(0).text(0) == "SCF"
-    source.replace_job(replace(source.job("newer-running"), attachable=False))
+    source.publish(replace(source.job("newer-running"), attachable=False))
     application.processEvents()
     assert not view.monitor_button.isHidden()
     assert not view.monitor_button.isEnabled()
@@ -158,7 +130,7 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     finished = replace(running, state="finished", file_state="done", return_code=0,
                        finished_at="2026-10-13T08:45:00+00:00", attachable=False,
                        result_files_state="current")
-    source.replace_job(finished)
+    source.publish(finished)
     application.processEvents()
 
     assert view.all_jobs == (finished, older)
@@ -173,12 +145,12 @@ def test_history_groups_jobs_and_shows_selected_metadata():
 
     # Warning changes must be delivered even without a changed job.
     source.history_warning = "Unreadable run record"
-    for listener in source._listeners:
+    for listener in source.listeners:
         listener(())
     application.processEvents()
     assert view.backend_notice.text() == source.history_warning
     source.history_warning = None
-    for listener in source._listeners:
+    for listener in source.listeners:
         listener(())
     application.processEvents()
     assert view.backend_notice.isHidden()

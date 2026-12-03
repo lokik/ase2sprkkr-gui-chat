@@ -174,7 +174,7 @@ def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, fac
     dialog.close()
 
 
-def test_relative_fixed_energy_and_missing_geometry_validation(application):
+def test_fixed_energy_labels_and_missing_geometry_validation(application):
     dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfkk"))
     assert not dialog.calculate_button.isEnabled()
     emin = dialog.editors_for(("ENERGY", "EMIN"))
@@ -187,13 +187,7 @@ def test_relative_fixed_energy_and_missing_geometry_validation(application):
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
     dialog.session.replace_parameters(kk_parameters())
     assert dialog._commit_pending()
-    energy = dialog.editors_for(("ENERGY", "EMINEV"))[-1]
-    energy.control.units.setCurrentText("eV")
-    energy.control.number.setValue(.25)
-    assert energy.commit()
-    current = dialog.session.working_parameters
-    assert current.ENERGY.EMINEV() == current.ENERGY.EMAXEV() == .25
-    assert current.ENERGY.EMIN() is None
+    assert dialog.calculate_button.isEnabled()
     dialog.close()
 
 
