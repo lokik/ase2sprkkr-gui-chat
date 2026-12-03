@@ -6,7 +6,6 @@ import pytest
 
 from ase import Atoms
 
-from ase2sprkkr_gui.gui.application.settings import ApplicationSettings
 from ase2sprkkr_gui.gui.application.sprkkr_execution import SprkkrExecution
 from ase2sprkkr_gui.gui.application.workspace_controller import CalculationRequest
 from ase2sprkkr_gui.gui.input_parameters.dataset import (
@@ -123,7 +122,7 @@ def test_preparation_preserves_native_dataset_paths(tmp_path, prefix, operation)
         _written, actual_input, actual_potential, actual_output = execution.prepare_files()
         assert Path(actual_input) == input_path
         assert Path(actual_potential) == potential_path
-        assert Path(actual_output) == expected.with_name(f"{expected.name}_SCF.out")
+        assert actual_output is None
     saved = InputParameters.from_file(input_path)
     assert saved.CONTROL.DATASET() == str(expected.relative_to(tmp_path))
     assert (tmp_path / saved.CONTROL.POTFIL()).resolve() == potential_path

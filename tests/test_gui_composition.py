@@ -18,7 +18,6 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 
 
 def test_composition_root_reuses_one_guided_window_and_shared_state(tmp_path):
-    application = QApplication.instance() or QApplication([])
     workspace = WorkspaceState()
     history = tmp_path / "recent.json"
     history.write_text(json.dumps({"recent_files": {"structure": ["/tmp/Fe.cif"], "input": [], "output": []}, "last_recent_kind": "structure"}))
