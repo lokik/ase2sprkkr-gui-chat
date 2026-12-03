@@ -267,6 +267,12 @@ def test_invalid_pending_displacement_preserves_previous_history(dialog, monkeyp
 
 def test_incomplete_occupation_undo_only_cancels_its_own_edit(dialog):
     dialog._include()
+    dialog.occupation.add_btn.click()
+    assert len(dialog.occupation.rows) == 2
+    dialog._undo()
+    assert len(dialog.occupation.rows) == 1
+    assert dialog.occupation.occupation() == {"Cu": 1.}
+    assert dialog.undo_stack.index() == 1
     dialog.occupation.rows[0]["occ"].setValue(.5)
     assert not dialog.occupation.is_valid()
     assert dialog.undo_action.isEnabled()
@@ -291,16 +297,6 @@ def test_occupation_shortcut_undo_groups_valid_and_incomplete_text(dialog):
     assert dialog.occupation.occupation() == {"Cu": 1.}
     shortcut(dialog, QKeySequence.StandardKey.Redo)
     assert dialog.occupation.occupation() == {"F": 1.}
-
-
-def test_undo_of_an_empty_new_occupation_row_does_not_undo_an_earlier_edit(dialog):
-    dialog.occupation.rows[0]["elem"].setText("Fe")
-    dialog.occupation.add_btn.click()
-    assert len(dialog.occupation.rows) == 2
-    dialog._undo()
-    assert len(dialog.occupation.rows) == 1
-    assert dialog.occupation.occupation() == {"Fe": 1.}
-    assert dialog.undo_stack.index() == 1
 
 
 def test_selection_change_and_new_branch_do_not_merge_visits_to_one_site():
