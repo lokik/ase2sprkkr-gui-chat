@@ -65,6 +65,8 @@ def selected_output_filter_value(
     if print_all:
         return output_filter_value("all", "")
     if print_regex:
+        if not regex.strip():
+            raise ValueError("Enter a regular expression.")
         return output_filter_value("info_regex" if print_info else "regex", regex)
     if print_info:
         return output_filter_value("info_regex", "")
