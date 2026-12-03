@@ -319,6 +319,7 @@ def test_energy_mesh_choices_mirrors_and_history_focus():
     while dialog.session.undo_stack.canUndo():
         dialog.session.undo_stack.undo()
     assert not dialog.session.is_modified()
+    dialog.select_page("quick")
     candidate = dialog.session.result()
     candidate.ENERGY.NE.set([32, 100])
     dialog.session.replace_parameters(candidate, source_page="expert")
