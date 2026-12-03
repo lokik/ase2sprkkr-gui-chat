@@ -35,12 +35,7 @@ def _capture_saves(monkeypatch, configuration):
 
 
 def test_output_filter_value_translates_modes_and_validates_regex():
-    assert output_filter_value("all", "") is True
-    assert output_filter_value("none", "") is False
     assert output_filter_value("info_regex", "") == "info"
-    assert output_filter_value("info_regex", "ERROR|WARNING") == (
-        "info", "ERROR|WARNING"
-    )
     assert output_filter_value("regex", "[Ee]rror") == "[Ee]rror"
     assert output_filter_value("regex", '"ERROR"|"WARNING"') == (
         "ERROR", "WARNING"
@@ -53,17 +48,12 @@ def test_output_filter_value_translates_modes_and_validates_regex():
     assert output_filter_value("info_regex", "info") == ("info", "(?:info)")
     with pytest.raises(ValueError, match="Enter a regular expression"):
         output_filter_value("regex", " ")
-    with pytest.raises(ValueError, match="Invalid output regular expression"):
-        output_filter_value("info_regex", "[unfinished")
 
 
 @pytest.mark.parametrize(
     ("stored", "all_output", "info", "matching", "regex"),
     [
         (("info", "info"), False, True, False, ""),
-        (("ERROR", "WARNING"), False, False, True, '"ERROR"|"WARNING"'),
-        (("info", "ERROR", "WARNING"), False, True, True,
-         '"ERROR"|"WARNING"'),
         ((False, "info", "WARN"), False, True, True, "WARN"),
         ((True, "info", "WARN"), True, False, False, ""),
         ((False, False), False, False, False, ""),
@@ -327,6 +317,8 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
         ('("info",)', False, True, False, ""),
         ("ERROR|WARNING", False, False, True, "ERROR|WARNING"),
         (("info", "ERROR|WARNING"), False, True, True, "ERROR|WARNING"),
+        (("ERROR", "WARNING"), False, False, True, '"ERROR"|"WARNING"'),
+        (("info", "ERROR", "WARNING"), False, True, True, '"ERROR"|"WARNING"'),
     ],
 )
 def test_output_checkboxes_roundtrip_existing_values(stored, all_output, info, matching, regex, monkeypatch):

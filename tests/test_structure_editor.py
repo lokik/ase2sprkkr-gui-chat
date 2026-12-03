@@ -123,28 +123,6 @@ def test_embedded_page_navigation_and_incomplete_edit_guard(monkeypatch):
     assert dialog._shared_preview.isHidden()
     assert dialog.footer_hint.text() == ""
 
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    embedded = dialog._embedded_editor
-    monkeypatch.setattr(embedded, "_unfinished_numbers", lambda: [object()])
-    monkeypatch.setattr(
-        dialog, "_confirm_close_changes",
-        lambda: (_ for _ in ()).throw(AssertionError("navigation must not prompt")),
-    )
-    dialog.tabs.setCurrentWidget(dialog.overview)
-    assert dialog.tabs.currentWidget() is dialog.overview
-    assert dialog._embedded_editor is embedded
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    assert dialog._embedded_editor is embedded
-    warnings = []
-    monkeypatch.setattr(
-        editor_module.QMessageBox, "warning",
-        lambda _parent, title, message, *_args, **_kwargs:
-            warnings.append((title, message)),
-    )
-    dialog._on_ok()
-    assert dialog._result is None
-    assert any("Incomplete Cluster Edit" == title for title, _ in warnings)
-    assert dialog._embedded_editor is embedded
     editor_module.QDialog.reject(dialog)
 
 
@@ -249,6 +227,28 @@ def test_embedded_host_preview_tracks_lattice_and_preserves_undo(monkeypatch):
     site = next(s for s in widget._site_rows if s.original_site == 0)
     assert "Ni" in widget.sites.item(widget._site_rows.index(site), 1).text()
     assert initial_host[0].symbol == "Fe"
+    dialog.tabs.setCurrentWidget(dialog._embedded_page)
+    embedded = dialog._embedded_editor
+    monkeypatch.setattr(embedded, "_unfinished_numbers", lambda: [object()])
+    monkeypatch.setattr(
+        dialog, "_confirm_close_changes",
+        lambda: (_ for _ in ()).throw(AssertionError("navigation must not prompt")),
+    )
+    dialog.tabs.setCurrentWidget(dialog.overview)
+    assert dialog.tabs.currentWidget() is dialog.overview
+    assert dialog._embedded_editor is embedded
+    dialog.tabs.setCurrentWidget(dialog._embedded_page)
+    assert dialog._embedded_editor is embedded
+    warnings = []
+    monkeypatch.setattr(
+        editor_module.QMessageBox, "warning",
+        lambda _parent, title, message, *_args, **_kwargs:
+            warnings.append((title, message)),
+    )
+    dialog._on_ok()
+    assert dialog._result is None
+    assert any("Incomplete Cluster Edit" == title for title, _ in warnings)
+    assert dialog._embedded_editor is embedded
     editor_module.QDialog.reject(dialog)
 
 
