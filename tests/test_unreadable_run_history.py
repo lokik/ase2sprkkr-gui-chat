@@ -4,7 +4,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from kkrunner import RunFileState, RunManager, RunState, RunStore
+from kkrunner import FailurePhase, RunFileState, RunManager, RunState, RunStore
 from kkrunner.runs import RunRecord
 
 @pytest.mark.parametrize("component, state", [
@@ -51,10 +51,22 @@ def test_gui_distinguishes_unsupported_execution_from_corrupt_history(tmp_path, 
     assert "unavailable" in job.cancel_unavailable_reason
 
     assert sorted(job.id for job in source.reload()) == [good, obsolete]
+    assert path.read_bytes() == unchanged
     assert sorted(job.id for job in source.refresh()) == [good, obsolete]
     assert source.history_warning is None
     assert "Skipping unreadable persistent run" not in caplog.text
-    assert path.read_bytes() == unchanged
+    if state == RunState.NEW:
+        # Interrupted preprocessing is settled even without a usable execution target.
+        recovered = store.get(obsolete)
+        assert recovered.state == RunState.NEW
+        assert recovered.file_state == RunFileState.FAILED
+        assert recovered.file_failure_phase == FailurePhase.FILES
+        assert "interrupted" in recovered.file_message
+        assert not recovered.execution.available
+        saved = json.loads(store._path(recovered).read_text())
+        assert saved["execution"] == data["execution"]
+    else:
+        assert path.read_bytes() == unchanged
 
     if component != "both":
         return
