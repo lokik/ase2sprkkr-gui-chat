@@ -206,7 +206,7 @@ def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("workspace_change", [None, "directory", "structure"])
-def test_run_handoff_retains_launch_provenance(tmp_path, native_output_result, monkeypatch, workspace_change):
+def test_run_handoff_retains_launch_provenance(tmp_path, native_output_result, monkeypatch, workspace_change, captured_run_windows):
     from ase2sprkkr_gui.gui.flows import calculation
 
     structure_changed = workspace_change == "structure"
@@ -220,23 +220,11 @@ def test_run_handoff_retains_launch_provenance(tmp_path, native_output_result, m
     )
     source_generation = controller.structure_generation
     draft = ElementAssignmentDraft(controller.atoms)
-    class Window:
-        def __init__(self, request, *, on_finished, **kwargs):
-            self.request, self.on_finished = request, on_finished
-            self.shown = self.started = False
-
-        def show(self):
-            self.shown = True
-
-        def start(self):
-            assert self.shown
-            self.started = True
-
     history = RecentFiles(tmp_path / "recent.json")
-    monkeypatch.setattr(calculation, "SprkkrRunWindow", Window)
     window = calculation.run_calculation(controller, history, None, select_profile=False)
     assert window is not None and window.shown and window.started
-    request = window.request
+    request = captured_run_windows[-1]["request"]
+    on_finished = captured_run_windows[-1]["on_finished"]
     replacement = Atoms("Cu")
     if structure_changed:
         controller.replace_structure(replacement)
@@ -257,17 +245,17 @@ def test_run_handoff_retains_launch_provenance(tmp_path, native_output_result, m
 
     if workspace_change is None:
         def broken_adoption(_loaded, *, request):
-            assert request.state_id == window.request.state_id
+            assert request.state_id == captured_run_windows[-1]["request"].state_id
             raise RuntimeError("broken adoption invariant")
 
         with monkeypatch.context() as patch:
             patch.setattr(controller, "adopt_result", broken_adoption)
             with pytest.raises(RuntimeError, match="broken adoption invariant"):
-                window.on_finished(loaded)
+                on_finished(loaded)
         assert not controller.result_store.results
 
     monkeypatch.setattr(controller, "adopt_result", observe)
-    window.on_finished(loaded)
+    on_finished(loaded)
     assert len(adoptions) == 1
     adoption = adoptions[0]
     assert not adoption.workspace_updated

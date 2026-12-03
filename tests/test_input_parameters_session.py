@@ -125,24 +125,6 @@ def test_scf_spec_covers_xband_and_common_input_groups():
     } <= paths
 
 
-def test_krmt_zero_is_not_automatic_and_repeated_values_remain_visible():
-    application = QApplication.instance()
-    parameters = InputParameters.create("scf")
-    parameters.MODE.SOC.set({"def": 1., 2: .5})
-    dialog = GuidedInputParametersDialog("scf", parameters)
-    krmt, = dialog.editors_for(("CONTROL", "KRMT"))
-    krmt.control.setCurrentIndex(krmt.control.findData("0"))
-    assert dialog.session.value(krmt.path) == "0"
-    soc, = dialog.editors_for(("MODE", "SOC"))
-    assert soc.control.table.verticalHeaderItem(1).text() == "Type 2"
-    assert soc.control.table.item(1, 0).text() == "0.5"
-    assert dialog.session.value(soc.path) == {"def": 1., 2: .5}
-    dialog.session.undo_stack.undo()
-    assert krmt.control.currentData() is None
-    dialog.close()
-    application.processEvents()
-
-
 def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 

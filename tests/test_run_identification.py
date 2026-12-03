@@ -37,11 +37,6 @@ class _Profiles:
         return "Built-in local profile"
 
 
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.mark.parametrize("field,value", [
     ("dataset_edit", " Fe "), ("adsi_edit", "bad name"),
     ("dataset_edit", "absolute-hyphen"),

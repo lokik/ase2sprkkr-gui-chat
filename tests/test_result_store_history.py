@@ -62,13 +62,18 @@ def _results(controller: WorkspaceController):
 def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
     controller = _controller(tmp_path)
     structure_id, state_id = controller.structure_id, controller.state_id
-    results = [_result("dos") for _ in range(12)]
+    results = [_result("dos"), _result("bsf")] + [_result("dos") for _ in range(10)]
+    def generations():
+        return (controller.structure_generation, controller.input_parameters_generation,
+                controller.directory_generation, controller.active_project_generation)
 
-    for result in results:
-        request = controller.create_calculation_request()
+    before = generations()
+    requests = [controller.create_calculation_request() for _ in results]
+    for result, request in zip(results, requests):
         adoption = controller.adopt_result(_loaded(result), request=request)
         assert not adoption.workspace_updated
         assert controller.result is result
+    assert generations() == before
 
     controller.replace_input_parameters(_Parameters(2))
     controller.replace_structure(Atoms("Ni"))

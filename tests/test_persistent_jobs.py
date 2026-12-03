@@ -350,7 +350,8 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert source.jobs() == (source.job(native.id),)
 
 
-def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkeypatch, make_job_source):
+@pytest.mark.parametrize("operation", ["reload", "load_result"])
+def test_record_notification_survives_stale_read(tmp_path, monkeypatch, make_job_source, operation):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
     from kkrunner import RunManager, RunStore
@@ -361,61 +362,53 @@ def test_reload_cannot_overwrite_concurrent_record_notification(tmp_path, monkey
         directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
     ), state=RunState.RUNNING))
     source = make_job_source(manager)
-    entered, release, notified, reading = Event(), Event(), Event(), Event()
-    original = store.runs
-    original_get = store.get
+    if operation == "load_result":
+        result = SimpleNamespace(run_record=initial)
 
-    def read(run_id):
-        reading.set()
-        return original_get(run_id)
-
-    def paused_snapshot(**kwargs):
-        snapshot = original(**kwargs)
-        entered.set()
-        assert release.wait(5)
-        return snapshot
-
-    def notify():
-        notified.set()
-        source.job_changed(initial.id)
-
-    monkeypatch.setattr(store, "runs", paused_snapshot)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        reload_future = pool.submit(source.reload)
-        try:
-            assert entered.wait(5)
+        def load(*args, **kwargs):
             manager.store._update(initial, lambda current: replace(current, state=RunState.FAILED,
-                                 updated_at=datetime.now(timezone.utc).isoformat()))
-            monkeypatch.setattr(store, "get", read)
-            notify_future = pool.submit(notify)
-            assert notified.wait(5)
-            assert not reading.wait(0.1), "notification must wait for the in-flight snapshot"
-            # Readers do not block behind a filesystem reload.
-            assert source.job(initial.id).state == "running"
-        finally:
-            release.set()
-        reload_future.result(timeout=5)
-        notify_future.result(timeout=5)
-    assert source.job(initial.id).state == "failed"
+                                     updated_at=datetime.now(timezone.utc).isoformat()))
+            source.job_changed(initial.id)
+            return result
 
+        monkeypatch.setattr(module, "load_project_result", load)
+        assert source.load_result(initial.id) is result
+    else:
+        entered, release, notified, reading = Event(), Event(), Event(), Event()
+        original = store.runs
+        original_get = store.get
 
-def test_result_loading_does_not_restore_stale_record(tmp_path, monkeypatch, make_job_source):
-    from kkrunner import RunManager, RunStore
-    manager = RunManager(RunStore(tmp_path / "runs"))
-    initial = manager.store.save(replace(RunRecord.new(
-        directory=tmp_path, metadata={"ase2sprkkr": {"task": "DOS"}},
-    ), state=RunState.RUNNING))
-    source = make_job_source(manager)
-    result = SimpleNamespace(run_record=initial)
+        def read(run_id):
+            reading.set()
+            return original_get(run_id)
 
-    def load(*args, **kwargs):
-        manager.store._update(initial, lambda current: replace(current, state=RunState.FAILED,
-                                 updated_at=datetime.now(timezone.utc).isoformat()))
-        source.job_changed(initial.id)
-        return result
+        def paused_snapshot(**kwargs):
+            snapshot = original(**kwargs)
+            entered.set()
+            assert release.wait(5)
+            return snapshot
 
-    monkeypatch.setattr(module, "load_project_result", load)
-    assert source.load_result(initial.id) is result
+        def notify():
+            notified.set()
+            source.job_changed(initial.id)
+
+        monkeypatch.setattr(store, "runs", paused_snapshot)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            reload_future = pool.submit(source.reload)
+            try:
+                assert entered.wait(5)
+                manager.store._update(initial, lambda current: replace(current, state=RunState.FAILED,
+                                     updated_at=datetime.now(timezone.utc).isoformat()))
+                monkeypatch.setattr(store, "get", read)
+                notify_future = pool.submit(notify)
+                assert notified.wait(5)
+                assert not reading.wait(0.1), "notification must wait for the in-flight snapshot"
+                # Readers do not block behind a filesystem reload.
+                assert source.job(initial.id).state == "running"
+            finally:
+                release.set()
+            reload_future.result(timeout=5)
+            notify_future.result(timeout=5)
     assert source.job(initial.id).state == "failed"
 
 

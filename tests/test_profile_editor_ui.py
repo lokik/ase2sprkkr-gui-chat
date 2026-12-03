@@ -113,7 +113,7 @@ def test_mpi_editor_supports_all_modes():
     editor.close()
 
 
-def test_profile_form_defaults_to_simple_with_only_common_settings():
+def test_profile_form_simple_and_expert_modes_preserve_advanced_settings():
     form = ProfileForm()
     assert form.mode.currentData() == "simple"
     assert not form.kind.isHidden()
@@ -165,11 +165,7 @@ def test_profile_form_defaults_to_simple_with_only_common_settings():
     form.load(ProfileDraft("quiet", {"mpi": "auto", "mpi_warning": False}))
     assert not form.mpi_warning.isChecked()
     assert form.values()["mpi_warning"] is False
-    form.close()
-
-
-def test_simple_mode_preserves_advanced_values_when_editing_common_settings():
-    form = ProfileForm()
+    form.mode.setCurrentIndex(form.mode.findData("simple"))
     configured = {
         "executor": "ssh",
         "mpi": "auto",

@@ -26,7 +26,8 @@ def value_editor(session, placement, *, atoms=None):
     return create_editor(binding, placement, atoms=atoms)
 
 
-def test_generic_atom_choices_apply_to_guided_and_expert_keywords(application, monkeypatch):
+@pytest.mark.parametrize("option_hook", [False, True])
+def test_generic_atom_choices_apply_to_guided_and_expert_keywords(application, monkeypatch, option_hook):
     parameters = InputParameters.create("scf")
     parameters.SCF.VXC.set("PBE")
     atoms = bulk("Fe", "bcc", a=2.8)
@@ -36,16 +37,21 @@ def test_generic_atom_choices_apply_to_guided_and_expert_keywords(application, m
         calls.append(structure)
         return {"PBE": "Structure-dependent choice"}
 
-    monkeypatch.setattr(parameters.SCF.VXC._definition, "choices_for_atoms", provider, raising=False)
+    if not option_hook:
+        monkeypatch.setattr(parameters.SCF.VXC._definition, "choices_for_atoms", provider, raising=False)
     session = InputParametersSession(parameters)
+    if option_hook:
+        monkeypatch.setattr(session.option(("SCF", "VXC")), "choices_for_atoms", provider, raising=False)
     editor = ParameterEditor(session, field("SCF", "VXC", "XC", "keyword"), "physical", atoms=atoms)
-    generic = value_editor(session, field("SCF", "VXC", "XC", "keyword"), atoms=atoms)
-    for combo in (editor.control, generic):
+    generic = None if option_hook else value_editor(session, field("SCF", "VXC", "XC", "keyword"), atoms=atoms)
+    assert isinstance(editor.control, QComboBox)
+    for combo in (editor.control,) if generic is None else (editor.control, generic):
         assert choices(combo) == {"PBE"}
         assert combo.itemText(combo.findData("PBE")) == "PBE: Structure-dependent choice"
-    assert len(calls) == 2 and all(item is atoms for item in calls)
+    assert calls == [atoms] * (1 if option_hook else 2)
     editor.close()
-    generic.close()
+    if generic is not None:
+        generic.close()
 
 
 @pytest.mark.parametrize("expert", [False, True])
@@ -226,25 +232,6 @@ def test_unsupported_lattice_switches_to_custom_path(application):
     # path geometry before the setup is complete.
     assert not dialog._commit_pending()
     dialog.close()
-
-
-def test_keyword_option_hook_works_without_explicit_keyword_placement(application, monkeypatch):
-    session = InputParametersSession(InputParameters.create("scf"))
-    session.set_value(("SCF", "VXC"), "PBE")
-    atoms = bulk("Fe", "bcc", a=2.8)
-    option = session.option(("SCF", "VXC"))
-    seen = []
-
-    def provider(structure):
-        seen.append(structure)
-        return {"PBE": "Option-level choice"}
-
-    monkeypatch.setattr(option, "choices_for_atoms", provider, raising=False)
-    editor = ParameterEditor(session, field("SCF", "VXC", "XC", "keyword"), "physical", atoms=atoms)
-    assert isinstance(editor.control, QComboBox)
-    assert choices(editor.control) == {"PBE"}
-    assert len(seen) == 1 and seen[0] is atoms
-    editor.close()
 
 
 def test_expert_dialog_passes_structure_to_keyword_editor(application):
