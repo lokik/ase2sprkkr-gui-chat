@@ -197,7 +197,7 @@ def test_kkr_controls_follow_integration_mode_without_losing_values():
     application.processEvents()
 
 
-def test_history_tooltips_describe_next_change_and_its_direction():
+def test_history_tooltips_and_focus_follow_the_next_change():
     application = QApplication.instance()
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     assert dialog.undo_button.toolTip() == "Nothing to undo"
@@ -230,6 +230,26 @@ def test_history_tooltips_describe_next_change_and_its_direction():
     application.processEvents()
     assert dialog.navigation.currentRow() == dialog._page_indexes["convergence"]
     assert not dialog.session.is_modified()
+    dialog.select_page("quick")
+    dialog.show()
+    application.processEvents()
+    view, = dialog.form.views_for(("MODE", "SOC"))
+    editor, toggle = view.editor, view.detail_toggle
+    assert toggle is not None
+    assert not toggle.isChecked()
+    dialog.session.set_value(editor.path, .5, source_page="physical")
+    application.processEvents()
+    assert dialog.navigation.currentRow() == dialog._page_indexes["quick"]
+    dialog.undo_button.click()
+    application.processEvents()
+    assert dialog.navigation.currentRow() == dialog._page_indexes["physical"]
+    assert toggle.isChecked()
+    assert editor.control.hasFocus()
+    scroll = dialog.pages.currentWidget()
+    top_left = editor.mapTo(scroll.viewport(), QPoint(0, 0))
+    assert 0 <= top_left.y() < scroll.viewport().height() - editor.height()
+    assert not dialog.session.is_modified()
+    assert dialog.session.undo_stack.count() == 1
     dialog.close()
 
 
@@ -294,31 +314,6 @@ def test_energy_mesh_choices_mirrors_and_history_focus():
     application.processEvents()
     assert single.control.hasFocus()
     assert not dialog.session.is_modified()
-    dialog.close()
-
-
-def test_history_expands_and_scrolls_to_changed_detail_without_navigating_on_edit():
-    application = QApplication.instance()
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    dialog.show()
-    application.processEvents()
-    view, = dialog.form.views_for(("MODE", "SOC"))
-    editor, toggle = view.editor, view.detail_toggle
-    assert toggle is not None
-    assert not toggle.isChecked()
-    dialog.session.set_value(editor.path, .5, source_page="physical")
-    application.processEvents()
-    assert dialog.navigation.currentRow() == dialog._page_indexes["quick"]
-    dialog.undo_button.click()
-    application.processEvents()
-    assert dialog.navigation.currentRow() == dialog._page_indexes["physical"]
-    assert toggle.isChecked()
-    assert editor.control.hasFocus()
-    scroll = dialog.pages.currentWidget()
-    top_left = editor.mapTo(scroll.viewport(), QPoint(0, 0))
-    assert 0 <= top_left.y() < scroll.viewport().height() - editor.height()
-    assert not dialog.session.is_modified()
-    assert dialog.session.undo_stack.count() == 1
     dialog.close()
 
 

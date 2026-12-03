@@ -107,13 +107,6 @@ def test_unrepresentable_output_filter_is_detected():
 
 def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     configuration = _configuration()
-    page = Ase2sprkkrSettingsPage(configuration=configuration)
-    selected = output_filter_selection(configuration.running.print_output())
-    assert selected is not None
-    assert (page.print_all.isChecked(), page.print_info.isChecked(),
-            page.print_regex.isChecked(), page.output_filter.text()) == selected
-    assert page.changes() == []
-    page.close()
     configuration.running.print_output.set("info")
     saved = _capture_saves(monkeypatch, configuration)
     page = Ase2sprkkrSettingsPage(configuration=configuration)
@@ -343,6 +336,7 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
 @pytest.mark.parametrize(
     ("stored", "all_output", "info", "matching", "regex"),
     [
+        (None, None, None, None, None),  # Native configuration default
         (True, True, False, False, ""),
         (False, False, False, False, ""),
         ("info", False, True, False, ""),
@@ -355,7 +349,10 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
 )
 def test_output_checkboxes_roundtrip_existing_values(stored, all_output, info, matching, regex, monkeypatch):
     configuration = _configuration()
-    configuration.running.print_output.set(stored)
+    if stored is None:
+        all_output, info, matching, regex = output_filter_selection(configuration.running.print_output())
+    else:
+        configuration.running.print_output.set(stored)
     saved = _capture_saves(monkeypatch, configuration)
     page = Ase2sprkkrSettingsPage(configuration=configuration)
     assert page.print_all.isChecked() is all_output
@@ -370,5 +367,3 @@ def test_output_checkboxes_roundtrip_existing_values(stored, all_output, info, m
     else:
         assert page.changes() == []
     page.close()
-
-

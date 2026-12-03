@@ -12,43 +12,6 @@ from ase2sprkkr_gui.gui.dialogs.project_edit import ProjectEditDialog
 from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog
 
 
-def test_execution_dialog_lists_projects_and_preselects_active(application, tmp_path):
-    repository = ProjectRepository(tmp_path / "projects")
-    parent = repository.create("Materials")
-    project_directory = tmp_path / "project"
-    nested = repository.create("Fe calculations", parent_id=parent.id, directory=project_directory)
-    other = repository.create("Other")
-
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=nested.id,
-        directory=str(tmp_path),
-    )
-    assert dialog.project_id() == nested.id
-    assert dialog.directory_name() == str(project_directory)
-    assert dialog.project_selector.currentText() == "Materials / Fe calculations"
-    assert dialog.project_selector.count() == 4  # Unassigned + 3 projects
-
-    dialog.project_selector.setCurrentIndex(
-        dialog.project_selector.findData(other.id)
-    )
-    assert dialog.project_id() == other.id
-    dialog.project_selector.setCurrentIndex(0)
-    assert dialog.project_id() is None
-    assert dialog.directory_name() == str(tmp_path)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=nested.id)
-    assert dialog.directory_name() == str(project_directory)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    dialog.close()
-    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id="deleted-project", directory=str(tmp_path))
-    assert dialog.project_id() is None
-    dialog.close()
-
-
 @pytest.mark.parametrize("nested", [False, True])
 def test_create_project_in_execution_dialog_is_selected_and_persisted(
     application, monkeypatch, tmp_path, nested,
@@ -113,13 +76,16 @@ def test_project_directory_switch_manual_override_and_assignment(application, tm
     repository = ProjectRepository(tmp_path / "projects")
     first_directory = tmp_path / "project_work"
     second_directory = tmp_path / "other_work"
-    first = repository.create("First", directory=first_directory)
+    parent = repository.create("Materials")
+    first = repository.create("First", parent_id=parent.id, directory=first_directory)
     second = repository.create("Second", directory=second_directory)
     no_directory = repository.create("No directory")
     initial = str(tmp_path / "workspace")
     dialog = ProfileSelectionDialog(
-        project_repository=repository, directory=initial
+        project_repository=repository, active_project_id="deleted-project", directory=initial
     )
+    assert dialog.project_id() is None
+    assert dialog.project_selector.count() == 5  # Unassigned plus four projects
     assert dialog.directory_name() == initial
     assert not dialog.edit_project_button.isEnabled()
     assert not dialog.assign_directory_checkbox.isEnabled()
@@ -127,11 +93,14 @@ def test_project_directory_switch_manual_override_and_assignment(application, tm
 
     # Before any explicit selection, the project's directory follows its choice.
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(first.id))
+    assert dialog.project_id() == first.id
+    assert dialog.project_selector.currentText() == "Materials / First"
     assert dialog.directory_name() == str(first_directory)
     assert dialog.edit_project_button.isEnabled()
     assert not dialog.assign_directory_checkbox.isEnabled()
     assert not dialog.assign_directory_checkbox.isChecked()
     dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
+    assert dialog.project_id() == second.id
     assert dialog.directory_name() == str(second_directory)
     dialog.project_selector.setCurrentIndex(
         dialog.project_selector.findData(no_directory.id)
@@ -143,6 +112,7 @@ def test_project_directory_switch_manual_override_and_assignment(application, tm
     dialog.assign_directory_checkbox.click()
     assert not dialog.assign_directory_checkbox.isChecked()
     dialog.project_selector.setCurrentIndex(0)
+    assert dialog.project_id() is None
     assert dialog.directory_name() == initial
 
     assert not dialog.assign_directory_checkbox.isEnabled()
@@ -192,6 +162,8 @@ def test_project_directory_switch_manual_override_and_assignment(application, tm
     assert repository.project(no_directory.id).directory is None
     dialog.close()
     dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=second.id)
+    assert dialog.project_id() == second.id
+    assert dialog.directory_name() == repository.project(second.id).directory
     assert not dialog.assign_directory_checkbox.isEnabled()
     assert not dialog.assign_directory_checkbox.isChecked()
     from unittest.mock import patch

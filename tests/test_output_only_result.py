@@ -30,16 +30,25 @@ def failed_run(tmp_path):
     return manager, record
 
 
-def test_output_only_result_exposes_just_captured_output(failed_run, make_job_source, monkeypatch):
+@pytest.mark.parametrize("error", [None, ValueError("Bug"), EOFError("Truncated")])
+def test_output_only_result_and_backend_error_forwarding(failed_run, make_job_source, monkeypatch, error):
     manager, record = failed_run
     result = OutputOnlyResult(record, EOFError("Unexpected end of output"))
 
     def load_backend(owner, run_id, *, allow_unparsed=False):
         assert (owner, run_id, allow_unparsed) == (manager, record.id, True)
+        if error is not None:
+            raise error
         return result
 
     monkeypatch.setattr("ase2sprkkr_gui.gui.application.persistent_jobs.load_project_result", load_backend)
-    assert make_job_source(manager).load_result(record.id) is result
+    source = make_job_source(manager)
+    if error is not None:
+        with pytest.raises(type(error)) as caught:
+            source.load_result(record.id)
+        assert caught.value is error
+        return
+    assert source.load_result(record.id) is result
     presentation = present_result(result)
     assert len(presentation.values) == 1
     assert presentation.values[0].name == "Output file"
@@ -47,20 +56,3 @@ def test_output_only_result_exposes_just_captured_output(failed_run, make_job_so
     assert "open" in presentation.values[0].actions and "plot" not in presentation.values[0].actions
     assert "captured output file only" in presentation.file_warning
     assert "Unexpected end of output" in presentation.file_warning
-
-
-@pytest.mark.parametrize("error", [ValueError("Bug"), EOFError("Truncated")])
-def test_persistent_source_does_not_translate_backend_errors(failed_run, make_job_source, monkeypatch, error):
-    manager, record = failed_run
-
-    def load_backend(_manager, _run_id, *, allow_unparsed=False):
-        assert allow_unparsed
-        raise error
-
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.application.persistent_jobs.load_project_result",
-        load_backend,
-    )
-    with pytest.raises(type(error)) as caught:
-        make_job_source(manager).load_result(record.id)
-    assert caught.value is error
