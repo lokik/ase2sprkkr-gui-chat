@@ -42,6 +42,10 @@ def test_search_prioritizes_name_over_info_even_when_preference_sort_disagrees()
     assert chooser.table.itemDelegateForColumn(
         chooser._fields.index("supported")
     ) is not chooser._match_delegate
+    chooser.search.setText("no match")
+    assert _names(chooser) == []
+    chooser.search.setText("disorder")
+    assert _names(chooser) == ["EKREL"]
     chooser.close()
 
 
@@ -53,13 +57,6 @@ def test_search_matches_only_short_info_or_name_not_long_details():
     assert task_match_priority(row, "BAN") == 1
     assert task_match_priority(row, "AND") == 2
 
-    chooser = TaskChooserDialog()
-    chooser._records = (row,)
-    chooser.search.setText("bsf")
-    assert _names(chooser) == []
-    chooser.search.setText("eigen")
-    assert _names(chooser) == ["BAND"]
-    chooser.close()
 
 
 def test_case_insensitive_highlight_spans_and_unicode_offsets():

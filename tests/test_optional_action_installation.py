@@ -40,7 +40,7 @@ def test_plot_installs_only_for_recognized_missing_module(monkeypatch, module, e
 @pytest.mark.parametrize("outcome", ["success", "retry", "cancel"])
 def test_nexus_export_uses_selected_destination_without_reopening_dialog(monkeypatch, tmp_path, outcome):
     app = QApplication.instance() or QApplication([])
-    destination = str(tmp_path / "spectrum.nxs")
+    destination = str(tmp_path / "chosen.nxs")
     selections, calls, installations, errors = [], [], [], []
 
     class Spectrum:
@@ -61,7 +61,8 @@ def test_nexus_export_uses_selected_destination_without_reopening_dialog(monkeyp
     monkeypatch.setattr(object_view.QMessageBox, "critical",
                         lambda *args, **kwargs: errors.append(args))
     object_view.execute_value_action(Spectrum(), "export_nexus", None)
-    assert len(selections) == 1
+    assert selections == [(None, "Export Spectrum to NeXus", str(tmp_path / "spectrum.nxs"),
+                           "NeXus files (*.nxs);;All files (*)")]
     assert calls == [destination] * {"cancel": 0, "success": 1, "retry": 2}[outcome]
     assert installations == (["nexus"] if outcome == "retry" else [])
     assert not errors

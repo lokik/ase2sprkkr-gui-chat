@@ -143,29 +143,7 @@ def test_loading_unknown_structure_from_file_warns_but_keeps_it(tmp_path, monkey
     assert [title for title, _message in warnings] == ["Unknown Structure Type"]
 
 
-def test_loading_host_as_structure_replaces_an_existing_cluster(tmp_path, monkeypatch, native_embedded_potentials):
-    """Opening a periodic host must never silently attach it to the old cluster."""
-    cluster = Atoms("Fe", positions=[[0, 0, 0]], pbc=False)
-    cluster.embedding_host = object()
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    old_structure_id = controller.structure_id
-    host_file, _ = native_embedded_potentials
-    history = RecentFiles(tmp_path / "recent.json")
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getOpenFileName",
-        lambda *_args: (str(host_file), ""),
-    )
-    assert file_flows.load_host_potential(controller, history, None)
-    assert controller.atoms is not cluster
-    assert controller.structure_kind() == "3d"
-    assert getattr(controller.atoms, "embedding_host", None) is None
-    assert controller.structure_id != old_structure_id
-    assert controller.potential_path == str(host_file.resolve())
-    assert not controller.has_unsaved_structure
-    assert history.paths("structure") == (str(host_file.resolve()),)
-
-
-def test_host_load_cancel_or_cluster_file_preserves_current_cluster(
+def test_host_load_rejects_cancel_and_cluster_then_replaces_structure(
     tmp_path, monkeypatch, native_embedded_potentials,
 ):
     cluster = Atoms("Fe", pbc=False)
@@ -178,7 +156,7 @@ def test_host_load_cancel_or_cluster_file_preserves_current_cluster(
         lambda *_args: ("", ""),
     )
     assert not file_flows.load_host_potential(controller, history, object())
-    _, cluster_file = native_embedded_potentials
+    host_file, cluster_file = native_embedded_potentials
     monkeypatch.setattr(
         file_flows.QFileDialog, "getOpenFileName",
         lambda *_args: (str(cluster_file), ""),
@@ -192,6 +170,19 @@ def test_host_load_cancel_or_cluster_file_preserves_current_cluster(
     assert warning and warning[0][0] == "Not a Host Potential"
     assert controller.atoms is cluster
     assert controller.structure_generation == generation
+    old_structure_id = controller.structure_id
+    monkeypatch.setattr(
+        file_flows.QFileDialog, "getOpenFileName",
+        lambda *_args: (str(host_file), ""),
+    )
+    assert file_flows.load_host_potential(controller, history, None)
+    assert controller.atoms is not cluster
+    assert controller.structure_kind() == "3d"
+    assert getattr(controller.atoms, "embedding_host", None) is None
+    assert controller.structure_id != old_structure_id
+    assert controller.potential_path == str(host_file.resolve())
+    assert not controller.has_unsaved_structure
+    assert history.paths("structure") == (str(host_file.resolve()),)
 
 
 @pytest.mark.parametrize("readable", [True, False])
