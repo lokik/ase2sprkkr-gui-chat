@@ -21,133 +21,70 @@ def _controller(tmp_path) -> WorkspaceController:
     )
 
 
-def test_missing_backend_task_becomes_unavailable_before_materialization(monkeypatch):
-    created = []
-    monkeypatch.setattr(
-        guided_input_module.InputParameters,
-        "is_task_name",
-        lambda _task: False,
-    )
-    monkeypatch.setattr(
-        guided_input_module.InputParameters,
-        "create",
-        lambda task: created.append(task),
-    )
-
-    with pytest.raises(GuidedTaskUnavailable, match="SCF backend task is not available"):
-        guided_input_module.select_guided_input_parameters(
-            "scf",
-            dataset_default_mode="auto",
-        )
-
-    assert created == []
-
-
-@pytest.mark.parametrize("error", [ImportError("missing backend module"), KeyError("broken definition"), RuntimeError("broken task definition")])
-def test_only_backend_import_error_becomes_unavailable(monkeypatch, error):
-    monkeypatch.setattr(guided_input_module.InputParameters, "is_task_name", lambda _task: "SCF")
+@pytest.mark.parametrize("error", [None, ImportError("missing backend module"),
+                                    KeyError("broken definition"), RuntimeError("broken task definition")])
+def test_only_missing_task_or_backend_import_error_becomes_unavailable(monkeypatch, error):
+    monkeypatch.setattr(guided_input_module.InputParameters, "is_task_name",
+                        lambda _task: "SCF" if error is not None else False)
 
     def fail_create(_task):
+        if error is None:
+            pytest.fail("Unavailable task must not be materialized")
         raise error
 
     monkeypatch.setattr(guided_input_module.InputParameters, "create", fail_create)
-    with pytest.raises(GuidedTaskUnavailable if isinstance(error, ImportError) else type(error)) as raised:
+    expected = GuidedTaskUnavailable if error is None or isinstance(error, ImportError) else type(error)
+    with pytest.raises(expected) as raised:
         guided_input_module.select_guided_input_parameters("scf", dataset_default_mode="auto")
-    assert (raised.value.__cause__ if isinstance(error, ImportError) else raised.value) is error
+    if error is None:
+        assert "SCF backend task is not available" in str(raised.value)
+    else:
+        assert (raised.value.__cause__ if isinstance(error, ImportError) else raised.value) is error
 
 
-def test_expected_guided_task_unavailability_is_reported(monkeypatch, tmp_path):
+@pytest.mark.parametrize("outcome", ["unavailable", "launch-error", "no-directory"])
+def test_guided_task_error_boundary_and_deferred_directory(monkeypatch, tmp_path, outcome):
     controller = _controller(tmp_path)
-    recent = RecentFiles(tmp_path / "recent.json")
-    messages = []
-
-    def unavailable(*_args, **_kwargs):
-        raise GuidedTaskUnavailable("SCF backend task could not be loaded")
-
-    monkeypatch.setattr(
-        calculation_flow,
-        "select_guided_input_parameters",
-        unavailable,
-    )
-    monkeypatch.setattr(
-        calculation_flow.QMessageBox,
-        "critical",
-        lambda parent, title, message: messages.append((title, message)),
-    )
-
-    result = calculation_flow.configure_and_run_task(
-        controller,
-        recent,
-        object(),
-        "scf",
-        dataset_default_mode="auto",
-    )
-
-    assert result is None
-    assert messages == [
-        ("Task Unavailable", "SCF backend task could not be loaded")
-    ]
-
-
-def test_later_import_errors_are_not_misreported_as_task_unavailable(
-    monkeypatch, tmp_path
-):
-    controller = _controller(tmp_path)
+    if outcome == "no-directory":
+        controller.change_directory(None)
     recent = RecentFiles(tmp_path / "recent.json")
     parameters = InputParameters.create("SCF")
+    messages, calls = [], []
 
-    monkeypatch.setattr(
-        calculation_flow,
-        "select_guided_input_parameters",
-        lambda *args, **kwargs: parameters,
-    )
+    def edit(*_args, **_kwargs):
+        if outcome == "unavailable":
+            raise GuidedTaskUnavailable("SCF backend task could not be loaded")
+        return parameters
 
-    def fail_run(*_args, **_kwargs):
-        raise ImportError("programming error after task setup")
+    def run(*_args, **kwargs):
+        if outcome == "launch-error":
+            raise ImportError("programming error after task setup")
+        calls.append((controller.directory, kwargs["request_override"]))
+        return "run"
 
-    monkeypatch.setattr(calculation_flow, "run_calculation", fail_run)
+    monkeypatch.setattr(calculation_flow, "select_guided_input_parameters", edit)
+    monkeypatch.setattr(calculation_flow, "run_calculation", run)
+    monkeypatch.setattr(calculation_flow.QMessageBox, "critical",
+                        lambda _parent, title, text: messages.append((title, text)))
+    monkeypatch.setattr(calculation_flow, "choose_working_directory",
+                        lambda *a, **kw: pytest.fail("Directory selection must follow input editing"))
 
-    with pytest.raises(ImportError, match="programming error after task setup"):
-        calculation_flow.configure_and_run_task(
-            controller,
-            recent,
-            object(),
-            "scf",
-            dataset_default_mode="auto",
+    def launch():
+        return calculation_flow.configure_and_run_task(
+            controller, recent, object(), "scf", dataset_default_mode="auto",
         )
 
-    # Guided parameters are transient even if later launch code raises.
-    assert controller.input_parameters is None
-
-
-def test_guided_parameter_editor_opens_without_directory_prompt(monkeypatch, tmp_path):
-    controller = _controller(tmp_path)
-    controller.change_directory(None)
-    parameters = InputParameters.create("SCF")
-    monkeypatch.setattr(
-        calculation_flow, "choose_working_directory",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("Directory selection must follow input editing")
-        ),
-    )
-    monkeypatch.setattr(
-        calculation_flow, "select_guided_input_parameters",
-        lambda *_args, **_kwargs: parameters,
-    )
-    calls = []
-    monkeypatch.setattr(
-        calculation_flow, "run_calculation",
-        lambda *_args, **kwargs: calls.append(
-            (controller.directory, kwargs["request_override"])
-        ) or "run",
-    )
-    assert calculation_flow.configure_and_run_task(
-        controller, RecentFiles(tmp_path / "recent.json"), object(),
-        "scf", dataset_default_mode="auto"
-    ) == "run"
-    assert len(calls) == 1
-    assert calls[0][0] is None
-    assert calls[0][1].input_parameters.task_name.lower() == "scf"
+    if outcome == "launch-error":
+        with pytest.raises(ImportError, match="programming error after task setup"):
+            launch()
+        assert not messages and not calls
+    elif outcome == "unavailable":
+        assert launch() is None and not calls
+        assert messages == [("Task Unavailable", "SCF backend task could not be loaded")]
+    else:
+        assert launch() == "run" and not messages
+        assert len(calls) == 1 and calls[0][0] is None
+        assert calls[0][1].input_parameters.task_name.lower() == "scf"
     assert controller.input_parameters is None
 
 

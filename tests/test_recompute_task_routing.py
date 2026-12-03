@@ -24,10 +24,11 @@ def _controller(monkeypatch, historical, directory=None):
     return controller
 
 
-@pytest.mark.parametrize("definition, task, directory", [
-    ("TORQUE", "torque", None), ("ARPES", "spleed", "calculation"),
+@pytest.mark.parametrize("definition, task, directory, stale", [
+    ("TORQUE", "torque", None, False), ("ARPES", "spleed", "calculation", False),
+    ("TORQUE", "torque", None, True),
 ])
-def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, definition, task, directory):
+def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, definition, task, directory, stale):
     historical = InputParameters.create(definition)
     if definition.lower() != task:
         historical.TASK.TASK = task.upper()
@@ -35,15 +36,21 @@ def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, de
     controller = _controller(monkeypatch, historical, directory)
     workspace_input, generation = controller.input_parameters, controller.input_parameters_generation
     parent, recent_files, project_repository, launched = object(), object(), object(), object()
+    messages = []
+    monkeypatch.setattr(calculation_flow.QMessageBox, "warning",
+                        lambda _parent, title, message: messages.append(title))
 
     def edit(parameters, **kwargs):
         assert parameters is historical
         assert parameters.definition_name.upper() == definition
         assert parameters.task_name.lower() == task
         assert kwargs == dict(parent=parent, atoms=controller.atoms, directory=directory, recent_files=recent_files)
+        if stale:
+            controller.replace_structure(Atoms("Cu", cell=(3, 3, 3), pbc=True))
         return edited
 
     def run(current, recent, window, **kwargs):
+        assert not stale, "Stale structure must not be submitted"
         assert (current, recent, window) == (controller, recent_files, parent)
         assert kwargs["position_like_window"] == "expert-input"
         assert kwargs["project_repository"] is project_repository
@@ -56,7 +63,7 @@ def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, de
         assert request.input_parameters.definition_name.upper() == definition
         assert request.input_parameters.task_name.lower() == task
         assert not request.restart_scf
-        assert request.reusable_potential_version is None
+        assert not request.source_versions
         return launched
 
     monkeypatch.setattr(calculation_flow, "edit_input_parameters", edit)
@@ -64,24 +71,9 @@ def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, de
                         lambda *a, **k: pytest.fail("Expected Expert editor"))
     monkeypatch.setattr(calculation_flow, "run_calculation", run)
     assert calculation_flow.recompute_result(controller, recent_files, parent, 17,
-                                             project_repository=project_repository) is launched
+                                             project_repository=project_repository) is (None if stale else launched)
+    assert messages == (["Structure Changed"] if stale else [])
     assert controller.input_parameters is workspace_input
     assert controller.input_parameters_generation == generation
 
 
-def test_expert_recompute_rejects_stale_structure_before_launch(monkeypatch):
-    historical = InputParameters.create("TORQUE")
-    controller = _controller(monkeypatch, historical)
-    messages = []
-
-    def edit(*a, **k):
-        controller.replace_structure(Atoms("Cu", cell=(3, 3, 3), pbc=True))
-        return historical.copy(copy_values=True)
-
-    monkeypatch.setattr(calculation_flow, "edit_input_parameters", edit)
-    monkeypatch.setattr(calculation_flow.QMessageBox, "warning",
-                        lambda _parent, title, message: messages.append(title))
-    monkeypatch.setattr(calculation_flow, "run_calculation",
-                        lambda *a, **k: pytest.fail("Stale structure must not be submitted"))
-    assert calculation_flow.recompute_result(controller, object(), None, 19) is None
-    assert messages == ["Structure Changed"]

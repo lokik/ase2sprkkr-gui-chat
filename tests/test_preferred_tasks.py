@@ -18,33 +18,6 @@ from ase2sprkkr_gui.gui.misc.icons import task_icon
 from ase2sprkkr_gui.gui.widgets.settings.preferred_tasks import PreferredTasksPage
 
 
-def test_settings_do_not_persist_default_preferred_tasks(tmp_path):
-    path = tmp_path / "settings.json"
-    settings = ApplicationSettings(path)
-    expected = prefs.default_preferred_task_names()
-    assert "SCF" not in expected
-    assert settings.effective_preferred_tasks() == expected
-    assert settings.save()
-    stored = json.loads(path.read_text())
-    assert "preferred_tasks" not in stored
-    assert "preferred_supported_tasks" not in stored
-
-    settings.preferred_tasks = ("DOS", "SCF")
-    settings.preferred_supported_snapshot = expected
-    assert settings.save()
-    stored = json.loads(path.read_text())
-    assert stored["preferred_tasks"] == ["DOS"]
-    assert stored["preferred_supported_tasks"] == list(expected)
-
-    loaded = ApplicationSettings(path)
-    loaded.load()
-    assert loaded.effective_preferred_tasks() == ("DOS",)
-    loaded.preferred_tasks = None
-    loaded.preferred_supported_snapshot = None
-    assert loaded.save()
-    assert "preferred_tasks" not in json.loads(path.read_text())
-
-
 def test_scf_is_not_an_optional_preference(
     monkeypatch,
 ):
@@ -113,12 +86,20 @@ def test_task_ordering_prioritizes_possible_preferred_supported_and_nonexperimen
 def test_preferred_editor_omits_scf_and_restore_removes_saved_override(tmp_path):
     path = tmp_path / "settings.json"
     settings = ApplicationSettings(path)
-    settings.preferred_tasks = ("DOS",)
-    settings.preferred_supported_snapshot = prefs.default_preferred_task_names()
-    assert settings.save()
-
-    page = PreferredTasksPage(settings)
     defaults = prefs.default_preferred_task_names()
+    assert "SCF" not in defaults and settings.effective_preferred_tasks() == defaults
+    assert settings.save()
+    assert not {"preferred_tasks", "preferred_supported_tasks"}.intersection(json.loads(path.read_text()))
+    settings.preferred_tasks = ("DOS", "SCF")
+    settings.preferred_supported_snapshot = defaults
+    assert settings.save()
+    stored = json.loads(path.read_text())
+    assert stored["preferred_tasks"] == ["DOS"]
+    assert stored["preferred_supported_tasks"] == list(defaults)
+    settings = ApplicationSettings(path)
+    settings.load()
+    assert settings.effective_preferred_tasks() == ("DOS",)
+    page = PreferredTasksPage(settings)
     assert page.selection() == ("DOS",)
     assert "SCF" not in page.selection()
     assert "SCF" not in {

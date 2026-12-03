@@ -190,12 +190,8 @@ def test_renderer_continue_routes_recent_menu_commands():
     assert actions[1].isSeparator()
     actions[-1].trigger()
     assert emitted[-1] == LoadAllRecentResults()
-    widget.close()
 
-
-def test_single_recent_input_group_opens_flat_menu():
     command = RepeatRecentInput("/tmp/first.inp")
-    widget = WorkflowActionsWidget()
     widget.set_plan(WorkflowPlan(
         "", (
             AvailableActionGroup(
@@ -212,21 +208,19 @@ def test_single_recent_input_group_opens_flat_menu():
             ),
         ),
     ))
-    card = widget.findChild(QPushButton)
-    assert card is not None
-    widget.resize(350, 200)
-    widget.show()
-    QApplication.instance().processEvents()
-    button = card.findChild(QToolButton, "repeatCalculationMenuButton")
+    app.processEvents()
+    button = widget.findChild(QToolButton, "repeatCalculationMenuButton")
     assert button is not None
     assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
     assert [a.text() for a in button.menu().actions()] == ["first.inp"]
-    emitted = []
-    widget.commandRequested.connect(emitted.append)
+    emitted.clear()
     button.menu().actions()[0].trigger()
+    card = next(card for card in widget.findChildren(QPushButton)
+                if card.findChild(QToolButton, "repeatCalculationMenuButton") is button)
     card.click()
     assert emitted == [command, command]
     widget.close()
+
 
 
 def test_group_labels_follow_application_palette():
