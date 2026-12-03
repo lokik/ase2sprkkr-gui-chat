@@ -1,15 +1,12 @@
 """Mutable workspace values and their optimistic revisions."""
 from __future__ import annotations
 
-from collections.abc import Mapping
-from copy import deepcopy
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import Any, Generic, TypeVar
 
 from ase2sprkkr import SPRKKRAtoms
 from kkrunner.files import FileVersion
-from ase2sprkkr_gui.gui.application.result_store import ResultStore
+from ase2sprkkr_gui.gui.application.result_store import EmptySpheresState, ResultStore
 
 from ase2sprkkr_gui.physics.lattice import StructureKind, detect_structure_kind
 
@@ -64,25 +61,6 @@ class OptimisticLocked(Generic[T]):
         self._value = value
         self._generation = self._generation.next()
         return self._generation
-
-
-@dataclass(frozen=True)
-class EmptySpheresState:
-    """Provenance of the latest explicit empty-sphere search."""
-
-    count: int
-    parameters: Mapping[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        count = int(self.count)
-        if count < 0:
-            raise ValueError("Empty-sphere count cannot be negative.")
-        object.__setattr__(self, "count", count)
-        object.__setattr__(
-            self,
-            "parameters",
-            MappingProxyType(deepcopy(dict(self.parameters))),
-        )
 
 
 @dataclass(frozen=True)
