@@ -13,7 +13,12 @@ from ase2sprkkr_gui.gui.flows import files as file_flows
 from ase2sprkkr_gui.main import GuiApplication
 
 
-def test_console_interrupt_wakes_qt_once_and_restores_handler(capfd):
+def test_console_interrupt_wakes_qt_once_per_shutdown_and_restores_handler(capfd, monkeypatch):
+    from ase2sprkkr_gui.gui.application import console_interrupt as bridge
+
+    clock = [1.0]
+    monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bridge.os, "_exit", lambda code: pytest.fail(f"forced exit: {code}"))
     app = QApplication.instance()
     previous_handler = signal.getsignal(signal.SIGINT)
     received = []
@@ -24,11 +29,18 @@ def test_console_interrupt_wakes_qt_once_and_restores_handler(capfd):
         message = capfd.readouterr().err
         assert "Ctrl+C: shutdown requested" in message
         assert "Hit CTRL+C again to force terminate" in message
+        clock[0] = 1.12
+        interrupt._mark_interrupt(signal.SIGINT, None)
         interrupt._writer.send(bytes([2]))
         app.processEvents()
         assert received == [True]
         app.processEvents()
         assert received == [True]
+        clock[0] = 5.0
+        interrupt._mark_interrupt(signal.SIGINT, None)
+        interrupt._writer.send(bytes([2]))
+        app.processEvents()
+        assert received == [True, True]
     finally:
         interrupt.close()
         interrupt.close()
@@ -155,31 +167,5 @@ def test_second_ctrl_c_forces_exit_only_inside_debounced_window(monkeypatch, ins
             (interrupt._on_readable if inside_shutdown else repeat)()
         assert exc.value.code == 130
         assert events == (["shutdown"] if inside_shutdown else []) + [("forced", 130)]
-    finally:
-        interrupt.close()
-
-
-def test_ctrl_c_after_cancelled_shutdown_starts_fresh_request(monkeypatch):
-    from ase2sprkkr_gui.gui.application import console_interrupt as bridge
-
-    app = QApplication.instance()
-    clock = [1.0]
-    monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
-    calls = []
-    monkeypatch.setattr(
-        bridge.os, "_exit",
-        lambda code: (_ for _ in ()).throw(AssertionError(f"forced exit: {code}")),
-    )
-    interrupt = ConsoleInterrupt(lambda: calls.append("requested"), parent=app)
-    try:
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        clock[0] = 1.12
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        interrupt._on_readable()  # The user cancels the save prompt.
-        assert calls == ["requested"]
-        clock[0] = 5.0
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        interrupt._on_readable()
-        assert calls == ["requested", "requested"]
     finally:
         interrupt.close()

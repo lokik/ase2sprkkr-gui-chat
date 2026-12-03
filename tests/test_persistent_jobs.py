@@ -271,8 +271,12 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert assign(projects, [original], first.id) == 1
 
     manager = RunManager(projects.run_store)
-    native = manager.store.save(RunRecord.new(directory=tmp_path, project_id=first.id,
-                                             metadata={"ase2sprkkr": {"task": "DOS"}}))
+    native = manager.store.save(replace(
+        RunRecord.new(directory=tmp_path, project_id=first.id, files=spec,
+                      metadata={"ase2sprkkr": {"task": "DOS"}}),
+        state=RunState.FINISHED, file_state=RunFileState.DONE, return_code=0,
+        finished_at=finished.isoformat(),
+    ))
     source = make_job_source(manager, projects=projects)
     imported = next(job for job in source.jobs() if job.imported_path is not None)
     assert imported.id.startswith("external:")
@@ -285,6 +289,10 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert imported.return_code is None
     assert not imported.attachable
     assert not imported.cancelable
+    tracked_plan = source.referenced_file_deletion(native.id)
+    assert tracked_plan.referrers(str(output)) == tracked_plan.referrers(str(auxiliary)) == (
+        f"Imported result (project {first.id})",)
+    assert source.referenced_file_deletion(imported.id).referrers(str(output))
 
     def parse(_cls, path, *, file_manifest, input_file):
         assert file_manifest == manifest
@@ -317,14 +325,15 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
 
     changes = []
     source.subscribe(changes.append)
-    monkeypatch.setattr(manager.store, "runs", lambda **kw: pytest.fail("Unrelated history scan"))
-    source.reassign_runs(second.id, expected_project_ids=dict.fromkeys((native.id, imported.id), first.id))
-    assert {job.project_id for job in source.jobs()} == {second.id}
-    assert len(changes) == 1 and set(changes[0]) == {native.id, imported.id}
-    with pytest.raises(ValueError, match="Project assignment changed"):
-        source.reassign_runs(first.id, expected_project_ids={native.id: second.id, imported.id: first.id})
-    assert source.job(native.id).project_id == first.id
-    assert source.job(imported.id).project_id == second.id
+    with monkeypatch.context() as patch:
+        patch.setattr(manager.store, "runs", lambda **kw: pytest.fail("Unrelated history scan"))
+        source.reassign_runs(second.id, expected_project_ids=dict.fromkeys((native.id, imported.id), first.id))
+        assert {job.project_id for job in source.jobs()} == {second.id}
+        assert len(changes) == 1 and set(changes[0]) == {native.id, imported.id}
+        with pytest.raises(ValueError, match="Project assignment changed"):
+            source.reassign_runs(first.id, expected_project_ids={native.id: second.id, imported.id: first.id})
+        assert source.job(native.id).project_id == first.id
+        assert source.job(imported.id).project_id == second.id
 
     source.forget(imported.id)
     assert source.job(imported.id) is None and output.exists()
@@ -337,6 +346,18 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert missing.result_files_state == "missing" and missing.is_final
     source.forget(missing.id)
     assert source.jobs() == (source.job(native.id),)
+
+    output.write_text("current calculation")
+    assign(projects, [SimpleNamespace(files=capture_local_manifest(spec))], first.id)
+    source.reload_imports()
+    imported = next(job for job in source.jobs() if job.imported_path is not None)
+    assert source.referenced_file_deletion(imported.id).referrers(str(output))
+    source.forget(native.id)
+    assert output.exists()
+    plan = source.referenced_file_deletion(imported.id)
+    assert not plan.referrers(str(output))
+    source.forget(imported.id, confirmed=plan.confirmed((str(output),)))
+    assert not output.exists() and not source.jobs()
 
 
 @pytest.mark.parametrize("operation", ["reload", "load_result"])
