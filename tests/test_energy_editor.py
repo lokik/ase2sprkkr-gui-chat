@@ -15,34 +15,38 @@ def _parameters_for_guided_task(task):
 
 
 @pytest.mark.parametrize('task', ['scf', 'bsf', 'dos', 'arpes'])
-def test_open_energy_pair_does_not_change_parameters(application, task):
-    parameters = _parameters_for_guided_task(task)
-    dialog = GuidedInputParametersDialog(task, parameters)
-    absolute = dialog.editors_for(('ENERGY', 'EMIN'))
-    relative = dialog.editors_for(('ENERGY', 'EMINEV'))
-    assert absolute == relative
-    assert isinstance(absolute[0].control, EnergyEditor)
-    assert not dialog.session.is_modified()
-    assert dialog.session.undo_stack.count() == 0
-    assert absolute[0].control.relative.isChecked() == (task == 'arpes')
-    assert absolute[0].control.relative.isEnabled() == (task != 'scf')
-    dialog.close()
-
-
-@pytest.mark.parametrize('task', ['scf', 'bsf', 'dos'])
-def test_unit_change_only_converts_display_with_full_precision(application, task):
+def test_energy_pair_open_and_display_conversion_do_not_change_parameters(application, task):
     parameters = _parameters_for_guided_task(task)
     value = -.2345678912345
-    parameters.ENERGY.EMIN.set(value)
+    if task != 'arpes':
+        parameters.ENERGY.EMIN.set(value)
     dialog = GuidedInputParametersDialog(task, parameters)
-    editor = dialog.editors_for(('ENERGY', 'EMIN'))[-1].control
-    for _ in range(3):
-        editor.units.setCurrentText('eV')
-        assert editor.number.value() == pytest.approx(convert_energy(value, 'Ry', 'eV'))
-        assert editor.commit()
+    absolute = dialog.editors_for(('ENERGY', 'EMIN'))
+    assert absolute == dialog.editors_for(('ENERGY', 'EMINEV'))
+    editor = absolute[-1].control
+    assert isinstance(editor, EnergyEditor)
+    assert not dialog.session.is_modified()
+    assert dialog.session.undo_stack.count() == 0
+    assert editor.relative.isChecked() == (task == 'arpes')
+    assert editor.relative.isEnabled() == (task != 'scf')
+    if task == 'scf':
+        assert 'absolute' in editor.relative.toolTip()
+    if task == 'arpes':
+        assert editor.number.lineEdit().text() == ''
+        assert editor.number.lineEdit().placeholderText() == 'Default: -8'
         editor.units.setCurrentText('Ry')
+        assert editor.number.lineEdit().text() == ''
+        assert editor.number.lineEdit().placeholderText() != 'Default: -8'
         assert editor.commit()
-    assert dialog.session.value(('ENERGY', 'EMIN')) == value
+        assert not dialog.session.option(('ENERGY', 'EMINEV')).is_set()
+    else:
+        for _ in range(3):
+            editor.units.setCurrentText('eV')
+            assert editor.number.value() == pytest.approx(convert_energy(value, 'Ry', 'eV'))
+            assert editor.commit()
+            editor.units.setCurrentText('Ry')
+            assert editor.commit()
+        assert dialog.session.value(('ENERGY', 'EMIN')) == value
     assert dialog.session.undo_stack.count() == 0
     assert not dialog.session.is_modified()
     dialog.close()
