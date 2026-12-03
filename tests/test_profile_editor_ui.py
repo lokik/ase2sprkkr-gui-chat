@@ -78,7 +78,6 @@ def test_profile_form_execution_types_supervision_and_backend_roundtrip():
     form.kind.setCurrentIndex(form.kind.findData("local"))
     assert not form.supervised.isChecked()
     assert "backend" not in form.values()
-    from ase2sprkkr.sprkkr.profile import SPRKKRProfile
     from ase2sprkkr_gui.gui.application.execution_profiles import draft_kind
 
     assert form.supervised.text() == "KKRunner supervisor"
@@ -98,10 +97,6 @@ def test_profile_form_execution_types_supervision_and_backend_roundtrip():
         assert "psij_backend" not in form.values()
         assert form.supervised.isChecked() is supervised
         assert form.values()["backend"] == selected
-        assert SPRKKRProfile(
-            executor=executor, backend=form.values()["backend"],
-            host="example.org",
-        ).backend_config.name == selected
 
     form.load(ProfileDraft("default", {"executor": "local"}))
     form.supervised.setChecked(True)

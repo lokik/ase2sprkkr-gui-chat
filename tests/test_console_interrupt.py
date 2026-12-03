@@ -116,8 +116,8 @@ def test_exit_cancellation_and_successful_save_preserve_revision_contract(tmp_pa
     assert not gui.controller.has_unsaved_input_parameters
 
 
-@pytest.mark.parametrize("inside_shutdown", [False, True])
-def test_second_ctrl_c_forces_exit_after_debounce(monkeypatch, inside_shutdown):
+@pytest.mark.parametrize("inside_shutdown, expired", [(False, False), (True, False), (True, True)])
+def test_second_ctrl_c_forces_exit_only_inside_debounced_window(monkeypatch, inside_shutdown, expired):
     from ase2sprkkr_gui.gui.application import console_interrupt as bridge
 
     app = QApplication.instance()
@@ -132,9 +132,15 @@ def test_second_ctrl_c_forces_exit_after_debounce(monkeypatch, inside_shutdown):
     monkeypatch.setattr(bridge.os, "_exit", force)
 
     def repeat():
-        clock[0] = 10.49
+        if expired:
+            clock[0] = 13.1
+            interrupt._mark_interrupt(signal.SIGINT, None)
+            assert interrupt._first_interrupt_at == clock[0]
+        start = clock[0]
+        clock[0] = start + .49
         interrupt._mark_interrupt(signal.SIGINT, None)
-        clock[0] = 10.51
+        assert events == (["shutdown"] if inside_shutdown else [])
+        clock[0] = start + .51
         interrupt._mark_interrupt(signal.SIGINT, None)
 
     def shutdown():
@@ -149,42 +155,6 @@ def test_second_ctrl_c_forces_exit_after_debounce(monkeypatch, inside_shutdown):
             (interrupt._on_readable if inside_shutdown else repeat)()
         assert exc.value.code == 130
         assert events == (["shutdown"] if inside_shutdown else []) + [("forced", 130)]
-    finally:
-        interrupt.close()
-
-
-def test_late_ctrl_c_rearms_force_window_during_modal_shutdown(monkeypatch):
-    from ase2sprkkr_gui.gui.application import console_interrupt as bridge
-
-    app = QApplication.instance()
-    clock = [10.0]
-    events = []
-    monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(
-        bridge.os, "_exit",
-        lambda code: (_ for _ in ()).throw(SystemExit(code)),
-    )
-    interrupt = None
-
-    def shutdown():
-        events.append("shutdown")
-        clock[0] = 13.1
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        assert interrupt._first_interrupt_at == 13.1
-        clock[0] = 13.3
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        assert events == ["shutdown"]
-        clock[0] = 13.7
-        interrupt._mark_interrupt(signal.SIGINT, None)
-
-    interrupt = ConsoleInterrupt(shutdown, parent=app)
-    try:
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        with pytest.raises(SystemExit) as exc:
-            interrupt._on_readable()
-        assert exc.value.code == 130
-        assert clock[0] == 13.7
-        assert events == ["shutdown"]
     finally:
         interrupt.close()
 

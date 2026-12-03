@@ -50,34 +50,19 @@ def test_modal_task_close_offers_force_quit_but_never_abandons_operation(monkeyp
     assert modal_task.active_modal_task() is None
 
 
-@pytest.mark.parametrize("fail", [False, True])
-def test_modal_task_returns_result_or_reraises_worker_error(fail):
-    app = _app()
-    parent = QWidget()
-    value = object()
-    error = ValueError("loading failed")
+@pytest.mark.parametrize("failure", [None, "worker", "prepare", "cancelled"])
+def test_modal_task_prepares_on_gui_thread_and_preserves_errors(failure):
+    from asyncio import CancelledError
 
-    def operation():
-        assert QThread.currentThread() is not app.thread()
-        if fail:
-            raise error
-        return value
-
-    if fail:
-        with pytest.raises(ValueError) as caught:
-            modal_task.run_modal_task(parent, operation)
-        assert caught.value is error
-    else:
-        assert modal_task.run_modal_task(parent, operation) is value
-
-
-def test_modal_task_prepares_on_gui_thread_before_hiding_wait_dialog():
     app = _app()
     parent = QWidget()
     called = []
+    error = CancelledError() if failure == "cancelled" else ValueError("loading failed")
 
     def read():
         assert QThread.currentThread() is not app.thread()
+        if failure in ("worker", "cancelled"):
+            raise error
         return 21
 
     def prepare(value):
@@ -85,36 +70,18 @@ def test_modal_task_prepares_on_gui_thread_before_hiding_wait_dialog():
         dialog = parent.findChild(_ModalTaskDialog)
         assert dialog is not None and dialog.isVisible()
         called.append(value)
+        if failure == "prepare":
+            raise error
         return 2 * value
 
-    assert modal_task.run_modal_task(parent, read, on_success=prepare) == 42
-    assert called == [21]
-
-
-def test_modal_task_preparation_error_is_reported_to_caller():
-    _app()
-    parent = QWidget()
-    error = ValueError("editor preparation failed")
-
-    def prepare(_value):
-        raise error
-
-    with pytest.raises(ValueError) as caught:
-        modal_task.run_modal_task(parent, lambda: 21, on_success=prepare)
-    assert caught.value is error
-
-
-def test_modal_task_delivers_cancelled_error():
-    from asyncio import CancelledError
-
-    _app()
-    parent = QWidget()
-
-    def operation():
-        raise CancelledError()
-
-    with pytest.raises(CancelledError):
-        modal_task.run_modal_task(parent, operation)
+    if failure:
+        with pytest.raises(type(error)) as caught:
+            modal_task.run_modal_task(parent, read, on_success=prepare)
+        assert caught.value is error
+    else:
+        assert modal_task.run_modal_task(parent, read, on_success=prepare) == 42
+    assert called == ([] if failure in ("worker", "cancelled") else [21])
+    assert modal_task.active_modal_task() is None
 
 
 def test_modal_task_observes_existing_future_without_starting_worker(monkeypatch):

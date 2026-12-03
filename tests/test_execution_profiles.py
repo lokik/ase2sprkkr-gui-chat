@@ -63,7 +63,6 @@ def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
         "Executables: /home/user/SPRKKR"
     )
 
-
     for selected, value, description in (
         (False, "disabled", "MPI disabled"),
         (True, "enabled", "MPI enabled"),
