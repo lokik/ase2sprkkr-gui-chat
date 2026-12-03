@@ -309,8 +309,8 @@ def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_jo
 @pytest.mark.parametrize("state,phase,backend_id,active,allowed", [
     (RunState.RUNNING, None, None, False, False),
     (RunState.UNKNOWN, None, None, False, False),
-    (RunState.NEW, FailurePhase.PREPROCESSING, "still-known", False, False),
-    (RunState.NEW, FailurePhase.PREPROCESSING, None, False, True),
+    (RunState.NEW, FailurePhase.FILES, "still-known", False, False),
+    (RunState.NEW, FailurePhase.FILES, None, False, True),
     (RunState.NEW, None, None, False, False),
     (RunState.FINISHED, None, None, True, False),
     (RunState.FINISHED, None, None, False, True),

@@ -37,7 +37,7 @@ def can_delete_run_files(record: RunRecord) -> bool:
     return not record.is_active and (
         record.state.is_terminal
         or (record.state == RunState.NEW and record.execution.backend_id is None
-            and record.file_failure_phase == FailurePhase.PREPROCESSING)
+            and record.file_failure_phase == FailurePhase.FILES)
     )
 
 
