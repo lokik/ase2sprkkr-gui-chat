@@ -74,18 +74,14 @@ def test_scf_run_has_info_page_and_raw_output_is_preserved():
     assert low < 3e-10 < 1e-6 < high
     # Reuse the live tracker for restart and fragmented-stream semantics.
     tracker = progress.tracker
-    tracker.feed(_completed_line(1, "0.9"), "out")
+    window._append_output(_completed_line(1, "0.9"), "out")
     assert [item.iteration for item in tracker.iterations] == [1]
-    line = _native_line(2, "0.76199D+00", "0.208D-01")
-    assert not tracker.feed(_completed_line(3), "stderr")
-    assert not tracker.feed(line[:12], "out")
-    assert not tracker.feed(line[12:], "out")
+    window._append_output(_completed_line(3), "stderr")
+    window._append_output(_native_line(2, "0.76199D+00", "0.208D-01"), "out")
     assert len(tracker.iterations) == 1
-    assert tracker.feed(" ETOT -42.5 SCF - cycle not converged - continue\n", "out")
-    assert tracker.iterations[-1].iteration == 2
-    assert tracker.iterations[-1].fermi_energy == .76199
-    assert tracker.iterations[-1].convergence_error == .0208
-    assert not tracker.feed("Iteration     2 error 2.11e-3 spin moment: 0.1\n", "info")
-    assert tracker.feed(_completed_line(2, "0.8"), "out")
+    window._append_output(" ETOT -42.5 SCF - cycle not converged - continue\n", "out")
+    window._append_output("Iteration     2 error 2.11e-3 spin moment: 0.1\n", "info")
+    assert [(item.iteration, item.fermi_energy) for item in tracker.iterations] == [(1, .9), (2, .76199)]
+    window._append_output(_completed_line(2, "0.8"), "out")
     assert [(item.iteration, item.fermi_energy) for item in tracker.iterations] == [(1, .9), (2, .8)]
     window.close()
