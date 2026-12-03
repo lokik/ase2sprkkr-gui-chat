@@ -75,34 +75,6 @@ def test_session_undo_redo_and_content_based_modified_state():
     application.processEvents()
 
 
-def test_quick_mirror_and_primary_editor_stay_synchronised_through_undo():
-    application = QApplication.instance()
-    dialog = GuidedInputParametersDialog(
-        "dos",
-        InputParameters.create("dos"),
-        atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-    )
-    path = ("ENERGY", "NE")
-    quick, primary = dialog.editors_for(path)
-    assert quick.page_id == "quick"
-    assert primary.page_id == "energy"
-    assert isinstance(quick.control, QSpinBox)
-
-    original = primary.control.value()
-    quick.control.setValue(original + 25)
-    quick.control.editingFinished.emit()
-    application.processEvents()
-
-    assert primary.control.value() == original + 25
-    assert int(_first(dialog.session.value(path))) == original + 25
-
-    dialog.session.undo_stack.undo()
-    application.processEvents()
-    assert quick.control.value() == original
-    assert primary.control.value() == original
-
-    dialog.close()
-
 
 def test_every_mirror_has_one_primary_location():
     for definition in guided_task_definitions():

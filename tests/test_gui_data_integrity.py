@@ -10,7 +10,7 @@ from ase2sprkkr.common.grammar_types.warnings import SuspiciousValueWarning
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QPlainTextEdit
+from PyQt6.QtWidgets import QApplication, QDialog, QPlainTextEdit, QSpinBox
 
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
@@ -54,7 +54,7 @@ def test_focus_without_edit_preserves_raw_numeric_value(app, path, value):
 def test_multi_valued_cutoffs_are_visible_and_preserved(app):
     p = InputParameters.create('dos')
     p.SITES.NL = [3, 4]
-    d = GuidedInputParametersDialog('dos', p)
+    d = GuidedInputParametersDialog('dos', p, atoms=Atoms('Fe', cell=(2.8, 2.8, 2.8), pbc=True))
     editor = d.editors_for(('SITES', 'NL'))[0]
     assert editor.control.text() == '[3, 4]'
     assert editor.commit()
@@ -66,6 +66,19 @@ def test_multi_valued_cutoffs_are_visible_and_preserved(app):
     np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 5])
     d.session.undo_stack.undo()
     np.testing.assert_array_equal(d.session.value(('SITES', 'NL')), [3, 4])
+
+    quick, primary = d.editors_for(('ENERGY', 'NE'))
+    assert (quick.page_id, primary.page_id) == ('quick', 'energy')
+    assert isinstance(quick.control, QSpinBox)
+    original = primary.control.value()
+    quick.control.setValue(original + 25)
+    quick.control.editingFinished.emit()
+    app.processEvents()
+    assert primary.control.value() == original + 25
+    assert np.asarray(d.session.value(('ENERGY', 'NE'))).flat[0] == original + 25
+    d.session.undo_stack.undo()
+    app.processEvents()
+    assert quick.control.value() == primary.control.value() == original
     d.close()
 
 

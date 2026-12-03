@@ -349,12 +349,17 @@ def test_typed_commands_are_dispatched_without_title_interpretation(tmp_path, mo
     window.close()
 
 
-@pytest.mark.parametrize("outcome", ["cancel-create", "layer", "keep-bulk", "discard-bulk"])
+@pytest.mark.parametrize("outcome", [
+    "cancel-create", "layer", "keep-bulk", "discard-bulk", "existing-surface", "existing-interface",
+])
 def test_create_2d_workflow_publishes_only_accepted_structure(tmp_path, monkeypatch, outcome):
-    from PyQt6.QtWidgets import QMessageBox
+    from PyQt6.QtWidgets import QDialog
+    from ase2sprkkr_gui.gui.dialogs.structures import build_2d as build_2d_module
     from ase2sprkkr_gui.gui.flows.structure_candidates import StructureCandidate
 
     _gui, window = _workflow(tmp_path)
+    existing = outcome.startswith("existing-")
+    surface = outcome in ("cancel-create", "layer", "existing-surface")
     if outcome != "layer":
         window.controller.replace_structure(Atoms("Cu", cell=(2.8, 2.8, 2.8), pbc=True))
     original = window.controller.atoms
@@ -366,22 +371,32 @@ def test_create_2d_workflow_publishes_only_accepted_structure(tmp_path, monkeypa
     monkeypatch.setattr(flows, "create_structure_candidate", lambda *a, **kw:
                         None if outcome == "cancel-create" else StructureCandidate(bulk))
 
-    def select(candidate, **kwargs):
-        calls.append(candidate)
-        assert candidate is bulk
-        assert window.controller.atoms is original
-        assert window.controller.structure_generation == generation
-        assert kwargs["surface_mode"] is (outcome == "layer")
-        return layer if outcome == "layer" else None
+    class FakeDialog:
+        def __init__(self, atoms, parent=None, *, recent_files, surface_mode=False):
+            calls.append(atoms)
+            assert atoms is (original if existing else bulk)
+            assert parent is window
+            assert recent_files is window.recent_history
+            assert surface_mode is surface
+            assert window.controller.atoms is original
+            assert window.controller.structure_generation == generation
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted if outcome == "layer" else QDialog.DialogCode.Rejected
+
+        def result_atoms(self):
+            return layer
 
     def ask(*args, **kwargs):
         prompts.append(args)
         assert window.controller.atoms is original
         return QMessageBox.StandardButton.Yes if outcome == "keep-bulk" else QMessageBox.StandardButton.No
 
-    monkeypatch.setattr(flows, "select_build_2d_structure", select)
+    monkeypatch.setattr(build_2d_module, "Build2DStructureDialog", FakeDialog)
     monkeypatch.setattr(flows.QMessageBox, "question", ask)
-    if outcome in ("cancel-create", "layer"):
+    if existing:
+        window._build_2d(surface_mode=surface)
+    elif surface:
         window._create_surface()
     else:
         window._create_transition()

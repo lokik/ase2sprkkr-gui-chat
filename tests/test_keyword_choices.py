@@ -176,11 +176,18 @@ def test_empty_atom_choices_do_not_fall_back_to_static_choices(application, monk
 def test_real_kpath_atom_choices(application, symbol, lattice, expected):
     atoms = bulk(symbol, lattice, a=3.)
     parameters = InputParameters.create("bsfek")
-    parameters.set({"ENERGY": {"NE": [200]}, "TASK": {"KPATH": 1}})
+    parameters.set({"ENERGY": {"NE": [200]}, "TASK": {"KPATH": 10 if lattice == "sc" else 1}})
     dialog = GuidedInputParametersDialog("bsf", parameters, atoms=atoms)
     for editor in dialog.editors_for(("TASK", "KPATH")):
         control = editor.control
-        assert choices(control.path_combo) == expected
+        if lattice == 'sc':
+            combo = control.path_combo
+            assert combo.currentData() == '10'
+            assert not combo.model().item(combo.currentIndex()).isEnabled()
+            assert 'unavailable' in combo.currentText()
+            assert not dialog.session.is_modified()
+        assert {control.path_combo.itemData(i) for i in range(control.path_combo.count())
+                if control.path_combo.model().item(i).isEnabled()} == expected
         assert control.path_combo.itemText(control.path_combo.findData(None)) == "Custom path"
         assert "Γ" in control.path_combo.itemText(control.path_combo.findData("1"))
         assert control.path_combo.itemText(control.path_combo.findData("1")).startswith("1: ")
@@ -258,13 +265,3 @@ def test_expert_dialog_passes_structure_to_keyword_editor(application):
     dialog.close()
 
 
-def test_unavailable_imported_path_is_preserved_but_not_offered(application):
-    parameters = InputParameters.create("bsfek")
-    parameters.set({"ENERGY": {"NE": [200]}, "TASK": {"KPATH": 10}})
-    dialog = GuidedInputParametersDialog("bsf", parameters, atoms=bulk("Fe", "sc", a=2.8))
-    combo = dialog.editors_for(("TASK", "KPATH"))[0].control.path_combo
-    assert combo.currentData() == "10"
-    assert not combo.model().item(combo.currentIndex()).isEnabled()
-    assert "unavailable" in combo.currentText()
-    assert not dialog.session.is_modified()
-    dialog.close()

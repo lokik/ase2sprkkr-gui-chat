@@ -144,27 +144,6 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
     dialog.close()
 
 
-def test_custom_path_and_plane_origin_editors(application):
-    dialog = GuidedInputParametersDialog("bsf", kk_parameters())
-    origin, = dialog.editors_for(("TASK", "KA"))
-    assert origin.control._rows() == [[.1, .2, .3]]
-    from PyQt6.QtWidgets import QApplication
-    QApplication.clipboard().setText("0.4\t0.5\t0.6")
-    origin.control.paste()
-    np.testing.assert_array_equal(dialog.session.value(origin.path), [[.4, .5, .6]])
-    switch(dialog, "EK")
-    path = dialog.editors_for(("TASK", "KPATH"))[-1]
-    combo = path.control.path_combo
-    assert {combo.itemData(i) for i in range(combo.count())} == {
-        None, "0", "1", "2", "3", "4", "5", "6", "7", "10",
-    }
-    combo.setCurrentIndex(combo.findData(None))
-    assert not path._error
-    assert dialog.session.value(path.path) is None
-    assert origin.control._rows()[0][:3] == [0., 0., 0.]
-    assert dialog.session.value(("TASK", "KE")) is not None
-    dialog.close()
-
 
 @pytest.mark.parametrize("factory, expected_mode", [(ek_parameters, "EK"), (kk_parameters, "KK")])
 def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, factory, expected_mode, tmp_path):
@@ -378,4 +357,20 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     assert loaded.CPA.NITER() == 40 and loaded.CPA.TOL() == 1e-6
     np.testing.assert_array_equal(loaded.TASK.K1(), [1., .5, 0.])
     assert dialog._commit_pending()
+    origin, = dialog.editors_for(("TASK", "KA"))
+    assert origin.control._rows() == [[.1, .2, .3]]
+    QApplication.clipboard().setText("0.4\t0.5\t0.6")
+    origin.control.paste()
+    np.testing.assert_array_equal(dialog.session.value(origin.path), [[.4, .5, .6]])
+    switch(dialog, "EK")
+    path = dialog.editors_for(("TASK", "KPATH"))[-1]
+    combo = path.control.path_combo
+    assert {combo.itemData(i) for i in range(combo.count())} == {
+        None, "0", "1", "2", "3", "4", "5", "6", "7", "10",
+    }
+    combo.setCurrentIndex(combo.findData(None))
+    assert not path._error
+    assert dialog.session.value(path.path) is None
+    assert origin.control._rows()[0][:3] == [0., 0., 0.]
+    assert dialog.session.value(("TASK", "KE")) is not None
     dialog.close()
