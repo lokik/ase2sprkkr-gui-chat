@@ -27,7 +27,7 @@ def test_gui_distinguishes_unsupported_execution_from_corrupt_history(tmp_path, 
             record = replace(record, state=state,
                              file_state=RunFileState.NEW if state == RunState.NEW else RunFileState.WAITING)
             if component == "both":
-                record = replace(record, execution=record.execution.submitted("saved-id"))
+                record = replace(record, execution=replace(record.execution, backend_id="saved-id"))
         store.save(record)
 
     path = store._path(store.get(obsolete))
