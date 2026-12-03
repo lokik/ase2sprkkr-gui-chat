@@ -10,7 +10,7 @@ from kkrunner.files import FileEntry, FileManifest, FileVersion, OutputFiles
 from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 
 
-def test_saved_output_uses_record_version_when_supplied(tmp_path):
+def test_saved_output_replays_native_and_record_versions_and_rejects_replacement(tmp_path, monkeypatch):
     path = tmp_path / "Fe_SCF.out"
     path.write_text("historical", encoding="utf-8")
     version = FileVersion.capture(path)
@@ -24,18 +24,6 @@ def test_saved_output_uses_record_version_when_supplied(tmp_path):
     replay = read_saved_output(result)
     assert (replay.text, replay.warning, replay.truncated) == ("historical", None, False)
     assert read_saved_output(result, record=record) == replay
-    path.write_text("current overwritten contents", encoding="utf-8")
-    replay = read_saved_output(result, record=record)
-
-    assert replay.text == ""
-    assert "changed" in replay.warning
-
-
-def test_saved_output_rejects_replacement_after_verification(tmp_path, monkeypatch):
-    path = tmp_path / "Fe_SCF.out"
-    path.write_text("historical", encoding="utf-8")
-    result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
-    ResultLoader().associate_result(result)
     verify = result.require_current_file
 
     def replace_after_verification(source):
@@ -43,10 +31,17 @@ def test_saved_output_rejects_replacement_after_verification(tmp_path, monkeypat
         path.write_text("current contents", encoding="utf-8")
         return fingerprint
 
-    monkeypatch.setattr(result, "require_current_file", replace_after_verification)
-    replay = read_saved_output(result)
+    with monkeypatch.context() as patch:
+        patch.setattr(result, "require_current_file", replace_after_verification)
+        changed = read_saved_output(result)
+    assert changed.text == "" and "changed before" in changed.warning
+    path.write_text("current overwritten contents", encoding="utf-8")
+    replay = read_saved_output(result, record=record)
+
     assert replay.text == ""
-    assert "changed before" in replay.warning
+    assert "changed" in replay.warning
+    native = read_saved_output(result)
+    assert not native.text and native.warning
 
 
 def test_saved_output_bounds_tail_and_skips_partial_line(tmp_path):
