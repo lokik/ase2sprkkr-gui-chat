@@ -472,39 +472,6 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
 
 
 
-def test_recursive_local_deletion_requires_second_confirmation(monkeypatch, tmp_path):
-    from PyQt6.QtWidgets import QMessageBox
-
-    path = tmp_path / "tau"
-    (path / "nested").mkdir(parents=True)
-    (path / "nested" / "Fe.tau").write_text("tau")
-    plan = plan_file_deletion({str(path): "directory"}, references={})
-    dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
-    root = dialog.file_table.topLevelItem(0)
-    assert root.text(0) == str(path) and root.childCount() == 2
-    assert root.child(1).text(1)
-    dialog.select_unshared_files()
-    assert _selected_paths(dialog) == (str(path),)
-    prompts = []
-
-    def cancel(_parent, title, question, *_buttons):
-        prompts.append((title, question))
-        return QMessageBox.StandardButton.Cancel
-
-    monkeypatch.setattr(QMessageBox, "warning", cancel)
-    dialog._confirm_selection()
-    assert dialog.result() != dialog.DialogCode.Accepted
-    assert prompts[0][0] == "Delete entire directories?"
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
-    dialog._confirm_selection()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    confirmed, _ = dialog.confirmed
-    dialog.select_none()
-    assert confirmed is dialog.confirmed[0]
-    assert confirmed.observations[0]["path"] == str(path)
-    dialog.close()
-
-
 def test_ssh_preview_does_not_disable_local_selection(tmp_path, monkeypatch):
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QMessageBox
@@ -516,12 +483,27 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path, monkeypatch):
     shared = "/remote/run/shared.out"
     directory = "/scratch/TAUDIR"
     child = directory + "/Fe.tau"
-    plan = plan_file_deletion({str(local): "file"}, references={}, host="cluster")
+    local_dir = tmp_path / "tau"
+    (local_dir / "nested").mkdir(parents=True)
+    (local_dir / "nested" / "Fe.tau").write_text("tau")
+    plan = plan_file_deletion({str(local): "file", str(local_dir): "directory"}, references={}, host="cluster")
     dialog = DeleteRunRecordDialog(_job("done", state="finished"), plan)
+    rows = {dialog.file_table.topLevelItem(i).text(0): dialog.file_table.topLevelItem(i)
+            for i in range(dialog.file_table.topLevelItemCount())}
+    root = rows[str(local_dir)]
+    assert root.childCount() == 2 and root.child(1).text(1)
     assert _selected_paths(dialog, remote=True) == ()
     assert dialog.select_all_button.isEnabled()
     dialog.select_unshared_button.click()
-    assert _selected_paths(dialog) == (str(local),)
+    local_paths = tuple(sorted((str(local), str(local_dir))))
+    assert _selected_paths(dialog) == local_paths
+    prompts = []
+    with monkeypatch.context() as patch:
+        patch.setattr(QMessageBox, "warning", lambda _p, title, question, *_:
+                      prompts.append(title) or QMessageBox.StandardButton.Cancel)
+        dialog._confirm_selection()
+    assert prompts == ["Delete entire directories?"]
+    assert dialog.result() != dialog.DialogCode.Accepted
     assert _selected_paths(dialog, remote=True) == ()
     review = FileDeletionPlan(
         tuple({"path": path, "status": "ok", "kind": "file", "fingerprint": [1, inode, 0o100644, 8, 1_700_000_000_000_000_000, 1_700_000_000_000_000_000], "contents": []}
@@ -536,7 +518,7 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path, monkeypatch):
     assert any(dialog.file_table.topLevelItem(i).text(1).startswith("2023")
                for i in range(1, dialog.file_table.topLevelItemCount()))
     dialog.select_unshared_button.click()
-    assert _selected_paths(dialog) == (str(local),)
+    assert _selected_paths(dialog) == local_paths
     assert set(_selected_paths(dialog, remote=True)) == {remote, directory}
     checkable = Qt.ItemFlag.ItemIsUserCheckable
     rows = {dialog.file_table.topLevelItem(i).text(0): dialog.file_table.topLevelItem(i)
@@ -560,7 +542,10 @@ def test_ssh_preview_does_not_disable_local_selection(tmp_path, monkeypatch):
     assert [title for title, _ in prompts] == ["Delete shared files?", "Delete entire directories?"]
     assert "Run second" in prompts[0][1]
     assert set(item["path"] for item in dialog.confirmed[1].observations) == {remote, shared, directory}
+    confirmed = dialog.confirmed[0]
+    assert {item["path"] for item in confirmed.observations} == set(local_paths)
     dialog.select_none()
+    assert confirmed is dialog.confirmed[0]
     assert _selected_paths(dialog) == _selected_paths(dialog, remote=True) == ()
     dialog.close()
 

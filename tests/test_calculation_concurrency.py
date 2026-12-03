@@ -10,10 +10,9 @@ import pytest
 from PyQt6.QtWidgets import QWidget
 
 from ase2sprkkr_gui.ase.element_assignment import ElementAssignmentDraft
-from ase2sprkkr_gui.gui.application import result_loading as result_loading_module
 from ase2sprkkr_gui.gui.application import sprkkr_execution as execution_module
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.result_loading import load_result, load_result_file
+from ase2sprkkr_gui.gui.application.result_loading import load_result
 from ase2sprkkr_gui.gui.application.sprkkr_execution import SprkkrExecution
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import (
@@ -260,26 +259,3 @@ def test_structure_file_load_checks_only_its_own_revision(monkeypatch, tmp_path,
     assert controller.atoms is (newer if structure_changed else loaded_atoms)
     assert history.paths("structure") == (() if structure_changed else (str(path),))
     parent.close()
-
-
-def test_external_result_load_survives_intervening_workspace_change(monkeypatch, tmp_path, native_output_result):
-    output_path = tmp_path / "Fe.out"
-    output_path.write_text("synthetic output\n")
-    result = native_output_result(output_path, "DOS")
-    monkeypatch.setattr(
-        result_loading_module.ResultLoader,
-        "load_file",
-        lambda self, _path: result,
-    )
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu")))
-    original_structure = controller.atoms
-    loaded_result = load_result_file(output_path)
-
-    controller.replace_input_parameters(object())
-    adoption = controller.adopt_result(loaded_result)
-
-    assert not adoption.workspace_updated
-    assert controller.atoms is original_structure
-    assert controller.result_store.results[0].result is result
-
-

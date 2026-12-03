@@ -135,8 +135,13 @@ def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace
     assert controller.atoms is original_atoms and controller.directory == "original"
     assert controller.potential_path == "Cu.pot" and not controller.result_store.results
 
-    adoption = controller.adopt_result(load_result_file(output))
+    loaded = load_result_file(output)
+    replacement_parameters = object()
+    controller.replace_input_parameters(replacement_parameters)
+    adoption = controller.adopt_result(loaded)
 
+    assert not adoption.workspace_updated
+    assert controller.input_parameters is replacement_parameters
     assert adoption.loaded.potential_path == missing.resolve()
     assert isinstance(adoption.loaded.potential_error, OSError)
     assert controller.result_store.results[0].result is result
