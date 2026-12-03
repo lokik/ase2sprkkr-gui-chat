@@ -897,7 +897,10 @@ class StructureEditorDialog(ElementAssignmentDialog):
                 and str(old_host.SCF_INFO.SCFSTATUS()).upper() not in ("START", "NONE", "")
             )
             if not has_results:
-                old_status = self._original_atoms.info.get("sprkkr_embedding_scf_status")
+                original = self._original_atoms
+                old_status = (original.potential.SCF_INFO.SCFSTATUS()
+                              if original.has_potential()
+                              else original.info.get("sprkkr_embedding_scf_status"))
                 has_results = str(old_status).upper() not in ("NONE", "START", "")
             if has_results:
                 answer = QMessageBox.warning(
