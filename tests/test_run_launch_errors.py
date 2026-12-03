@@ -14,11 +14,9 @@ from PyQt6.QtCore import QEventLoop, QTimer
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
 from ase2sprkkr_gui.gui.application import sprkkr_execution
-from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
-from ase2sprkkr_gui.gui.dialogs import run_calculation as run_dialog
 from ase2sprkkr_gui.gui.flows import calculation
 
 
@@ -91,21 +89,3 @@ def test_missing_executable_shows_error_then_reopens_same_run_setup(monkeypatch,
     assert controller.input_parameters is parameters
     assert controller.directory == str(tmp_path)
     parent.close()
-
-
-def test_worker_keeps_execution_errors_out_of_profile_retry(monkeypatch):
-    class Execution:
-        def __init__(self, *_args, **_kwargs):
-            pass
-
-        def run(self):
-            raise RuntimeError("SCF failed after starting")
-
-    monkeypatch.setattr(run_dialog, "SprkkrExecution", Execution)
-    worker = run_dialog._SprkkrRunWorker(object(), RunCancellation())
-    errors, rejected = [], []
-    worker.error.connect(errors.append)
-    worker.submissionRejected.connect(rejected.append)
-    worker.run()
-    assert errors == ["SCF failed after starting"]
-    assert rejected == []

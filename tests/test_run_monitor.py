@@ -113,22 +113,18 @@ def test_independent_monitor_hides_and_reopens_without_cancelling(observation_on
     window.close()
 
 
-def test_monitor_header_aligns_two_label_value_groups_per_row():
-    window = RunMonitorWindow(
-        lambda _cancellation: object(),
-        header_fields=(
-            ("Directory", "/tmp/Project/New"),
-            ("Execution", "Local execution · direct"),
-            ("Executables", "/home/user/kkr/bin"),
-            ("MPI", "automatic"),
-        ),
-        initial_status="Running",
-        autostart=False,
+def test_monitor_header_aligns_fields_and_displays_published_job_id():
+    from ase2sprkkr import InputParameters
+
+    window = SprkkrRunWindow(
+        SimpleNamespace(directory="/tmp/Project/New", input_parameters=InputParameters.for_task("DOS")),
+        profile_fields=(("Execution", "Local execution · direct"),
+                        ("Executables", "/home/user/kkr/bin"), ("MPI", "automatic")),
     )
+    window._set_status("Running")
     grid = window._header_grid
     assert [grid.itemAtPosition(0, col).widget().text() for col in range(4)] == [
-        "Directory:", "/tmp/Project/New",
-        "Execution:", "Local execution · direct",
+        "Directory:", "/tmp/Project/New", "Execution:", "Local execution · direct",
     ]
     assert [grid.itemAtPosition(1, col).widget().text() for col in range(4)] == [
         "Executables:", "/home/user/kkr/bin", "MPI:", "automatic",
@@ -137,25 +133,14 @@ def test_monitor_header_aligns_two_label_value_groups_per_row():
         "Job ID:", "", "Status:", "Running",
     ]
     assert grid.itemAtPosition(0, 1).widget().wordWrap()
-    assert window._job_id_title.isHidden()
-    window.set_job_id("run-123")
-    assert not window._job_id_title.isHidden()
-    assert window._job_id_label.text() == "run-123"
-    window._set_status("Finished")
-    assert window._status.text() == "Finished"
-    window.close()
-
-
-def test_new_run_displays_job_id_when_persistent_id_arrives():
-    window = SprkkrRunWindow(SimpleNamespace(directory="/tmp/calc"))
+    assert window._job_id_title.isHidden() and window._job_id_label.isHidden()
     ids = []
     window.persistentJobChanged.connect(ids.append)
-
-    assert window._job_id_label.isHidden()
     window._persistent_job_changed_received(SimpleNamespace(id="run-17", store=None))
-    assert window._job_id_label.text() == "run-17"
-    assert not window._job_id_label.isHidden()
-    assert ids == ["run-17"]
+    assert not window._job_id_title.isHidden() and not window._job_id_label.isHidden()
+    assert window._job_id_label.text() == "run-17" and ids == ["run-17"]
+    window._set_status("Finished")
+    assert window._status.text() == "Finished"
     window.close()
 
 
@@ -303,6 +288,9 @@ def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypa
     assert app.clipboard().text() == expected + "later\n"
     window._save_output_btn.click()
     assert destination.read_text(encoding="utf-8") == expected + "later\n"
+    window._on_finished(SimpleNamespace(output_values={}, result_values={}))
+    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
+    assert window._completed_pages.execution_widget is None
     window.close()
 
 
@@ -433,18 +421,6 @@ def test_monitor_formats_native_run_state_and_history_label():
 
     assert state_label("finished", "postprocessing") == "Finished / Postprocessing"
     assert state_label("imported") == "Imported"
-
-
-def test_finished_without_output_values_does_not_create_results_tab(_qt_application):
-    from types import SimpleNamespace
-
-    window = RunMonitorWindow(lambda cancellation: object(), autostart=False)
-    window._on_finished(SimpleNamespace(output_values={}, result_values={}))
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "Output"
-    ]
-    assert window._completed_pages.execution_widget is None
-    window.close()
 
 
 @pytest.mark.parametrize("accepted", [True, False])
