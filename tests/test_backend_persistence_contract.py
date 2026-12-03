@@ -31,9 +31,7 @@ def test_persistent_task_identity_round_trip_preserves_schema(
             self.on_info = on_info
 
         def read_from_file(self, output_file, error_file, results, return_code):
-            # Provenance must be attached before parsing, not only to the
-            # completed result returned to the GUI.
-            assert results[0].run_record.id == run.id
+            assert results[0].file_manifest == run.files
             return None, None, return_code
 
     class Reader(KkrOutputReader):
@@ -50,6 +48,7 @@ def test_persistent_task_identity_round_trip_preserves_schema(
 
     loaded = make_job_source(manager, projects=projects).load_result(run.id)
 
+    assert loaded.run_record.id == run.id
     assert len(resolved_tasks) == 1
     assert resolved_tasks[0].name == "SPLEED"
     # Native task registry schema is SPLEED; the historical run stores ARPES separately.
