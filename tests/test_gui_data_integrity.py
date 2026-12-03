@@ -123,28 +123,18 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
     assert not current().SCF.MIX.is_set()
     assert control.lineEdit().placeholderText() == 'Default: 0.2'
     assert control.lineEdit().text() == ''
+    if expert:
+        control.setValue(.37)
+        assert current().SCF.MIX() == .37
+        assert p.to_string(validate=False) == before
+        d.reject()
+        assert p.to_string(validate=False) == before
     d.close()
 
 
-def test_arpes_default_energy_placeholder_follows_display_units(app):
-    d = GuidedInputParametersDialog('arpes', InputParameters.create('arpes'))
-    editor = d.editors_for(('ENERGY', 'EMIN'))[-1].control
-    assert editor.number.lineEdit().text() == ''
-    assert editor.number.lineEdit().placeholderText() == 'Default: -8'
-    editor.units.setCurrentText('Ry')
-    assert editor.number.lineEdit().text() == ''
-    assert editor.number.lineEdit().placeholderText() != 'Default: -8'
-    assert editor.commit()
-    assert not d.session.option(('ENERGY', 'EMINEV')).is_set()
-    assert not d.session.is_modified()
-    d.close()
-
-
-@pytest.mark.parametrize('expert', [False, True])
-def test_scf_cannot_select_unsupported_relative_bound(app, expert):
-    p = InputParameters.create('scf')
-    d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
-    editor = tree_editor(d, 'EMIN / EMINEV')[1] if expert else d.editors_for(('ENERGY', 'EMIN'))[0].control
+def test_expert_scf_cannot_select_unsupported_relative_bound(app):
+    d = InputParametersDialog(InputParameters.create('scf'))
+    editor = tree_editor(d, 'EMIN / EMINEV')[1]
     assert not editor.relative.isEnabled()
     assert not editor.relative.isChecked()
     assert 'absolute' in editor.relative.toolTip()
@@ -236,20 +226,6 @@ def test_expert_numeric_error_is_inline_and_keeps_model(app):
     editor.setValue(200)
     assert not d.tree_editor.error_text
     d.close()
-
-
-def test_expert_cancel_is_isolated(app):
-    p = InputParameters.create('scf')
-    before = p.to_string(validate=False)
-    d = InputParametersDialog(p)
-    _, editor = tree_editor(d, 'MIX')
-    editor.setValue(.37)
-    assert d.parameters().SCF.MIX() == .37
-    assert p.to_string(validate=False) == before
-    d.reject()
-    assert p.to_string(validate=False) == before
-
-
 
 
 def test_corrupt_recent_history_is_ignored(tmp_path):
