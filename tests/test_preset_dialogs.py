@@ -58,7 +58,8 @@ def test_editor_preset_menus_apply_and_undo(store, guided, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("resaved", True))
     assert preset_flows.save_preset(session, None)
     assert session.undo_stack.count() == session.undo_stack.index() == 1
-    assert not session.is_modified()
+    # Saving a separate preset does not change the calculation baseline.
+    assert session.is_modified()
     target = InputParameters.for_task("DOS")
     target.CONTROL.NOSYM = True
     target.load_preset("resaved", clear_first=False, store=store)
