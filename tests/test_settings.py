@@ -30,18 +30,14 @@ def test_settings_round_trip(tmp_path):
     assert loaded.atom_relative_sizes is False
     assert loaded.atom_potential_radii is False
 
-
-def test_corrupt_settings_keep_defaults(tmp_path):
-    path = tmp_path / "settings.json"
     path.write_text("{not json", encoding="utf-8")
-    settings = ApplicationSettings(path)
-    settings.load()
-
-    assert settings.viewer == "ase"
-    assert settings.share_python_shell_history is True
-    assert settings.atom_size_percent == 100
-    assert settings.atom_relative_sizes is True
-    assert settings.atom_potential_radii is True
+    defaults = ApplicationSettings(path)
+    defaults.load()
+    assert defaults.viewer == "ase"
+    assert defaults.share_python_shell_history is True
+    assert defaults.atom_size_percent == 100
+    assert defaults.atom_relative_sizes is True
+    assert defaults.atom_potential_radii is True
 
 
 def test_visualization_uses_configured_viewer(monkeypatch):
