@@ -32,12 +32,6 @@ def isolated_shell_history(monkeypatch, tmp_path):
     )
 
 
-def _flush():
-    # Qonsole runs user commands via a queued connection on the GUI thread.
-    for _ in range(10):
-        QApplication.instance().processEvents()
-
-
 from gui_test_support import enter_shell as _enter
 
 
@@ -54,9 +48,7 @@ def test_shell_paste_and_shift_enter_edit_whole_block_before_execution():
     QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
     assert dialog.console.input_buffer() == block + "\n"
     assert dialog.candidate is None
-    dialog.console.insert_input_text("use_structure(atoms)")
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
-    _flush()
+    _enter(dialog, "use_structure(atoms)")
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert dialog.candidate.get_chemical_symbols() == ["Ni", "Ni"]
     assert dialog.candidate is dialog.console.interpreter.locals["atoms"]

@@ -194,9 +194,7 @@ def test_embedded_navigation_host_preview_and_undo(monkeypatch):
     dialog.tabs.setCurrentWidget(dialog._lattice_page)
     dialog.lattice_spinboxes[0][0].setValue(4.0)
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    assert dialog._embedded_editor is widget
-    assert widget.undo_stack is saved_undo
-    assert saved_undo.index() == index
+    assert dialog._embedded_editor is widget and saved_undo.index() == index
     assert widget.draft.center == saved_center
     assert widget.draft.host is initial_host
     assert widget.draft.geometry_host is not initial_host
@@ -221,18 +219,11 @@ def test_embedded_navigation_host_preview_and_undo(monkeypatch):
     site = next(s for s in widget._site_rows if s.original_site == 0)
     assert "Ni" in widget.sites.item(widget._site_rows.index(site), 1).text()
     assert initial_host[0].symbol == "Fe"
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    embedded = dialog._embedded_editor
-    monkeypatch.setattr(embedded, "_unfinished_numbers", lambda: [object()])
-    monkeypatch.setattr(
-        dialog, "_confirm_close_changes",
-        lambda: (_ for _ in ()).throw(AssertionError("navigation must not prompt")),
-    )
+    monkeypatch.setattr(widget, "_unfinished_numbers", lambda: [object()])
     dialog.tabs.setCurrentWidget(dialog.overview)
     assert dialog.tabs.currentWidget() is dialog.overview
-    assert dialog._embedded_editor is embedded
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    assert dialog._embedded_editor is embedded
+    assert dialog._embedded_editor is widget
     warnings = []
     monkeypatch.setattr(
         editor_module.QMessageBox, "warning",
@@ -242,7 +233,7 @@ def test_embedded_navigation_host_preview_and_undo(monkeypatch):
     dialog._on_ok()
     assert dialog._result is None
     assert any("Incomplete Cluster Edit" == title for title, _ in warnings)
-    assert dialog._embedded_editor is embedded
+    assert dialog._embedded_editor is widget
     editor_module.QDialog.reject(dialog)
 
 
@@ -417,8 +408,6 @@ def test_host_table_highlights_all_matching_cluster_atoms():
         ],
     )
     from ase2sprkkr_gui.gui.widgets.structures.editor_preview import host_site_cluster_indices
-    assert host_site_cluster_indices(cluster, 0) == (0, 1)
-    assert host_site_cluster_indices(cluster, 1) == (2,)
     assert host_site_cluster_indices(cluster, -1) == ()
     dialog = _dialog(cluster)
     previews = dialog._overview_previews

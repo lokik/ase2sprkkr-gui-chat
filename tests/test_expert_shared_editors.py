@@ -37,8 +37,7 @@ def backend_task(task):
     return 'bsfkk' if task == 'bsf' else task
 
 
-@pytest.mark.parametrize('task', ['scf', 'bsf'])
-@pytest.mark.parametrize('name', ['C', 'SOC'])
+@pytest.mark.parametrize("task, name", [("scf", "C"), ("bsf", "SOC")])
 def test_expert_scaling_uses_compact_inline_defaultdict_editor(application, task, name):
     parameters = InputParameters.create(backend_task(task))
     parameters.MODE[name].set({'def': .8, 2: .4})
@@ -46,6 +45,7 @@ def test_expert_scaling_uses_compact_inline_defaultdict_editor(application, task
     dialog = InputParametersDialog(parameters)
     control, item = scaling(dialog, name)
     assert isinstance(control, RealEditor)
+    assert isinstance(scaling(dialog, "SOC" if name == "C" else "C")[0], RealEditor)
     assert dialog.parameters().to_string(validate=False) == original
     assert control.value() == .8
     assert item.child(0).text(0) == '[2]'
@@ -287,13 +287,8 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
     dialog.show()
     application.processEvents()
     tree = dialog.tree_editor.tree
-    item, = tree.findItems(
-        'MDIR',
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
+    item, parent_editor = expert_row(dialog, "MDIR")
     assert 'length 3' in item.text(1)
-    parent_editor = tree.itemWidget(item, 2)
     assert isinstance(parent_editor, TextEditor)
     assert parent_editor.text() == '[0.0, 0.0, 1.0]'
     assert item.childCount() == 3
@@ -431,11 +426,7 @@ def test_expert_numbered_vectors_render_one_complete_value_per_child(application
     })
     dialog = InputParametersDialog(source)
     tree = dialog.tree_editor.tree
-    item, = tree.findItems(
-        'KE',
-        Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive,
-        0,
-    )
+    item, _ = expert_row(dialog, "KE")
 
     assert item.text(2) == '<2 values>'
     assert [item.child(index).text(0) for index in range(3)] == [

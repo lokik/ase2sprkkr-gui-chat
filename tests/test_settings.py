@@ -34,6 +34,12 @@ def test_settings_round_trip(tmp_path):
     assert loaded.atom_relative_sizes is False
     assert loaded.atom_potential_radii is False
     assert loaded.dataset_default_mode == "uuid"
+    for percent in (5, 25, 200, 750, 1000, 2000):
+        settings.atom_size_percent = percent
+        assert settings.save()
+        loaded.load()
+        assert loaded.atom_size_percent == percent
+
     path.write_text('{"viewer": "ase", "dataset_default_mode": "something-else"}')
     loaded.load()
     assert loaded.dataset_default_mode == "datetime"
@@ -239,14 +245,3 @@ def test_logarithmic_atom_size_range_and_preview_uses_real_marker_areas(tmp_path
         assert reloaded.atom_size_percent == 250
     finally:
         dialog.close()
-
-
-def test_legacy_and_large_atom_sizes_are_loaded(tmp_path):
-    path = tmp_path / "settings.json"
-    for percent in (5, 25, 200, 750, 1000, 2000):
-        settings = ApplicationSettings(path)
-        settings.atom_size_percent = percent
-        assert settings.save()
-        loaded = ApplicationSettings(path)
-        loaded.load()
-        assert loaded.atom_size_percent == percent

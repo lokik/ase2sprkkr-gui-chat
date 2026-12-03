@@ -294,6 +294,9 @@ def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
     cluster = base.to_atoms()
     atomic_type = cluster.sites[0].atomic_type(0)
     atomic_type.charge = np.ones(len(atomic_type.mesh))
+    atomic_type.potential = np.ones((2, len(atomic_type.mesh)))
+    atomic_type.moments = (0., 0., 0., 0., 0.)
+    cluster.info["sprkkr_embedding_scf_status"] = "ITERATING"
     dialog = BuildEmbeddingDialog(cluster)
     dialog.occupation.set_occupation({"Fe": 1.0})
     dialog._assign_occupation()
@@ -311,6 +314,8 @@ def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
     dialog._accept()
     assert len(prompts) == 2
     assert dialog.result_atoms.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
+    assert dialog.result_atoms.info["sprkkr_embedding_scf_status"] == "START"
+    assert "sprkkr_embedding" in dialog.result_atoms.arrays
     assert cluster.sites[0].occupation.to_dict(True) == {"Cu": 1.0}
 
 
@@ -533,17 +538,25 @@ def test_embedding_symmetry_colors_actions_and_occupation_consent(monkeypatch):
         polygon = view._polygons[index]
         outline, = [patch for patch in view.axes.patches
                     if np.allclose(patch.get_xy()[:4], polygon)]
-        return outline.get_edgecolor()
+        return outline
 
-    np.testing.assert_allclose(map_edge(site.cell_index), to_rgba(SELECTED_COLOR))
+    selected_outline = map_edge(site.cell_index)
+    symmetry_outline = map_edge(related.cell_index)
+    np.testing.assert_allclose(selected_outline.get_edgecolor(), to_rgba(SELECTED_COLOR))
+    assert symmetry_outline.get_linestyle() != "-"
+    base = dialog.cells.axes.collections[0]
+    assert all(patch.get_zorder() > base.get_zorder() for patch in dialog.cells.axes.patches)
+    assert selected_outline.get_zorder() > max(
+        patch.get_zorder() for patch in dialog.cells.axes.patches if patch is not selected_outline
+    )
     np.testing.assert_allclose(
-        map_edge(related.cell_index), to_rgba(SYMMETRY_PREVIEW_COLOR)
+        symmetry_outline.get_edgecolor(), to_rgba(SYMMETRY_PREVIEW_COLOR)
     )
     dialog.symmetric.setChecked(True)
     assert dialog._site_style(site)[2] == SELECTED_COLOR
     assert dialog._site_style(related)[2] == SYMMETRY_APPLY_COLOR
     np.testing.assert_allclose(
-        map_edge(related.cell_index), to_rgba(SYMMETRY_APPLY_COLOR)
+        map_edge(related.cell_index).get_edgecolor(), to_rgba(SYMMETRY_APPLY_COLOR)
     )
 
     selected = site
@@ -644,25 +657,6 @@ def test_noninvariant_displacement_warns_without_modifying_the_draft(
     assert "conflicts" in unexpected_embedding_warnings[0][1]
     assert not dialog.draft.entries
     assert not dialog._displacement_timer.isActive()
-
-
-@pytest.mark.parametrize("exclude", [False, True])
-def test_pending_displacement_respects_following_edit(unexpected_embedding_warnings, exclude):
-    dialog = BuildEmbeddingDialog(host())
-    dialog.symmetric.setChecked(False)
-    site = dialog.draft.center
-    dialog.deltas[2].setValue(0.08)
-    assert dialog._displacement_timer.isActive()
-    if exclude:
-        dialog._exclude()
-        assert site not in dialog.draft.entries
-    else:
-        dialog.occupation.rows[0]["elem"].setText("Fe")
-        entry = dialog.draft.entries[site]
-        assert entry.displacement[2] == pytest.approx(0.08)
-        assert entry.occupation == {"Fe": 1.0}
-    assert not dialog._displacement_timer.isActive()
-    assert not unexpected_embedding_warnings
 
 
 def test_2d_multilayer_detail_contains_entire_transition_region_of_one_cell():
@@ -792,44 +786,6 @@ def test_cell_map_keeps_zoom_when_site_table_selection_is_cleared():
     assert (view.axes.get_xlim(), view.axes.get_ylim()) != expected
 
 
-def test_cell_map_draws_symmetric_outlines_above_adjacent_cells():
-    from matplotlib.colors import to_rgba
-    from ase2sprkkr_gui.gui.widgets.structures.host_cell_map import (
-        HostCellMap, SELECTED_COLOR, SYMMETRY_PREVIEW_COLOR,
-    )
-
-    view = HostCellMap()
-    cells = [(-1, 0), (0, 0), (1, 0)]
-    view.set_cells(
-        cells, cell=np.diag([2.0, 2.0, 2.0]), origin=np.zeros(3),
-        axes=(0, 1), projection=np.eye(3)[:, :2],
-        axis_labels=("x", "y"), selected=(0, 0), counts={},
-        modified=set(), equivalents={(-1, 0), (1, 0)},
-    )
-    view.canvas.draw()
-
-    # The base collection contains all fills and ordinary borders. Each
-    # highlight is drawn after it; the selected outline must be last.
-    base = view.axes.collections[0]
-    highlights = list(view.axes.patches)
-    assert len(highlights) == 3
-    assert all(patch.get_zorder() > base.get_zorder() for patch in highlights)
-    for cell_index, outline in zip(((-1, 0), (1, 0)), highlights[:-1]):
-        np.testing.assert_allclose(
-            outline.get_xy()[:4], view._polygons[view._cells.index(cell_index)]
-        )
-        assert outline.get_edgecolor() == to_rgba(SYMMETRY_PREVIEW_COLOR)
-        assert outline.get_linestyle() != "-"
-    selected_outline = highlights[-1]
-    np.testing.assert_allclose(
-        selected_outline.get_xy()[:4], view._polygons[view._cells.index((0, 0))]
-    )
-    assert selected_outline.get_edgecolor() == to_rgba(SELECTED_COLOR)
-    assert selected_outline.get_zorder() > max(
-        patch.get_zorder() for patch in highlights[:-1]
-    )
-
-
 @pytest.mark.parametrize("dimension,projection", [(2, 0), (3, 0), (3, 1), (3, 2), (2, 3)])
 def test_real_preview_click_selects_matching_table_site_and_edits_only_it(
     dimension, projection,
@@ -861,8 +817,17 @@ def test_overlapping_projection_selects_frontmost_site():
     atoms = Atoms("Cu2", positions=[[0, 0, 0], [0, 0, 2]], cell=[3] * 3, pbc=True)
     dialog = BuildEmbeddingDialog(atoms)
     dialog._render()
-    dialog.local_preview.projection.setCurrentIndex(1)  # XY: same screen position
-    click_preview(dialog.local_preview, atoms.positions[1])
+    preview = dialog.local_preview
+    preview.projection.setCurrentIndex(1)  # XY: same screen position
+    # The initially selected atom lies behind the other atom, but its
+    # outline must stay in the same depth-sorted scatter collection.
+    assert dialog._selected_site == HostSite(0, (0, 0, 0))
+    np.testing.assert_array_equal(preview._point_order, [0, 1])
+    assert len(preview.axes.collections) == 1
+    assert preview.axes.collections[0] is preview._scatter
+    np.testing.assert_allclose(preview._scatter.get_linewidths(), preview._widths[preview._point_order])
+    assert preview._widths[0] > preview._widths[1]
+    click_preview(preview, atoms.positions[1])
     assert dialog._selected_site == HostSite(1, (0, 0, 0))
 
 
@@ -1092,9 +1057,12 @@ def test_multiselection_occupation_restore_and_include_exclude_keep_all_rows():
     assert dialog._selected_site == dialog._site_rows[2]
 
 
-@pytest.mark.parametrize("selected_rows", [(0,), (0, 1)])
-def test_multiselection_pending_displacement_applies_before_selecting_other_row(
-    unexpected_embedding_warnings, selected_rows,
+@pytest.mark.parametrize("selected_rows, following_edit", [
+    ((0,), "selection"), ((0, 1), "selection"),
+    ((0,), "occupation"), ((0,), "exclude"),
+])
+def test_pending_displacement_respects_following_edit(
+    unexpected_embedding_warnings, selected_rows, following_edit,
 ):
     dialog = BuildEmbeddingDialog(three_site_host())
     dialog.symmetric.setChecked(False)
@@ -1102,14 +1070,21 @@ def test_multiselection_pending_displacement_applies_before_selecting_other_row(
     dialog.deltas[0].setValue(.12)
     assert dialog._displacement_timer.isActive()
     assert not dialog.draft.entries
-    select_table_rows(dialog, (2,))
+    if following_edit == "selection":
+        select_table_rows(dialog, (2,))
+        assert dialog._selected_sites == {HostSite(2, (0, 0, 0))}
+    elif following_edit == "occupation":
+        dialog.occupation.rows[0]["elem"].setText("Fe")
+        assert dialog.draft.entries[dialog.draft.center].occupation == {"Fe": 1.0}
+    else:
+        dialog._exclude()
     assert not dialog._displacement_timer.isActive()
-    assert dialog._selected_sites == {HostSite(2, (0, 0, 0))}
-    assert len(dialog.draft.entries) == len(selected_rows)
-    for index in selected_rows:
-        np.testing.assert_allclose(dialog.draft.entries[HostSite(index, (0, 0, 0))].displacement,
-                                   [.12, 0, 0])
-    assert HostSite(2, (0, 0, 0)) not in dialog.draft.entries
+    expected = set() if following_edit == "exclude" else {
+        HostSite(i, (0, 0, 0)) for i in selected_rows
+    }
+    assert set(dialog.draft.entries) == expected
+    for entry in dialog.draft.entries.values():
+        np.testing.assert_allclose(entry.displacement, [.12, 0, 0])
     assert not unexpected_embedding_warnings
 
 
@@ -1348,13 +1323,3 @@ def test_calculated_cluster_edit_keeps_radial_starting_density_and_embedded_tab(
     finally:
         dialog.close()
 
-    if edit == "center":
-        replacement = EmbeddingDraft(parent, original)
-        key = next(iter(replacement.entries))
-        replacement.set_occupation([key], {"Au": 1.0})
-        assert replacement.would_discard_radial_data()
-        with pytest.raises(ValueError, match="allow_radial_reset"):
-            replacement.to_atoms()
-        reset = replacement.to_atoms(allow_radial_reset=True)
-        assert reset.info["sprkkr_embedding_scf_status"] == "START"
-        assert "sprkkr_embedding" in reset.arrays

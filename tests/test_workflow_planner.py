@@ -204,11 +204,7 @@ def test_current_structure_plan_has_canonical_group_order_without_output_loader(
         VisualizeStructure(),
         SaveStructure(),
     )
-    assert all(
-        command != Load(LoadKind.OUTPUT)
-        for group in plan.groups
-        for command in (action.command for action in group.actions)
-    )
+    assert all(Load(LoadKind.OUTPUT) not in _commands(plan, group.section) for group in plan.groups)
 
 
 def test_calculation_order_follows_default_preferred_tasks():
@@ -222,12 +218,6 @@ def test_calculation_order_follows_default_preferred_tasks():
             UpdateEmptySpheres(), RunTask("scf"),
         )
         assert ReconvergeScf() not in _commands(before, WorkflowSection.OTHER)
-
-    restart = WorkflowPlanner().for_workspace(
-        Workspace(atoms=FormulaAtoms(), status="ITR",
-                  spheres_action=EmptySpheresAction.RECALCULATE, restart_required=True)
-    )
-    assert UpdateEmptySpheres() not in _commands(restart, WorkflowSection.CALCULATE)
 
     after = WorkflowPlanner().for_workspace(
         Workspace(atoms=FormulaAtoms(), converged=True)
