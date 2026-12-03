@@ -4,67 +4,9 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import QApplication
 
-from ase2sprkkr_gui.gui.workflow.model import ContinueRecent, RepeatRecentInput, WorkflowSection
+from ase2sprkkr_gui.gui.workflow.model import ContinueRecent, WorkflowSection
 from ase2sprkkr_gui.main import GuiApplication
 
-
-def test_recent_history_change_refreshes_guided_plan(tmp_path, monkeypatch):
-    application = QApplication.instance()
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    window = gui.create_workflow_window()
-
-    load = window.workflow_plan.group(WorkflowSection.LOAD)
-    assert load is not None
-    assert not any(isinstance(action.command, ContinueRecent) for action in load.actions)
-
-    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
-    assert custom.actions[1].command == RepeatRecentInput(None)
-    saved = tmp_path / "Fe_SCF.inp"
-    saved.touch()
-    gui.recent_files.remember("input", saved)
-    application.processEvents()
-    custom = window.workflow_plan.group(WorkflowSection.CUSTOM)
-    assert custom.actions[1].command == RepeatRecentInput(str(saved.resolve()))
-    assert custom.actions[1].menu[0].items[0].command.path == str(saved.resolve())
-    from ase2sprkkr_gui.gui.flows import custom_calculation
-    opened = []
-    monkeypatch.setattr(custom_calculation, "load_custom_input", lambda controller, history, parent, file_path, **kwargs: opened.append((controller, history, parent, file_path)) or True)
-    window.execute_workflow_command(custom.actions[1].command)
-    assert opened == [(gui.controller, gui.recent_files, window, str(saved.resolve()))]
-    assert gui.controller.input_parameters is None
-    assert not any(isinstance(action.command, ContinueRecent) for action in window.workflow_plan.group(WorkflowSection.LOAD).actions)
-
-    rendered = []
-    original = window._structure_actions.set_plan
-
-    def count(plan):
-        rendered.append(plan)
-        original(plan)
-
-    monkeypatch.setattr(window._structure_actions, "set_plan", count)
-    structure = tmp_path / "Fe.cif"
-    structure.touch()
-    gui.recent_files.remember("structure", structure)
-    application.processEvents()
-
-    load = window.workflow_plan.group(WorkflowSection.LOAD)
-    assert load is not None
-    recent = next(
-        action for action in load.actions if isinstance(action.command, ContinueRecent)
-    )
-    assert len(rendered) == 1
-    expected_path = str(structure.resolve())
-    assert recent.command == ContinueRecent("structure", expected_path)
-    assert recent.tooltip == expected_path
-    assert tuple(group.title for group in recent.menu) == ("Structures", "Results")
-    assert recent.menu[0].items[0].command == recent.command
-    assert recent.menu[1].items == ()
-
-    from ase import Atoms
-    gui.controller.replace_structure(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
-    application.processEvents()
-    assert window.workflow_plan.group(WorkflowSection.CUSTOM).actions[1].command == RepeatRecentInput(str(saved.resolve()))
-    window.close()
 
 def test_background_cleanup_replaces_initial_recent_menus_once(tmp_path):
     import time

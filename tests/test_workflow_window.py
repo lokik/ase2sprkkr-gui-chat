@@ -415,6 +415,42 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
 
+    window.showNormal()
+    window.resize(2140, 900)
+    application.processEvents()
+
+    structure_column = window.findChild(QWidget, "workflowStructureColumn")
+    calculate_column = window.findChild(QWidget, "workflowCalculateColumn")
+    results_column = window.findChild(QWidget, "workflowResultsColumn")
+    controls = (
+        (structure_column, window._recent_structures_button),
+        (calculate_column, window._repeat_button),
+        (calculate_column, window._load_input_button),
+        (calculate_column, window._custom_button),
+        (results_column, window._recent_results_button),
+        (results_column, window._result_actions_widget.load_result_button),
+        (results_column, window._result_actions_widget.import_directory_button),
+        (results_column, window._project_browser_button),
+        (results_column, window._settings_button),
+        (results_column, window._close_button),
+    )
+
+    for width in (2140, 1600, 1100, 2140):
+        window.resize(width, 850)
+        application.processEvents()
+        if width == 1100:
+            assert window.width() < 1350  # Controls must not force a wide window.
+        for column in (structure_column, calculate_column, results_column):
+            rectangles = []
+            for owner, button in controls:
+                if owner is not column:
+                    continue
+                assert button.isVisible()
+                rect = QRect(button.mapTo(column, QPoint()), button.size())
+                assert column.rect().contains(rect)
+                assert not any(rect.intersects(other) for other in rectangles)
+                rectangles.append(rect)
+
     # Check ownership and action availability, independently of screen width.
     results = window.findChild(QWidget, "workflowResultsColumn")
     nav = window.findChild(QWidget, "workflowResultsNavigation")
@@ -503,47 +539,6 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     assert gui._project_browser is None or not gui._project_browser.isVisible()
 
 
-def test_header_controls_remain_reachable_on_resize(tmp_path):
-    application = QApplication.instance() or QApplication([])
-    _gui, window = _workflow(tmp_path)
-    window.showNormal()
-    window.resize(2140, 900)
-    application.processEvents()
-
-    structure_column = window.findChild(QWidget, "workflowStructureColumn")
-    calculate_column = window.findChild(QWidget, "workflowCalculateColumn")
-    results_column = window.findChild(QWidget, "workflowResultsColumn")
-    controls = (
-        (structure_column, window._recent_structures_button),
-        (calculate_column, window._repeat_button),
-        (calculate_column, window._load_input_button),
-        (calculate_column, window._custom_button),
-        (results_column, window._recent_results_button),
-        (results_column, window._result_actions_widget.load_result_button),
-        (results_column, window._result_actions_widget.import_directory_button),
-        (results_column, window._project_browser_button),
-        (results_column, window._settings_button),
-        (results_column, window._close_button),
-    )
-
-    for width in (2140, 1600, 1100, 2140):
-        window.resize(width, 850)
-        application.processEvents()
-        if width == 1100:
-            assert window.width() < 1350  # Controls must not force a wide window.
-        for column in (structure_column, calculate_column, results_column):
-            rectangles = []
-            for owner, button in controls:
-                if owner is not column:
-                    continue
-                assert button.isVisible()
-                rect = QRect(button.mapTo(column, QPoint()), button.size())
-                assert column.rect().contains(rect)
-                assert not any(rect.intersects(other) for other in rectangles)
-                rectangles.append(rect)
-    window.close()
-
-
 def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
     gui, window = _workflow(tmp_path)
@@ -552,6 +547,52 @@ def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatc
         "input": [tmp_path / "older.inp", tmp_path / "newer.inp"],
         "output": [tmp_path / "older.out", tmp_path / "newer.out"],
     }
+    from ase2sprkkr_gui.gui.workflow.model import WorkflowSection, RepeatRecentInput
+    from ase2sprkkr_gui.gui.flows import custom_calculation
+
+    load = window.workflow_plan.group(WorkflowSection.LOAD)
+    assert load is not None
+    assert not any(isinstance(action.command, ContinueRecent) for action in load.actions)
+    assert window.workflow_plan.group(WorkflowSection.CUSTOM).actions[1].command == RepeatRecentInput(None)
+    saved = paths["input"][0]
+    saved.touch()
+    gui.recent_files.remember("input", saved)
+    application.processEvents()
+    repeat = window.workflow_plan.group(WorkflowSection.CUSTOM).actions[1]
+    assert repeat.command == RepeatRecentInput(str(saved.resolve()))
+    assert repeat.menu[0].items[0].command == repeat.command
+    opened = []
+    monkeypatch.setattr(custom_calculation, "load_custom_input",
+                        lambda controller, history, parent, file_path, **kw: opened.append(
+                            (controller, history, parent, file_path)) or True)
+    window.execute_workflow_command(repeat.command)
+    assert opened == [(gui.controller, gui.recent_files, window, str(saved.resolve()))]
+    assert gui.controller.input_parameters is None
+    assert not any(isinstance(action.command, ContinueRecent)
+                   for action in window.workflow_plan.group(WorkflowSection.LOAD).actions)
+
+    structure = paths["structure"][0]
+    structure.touch()
+    rendered = []
+    original = window._structure_actions.set_plan
+
+    def count(plan):
+        rendered.append(plan)
+        original(plan)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(window._structure_actions, "set_plan", count)
+        gui.recent_files.remember("structure", structure)
+        application.processEvents()
+    assert len(rendered) == 1
+    recent = next(a for a in window.workflow_plan.group(WorkflowSection.LOAD).actions
+                  if isinstance(a.command, ContinueRecent))
+    assert recent.command == ContinueRecent("structure", str(structure.resolve()))
+    assert recent.tooltip == str(structure.resolve())
+    assert tuple(group.title for group in recent.menu) == ("Structures", "Results")
+    assert recent.menu[0].items[0].command == recent.command
+    assert recent.menu[1].items == ()
+
     for kind, entries in paths.items():
         for entry in entries:
             entry.write_text("test")
@@ -593,7 +634,7 @@ def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatc
         ("structure", str(paths["structure"][0])),
     ]
     from ase2sprkkr_gui.gui.workflow.model import (
-        LoadAllRecentResults, RepeatRecentInput,
+        LoadAllRecentResults,
     )
     assert events[2:4] == [
         RepeatRecentInput(str(paths["input"][1])),
@@ -617,6 +658,7 @@ def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatc
 
     gui.controller.replace_structure(Atoms("Fe", cell=(3, 3, 3), pbc=True))
     application.processEvents()
+    assert window.workflow_plan.group(WorkflowSection.CUSTOM).actions[1].command == RepeatRecentInput(str(paths["input"][1].resolve()))
     assert window._start_over_button.isEnabled()
     assert not window._start_over_button.isHidden()
     assert window._custom_button.accessibleName() == "Custom Calculation"

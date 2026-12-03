@@ -201,8 +201,11 @@ def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
         execution.run()
 
 
-@pytest.mark.parametrize("structure_changed", [False, True])
-def test_completed_result_retains_launch_state_and_directory(tmp_path, native_output_result, structure_changed):
+@pytest.mark.parametrize("workspace_change", [None, "directory", "structure"])
+def test_run_handoff_retains_launch_provenance(tmp_path, native_output_result, monkeypatch, workspace_change):
+    from ase2sprkkr_gui.gui.flows import calculation
+
+    structure_changed = workspace_change == "structure"
     original = Atoms("Fe", cell=(1, 1, 1), pbc=True)
     controller = WorkspaceController(
         WorkspaceState(
@@ -213,26 +216,68 @@ def test_completed_result_retains_launch_state_and_directory(tmp_path, native_ou
     )
     source_generation = controller.structure_generation
     draft = ElementAssignmentDraft(controller.atoms)
-    request = controller.create_calculation_request()
+    class Window:
+        def __init__(self, request, *, on_finished, **kwargs):
+            self.request, self.on_finished = request, on_finished
+            self.shown = self.started = False
+
+        def show(self):
+            self.shown = True
+
+        def start(self):
+            assert self.shown
+            self.started = True
+
+    history = RecentFiles(tmp_path / "recent.json")
+    monkeypatch.setattr(calculation, "SprkkrRunWindow", Window)
+    window = calculation.run_calculation(controller, history, None, select_profile=False)
+    assert window is not None and window.shown and window.started
+    request = window.request
     replacement = Atoms("Cu")
     if structure_changed:
         controller.replace_structure(replacement)
-    else:
+    elif workspace_change == "directory":
         controller.change_directory(str(tmp_path / "next"))
 
     output = tmp_path / "Fe.out"
     output.touch()
     result = native_output_result(output, "DOS")
     loaded = load_result(result, fallback_directory=tmp_path)
-    adoption = controller.adopt_result(loaded, request=request)
+    adoptions = []
+    adopt = controller.adopt_result
+
+    def observe(loaded, *, request):
+        adoption = adopt(loaded, request=request)
+        adoptions.append(adoption)
+        return adoption
+
+    if workspace_change is None:
+        def broken_adoption(_loaded, *, request):
+            assert request.state_id == window.request.state_id
+            raise RuntimeError("broken adoption invariant")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(controller, "adopt_result", broken_adoption)
+            with pytest.raises(RuntimeError, match="broken adoption invariant"):
+                window.on_finished(loaded)
+        assert not controller.result_store.results
+
+    monkeypatch.setattr(controller, "adopt_result", observe)
+    window.on_finished(loaded)
+    assert len(adoptions) == 1
+    adoption = adoptions[0]
     assert not adoption.workspace_updated
+    assert history.paths("output") == (str(output.resolve()),)
+    assert len(controller.result_store.results) == 1
+    if workspace_change is None:
+        assert controller.result is result
     assert controller.atoms is (replacement if structure_changed else original)
     assert adoption.record.directory == str(tmp_path)
     assert controller.result_store.results[0].result is result
     assert controller.result_store.results[0].input_state_id == request.state_id
     assert (controller.result_store.state_for_result(adoption.record).structure_id != controller.structure_id) is structure_changed
     if not structure_changed:
-        assert controller.directory == str(tmp_path / "next")
+        assert controller.directory == str(tmp_path / "next" if workspace_change else tmp_path)
         return
 
     change = controller.apply_structure_edit(
