@@ -863,13 +863,13 @@ def test_2d_multilayer_detail_contains_entire_transition_region_of_one_cell():
     assert len(dialog._rendered_sites) == 40 * n_cells
 
 
-@pytest.mark.parametrize("dimension,scope", [(2, 1), (3, 0)])
-def test_cell_ring_spin_redraws_context_without_manual_render(dimension, scope):
+@pytest.mark.parametrize("dimension,scope", [(2, 1), (3, 0), ("gete", 0), ("gete", 1)])
+def test_cell_ring_spin_redraws_context_without_manual_render(dimension, scope, request):
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication
 
-    parent = host()
+    parent = request.getfixturevalue("gete_host") if dimension == "gete" else host()
     if dimension == 2:
         parent.pbc = (True, True, False)
     dialog = BuildEmbeddingDialog(parent)
@@ -882,12 +882,13 @@ def test_cell_ring_spin_redraws_context_without_manual_render(dimension, scope):
     preview = dialog.global_preview
     preview.canvas.draw()
     before = np.asarray(preview.canvas.buffer_rgba()).copy()
-    assert len(preview._positions) == 1
+    basis_count = len(parent) if scope == 0 else len(dialog.draft.allowed)
+    assert len(preview._positions) == basis_count
     draws = []
     preview.canvas.mpl_connect("draw_event", lambda _: draws.append(len(preview._positions)))
     dialog.cell_rings.setFocus()
     QTest.keyClick(dialog.cell_rings, Qt.Key.Key_Up)
-    expected = 15 if dimension == 3 and scope == 0 else 5
+    expected = (7 * basis_count if dimension == "gete" else 15 if dimension == 3 and scope == 0 else 5)
     # Viewport controls update the model and artists in the same event turn.
     assert len(dialog._rendered_sites) == expected
     assert len(preview._scatter.get_offsets()) == expected
@@ -897,26 +898,16 @@ def test_cell_ring_spin_redraws_context_without_manual_render(dimension, scope):
             break
     assert expected in draws
     assert not np.array_equal(before, np.asarray(preview.canvas.buffer_rgba()))
+    if dimension == "gete":
+        assert f"Host: {expected}" in dialog.preview_info.text()
+        dialog.cell_rings.stepDown()
+        assert len(preview._positions) == basis_count
     if dimension == 3:
         assert len(dialog.cells._cells) == 5
         assert (0, 0, 0) in dialog.cells._cells
         dialog.cell_rings.setValue(2)
         assert len(dialog.cells._cells) == 13 and (0, 0, 0) in dialog.cells._cells
     assert dialog.undo_stack.count() == 0
-
-
-@pytest.mark.parametrize("scope", [0, 1])
-def test_gete_ring_change_updates_context_points_and_counter_immediately(gete_host, scope):
-    dialog = BuildEmbeddingDialog(gete_host)
-    dialog.global_scope.setCurrentIndex(scope)
-    dialog.cell_rings.setValue(0)
-    basis_count = len(gete_host) if scope == 0 else len(dialog.draft.allowed)
-    assert len(dialog.global_preview._positions) == basis_count
-    dialog.cell_rings.stepUp()
-    assert len(dialog.global_preview._positions) == 7 * basis_count
-    assert f"Host: {7 * basis_count}" in dialog.preview_info.text()
-    dialog.cell_rings.stepDown()
-    assert len(dialog.global_preview._positions) == basis_count
 
 
 def test_cell_map_keeps_zoom_when_site_table_selection_is_cleared():

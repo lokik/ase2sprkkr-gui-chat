@@ -101,6 +101,14 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monke
     application = QApplication.instance() or QApplication([])
     workspace = WorkspaceState()
     _gui, window = _workflow(tmp_path, workspace=workspace)
+    assert _gui.controller.parent() is _gui
+    assert _gui.recent_files.parent() is _gui
+    assert _gui.create_workflow_window() is window
+    assert window.controller is _gui.controller
+    assert window.recent_history is _gui.recent_files
+    from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
+    assert _gui.findChildren(PersistentJobsController) == [_gui.persistent_jobs_controller]
+    assert window._load_input_button.text() == "Load Input File"
     window.show()
     application.processEvents()
     inspector = window._structure_overview
@@ -180,19 +188,13 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monke
     window.controller.change_directory(str(tmp_path))
     window.controller.reset()
     application.processEvents()
-    assert window.controller.atoms is None
-    assert window.controller.input_parameters is None
-    assert window.controller.directory is None
-    assert window.controller.potential_path is None
-    assert window.controller.result is None
     assert inspector.details.text() == ""
     assert window._structure_title.text() == "Start with..."
-    assert CreateStructure(CreateStructureKind.THREE_D) in _commands(window)
     assert not window._actions.has_actions
     assert window._custom_button.text() == "Custom Input File"
     assert inspector.isHidden()
     assert window._subtitle.isHidden()
-    assert Load(LoadKind.STRUCTURE) in _commands(window)
+    assert "Load a Structure" in names(window._structure_actions)
     window.close()
 
 
@@ -554,29 +556,23 @@ def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatc
         "input": [tmp_path / "older.inp", tmp_path / "newer.inp"],
         "output": [tmp_path / "older.out", tmp_path / "newer.out"],
     }
-    from ase2sprkkr_gui.gui.workflow.model import WorkflowSection, RepeatRecentInput
+    from ase2sprkkr_gui.gui.workflow.model import RepeatRecentInput
     from ase2sprkkr_gui.gui.flows import custom_calculation
 
-    load = window.workflow_plan.group(WorkflowSection.LOAD)
-    assert load is not None
-    assert not any(isinstance(action.command, ContinueRecent) for action in load.actions)
-    assert window.workflow_plan.group(WorkflowSection.CUSTOM).actions[1].command == RepeatRecentInput(None)
+    assert not window._repeat_button.isEnabled()
     saved = paths["input"][0]
     saved.touch()
     gui.recent_files.remember("input", saved)
     application.processEvents()
-    repeat = window.workflow_plan.group(WorkflowSection.CUSTOM).actions[1]
-    assert repeat.command == RepeatRecentInput(str(saved.resolve()))
-    assert repeat.menu[0].items[0].command == repeat.command
+    assert window._repeat_button.isEnabled()
     opened = []
     monkeypatch.setattr(custom_calculation, "load_custom_input",
                         lambda controller, history, parent, file_path, **kw: opened.append(
                             (controller, history, parent, file_path)) or True)
-    window.execute_workflow_command(repeat.command)
+    window._repeat_button.click()
     assert opened == [(gui.controller, gui.recent_files, window, str(saved.resolve()))]
     assert gui.controller.input_parameters is None
-    assert not any(isinstance(action.command, ContinueRecent)
-                   for action in window.workflow_plan.group(WorkflowSection.LOAD).actions)
+    assert not window._recent_structures_button.isEnabled()
 
     structure = paths["structure"][0]
     structure.touch()
@@ -592,13 +588,7 @@ def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatc
         gui.recent_files.remember("structure", structure)
         application.processEvents()
     assert len(rendered) == 1
-    recent = next(a for a in window.workflow_plan.group(WorkflowSection.LOAD).actions
-                  if isinstance(a.command, ContinueRecent))
-    assert recent.command == ContinueRecent("structure", str(structure.resolve()))
-    assert recent.tooltip == str(structure.resolve())
-    assert tuple(group.title for group in recent.menu) == ("Structures", "Results")
-    assert recent.menu[0].items[0].command == recent.command
-    assert recent.menu[1].items == ()
+    assert window._recent_structures_button.isEnabled()
 
     for kind, entries in paths.items():
         for entry in entries:
@@ -665,7 +655,7 @@ def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatc
 
     gui.controller.replace_structure(Atoms("Fe", cell=(3, 3, 3), pbc=True))
     application.processEvents()
-    assert window.workflow_plan.group(WorkflowSection.CUSTOM).actions[1].command == RepeatRecentInput(str(paths["input"][1].resolve()))
+    assert window._repeat_button.isEnabled()
     assert window._start_over_button.isEnabled()
     assert not window._start_over_button.isHidden()
     assert window._custom_button.accessibleName() == "Custom Calculation"

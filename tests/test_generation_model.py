@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from ase import Atoms
 from kkrunner.files import FileVersion
 
