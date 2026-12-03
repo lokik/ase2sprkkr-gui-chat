@@ -10,20 +10,11 @@ from ase import Atoms
 from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr.sprkkr.sprkkr_atoms import SPRKKRAtoms
+from gui_test_support import equivalent_iron_sites as _atoms
+
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.dialogs.structures import structure_editor as editor_module
 from ase2sprkkr_gui.gui.flows import structures as structure_flows
-
-
-def _atoms():
-    atoms = Atoms(
-        "Fe2", scaled_positions=((0, 0, 0), (0.5, 0.5, 0.5)),
-        cell=np.eye(3), pbc=True,
-    )
-    atoms.set_array("spacegroup_kinds", np.array([0, 0]))
-    atoms.set_array("labels", np.array(["a.1", "a.2"], dtype=object))
-    atoms.info["occupancy"] = {"0": {"Fe": 1.0}}
-    return atoms
 
 
 def _cluster():
@@ -562,5 +553,3 @@ def test_loaded_zero_vector_can_be_repaired_without_crashing():
     assert dialog.cell_parameter_group.isEnabled()
     assert not np.isclose(np.linalg.norm(dialog._require_draft().cell[2]), 0)
     editor_module.QDialog.reject(dialog)
-
-

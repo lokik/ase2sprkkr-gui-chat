@@ -73,3 +73,49 @@ class JobSource:
         raise OSError(f"No result fixture for {job_id}")
 
 
+
+
+class ResultValue:
+    info = ""
+
+    def __init__(self, name="value"):
+        self.display_name = name
+
+    def value_label(self):
+        return self.display_name
+
+    def actions(self):
+        return ()
+
+
+def display_result(task="dos", name=None, *, produces_potential=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        task_name=task,
+        produces_potential=(task.lower() == "scf" if produces_potential is None else produces_potential),
+        output_file=f"{name or task}.out",
+        output_values={"value": ResultValue(name or "value")},
+    )
+
+
+def equivalent_iron_sites(
+    positions=((0.0, 0.0, 0.0), (0.5, 0.5, 0.5)),
+    kinds=(0, 0),
+    labels=("a.1", "a.2"),
+):
+    import numpy as np
+    from ase import Atoms
+
+    atoms = Atoms(
+        "Fe" * len(positions),
+        scaled_positions=positions,
+        cell=np.eye(3),
+        pbc=True,
+    )
+    atoms.set_array("spacegroup_kinds", np.asarray(kinds, dtype=int))
+    atoms.set_array("labels", np.asarray(labels, dtype=object))
+    atoms.info["occupancy"] = {
+        str(kind): {"Fe": 1.0} for kind in set(kinds)
+    }
+    return atoms

@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 import os
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -12,6 +11,8 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
+from gui_test_support import display_result as _result
+
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.result_action_policy import NewCalculationSource
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
@@ -19,26 +20,6 @@ from ase2sprkkr_gui.gui.application.workspace_controller import DocumentChange, 
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 from ase2sprkkr_gui.gui.presenters.result_actions import ResultActionsPresenter
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
-
-
-class _Value:
-    info = ""
-    display_name = "value"
-
-    def value_label(self):
-        return "value"
-
-    def actions(self):
-        return ()
-
-
-def _result(task: str = "dos"):
-    return SimpleNamespace(
-        task_name=task,
-        produces_potential=False,
-        output_file=f"{task}.out",
-        output_values={"value": _Value()},
-    )
 
 
 def _record_result_for_state(controller: WorkspaceController, state_id: int):
@@ -162,5 +143,3 @@ def test_confirmed_continuation_is_one_new_branch_transition(monkeypatch, histor
     assert state.branch_id != branch_id
     assert controller.restarted
     assert controller.atoms.get_chemical_formula() == "Fe"
-
-

@@ -301,9 +301,10 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, 
     assert len(adopted) == 1
     view.close()
 
-def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypatch):
+def test_cancel_preserves_history_and_forgetting_unknown_run_requires_confirmation(monkeypatch):
     job = _job("unresolved", state="unknown")
-    source = _Source((job,))
+    active = replace(_job("active"), cancelable=True)
+    source = _Source((job, active))
     calls = []
 
     def forget(job_id, *, force=False):
@@ -317,6 +318,12 @@ def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypa
     view = _view()
     controller.bind_view(view)
     monkeypatch.setattr(controller_module, "run_modal_task", lambda _view, fn, **_kwargs: fn())
+    from PyQt6.QtWidgets import QMessageBox
+    source.cancel = lambda job_id: calls.append(job_id)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    view.cancelRequested.emit(active.id)
+    assert calls == [active.id]
+    assert {item.id for item in view.all_jobs} == {job.id, active.id}
     confirmations = []
 
     def prompt(dialog):
@@ -328,25 +335,9 @@ def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypa
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt)
     view.forgetRequested.emit(job.id)
-    assert calls == [(job.id, True)]
+    assert calls == [active.id, (job.id, True)]
     assert any("might still be running" in item for item in confirmations)
-    assert view.all_jobs == ()
-
-
-def test_cancel_uses_native_backend_and_keeps_history(monkeypatch):
-    job = replace(_job("active"), cancelable=True)
-    source = _Source((job,))
-    calls = []
-    source.cancel = lambda job_id: calls.append(job_id)
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
-    monkeypatch.setattr(controller_module, "run_modal_task", lambda _view, fn, **_kwargs: fn())
-    from PyQt6.QtWidgets import QMessageBox
-    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
-    view.cancelRequested.emit(job.id)
-    assert calls == [job.id]
-    assert view.all_jobs == (job,)
+    assert view.all_jobs == (active,)
 
 
 def _selected_paths(dialog, *, remote=False, shared=False):

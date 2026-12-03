@@ -9,25 +9,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import numpy as np
-from ase import Atoms
 from PyQt6.QtWidgets import QDialog
+
+from gui_test_support import equivalent_iron_sites as _atoms
 
 from ase2sprkkr_gui.gui.dialogs.structures.element_assignment import (
     ElementAssignmentDialog,
 )
-
-
-def _atoms() -> Atoms:
-    atoms = Atoms(
-        "Fe2",
-        scaled_positions=((0, 0, 0), (0.5, 0.5, 0.5)),
-        cell=np.eye(3),
-        pbc=True,
-    )
-    atoms.set_array("spacegroup_kinds", np.asarray((0, 0), dtype=int))
-    atoms.set_array("labels", np.asarray(("a.1", "a.2"), dtype=object))
-    atoms.info["occupancy"] = {"0": {"Fe": 1.0}}
-    return atoms
 
 
 @pytest.mark.parametrize("accept", [False, True])
@@ -49,5 +37,3 @@ def test_element_assignment_does_not_apply_draft_to_source(accept):
     np.testing.assert_array_equal(atoms.positions, original.positions)
     np.testing.assert_array_equal(atoms.get_array("spacegroup_kinds"), original.get_array("spacegroup_kinds"))
     dialog.close()
-
-

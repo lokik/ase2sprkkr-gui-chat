@@ -40,7 +40,7 @@ def _fresh_import(tmp_path, monkeypatch):
     return controller, record, loaded, potential, reads
 
 
-def test_import_reuses_only_verified_current_atoms(tmp_path, monkeypatch):
+def test_import_reuses_only_verified_current_atoms_and_dependencies(tmp_path, monkeypatch):
     controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
     state = controller.result_store.state_for_result(record)
     assert loaded.parsed_potential_version == state.potential_version
@@ -55,24 +55,21 @@ def test_import_reuses_only_verified_current_atoms(tmp_path, monkeypatch):
     controller.use_result_state(record.id, reusable_loaded=replace(loaded, parsed_potential_version=None))
     assert reads == [potential.resolve(), potential.resolve()]
 
+    host = tmp_path / "host.pot"
+    host.write_text("original host", encoding="utf-8")
+    host_version = FileVersion.capture(host)
+    with_host = replace(loaded, source_dependencies=((host, host_version),))
+    # A new import records both the parsed potential and the host dependency.
+    new_controller = WorkspaceController()
+    new_record = new_controller.adopt_result(with_host).record
+    host.write_text("overwritten host with new content", encoding="utf-8")
+    with pytest.raises(PotentialVersionChanged, match="changed"):
+        new_controller.use_result_state(new_record.id, reusable_loaded=with_host)
+    assert new_controller.atoms is None
+
     controller.replace_structure(None)
     potential.write_text("changed potential with different size")
     with pytest.raises(PotentialVersionChanged, match="changed"):
         controller.use_result_state(record.id, reusable_loaded=loaded)
     assert controller.atoms is None
     assert len(reads) == 2
-
-
-def test_host_dependency_checked_on_reuse(tmp_path, monkeypatch):
-    controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
-    host = tmp_path / "host.pot"
-    host.write_text("original host", encoding="utf-8")
-    host_version = FileVersion.capture(host)
-    loaded = replace(loaded, source_dependencies=((host, host_version),))
-    # A new import records both the parsed potential and the host dependency.
-    new_controller = WorkspaceController()
-    new_record = new_controller.adopt_result(loaded).record
-    host.write_text("overwritten host with new content", encoding="utf-8")
-    with pytest.raises(PotentialVersionChanged, match="changed"):
-        new_controller.use_result_state(new_record.id, reusable_loaded=loaded)
-    assert new_controller.atoms is None
