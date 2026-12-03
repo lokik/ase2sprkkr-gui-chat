@@ -164,8 +164,8 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     for status in ("CONVERGED", "START"):
         atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True), symmetry=False)
         atoms._potential = SimpleNamespace(
-            SCF_INFO=SimpleNamespace(SCFSTATUS=lambda: status),
-            is_scf_converged=lambda _atoms: status == "CONVERGED",
+            SCF_INFO=SimpleNamespace(SCFSTATUS=lambda status=status: status),
+            is_scf_converged=lambda _atoms, status=status: status == "CONVERGED",
         )
         window.controller.replace_structure(atoms)
         assert ("SCF status: CONVERGED" in inspector.details.text()) == (status == "CONVERGED")
