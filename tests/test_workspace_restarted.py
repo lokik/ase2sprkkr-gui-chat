@@ -23,7 +23,7 @@ def _scf_atoms(status="CONVERGED"):
         symmetry=False,
     )
     atoms._potential = Potential.from_atoms(atoms)
-    atoms.potential.SCF_INFO.SCFSTATUS = status
+    atoms.sprkkr_scf["SCFSTATUS"] = status
     return atoms
 
 
@@ -52,7 +52,7 @@ def test_restart_override_cleared_only_by_active_scf(tmp_path, new_calculation):
     if new_calculation:
         change = controller.use_for_new_calculation(expected_structure_generation=generation)
         assert controller.atoms is atoms
-        assert atoms.potential.SCF_INFO.SCFSTATUS() == "CONVERGED"
+        assert atoms.sprkkr_scf["SCFSTATUS"] == "CONVERGED"
         assert atoms.sprkkr_is_scf_converged()
         assert controller.empty_spheres is empty_spheres
         assert controller.empty_spheres_added == 3
