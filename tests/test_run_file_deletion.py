@@ -10,13 +10,11 @@ from kkrunner.backends import BackendConfig
 from kkrunner.targets import SshTarget
 from kkrunner.targets.implementations.unavailable import UnavailableTarget
 from kkrunner.files import FileEntry, FileManifest, FileMapping, OutputFiles
-from kkrunner.projects import ProjectRepository
 from kkrunner import RunFileState, RunStore
 from kkrunner.runs import FailurePhase, RunManager, RunRecord, RunState
 from kkrunner.runs.conflicts import FileReference
 
 from ase2sprkkr_gui.gui.application import run_file_cleanup
-from ase2sprkkr_gui.gui.application.imported_project_results import assign
 from ase2sprkkr_gui.gui.application.run_file_deletion import (
     FileDeletionPlan, delete_local_files, plan_file_deletion,
 )

@@ -271,12 +271,11 @@ def test_file_only_results_join_project_history_without_fake_run(tmp_path, monke
     assert assign(projects, [original], first.id) == 1
 
     manager = RunManager(projects.run_store)
-    native = manager.store.save(replace(
-        RunRecord.new(directory=tmp_path, project_id=first.id, files=spec,
-                      metadata={"ase2sprkkr": {"task": "DOS"}}),
-        state=RunState.FINISHED, file_state=RunFileState.DONE, return_code=0,
-        finished_at=finished.isoformat(),
-    ))
+    native = RunRecord.new(directory=tmp_path, project_id=first.id, files=spec,
+                           metadata={"ase2sprkkr": {"task": "DOS"}})
+    native = manager.store.save(replace(native, state=RunState.FINISHED,
+                                       file_state=RunFileState.DONE, return_code=0,
+                                       finished_at=native.updated_at))
     source = make_job_source(manager, projects=projects)
     imported = next(job for job in source.jobs() if job.imported_path is not None)
     assert imported.id.startswith("external:")
