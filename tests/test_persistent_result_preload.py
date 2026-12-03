@@ -4,9 +4,10 @@ from __future__ import annotations
 from threading import Event, get_ident
 
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QThread, QTimer
 from ase2sprkkr_gui.gui.misc.background_task import resolve_operation
 from ase2sprkkr_gui.gui.misc.modal_task import _ModalTaskDialog
+from ase2sprkkr_gui.gui.misc import modal_task
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import pytest
@@ -50,9 +51,14 @@ class _Source(JobSource):
 def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_closed(monkeypatch):
     app = QApplication.instance()
     source = _Source()
-    adopted = []
-    controller, view = jobs_browser(source, auto_load_results=True, bind=False,
-                                    result_adopter=lambda *args: adopted.append(args))
+    adopted, events = [], []
+    def check(label):
+        events.append((label, QThread.currentThread() is app.thread(),
+                       any(d.isVisible() for d in view.findChildren(_ModalTaskDialog))))
+    def adopt(*args):
+        adopted.append(args)
+        check("adopt")
+    controller, view = jobs_browser(source, auto_load_results=True, bind=False, result_adopter=adopt)
     shown = []
     monkeypatch.setattr(view.result_widget, "set_result", shown.append)
     controller.bind_view(view)
@@ -76,11 +82,36 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
     wait_until(lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "first"})
     assert [name for name, _thread in source.calls] == ["first"]
     assert adopted == []
+    # Explicitly load the second result while its preview is already reading.
+    source.started.clear()
+    source.release.clear()
     view.tree.setCurrentItem(second)
-    wait_until(lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "second"})
+    assert source.started.wait(5)
+    controller.resultOpened.connect(lambda _: check("opened"))
+    original_set_result = view.set_result
+    def present(job_id, result):
+        check("present")
+        return original_set_result(job_id, result)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(view, "set_result", present)
+        patch.setattr(modal_task, "start_future", lambda *_a, **_kw: pytest.fail("extra modal worker"))
+        QTimer.singleShot(0, source.release.set)
+        controller._load_result_requested(view, "second")
+        assert {label for label, _, _ in events} == {"adopt", "opened", "present"}
+        assert all(on_gui and visible for _, on_gui, visible in events)
+        assert adopted == [("second", {"name": "second"}, True)]
+        assert [name for name, _ in source.calls] == ["first", "second"]
+        events.clear()
+        controller._load_result_requested(view, "second", refresh=True)
+        assert events and all(label == "present" and on_gui and visible for label, on_gui, visible in events)
+        assert len(adopted) == 1
+        assert source.calls[-1][1] != get_ident()
+
     view.tree.setCurrentItem(first)
     assert shown[-1].values[0].value == {"name": "first"}
-    assert [name for name, _thread in source.calls] == ["first", "second"]
+    reads = ["first", "second", "second"]
+    assert [name for name, _thread in source.calls] == reads
 
     from dataclasses import replace
     shown.clear()
@@ -93,7 +124,7 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
     controller._source_changed(("first",))
     assert shown and shown[0] is None
     wait_until(lambda: not controller._loads and shown[-1] is not None)
-    assert [name for name, _ in source.calls] == ["first", "second", "first"]
+    assert [name for name, _ in source.calls] == reads + ["first"]
 
     # A complete snapshot uses the same invalidation path. Closing the
     # browser during that read must suppress further display and reads.
@@ -111,7 +142,7 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
         source.release.set()
     wait_until(lambda: not controller._loads)
     assert not any(isinstance(result, ResultPresentation) for result in shown)
-    assert [name for name, _ in source.calls] == ["first", "second", "first", "first"]
+    assert [name for name, _ in source.calls] == reads + ["first", "first"]
     view.close()
 
 
@@ -193,53 +224,3 @@ def test_cached_errors_and_manual_refresh_follow_result_revision(monkeypatch):
     controller.unbind_view(view)
     wait_until(lambda: not controller._loads)
     view.close()
-
-
-def test_persistent_load_and_refresh_present_before_working_disappears(monkeypatch):
-    app = QApplication.instance()
-    source = _Source()
-    events = []
-    observations = []
-    controller, view = jobs_browser(source, auto_load_results=True, bind=False,
-                                    result_adopter=lambda *_: check("adopt"))
-
-    def check(label):
-        from PyQt6.QtCore import QThread
-
-        # Earlier modal tasks may leave hidden children until Qt destroys them.
-        # Observe the currently visible dialog and assert outside Qt slots.
-        observations.append((
-            QThread.currentThread() is app.thread(),
-            any(dialog.isVisible() for dialog in view.findChildren(_ModalTaskDialog)),
-        ))
-        events.append(label)
-
-    controller.bind_view(view)
-    controller.resultOpened.connect(lambda _job_id: check("opened"))
-    original_set_result = view.set_result
-
-    def set_result(job_id, result):
-        check("present")
-        return original_set_result(job_id, result)
-
-    monkeypatch.setattr(view, "set_result", set_result)
-    from PyQt6.QtCore import QTimer
-    from ase2sprkkr_gui.gui.misc import modal_task
-
-    assert source.started.wait(5)
-    monkeypatch.setattr(modal_task, "start_future", lambda *_a, **_kw: pytest.fail("extra modal worker"))
-    QTimer.singleShot(0, source.release.set)
-    controller._load_result_requested(view, "first")
-    assert "adopt" in events and "opened" in events and "present" in events
-    assert all(on_gui and visible for on_gui, visible in observations)
-    assert source.calls[0][1] != get_ident()
-
-    events.clear()
-    observations.clear()
-    controller._load_result_requested(view, "first", refresh=True)
-    assert "present" in events
-    assert "adopt" not in events
-    assert all(on_gui and visible for on_gui, visible in observations)
-    assert [job for job, _thread in source.calls].count("first") == 2
-    view.close()
-
