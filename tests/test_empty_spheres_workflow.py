@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from ase import Atoms
-from ase2sprkkr import SPRKKRAtoms
+from ase2sprkkr import Potential, SPRKKRAtoms
 
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
@@ -112,11 +112,8 @@ def test_use_for_new_calculation_keeps_density_and_assigns_new_state():
         Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
         symmetry=False,
     )
-    atoms._potential = SimpleNamespace(
-        atoms=atoms,
-        SCF_INFO=SimpleNamespace(SCFSTATUS=lambda: "CONVERGED"),
-    )
-    atoms.sprkkr_is_scf_converged = lambda: True
+    atoms._potential = Potential.from_atoms(atoms)
+    atoms.potential.SCF_INFO.SCFSTATUS = "CONVERGED"
     empty_spheres = EmptySpheresState(
         3, {"min_radius": 0.8, "mesh": (20, 20, 20)}
     )
@@ -127,6 +124,9 @@ def test_use_for_new_calculation_keeps_density_and_assigns_new_state():
             empty_spheres=empty_spheres,
         )
     )
+    assert controller.scf_status() == "CONVERGED"
+    assert controller.is_scf_converged()
+    assert controller.structure_change_requires_scf_restart()
     generation = controller.structure_generation
     previous_state_id = controller.state_id
 
@@ -137,8 +137,11 @@ def test_use_for_new_calculation_keeps_density_and_assigns_new_state():
     assert change is DocumentChange.APPLIED
     assert controller.atoms is atoms
     assert atoms.potential.SCF_INFO.SCFSTATUS() == "CONVERGED"
+    assert atoms.sprkkr_is_scf_converged()
     assert controller.restarted
+    assert controller.scf_status() == "START"
     assert not controller.is_scf_converged()
+    assert not controller.structure_change_requires_scf_restart()
     assert controller.empty_spheres is empty_spheres
     assert controller.empty_spheres_added == 3
     assert controller.potential_path == "Fe.pot"
