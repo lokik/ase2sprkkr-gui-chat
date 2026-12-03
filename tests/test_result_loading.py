@@ -100,15 +100,26 @@ def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace
     result = TaskResult(None, None, tmp_path, output_file=output.name, task_name="SCF")
     result.produces_potential = True
     result.files.add_file("converged", missing.name)
-    monkeypatch.setattr(
-        result_loading_module.TaskResult,
-        "_parse_file",
-        staticmethod(lambda _path, **_kwargs: result),
-    )
     original_atoms = Atoms("Cu")
     controller = WorkspaceController(
-        WorkspaceState(atoms=original_atoms, potential_path="Cu.pot")
+        WorkspaceState(atoms=original_atoms, potential_path="Cu.pot", directory="original")
     )
+    generations = lambda: (controller.structure_generation, controller.input_parameters_generation,
+                           controller.directory_generation, controller.active_project_generation)
+    before = generations()
+
+    def parse(path, **kwargs):
+        if str(path).endswith("broken.out"):
+            raise ValueError("broken output")
+        return result
+
+    monkeypatch.setattr(result_loading_module.TaskResult, "_parse_file", staticmethod(parse))
+    (tmp_path / "broken.out").touch()
+    with pytest.raises(ValueError, match="broken output"):
+        load_result_file(tmp_path / "broken.out")
+    assert generations() == before
+    assert controller.atoms is original_atoms and controller.directory == "original"
+    assert controller.potential_path == "Cu.pot" and not controller.result_store.results
 
     adoption = controller.adopt_result(load_result_file(output))
 
@@ -117,38 +128,6 @@ def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace
     assert controller.result_store.results[0].result is result
     assert controller.atoms is original_atoms
     assert controller.potential_path == "Cu.pot"
-
-
-def test_result_parse_failure_has_no_workspace_side_effects(tmp_path, monkeypatch):
-    atoms = Atoms("Cu")
-    workspace = WorkspaceState(
-        atoms=atoms,
-        directory="original",
-        potential_path="Cu.pot",
-    )
-    controller = WorkspaceController(workspace)
-    structure_generation = controller.structure_generation
-    input_generation = controller.input_parameters_generation
-    directory_generation = controller.directory_generation
-    project_generation = controller.active_project_generation
-    monkeypatch.setattr(
-        result_loading_module.TaskResult,
-        "_parse_file",
-        staticmethod(lambda _path, **_kwargs: (_ for _ in ()).throw(ValueError("broken output"))),
-    )
-
-    (tmp_path / "broken.out").touch()
-    with pytest.raises(ValueError, match="broken output"):
-        load_result_file(tmp_path / "broken.out")
-
-    assert controller.structure_generation == structure_generation
-    assert controller.input_parameters_generation == input_generation
-    assert controller.directory_generation == directory_generation
-    assert controller.active_project_generation == project_generation
-    assert controller.atoms is atoms
-    assert controller.directory == "original"
-    assert controller.potential_path == "Cu.pot"
-    assert controller.result_store.results == ()
 
 
 def test_native_cluster_result_requires_and_reuses_original_host(native_embedded_potentials):
@@ -318,30 +297,8 @@ def test_standalone_scf_import_assigns_current_potential_to_newest_output(
     assert newer.atoms is not None and newer.potential_error is None
 
 
-def test_import_rejects_structure_changed_after_worker_read(tmp_path, native_output_result):
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from kkrunner.files import FileVersion
-
-    potential = tmp_path / "Fe.pot"
-    potential.write_text("original")
-    out = tmp_path / "Fe.out"
-    out.write_text("SCF result")
-    version = FileVersion.capture(potential)
-    loaded = LoadedResult(
-        result=native_output_result(out),
-        potential_path=potential,
-        atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-        potential_error=None
-        parsed_potential_version=version,
-    )
-    controller = WorkspaceController()
-    potential.write_text("later version")
-    adoption = controller.adopt_result(loaded)
-    assert adoption.loaded.atoms is None and adoption.loaded.potential_error is not None
-    assert controller.result_store.state_for_result(adoption.record) is None
-
-
-def test_import_preserves_preparsed_potential_version(tmp_path, native_output_result):
+@pytest.mark.parametrize("changed", [False, True])
+def test_import_checks_preparsed_potential_version(tmp_path, native_output_result, changed):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from kkrunner.files import FileVersion
 
@@ -351,17 +308,21 @@ def test_import_preserves_preparsed_potential_version(tmp_path, native_output_re
     output = tmp_path / "Fe.out"
     output.touch()
     loaded = LoadedResult(
-        result=native_output_result(output),
-        potential_path=potential,
+        result=native_output_result(output), potential_path=potential,
         atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-        potential_error=None
         parsed_potential_version=version,
     )
     controller = WorkspaceController()
+    if changed:
+        potential.write_text("later version")
     adoption = controller.adopt_result(loaded)
-    assert adoption.loaded is loaded
     state = controller.result_store.state_for_result(adoption.record)
-    assert state.potential_version is version
+    if changed:
+        assert adoption.loaded.atoms is None and adoption.loaded.potential_error is not None
+        assert state is None
+    else:
+        assert adoption.loaded is loaded
+        assert state.potential_version is version
 
 
 def test_import_uses_manifest_stdout_at_publication(tmp_path, monkeypatch):
@@ -400,7 +361,6 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
         return controller.adopt_result(LoadedResult(
             result=result, potential_path=pot,
             atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-            potential_error=None
             parsed_potential_version=version,
             source_dependencies=((host, FileVersion.capture(host)),),
         )).record
