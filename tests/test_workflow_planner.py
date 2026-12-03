@@ -6,8 +6,6 @@ import pytest
 from ase import Atoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST
 
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
-from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.input_parameters.tasks import (
     guided_task_definition,
 )

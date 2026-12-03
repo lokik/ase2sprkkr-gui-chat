@@ -19,7 +19,6 @@ class _MissingOptionSession:
 
 
 def test_missing_option_diagnostic_does_not_require_task_identity():
-    _application = QApplication.instance() or QApplication([])
     spec = TaskDialogSpec(
         title="Broken layout",
         pages=(

@@ -3,10 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import numpy as np
 from PyQt6.QtWidgets import QDialog

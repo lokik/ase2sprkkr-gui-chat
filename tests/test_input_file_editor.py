@@ -7,7 +7,13 @@ from ase2sprkkr_gui.gui.dialogs.input_file import InputFileEditor
 
 def test_parse_error_highlights_suspected_line_and_keeps_draft(application, monkeypatch):
     parameters = InputParameters.create("scf")
-    editor = InputFileEditor(parameters)
+    error = RuntimeError("broken session invariant")
+    attempts = []
+    def apply(candidate):
+        attempts.append(candidate)
+        if len(attempts) == 1:
+            raise error
+    editor = InputFileEditor(parameters, apply_parameters=apply)
     editor.show()
     original_text = editor.editor.toPlainText()
     editor.editor.setPlainText(InputParameters.create("dos").to_string(validate=False))
@@ -30,31 +36,19 @@ def test_parse_error_highlights_suspected_line_and_keeps_draft(application, monk
     assert parameters.SCF.NITER() == 200
     editor.editor.setPlainText(source.replace("NITER=invalid", "NITER=135"))
     assert not editor.editor.extraSelections()
+    assert not attempts  # Invalid input must never reach publication.
+    with pytest.raises(RuntimeError, match="broken session invariant") as raised:
+        editor.accept()
+    assert raised.value is error and editor.parameters is None
+    assert editor.error_line is None and not editor.error_label.text()
+    assert not editor.editor.extraSelections()
     editor.accept()
     assert editor.result() == QDialog.DialogCode.Accepted
+    assert len(attempts) == 2 and attempts[-1] is editor.parameters
     assert editor.parameters.SCF.NITER() == 135
     assert editor.parameters is not parameters
     assert editor.parameters.task_name == "SCF"
     assert parameters.SCF.NITER() == 200
-
-
-def test_apply_callback_error_propagates_without_becoming_input_error(application):
-    parameters = InputParameters.create("scf")
-    error = RuntimeError("broken session invariant")
-
-    def apply(_candidate):
-        raise error
-
-    editor = InputFileEditor(parameters, apply_parameters=apply)
-
-    with pytest.raises(RuntimeError, match="broken session invariant") as raised:
-        editor.accept()
-
-    assert raised.value is error
-    assert editor.parameters is None
-    assert editor.error_line is None
-    assert not editor.error_label.text()
-    assert not editor.editor.extraSelections()
 
 
 def test_same_input_schema_can_change_effective_task(application):

@@ -15,21 +15,6 @@ def _parameters_for_guided_task(task):
     return InputParameters.create('bsfkk' if task == 'bsf' else task)
 
 
-def _check_atomic_reference_switch(dialog):
-    session = dialog.session
-    count = session.undo_stack.count()
-    before = session.working_parameters.to_string(validate=False)
-    editor = dialog.editors_for(('ENERGY', 'EMIN'))[-1].control
-    target = not editor.relative.isChecked()
-    editor.relative.setChecked(target)
-    for name in ('EMIN', 'EMAX'):
-        assert (session.value(('ENERGY', name + 'EV')) is not None) == target
-        assert dialog.editors_for(('ENERGY', name))[-1].control.relative.isChecked() == target
-    assert session.undo_stack.count() == count + 1
-    session.undo_stack.undo()
-    assert session.working_parameters.to_string(validate=False) == before
-
-
 @pytest.mark.parametrize('task, mode', [('scf', None), ('bsf', 'KK'), ('bsf', 'EK'), ('dos', None), ('arpes', None)])
 def test_energy_pair_open_and_display_conversion_do_not_change_parameters(application, task, mode):
     parameters = InputParameters.create('bsfek') if mode == 'EK' else _parameters_for_guided_task(task)
@@ -68,7 +53,13 @@ def test_energy_pair_open_and_display_conversion_do_not_change_parameters(applic
     assert dialog.session.undo_stack.count() == 0
     assert not dialog.session.is_modified()
     if task in ('dos', 'arpes') or mode == 'EK':
-        _check_atomic_reference_switch(dialog)
+        target = not editor.relative.isChecked()
+        editor.relative.setChecked(target)
+        for name in ('EMIN', 'EMAX'):
+            assert (dialog.session.value(('ENERGY', name + 'EV')) is not None) == target
+            assert dialog.editors_for(('ENERGY', name))[-1].control.relative.isChecked() == target
+        assert dialog.session.undo_stack.count() == 1
+        dialog.session.undo_stack.undo()
         assert not dialog.session.is_modified()
     dialog.close()
 

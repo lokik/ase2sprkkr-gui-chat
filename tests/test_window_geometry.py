@@ -75,7 +75,7 @@ def test_window_geometry_store_ignores_corrupt_entries(tmp_path) -> None:
 
 
 def test_default_window_geometry_store_is_owned_by_application() -> None:
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
 
     store = window_geometry_store()
 

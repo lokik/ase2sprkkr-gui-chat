@@ -216,6 +216,7 @@ def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, mo
 
     def cancel(editor):
         assert calls == ["commit", "commit"]
+        assert editor.parent() is dialog
         editor.editor.setPlainText("not an input file")
         editor.reject()
         assert editor.parameters is None

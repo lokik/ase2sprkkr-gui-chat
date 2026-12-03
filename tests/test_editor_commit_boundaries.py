@@ -1,8 +1,6 @@
 import gc
-import os
 import weakref
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtWidgets import QWidget

@@ -7,6 +7,7 @@ from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
+from gui_test_support import expert_row
 
 
 def erase(control):
@@ -34,8 +35,7 @@ def test_delete_number_unsets_and_undo_restores(application, task, expert, path,
         dialog = InputParametersDialog(parameters)
         tree = dialog.tree_editor.tree
         name = 'EMIN / EMINEV' if path[1] == 'EMINEV' else path[1]
-        item, = tree.findItems(name, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0)
-        editor = tree.itemWidget(item, 2)
+        item, editor = expert_row(dialog, name)
         focus = dialog.tree_editor.filter_edit
         dialog.show()
         tree.scrollToItem(item)
@@ -84,11 +84,8 @@ def test_expert_text_clear_and_native_site_grammar(application):
     parameters.MODE.OP.set('LDA+U')
     parameters.MODE.LOPT.set(['d'])
     dialog = InputParametersDialog(parameters)
-    tree = dialog.tree_editor.tree
-
     def control(name):
-        item, = tree.findItems(name, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0)
-        return tree.itemWidget(item, 2)
+        return expert_row(dialog, name)[1]
 
     site = control('IQCNTR')
     site.setText('3')

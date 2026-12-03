@@ -231,6 +231,7 @@ def test_project_conflict_retries_only_requested_change_and_refreshes_on_failure
         assert _find_project_item(dialog, "Changed elsewhere").text(0) == "Changed elsewhere"
         monkeypatch.setattr(repository, "save", original_save)
         from ase2sprkkr_gui.gui.dialogs.project_edit import ProjectEditDialog
+        external.save(external.project(project.id).modify(name="Changed again"))
         reads = []
         projects = repository.projects
         with monkeypatch.context() as m:
@@ -238,15 +239,15 @@ def test_project_conflict_retries_only_requested_change_and_refreshes_on_failure
             dialog.refresh_projects_button.click()
             QApplication.processEvents()
         assert reads == [True]
-        item = _find_project_item(dialog, "Changed elsewhere")
+        item = _find_project_item(dialog, "Changed again")
         dialog.project_tree.setCurrentItem(item)
-    
+
         def edit(project_dialog):
-            assert project_dialog.name_edit.text() == "Changed elsewhere"
+            assert project_dialog.name_edit.text() == "Changed again"
             project_dialog.name_edit.setText("Edited")
             project_dialog.directory_edit.setText(str(tmp_path / "calculations"))
             return project_dialog.DialogCode.Accepted
-    
+
         monkeypatch.setattr(ProjectEditDialog, "exec", edit)
         dialog._edit_project()
         current = repository.project(project.id)
