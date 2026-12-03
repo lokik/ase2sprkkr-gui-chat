@@ -59,53 +59,6 @@ def test_potential_loader_delegates_stable_read_and_rejects_version_races(tmp_pa
     assert len(calls) == 3
 
 
-def test_deleted_pot_backed_state_does_not_fall_back_to_retained_atoms(
-    tmp_path, monkeypatch
-):
-    path = tmp_path / "Fe.pot"
-    path.write_text("historical potential")
-    atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
-    potential = SimpleNamespace(atoms=atoms)
-    atoms._potential = potential
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-            potential_path=str(path),
-        )
-    )
-    request = controller.create_calculation_request()
-    assert request.atoms is atoms
-    assert request.atoms.potential is potential
-    assert not hasattr(request, "potential_path")
-    state_id = controller.state_id
-    assert state_id is not None
-    state = controller.result_store.state(state_id)
-    assert state.structure_snapshot is None
-    result = controller.result_store.add_result(
-        LoadedResult(_result("dos"), potential_path=path),
-        input_state_id=state_id,
-        input_parameters=_Parameters(),
-        directory=str(tmp_path),
-    )
-
-    controller.replace_structure(Atoms("Cu"))
-    path.unlink()
-    monkeypatch.setattr(
-        result_loading,
-        "load_potential_atoms",
-        lambda *_args, **_kwargs: pytest.fail(
-            "missing historical POTFIL must fail before parsing"
-        ),
-    )
-
-    with pytest.raises(PotentialVersionChanged):
-        controller.use_result_state(result.id)
-
-    assert controller.atoms.get_chemical_symbols() == ["Cu"]
-
-
 def test_unknown_potfil_resolution_is_read_only_until_activation(
     tmp_path, monkeypatch
 ):

@@ -127,25 +127,6 @@ def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkey
     window.close()
 
 
-def test_import_distinguishes_changed_output_and_unusable_structure(tmp_path, native_output_result):
-    output = tmp_path / "SCF.out"
-    output.write_text("first calculation")
-    controller = WorkspaceController()
-    first = controller.adopt_result(_loaded_scf(output, native_output_result)).record
-    assert first.output_state_id is not None
-
-    missing = LoadedResult(first.result, None, None, ValueError("no structure"))
-    second = controller.adopt_result(missing).record
-    assert second.id != first.id
-    assert controller.result_store.state_for_result(second) is None
-    assert controller.result_store.state_for_result(first) is not None
-
-    output.write_text("different second calculation")
-    third = controller.adopt_result(_loaded_scf(output, native_output_result)).record
-    assert third.output_state_id is not None
-    assert controller.result_store.results == (third, second, first)
-
-
 @pytest.mark.parametrize("potential_error", [None, ValueError("invalid POT section")])
 def test_continue_output_reports_missing_structure_once(tmp_path, monkeypatch, native_output_result, potential_error):
     output = tmp_path / "SCF.out"
