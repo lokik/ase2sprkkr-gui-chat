@@ -52,7 +52,7 @@ def test_periodicity_and_cell_data_are_physical_properties():
     assert "Cell (Å)" in slab_facts
 
 
-def test_overview_shows_separate_host_and_cluster_information(application):
+def test_overview_shows_separate_host_and_cluster_information(application, monkeypatch):
     host = SPRKKRAtoms.promote_ase_atoms(bulk("Fe", "bcc", a=2.87)).potential
     host.SCF_INFO.SCFSTATUS = "ITR"
     draft = EmbeddingDraft(host)
@@ -85,18 +85,17 @@ def test_overview_shows_separate_host_and_cluster_information(application):
     widget.cluster_radio.setChecked(True)
     assert not widget.host_radio.isChecked()
     assert len(widget.preview._positions) == len(cluster)
-    widget.close()
-
-
-
-def test_replacing_host_view_with_bulk_draws_preview_once(application, monkeypatch):
-    host = SPRKKRAtoms.promote_ase_atoms(bulk("Fe", "bcc", a=2.87)).potential
-    draft = EmbeddingDraft(host)
+    geometric_host = bulk("Fe", "bcc", a=2.87, cubic=True)
+    draft = EmbeddingDraft(geometric_host)
     draft.include([draft.center])
     cluster = draft.to_atoms()
-    widget = StructureOverviewWidget()
     widget.set_structure(cluster, kind="0d")
+    assert not widget.host_heading.isHidden()
+    assert "SCF status:" not in widget.host_geometry.text()
     widget.host_radio.setChecked(True)
+    assert len(widget.preview._positions) == len(geometric_host)
+    assert cluster.embedding_host is geometric_host
+    assert not isinstance(geometric_host, SPRKKRAtoms)
 
     calls = []
     original = widget._render_preview
@@ -116,21 +115,6 @@ def test_replacing_host_view_with_bulk_draws_preview_once(application, monkeypat
     assert len(widget.preview._positions) == 1
     widget.close()
 
-
-def test_geometric_embedding_host_has_preview_without_native_potential(application):
-    host = bulk("Fe", "bcc", a=2.87, cubic=True)
-    draft = EmbeddingDraft(host)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-    widget = StructureOverviewWidget()
-    widget.set_structure(cluster, kind="0d")
-    assert not widget.host_heading.isHidden()
-    assert "SCF status:" not in widget.host_geometry.text()
-    widget.host_radio.setChecked(True)
-    assert len(widget.preview._positions) == len(host)
-    assert cluster.embedding_host is host
-    assert not isinstance(host, SPRKKRAtoms)
-    widget.close()
 
 
 def test_guided_scf_dialog_displays_structure_type(application):

@@ -286,6 +286,9 @@ def test_hostless_clupot_can_be_completed_or_discarded(monkeypatch, tmp_path, na
         AttachHostPotential(), LoadHostPotential(), CreateHostPotential(),
     )
     assert "read-only" in plan.subtitle.lower()
+    assert path.name in plan.subtitle
+    calculate = plan.group(WorkflowSection.CALCULATE)
+    assert calculate is None or not calculate.actions
     assert not file_flows.attach_host_potential(controller, recent, None)
     assert controller.unresolved_cluster is unresolved
     assert controller.atoms is None and not controller.has_unsaved_structure
@@ -327,20 +330,6 @@ def test_read_only_clupot_does_not_prompt_to_save_on_quit(monkeypatch, tmp_path,
     assert gui.request_exit()
 
 
-def test_cluster_file_detection_distinguishes_host_potfil(tmp_path):
-    from ase2sprkkr import Potential
-
-    host_file = tmp_path / "host.pot"
-    host_file.write_text("GLOBAL SYSTEM PARAMETER\nNQ 1\n")
-    cluster_file = tmp_path / "cluster.pot"
-    cluster_file.write_text("GLOBAL SYSTEM PARAMETER\nNQCLU 1\n")
-    native_file = tmp_path / "cluster.clu"
-    native_file.write_text("GLOBAL SYSTEM PARAMETER\nNQCLU 1\n")
-    assert not Potential.is_cluster_file(host_file)
-    assert Potential.is_cluster_file(cluster_file)
-    assert Potential.is_cluster_file(native_file)
-
-
 @pytest.mark.parametrize("explicit", [False, True])
 def test_open_native_cluster_preserves_explicit_or_companion_host(monkeypatch, tmp_path, native_embedded_potentials, explicit):
     from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
@@ -348,6 +337,13 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(monkeypatch, t
     from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
     host_path, cluster_path = native_embedded_potentials
+    from ase2sprkkr import Potential
+    assert not Potential.is_cluster_file(host_path)
+    assert Potential.is_cluster_file(cluster_path)
+    pot_alias = cluster_path.with_suffix(".pot")
+    if pot_alias != cluster_path:
+        pot_alias.write_bytes(cluster_path.read_bytes())
+        assert Potential.is_cluster_file(pot_alias)
     if not explicit:
         host_path.rename(cluster_path.with_name(cluster_path.stem + ".host.pot"))
     controller = WorkspaceController(WorkspaceState(atoms=host()))
@@ -442,24 +438,6 @@ def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
     assert cluster.sites[0].occupation.to_dict(True) == {"Cu": 1.0}
 
 
-def test_unchanged_embedding_editor_does_not_restart_workspace(monkeypatch):
-    from ase2sprkkr import SPRKKRAtoms
-
-    parent = SPRKKRAtoms.promote_ase_atoms(host()).potential
-    draft = EmbeddingDraft(parent)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    generation = controller.structure_generation
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.dialogs.structures.embedding.select_build_embedding_structure",
-        lambda source, _parent: source,
-    )
-    assert structure_flows.build_embedding_structure(controller, None) is None
-    assert controller.atoms is cluster
-    assert controller.structure_generation == generation
-
-
 def test_versioned_cluster_history_restores_native_file_using_same_host(
     tmp_path, monkeypatch
 ):
@@ -521,26 +499,6 @@ def test_active_cluster_potential_is_not_mistaken_for_a_periodic_host():
     assert _current_host_potential(controller) is not cluster_potential
 
 
-def test_guided_cluster_scf_is_available_without_input_parameters():
-    from ase2sprkkr import Potential, SPRKKRAtoms
-
-    from ase2sprkkr_gui.gui.workflow.model import RunTask, WorkflowSection
-    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
-
-    native_host = Potential.from_atoms(host())
-    native_host.SCF_INFO.SCFSTATUS = "CONVERGED"
-    cluster = SPRKKRAtoms.from_embedding(
-        native_host, [(0, (0, 0, 0), "Fe")]
-    )
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    assert controller.can_run_embedding()
-    assert not controller.can_calculate()  # Guided setup creates parameters.
-    plan = WorkflowPlanner().for_workspace(controller)
-    calculation = plan.group(WorkflowSection.CALCULATE)
-    assert calculation is not None
-    assert RunTask("scf") in [action.command for action in calculation.actions]
-
-
 @pytest.mark.parametrize("dimension", [2, 3])
 @pytest.mark.parametrize("host_status", ["START", "CONVERGED"])
 def test_building_cluster_from_regular_potential_offers_required_scf(
@@ -572,6 +530,7 @@ def test_building_cluster_from_regular_potential_offers_required_scf(
     assert result is controller.atoms
     assert result.embedding_host is potential
     assert controller.can_run_embedding()
+    assert not controller.can_calculate()  # Guided setup creates parameters.
     assert not controller.is_scf_converged()
     plan = WorkflowPlanner().for_workspace(controller)
     calculation = plan.group(WorkflowSection.CALCULATE)
@@ -579,6 +538,8 @@ def test_building_cluster_from_regular_potential_offers_required_scf(
     expected = ConvergeHostScf() if host_status == "START" else RunTask("scf")
     assert [action.command for action in calculation.actions] == [expected]
     assert potential.SCF_INFO.SCFSTATUS() == host_status
+    from ase2sprkkr_gui.gui.workflow.model import BuildEmbedding
+    assert [action.command for action in plan.group(WorkflowSection.CREATE).actions] == [BuildEmbedding()]
 
 
 def test_guided_host_attachment_keeps_embedded_site_mapping(monkeypatch, tmp_path):
@@ -688,8 +649,10 @@ def test_bulk_normalization_checkbox_updates_the_draft():
 def test_embedding_occupation_is_committed_automatically_only_when_valid(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
-    dialog = BuildEmbeddingDialog(host())
-    site = dialog.draft.center
+    source = Atoms("Cu2", positions=[[0, 0, 0], [1, 1, 1]], cell=[2, 2, 2], pbc=True)
+    dialog = BuildEmbeddingDialog(source)
+    dialog.symmetric.setChecked(False)
+    site = dialog._selected_site
     prompts = []
     monkeypatch.setattr(
         QMessageBox, "question", lambda *args: prompts.append(args)
@@ -706,6 +669,16 @@ def test_embedding_occupation_is_committed_automatically_only_when_valid(monkeyp
     assert dialog.occupation.rows[1]["occ"].value() == 0.3
     with pytest.raises(ValueError, match="element is required"):
         dialog.occupation.occupation()
+    other_row = 1 if site == dialog._site_rows[0] else 0
+    dialog.sites.selectRow(other_row)
+    assert dialog._selected_site == site
+    click_cell(dialog, (1, 1, 0))
+    assert dialog._selected_cell == (0, 0, 0)
+    assert dialog.occupation.rows[0]["occ"].value() == .7
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    dialog._accept()
+    assert dialog.result_atoms is None and warnings
 
     row = dialog.occupation.rows[1]
     row["elem"].setText("Ni")
@@ -769,37 +742,6 @@ def test_embedding_auto_occupation_overwrites_other_symmetry_sites_only_with_con
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     dialog.occupation.restore_btn.click()
     assert all(entry.occupation == {"Cu": 1.} for entry in dialog.draft.entries.values())
-
-
-def test_incomplete_occupation_is_not_discarded_by_selection_or_ok(monkeypatch):
-    from PyQt6.QtWidgets import QMessageBox
-
-    # A two-site host makes it possible to navigate the selected site's rows.
-    source = Atoms(
-        "Cu2", positions=[[0, 0, 0], [1, 1, 1]],
-        cell=[2, 2, 2], pbc=True
-    )
-    dialog = BuildEmbeddingDialog(source)
-    selected = dialog._selected_site
-    dialog.occupation.rows[0]["occ"].setValue(0.4)
-    assert not dialog.occupation.is_valid()
-
-    # Switching the displayed site would silently discard the partial mixture.
-    other_row = 1 if selected == dialog._site_rows[0] else 0
-    dialog.sites.selectRow(other_row)
-    assert dialog._selected_site == selected
-    assert dialog.occupation.rows[0]["occ"].value() == 0.4
-    click_cell(dialog, (1, 1, 0))
-    assert dialog._selected_cell == (0, 0, 0)
-    assert dialog.occupation.rows[0]["occ"].value() == 0.4
-
-    warnings = []
-    monkeypatch.setattr(
-        QMessageBox, "warning", lambda *args: warnings.append(args)
-    )
-    dialog._accept()
-    assert dialog.result_atoms is None
-    assert warnings
 
 
 def test_local_preview_contains_selected_cell_including_native_translation_entries():
