@@ -879,7 +879,7 @@ class BuildEmbeddingDialog(QDialog):
         self._schedule_global_render()
         self._schedule_local_render()
 
-    def _confirm_occupation_overwrite(self, occupations):
+    def _confirm_occupation_overwrite(self, occupations, *, reuse_approval=True):
         # Editing the selected site is intentional. Only overwriting independent
         # modifications of *other* symmetry-equivalent sites needs approval.
         conflicts = []
@@ -894,7 +894,7 @@ class BuildEmbeddingDialog(QDialog):
         if not conflicts:
             return True
         key = (frozenset(self._selected_sites), frozenset(occupations))
-        if key == self._occupation_overwrite_approval:
+        if reuse_approval and key == self._occupation_overwrite_approval:
             return True
         response = QMessageBox.question(
             self, "Replace previous edits?",
@@ -904,7 +904,8 @@ class BuildEmbeddingDialog(QDialog):
             QMessageBox.StandardButton.Cancel,
         )
         if response == QMessageBox.StandardButton.Yes:
-            self._occupation_overwrite_approval = key
+            if reuse_approval:
+                self._occupation_overwrite_approval = key
             return True
         return False
 
@@ -969,10 +970,11 @@ class BuildEmbeddingDialog(QDialog):
 
     def _restore_occupation(self):
         self._apply_pending_displacement()
+        self._occupation_overwrite_approval = None
         def action():
             targets = self._targets()
             occupations = {site: site.occupation(self.draft.geometry_host) for site in targets}
-            if not self._confirm_occupation_overwrite(occupations):
+            if not self._confirm_occupation_overwrite(occupations, reuse_approval=False):
                 return
             self._record_edit("Restore occupations", lambda: self.draft.reset_occupation(targets))
         self._guard(action)
