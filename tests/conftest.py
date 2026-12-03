@@ -109,3 +109,33 @@ def captured_run_windows(monkeypatch):
 
     monkeypatch.setattr(calculation, "SprkkrRunWindow", Window)
     return calls
+
+
+@pytest.fixture
+def finished_project_run(tmp_path):
+    """Persist native input and output with an authoritative completed manifest."""
+    from dataclasses import replace
+    from kkrunner import RunFileState, RunManager, RunState
+    from kkrunner.files import FileManifest
+    from kkrunner.files.availability import capture_local_manifest
+    from kkrunner.projects import ProjectRepository
+    from kkrunner.runs import RunRecord
+
+    def make(parameters, dataset, output_text, metadata, *, output_files=(), **execution):
+        parameters.CONTROL.DATASET = dataset
+        input_path, output_path = (tmp_path / f"{dataset}{suffix}" for suffix in (".inp", ".out"))
+        with input_path.open("w") as stream:
+            parameters.save_to_file(stream, validate=False)
+        output_path.write_text(output_text)
+        projects = ProjectRepository(tmp_path / "projects")
+        project = projects.create("Test")
+        manager = RunManager(project_repository=projects)
+        files = capture_local_manifest(FileManifest.from_declarations(
+            directory=tmp_path, input_file=input_path, output_file=output_path,
+            output_files=output_files,
+        ))
+        run = RunRecord.new(directory=tmp_path, project_id=project.id, files=files,
+                            metadata={"ase2sprkkr": metadata}, processing_required=True, **execution)
+        return manager, projects, manager.store.save(replace(
+            run, state=RunState.FINISHED, file_state=RunFileState.POSTPROCESSED, return_code=0))
+    return make

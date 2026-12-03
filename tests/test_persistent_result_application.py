@@ -2,51 +2,26 @@ from __future__ import annotations
 import pytest
 from ase import Atoms
 from ase2sprkkr import InputParameters
-from dataclasses import replace
-from kkrunner.projects import ProjectRepository
-from kkrunner.files import FileManifest
-from kkrunner.files.availability import capture_local_manifest
-from kkrunner.runs import RunRecord
-from kkrunner import MemoryRunStore, RunFileState, RunManager, RunState
 from PyQt6.QtWidgets import QApplication, QDialog, QWidget
-from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
-
-def _finished_dos_run(tmp_path):
-    parameters = InputParameters.create('DOS')
-    parameters.CONTROL.DATASET = 'persistent-application'
-    input_path = tmp_path / 'persistent-application.inp'
-    output_path = tmp_path / 'persistent-application.out'
-    dos_path = tmp_path / 'persistent-application_DOS.dos'
-    with input_path.open('w') as stream:
-        parameters.save_to_file(stream, validate=False)
-    dos_path.write_text('')
-    output_path.write_text(f'          *       KKRSCF  VERSION  8.5.test      (C) 2026  *\n          programm execution  on    15/10/2026    at   18:59:12\n          FILES:\n\n          input: {input_path.name}\n          DOS: {dos_path.name}\n\n')
-    projects = ProjectRepository(tmp_path / 'projects')
-    project = projects.create('Test')
-    manager = RunManager(project_repository=projects)
-    files = capture_local_manifest(FileManifest.from_declarations(
-        directory=tmp_path, input_file=input_path, output_file=output_path,
-        output_files=(dos_path,),
-    ))
-    run = RunRecord.new(
-        directory=tmp_path, project_id=project.id, files=files,
-        metadata={"ase2sprkkr": {"task": "DOS", "input_definition": "DOS"}},
-        processing_required=True,
-    )
-    run = manager.store.save(replace(run, state=RunState.FINISHED,
-                                     file_state=RunFileState.POSTPROCESSED, return_code=0))
-    return (PersistentJobSource(manager, projects=projects,
-                                session_manager=RunManager(MemoryRunStore())), run)
 from gui_test_support import make_gui
 
 @pytest.mark.parametrize("with_expert_document", [False, True])
-def test_persisted_result_enters_application_history_and_recompute(tmp_path, monkeypatch, with_expert_document):
+def test_persisted_result_enters_application_history_and_recompute(tmp_path, monkeypatch, with_expert_document, finished_project_run, make_job_source):
     """Exercise the production persistence -> workspace -> recompute boundaries."""
     application = QApplication.instance()
-    source, run = _finished_dos_run(tmp_path)
+    dos_path = tmp_path / "persistent-application_DOS.dos"
+    dos_path.touch()
+    manager, projects, run = finished_project_run(
+        InputParameters.create("DOS"), "persistent-application",
+        f"          *       KKRSCF  VERSION  8.5.test      (C) 2026  *\n"
+        "          programm execution  on    15/10/2026    at   18:59:12\n"
+        f"          FILES:\n\n          input: persistent-application.inp\n          DOS: {dos_path.name}\n\n",
+        {"task": "DOS", "input_definition": "DOS"}, output_files=(dos_path,),
+    )
+    source = make_job_source(manager, projects=projects)
     expert = InputParameters.create('SCF') if with_expert_document else None
     gui = make_gui(tmp_path, workspace=WorkspaceState(atoms=Atoms('Fe', cell=(3, 3, 3), pbc=True), input_parameters=expert, directory=str(tmp_path)), persistent_jobs=source)
     loaded = gui.persistent_jobs_controller.load_result(run.id)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
+from gui_test_support import RecentSnapshot
 from ase import Atoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST
 
@@ -81,23 +82,6 @@ class Workspace:
 
     def structure_change_requires_scf_restart(self):
         return self.restart_required
-
-
-@dataclass
-class RecentSnapshot:
-    structures: tuple[str, ...] = ()
-    outputs: tuple[str, ...] = ()
-    inputs: tuple[str, ...] = ()
-    last_kind: str | None = None
-
-    def paths(self, kind):
-        if kind == "structure":
-            return self.structures
-        if kind == "output":
-            return self.outputs
-        if kind == "input":
-            return self.inputs
-        return ()
 
 
 class FormulaAtoms:

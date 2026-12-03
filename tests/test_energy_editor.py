@@ -190,6 +190,17 @@ def test_bsfkk_relative_fixed_energy_tracks_hidden_upper_bound(
         parameters.ENERGY.EMAX.set(old_upper_bound)
 
     parameters.ENERGY.EMIN.set(.5)
+    if old_upper_bound is None:
+        expert = InputParametersDialog(parameters)
+        _, bound = expert_row(expert, 'EMIN / EMINEV')
+        bound.relative.setChecked(True)
+        assert expert.session.undo_stack.count() == 1
+        assert expert.parameters().ENERGY.EMIN() is None
+        assert expert.parameters().ENERGY.EMINEV() is not None
+        expert.session.undo_stack.undo()
+        assert expert.parameters().ENERGY.EMIN() == .5
+        assert expert.parameters().ENERGY.EMINEV() is None
+        expert.close()
     dialog = GuidedInputParametersDialog('bsf', parameters)
     quick, detail = dialog.editors_for(('ENERGY', 'EMIN'))
     editor = quick.control

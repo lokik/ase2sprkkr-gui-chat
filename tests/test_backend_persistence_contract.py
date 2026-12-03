@@ -5,12 +5,6 @@ from ase2sprkkr.outputs.reader_registry import reader_registry
 from ase2sprkkr.outputs.task_result import KkrOutputReader
 from kkrunner.backends import BackendConfig
 from kkrunner.targets import LocalTarget
-from kkrunner.files import FileManifest
-from kkrunner.files.availability import capture_local_manifest
-from kkrunner.runs import RunRecord
-from dataclasses import replace
-from kkrunner.projects import ProjectRepository
-from kkrunner import RunFileState, RunManager, RunState
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -20,36 +14,17 @@ def test_persistent_task_identity_round_trip_preserves_schema(
     monkeypatch,
     tmp_path,
     make_job_source,
+    finished_project_run,
 ):
     """Preserve effective task and schema across native persistence and publication."""
     parameters = InputParameters.create("ARPES")
     parameters.TASK.TASK = "SPLEED"
-    parameters.CONTROL.DATASET = "contract"
-    input_path = tmp_path / "contract.inp"
-    output_path = tmp_path / "contract.out"
-    with input_path.open("w") as stream:
-        parameters.save_to_file(stream, validate=False)
-    output_path.write_text("synthetic persistent output\n")
-
-    projects = ProjectRepository(tmp_path / "projects")
-    project = projects.create("Test")
-    manager = RunManager(project_repository=projects)
-    run = RunRecord.new(
-        directory=tmp_path, project_id=project.id,
-        target=LocalTarget(),
-        backend=BackendConfig("kkrunner"),
-        metadata={"ase2sprkkr": {
-            "task": "SPLEED",
-            "input_definition": "ARPES",
-            "dataset": "contract",
-        }},
-        files=capture_local_manifest(FileManifest.from_declarations(
-            directory=tmp_path, input_file=input_path, output_file=output_path,
-        )),
-        processing_required=True,
+    manager, projects, run = finished_project_run(
+        parameters, "contract", "synthetic persistent output\n",
+        {"task": "SPLEED", "input_definition": "ARPES", "dataset": "contract"},
+        target=LocalTarget(), backend=BackendConfig("kkrunner"),
     )
-    run = manager.store.save(replace(run, state=RunState.FINISHED,
-                                     file_state=RunFileState.POSTPROCESSED, return_code=0))
+
     class SyntheticParser:
         def __init__(self, print_info=False, on_info=None):
             # The current parser contract accepts an optional live-info observer.

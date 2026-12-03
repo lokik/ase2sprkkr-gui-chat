@@ -267,3 +267,12 @@ def assert_parameter_tooltips(dialog, path, help_text):
 def cubic_copper_host():
     from ase import Atoms
     return Atoms("Cu", cell=[2., 2., 2.], positions=[[0, 0, 0]], pbc=True)
+
+
+class RecentSnapshot:
+    def __init__(self, *, structures=(), outputs=(), inputs=(), last_kind=None):
+        self._paths = {"structure": tuple(structures), "output": tuple(outputs), "input": tuple(inputs)}
+        self.last_kind = last_kind
+
+    def paths(self, kind):
+        return self._paths.get(kind, ())

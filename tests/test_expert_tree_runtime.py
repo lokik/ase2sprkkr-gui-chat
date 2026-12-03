@@ -19,36 +19,20 @@ def make_tree():
     return tree, root, child
 
 
-def test_runtime_keeps_row_and_shape_together(application):
-    tree, root, child = make_tree()
-    runtime = ExpertTreeRuntime(tree)
-    grandchild = QTreeWidgetItem(["grandchild"])
-    child.addChild(grandchild)
-    runtime.set_value_widget(child, QWidget(tree))
-    tree.setItemWidget(child, 3, QToolButton(tree))
-    runtime.set_value_widget(grandchild, QWidget(tree))
-    runtime.register_option(("GRANDCHILD",), grandchild, ValueShape("leaf", "integer"))
-    first, second = ("SCF", "NITER"), ("SCF", "MIX")
-    shape = ValueShape("leaf", "real")
-    runtime.register_option(first, child, ValueShape("leaf", "integer"))
-    runtime.register_option(second, child, shape)
-    assert runtime.option_row(first) is None
-    assert runtime.option_row(second) == (child, shape)
-    runtime.unregister_subtree(root, include_root=False)
-    assert runtime.option_row(second) is None
-    assert runtime.option_row(("GRANDCHILD",)) is None
-    assert tree.itemWidget(child, 2) is None
-    assert tree.itemWidget(child, 3) is None
-    assert tree.itemWidget(grandchild, 2) is None
-    root.removeChild(child)
-    assert child.parent() is None
-    tree.close()
-
-
 def test_runtime_retires_editors_and_errors_at_replacement_and_teardown(application):
     messages = []
     tree, root, child = make_tree()
     runtime = ExpertTreeRuntime(tree, errors_changed=messages.append)
+    grandchild = QTreeWidgetItem(["grandchild"])
+    child.addChild(grandchild)
+    runtime.set_value_widget(grandchild, QWidget(tree))
+    runtime.register_option(("GRANDCHILD",), grandchild, ValueShape("leaf", "integer"))
+    runtime.register_option(("SCF", "NITER"), child, ValueShape("leaf", "integer"))
+    shape = ValueShape("leaf", "real")
+    runtime.register_option(("SCF", "MIX"), child, shape)
+    assert runtime.option_row(("SCF", "NITER")) is None
+    assert runtime.option_row(("SCF", "MIX")) == (child, shape)
+    tree.setItemWidget(child, 3, QToolButton(tree))
     placement = FieldPlacement(("SCF", "MIX"), "MIX")
     first = ParameterValueEditorWidget(tree)
     runtime.install_editor(first, child, placement)
@@ -74,4 +58,10 @@ def test_runtime_retires_editors_and_errors_at_replacement_and_teardown(applicat
     assert not runtime.editors_depending_on((("ENERGY", "GRID"),))
     assert not runtime.has_errors and not runtime.live_editors()
     assert messages == [("child: bad value",), (), ("child: another error",), ()]
+    for path in (("SCF", "MIX"), ("GRANDCHILD",)):
+        assert runtime.option_row(path) is None
+    for row, column in ((child, 2), (child, 3), (grandchild, 2)):
+        assert tree.itemWidget(row, column) is None
+    root.removeChild(child)
+    assert child.parent() is None
     tree.close()

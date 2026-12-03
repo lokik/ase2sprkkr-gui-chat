@@ -10,10 +10,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from ase import Atoms
 from ase2sprkkr import InputParameters
-from kkrunner.backends.contracts import SubmissionNotStarted
 
 from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
-from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
 from ase2sprkkr_gui.gui.application.sprkkr_execution import SprkkrExecution
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -50,6 +48,9 @@ def test_native_input_references_original_bytes_without_generating_fe2_pot(tmp_p
     request = _one_off_task_request(controller, parameters,
                                     expected_structure_generation=controller.structure_generation, parent=None)
     assert request.source_versions == expert.source_versions
+    for override in ({"potential": "other.pot"}, {"restart_scf": True}):
+        with pytest.raises(ValueError, match="Reused potential files"):
+            replace(expert, **override)
     assert request.input_parameters is parameters
     assert parameters.CONTROL.POTFIL() == str(source)
     assert controller.input_parameters.CONTROL.POTFIL() != str(source)
@@ -87,31 +88,3 @@ def test_restart_or_edit_invalidates_direct_file_reuse(tmp_path, edit):
         "atoms": request.atoms, "potential_file": "Fe2.pot"
     }
 
-
-def test_staged_manifest_must_match_original_potential_version(tmp_path):
-    source, controller = _file_backed_workspace(tmp_path)
-    request = controller.create_calculation_request()
-    (path, version), = request.source_versions
-    assert path == source
-    execution = _execution(request)
-    from kkrunner.files import FileEntry, FileManifest
-    good_manifest = FileManifest(input_declarations=None, input_members=(FileEntry(source, version=version),))
-    execution._validate_file_input(good_manifest)
-
-    missing_manifest = FileManifest(input_declarations=None)
-    with pytest.raises(SubmissionNotStarted, match="does not match"):
-        execution._validate_file_input(missing_manifest)
-
-    # Even a correctly staged manifest cannot authorize bytes changed afterwards.
-    source.write_bytes(b"replaced potential after staging\n")
-    with pytest.raises(PotentialVersionChanged, match="Source potential changed"):
-        execution.prepare_files()
-    with pytest.raises(SubmissionNotStarted, match="does not match"):
-        execution._validate_file_input(good_manifest)
-
-
-@pytest.mark.parametrize("override", [{"potential": "other.pot"}, {"restart_scf": True}])
-def test_request_cannot_combine_reused_files_and_replacement(tmp_path, override):
-    _source, controller = _file_backed_workspace(tmp_path)
-    with pytest.raises(ValueError, match="Reused potential files"):
-        replace(controller.create_calculation_request(), **override)

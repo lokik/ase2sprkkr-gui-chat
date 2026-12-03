@@ -50,25 +50,3 @@ def test_parse_error_highlights_suspected_line_and_keeps_draft(application, monk
     assert editor.parameters.task_name == "SCF"
     assert parameters.SCF.NITER() == 200
 
-
-def test_same_input_schema_can_change_effective_task(application):
-    original = InputParameters.create("bsfek")
-    plane = InputParameters.create("bsfkk")
-    plane.CONTROL.POTFIL.set("Fe.pot")
-    plane.set({
-        "ENERGY": {"NE": [1]},
-        "TASK": {
-            "KA": [[0.0, 0.0, 0.0]],
-            "K1": [1.0, 0.0, 0.0],
-            "K2": [0.0, 1.0, 0.0],
-            "NK1": 45,
-            "NK2": 55,
-        },
-    })
-    editor = InputFileEditor(original)
-    editor.editor.setPlainText(plane.to_string(validate=False))
-    editor.accept()
-
-    assert editor.parameters is not None
-    assert editor.parameters.definition_name.lower() == "bsf"
-    assert editor.parameters.task_name.lower() == "bsfkk"

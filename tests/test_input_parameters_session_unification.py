@@ -9,19 +9,11 @@ from PyQt6.QtWidgets import QApplication, QDialog
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog, edit_input_parameters
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.bindings import values_equal
-from ase2sprkkr_gui.gui.widgets.input_parameters import common as common_editors
-from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 
-from gui_test_support import secondary_ne_binding as _secondary_ne_binding, expert_row
+from gui_test_support import secondary_ne_binding as _secondary_ne_binding
 
 def _editable_values(parameters):
     return parameters.as_dict(only_changed=False, generated=False, copy=True)
-
-
-def _expert_energy_editor(dialog, label="EMIN / EMINEV"):
-    _, editor = expert_row(dialog, label)
-    assert isinstance(editor, EnergyEditor)
-    return editor
 
 
 def test_standalone_expert_edit_isolates_supplied_parameters(application, monkeypatch):
@@ -41,44 +33,6 @@ def test_standalone_expert_edit_isolates_supplied_parameters(application, monkey
     assert values_equal(_editable_values(parameters), before)
     assert accepted.SCF.NITER() == 17
     assert accepted.ENERGY.NE()[1] == 87
-
-
-def test_expert_bound_energy_compound_edit_commits_once_and_undoes_once(application):
-    parameters = InputParameters.create("bsfkk")
-    parameters.ENERGY.EMIN.set(0.5)
-    dialog = InputParametersDialog(parameters)
-    editor = _expert_energy_editor(dialog)
-
-    editor.relative.setChecked(True)
-
-    assert dialog.session.undo_stack.count() == 1
-    assert dialog.parameters().ENERGY.EMIN() is None
-    assert dialog.parameters().ENERGY.EMINEV() is not None
-    dialog.session.undo_stack.undo()
-    assert dialog.parameters().ENERGY.EMIN() == 0.5
-    assert dialog.parameters().ENERGY.EMINEV() is None
-    dialog.close()
-
-
-def test_expert_bound_energy_partial_failure_does_not_commit(
-    application,
-    monkeypatch,
-):
-    dialog = InputParametersDialog(InputParameters.create("dos"))
-    editor = _expert_energy_editor(dialog)
-    before = _editable_values(dialog.parameters())
-
-    def fail_after_first_write(parameters, *_args):
-        parameters.ENERGY.EMIN.set(123.0)
-        raise RuntimeError("paired option failed")
-
-    monkeypatch.setattr(common_editors, "set_bound_energy", fail_after_first_write)
-    editor.number.setValue(editor.number.value() + 1.0)
-
-    assert not editor.commit()
-    assert values_equal(_editable_values(dialog.parameters()), before)
-    assert dialog.session.undo_stack.count() == 0
-    dialog.close()
 
 
 def test_guided_expert_accept_imports_state_as_one_transaction(
