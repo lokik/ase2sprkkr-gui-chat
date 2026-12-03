@@ -196,6 +196,8 @@ def test_modal_scaling_add_remove_and_reject_invalid_edit(application, monkeypat
 def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, monkeypatch, guided):
     parameters = InputParameters.create("scf")
     dialog = GuidedInputParametersDialog("scf", parameters) if guided else InputParametersDialog(parameters)
+    assert dialog.result() == QDialog.DialogCode.Rejected
+    assert isinstance(dialog.parameters(), InputParameters)
     button = dialog.edit_input_button if guided else dialog.edit_input_btn
     stack = dialog.session.undo_stack
     before = dialog.session.working_parameters.to_string(validate=False)
@@ -256,6 +258,8 @@ def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, mo
         assert child.value() == .4
         child.setValue(.3)
         assert dialog.parameters().MODE.SOC(all_values=True) == {'def': .7, 2: .3}
+    dialog.accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted
     dialog.close()
 
 

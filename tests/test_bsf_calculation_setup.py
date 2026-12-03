@@ -16,6 +16,7 @@ pytestmark = pytest.mark.filterwarnings(
     r"ase2sprkkr.common.warnings.DataValidityWarning"
 )
 
+from gui_test_support import assert_parameter_tooltips
 
 def ek_parameters():
     parameters = InputParameters.create("bsfek")
@@ -181,11 +182,16 @@ def test_kpath_choices_use_type_metadata_without_probing_values(application, mon
 
     monkeypatch.setattr(editors, "set_energy_points", unexpected_mode_switch)
     dialog = GuidedInputParametersDialog("bsf", kk_parameters())
-    option = dialog.session.option(("TASK", "KPATH"))
+    path = ("TASK", "KPATH")
+    help_text = "Predefined path in k-space"
+    assert_parameter_tooltips(dialog, path, help_text)
+    option = dialog.session.option(path)
     expected = {option._definition.type.convert(value) for value, _ in option._definition.type.items()}
     for editor in dialog.editors_for(("TASK", "KPATH")):
         combo = editor.control.path_combo
         assert {combo.itemData(i) for i in range(1, combo.count())} == expected
+        assert help_text in combo.toolTip()
+        assert help_text in editor.control.path_summary.toolTip()
     assert not dialog.session.is_modified()
     assert bsf_mode(dialog.session.working_parameters) == "KK"
     dialog.close()

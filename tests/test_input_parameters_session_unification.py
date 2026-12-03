@@ -24,19 +24,6 @@ def _expert_energy_editor(dialog, label="EMIN / EMINEV"):
     return editor
 
 
-def test_input_dialogs_preserve_qdialog_result_contract(application):
-    parameters = InputParameters.create("scf")
-    for dialog in (
-        InputParametersDialog(parameters),
-        GuidedInputParametersDialog("scf", parameters),
-    ):
-        assert dialog.result() == QDialog.DialogCode.Rejected
-        assert isinstance(dialog.parameters(), InputParameters)
-        dialog.accept()
-        assert dialog.result() == QDialog.DialogCode.Accepted
-        dialog.close()
-
-
 def test_standalone_expert_edit_isolates_supplied_parameters(application, monkeypatch):
     parameters = InputParameters.create("scf")
     before = _editable_values(parameters)
