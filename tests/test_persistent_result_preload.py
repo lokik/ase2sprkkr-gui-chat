@@ -12,8 +12,6 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 import pytest
 
 from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation, ResultValuePresentation
-from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
-from ase2sprkkr_gui.gui.widgets.persistent_jobs import PersistentJobsWidget
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +30,7 @@ def _job(job_id: str, updated="2026-11-13T10:00:00+00:00"):
                finished_at=updated, task="DOS", directory="/tmp", dataset=job_id, return_code=0)
 
 
-from gui_test_support import JobSource, job, wait_until
+from gui_test_support import JobSource, job, wait_until, jobs_browser
 
 
 class _Source(JobSource):
@@ -53,8 +51,8 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
     app = QApplication.instance()
     source = _Source()
     adopted = []
-    controller = PersistentJobsController(source, result_adopter=lambda *args: adopted.append(args))
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
+    controller, view = jobs_browser(source, auto_load_results=True, bind=False,
+                                    result_adopter=lambda *args: adopted.append(args))
     shown = []
     monkeypatch.setattr(view.result_widget, "set_result", shown.append)
     controller.bind_view(view)
@@ -133,9 +131,8 @@ def test_cached_errors_and_manual_refresh_follow_result_revision(monkeypatch):
 
     source.load_result = flaky
     adopted = []
-    controller = PersistentJobsController(source, result_adopter=lambda *args: adopted.append(args))
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
-    controller.bind_view(view)
+    controller, view = jobs_browser(source, auto_load_results=True,
+                                    result_adopter=lambda *args: adopted.append(args))
     wait_until(lambda: "invalid output" in view.result_widget._empty_label.text())
     source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00")
     controller._source_changed(("first",))
@@ -203,7 +200,8 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
     source = _Source()
     events = []
     observations = []
-    view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
+    controller, view = jobs_browser(source, auto_load_results=True, bind=False,
+                                    result_adopter=lambda *_: check("adopt"))
 
     def check(label):
         from PyQt6.QtCore import QThread
@@ -216,9 +214,6 @@ def test_persistent_load_and_refresh_present_before_working_disappears(monkeypat
         ))
         events.append(label)
 
-    controller = PersistentJobsController(
-        source, result_adopter=lambda *_args: check("adopt"),
-    )
     controller.bind_view(view)
     controller.resultOpened.connect(lambda _job_id: check("opened"))
     original_set_result = view.set_result

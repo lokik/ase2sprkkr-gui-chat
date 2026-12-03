@@ -276,3 +276,13 @@ class RecentSnapshot:
 
     def paths(self, kind):
         return self._paths.get(kind, ())
+
+
+def jobs_browser(source, *, auto_load_results=False, bind=True, **kwargs):
+    from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
+    from ase2sprkkr_gui.gui.widgets.persistent_jobs import PersistentJobsWidget
+    controller = PersistentJobsController(source, **kwargs)
+    view = PersistentJobsWidget(lambda *_: None, auto_load_results=auto_load_results)
+    if bind:
+        controller.bind_view(view)
+    return controller, view

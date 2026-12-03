@@ -46,7 +46,7 @@ def _job(
     )
 
 
-from gui_test_support import JobSource as _Source, job, deferred_thread
+from gui_test_support import JobSource as _Source, job, deferred_thread, jobs_browser as _bound_view
 
 
 class _MonitorWindow(QWidget):
@@ -93,13 +93,6 @@ class _LaunchWindow(_MonitorWindow):
 
 def _view() -> PersistentJobsWidget:
     return PersistentJobsWidget(lambda _value, _action: None)
-
-
-def _bound_view(source, **kwargs):
-    controller = PersistentJobsController(source, **kwargs)
-    view = _view()
-    controller.bind_view(view)
-    return controller, view
 
 
 def test_shared_monitor_registry_handles_attachment_and_download_retry(monkeypatch):
