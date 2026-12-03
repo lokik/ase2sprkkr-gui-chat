@@ -39,7 +39,7 @@ def _job(
     return job(
         job_id, state="finished" if state == "failed" else state, file_state=file_state,
         created_at="2026-10-14T08:00:00+00:00", updated_at=updated_at,
-        attachable=file_state in {"waiting", "discovering", "collecting"},
+        attachable=file_state in {"waiting", "finalizing"},
         file_failure_phase="download" if file_state == "failed" else None,
         can_delete_files=state in {"finished", "failed", "cancelled"} and file_state in {"done", "failed", "postprocessed"},
         return_code=0 if state == "failed" else None,
@@ -728,8 +728,8 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
     assert disk.store.get(same).state == RunState.RUNNING
 
 
-@pytest.mark.parametrize("file_state", ["discovering", "collecting"])
-def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeypatch, file_state):
+def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeypatch):
+    file_state = "finalizing"
     interrupted = _job("interrupted", state="finished", file_state=file_state)
     ready = _job("ready", state="finished", file_state="ready")
     live = _job("live", state="finished", file_state=file_state)
