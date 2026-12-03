@@ -102,9 +102,15 @@ def test_mesh_commit_preserves_imported_count_and_explicitness(application, poin
     dialog.close()
 
 
-def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
+def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tmp_path):
     parameters = ek_parameters()
     dialog = GuidedInputParametersDialog("bsf", parameters)
+    assert bsf_mode(dialog.session.working_parameters) == "EK"
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), parameters.TASK.KA())
+    assert dialog.session.value(("TASK", "KPATH")) is None
+    assert not dialog.session.is_modified()
+    assert dialog._commit_pending()
+    assert_serialized_mode(dialog, "EK", tmp_path)
     dialog.show()
     application.processEvents()
     quick, detail = [e for e in dialog.editors_for(("ENERGY", "NE"))
@@ -128,6 +134,7 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
     for name in ("KPATH", "NK", "KE"):
         assert not current.TASK[name].is_set()
     current.validate(why="set")
+    assert_serialized_mode(dialog, "KK", tmp_path)
     dialog.select_page("output")
     dialog.undo_button.click()
     application.processEvents()
@@ -146,37 +153,40 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application):
     for name in ("NK1", "NK2", "K1", "K2"):
         assert not current.TASK[name].is_set()
     current.validate(why="set")
+    assert_serialized_mode(dialog, "EK", tmp_path)
     dialog.close()
 
 
-
-@pytest.mark.parametrize("factory, expected_mode", [(ek_parameters, "EK"), (kk_parameters, "KK")])
-def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, factory, expected_mode, tmp_path):
-    parameters = factory()
+def test_bsf_serializes_imported_kk_without_wrong_mode_keywords(application, tmp_path):
+    parameters = kk_parameters()
     dialog = GuidedInputParametersDialog("bsf", parameters)
-    assert bsf_mode(dialog.session.working_parameters) == expected_mode
+    assert bsf_mode(dialog.session.working_parameters) == "KK"
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), parameters.TASK.KA())
     assert dialog.session.value(("TASK", "KPATH")) is None
     assert not dialog.session.is_modified()
     assert dialog._commit_pending()
-    for mode in ("EK", "KK"):
-        switch(dialog, mode)
-        result = dialog.session.result()
-        result.CONTROL.POTFIL.set("Fe.pot")
-        result.validate(why="save")
-        filename = tmp_path / f"Fe_BSF_{mode}.inp"
-        result.save_to_file(str(filename))
-        text = filename.read_text()
-        loaded = InputParameters.from_file(str(filename))
-        assert bsf_mode(loaded) == mode
-        if mode == "KK":
-            assert "NK1=" in text and "NK2=" in text and "K1=" in text and "K2=" in text
-            assert "KPATH=" not in text and "NKDIR=" not in text and "KE1=" not in text
-            assert "KA=" in text and "KA1=" not in text
-        else:
-            assert "NK1=" not in text and "K1=" not in text
-            assert "KPATH=" in text or ("KA1=" in text and "KE1=" in text)
+    assert_serialized_mode(dialog, "KK", tmp_path)
+    switch(dialog, "EK")
+    assert_serialized_mode(dialog, "EK", tmp_path)
+    switch(dialog, "KK")
+    assert_serialized_mode(dialog, "KK", tmp_path)
     dialog.close()
+
+
+def assert_serialized_mode(dialog, mode, tmp_path):
+    result = dialog.session.result()
+    result.CONTROL.POTFIL.set("Fe.pot")
+    result.validate(why="save")
+    filename = tmp_path / f"Fe_BSF_{mode}.inp"
+    result.save_to_file(str(filename))
+    text = filename.read_text()
+    assert bsf_mode(InputParameters.from_file(str(filename))) == mode
+    if mode == "KK":
+        assert all(token in text for token in ("NK1=", "NK2=", "K1=", "K2=", "KA="))
+        assert not any(token in text for token in ("KPATH=", "NKDIR=", "KE1=", "KA1="))
+    else:
+        assert "NK1=" not in text and "K1=" not in text
+        assert "KPATH=" in text or ("KA1=" in text and "KE1=" in text)
 
 
 

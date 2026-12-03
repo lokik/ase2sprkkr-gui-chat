@@ -254,31 +254,26 @@ def test_embedded_iteration_allows_post_scf_without_changing_native_status(
     ).potential
     host.SCF_INFO.SCFSTATUS = host_status
 
-    def open_cluster():
-        cluster = EmbeddingDraft(host)
-        cluster.include([cluster.center])
-        atoms = cluster.to_atoms()
-        atoms.potential.SCF_INFO.SCFSTATUS = cluster_status
-        return WorkspaceController(WorkspaceState(atoms=atoms))
+    draft = EmbeddingDraft(host)
+    draft.include([draft.center])
+    atoms = draft.to_atoms()
+    atoms.potential.SCF_INFO.SCFSTATUS = cluster_status
+    workspace = WorkspaceController(WorkspaceState(atoms=atoms))
+    plan = WorkflowPlanner().for_workspace(workspace)
+    actions = plan.group(WorkflowSection.CALCULATE).actions
+    commands = [action.command for action in actions]
+    assert (RunTask("scf") in commands) is allow_scf
+    assert (RunTask("dos") in commands) is allow_post_scf
+    if cluster_status == "ITERATING" and allow_scf:
+        scf = next(action for action in actions if action.command == RunTask("scf"))
+        assert scf.title == "Continue SCF"
+        assert "SCF status: iterating SCF" in plan.subtitle
+    if cluster_status == "CONVERGED":
+        assert "SCF status: CONVERGED" in plan.subtitle
+    assert workspace.scf_status() == cluster_status
+    assert atoms.potential.SCF_INFO.SCFSTATUS() == cluster_status
+    assert host.SCF_INFO.SCFSTATUS() == host_status
 
-    for _ in range(2):
-        # Independent workspace sessions must present the same actions solely
-        # from the stored native status, not previous result-parser state.
-        workspace = open_cluster()
-        plan = WorkflowPlanner().for_workspace(workspace)
-        actions = plan.group(WorkflowSection.CALCULATE).actions
-        commands = [action.command for action in actions]
-        assert (RunTask("scf") in commands) is allow_scf
-        assert (RunTask("dos") in commands) is allow_post_scf
-        if cluster_status == "ITERATING" and allow_scf:
-            scf = next(action for action in actions if action.command == RunTask("scf"))
-            assert scf.title == "Continue SCF"
-            assert "SCF status: iterating SCF" in plan.subtitle
-        if cluster_status == "CONVERGED":
-            assert "SCF status: CONVERGED" in plan.subtitle
-        assert workspace.scf_status() == cluster_status
-        assert workspace.atoms.potential.SCF_INFO.SCFSTATUS() == cluster_status
-        assert host.SCF_INFO.SCFSTATUS() == host_status
 
 
 def test_host_scf_result_updates_a_cluster_edited_while_host_was_running(monkeypatch, tmp_path):

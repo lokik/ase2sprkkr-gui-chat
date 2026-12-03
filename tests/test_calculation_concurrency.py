@@ -4,6 +4,7 @@ from __future__ import annotations
 from threading import Event, Thread
 
 from ase import Atoms
+import numpy as np
 from ase2sprkkr import SPRKKRAtoms
 import pytest
 from PyQt6.QtWidgets import QWidget
@@ -32,8 +33,13 @@ class _Cancellation:
         return True
 
 
-def test_structure_edit_is_atomic_copy_on_write():
+@pytest.mark.parametrize("promoted", [False, True])
+def test_structure_edit_is_atomic_copy_on_write(monkeypatch, promoted):
     atoms = Atoms("Fe", cell=(1, 1, 1), pbc=True)
+    if promoted:
+        atoms = SPRKKRAtoms.promote_ase_atoms(atoms, symmetry=False)
+        original = atoms.sites[0].atomic_type(0)
+        original.potential = np.ones((2, len(original.mesh)))
     controller = WorkspaceController(
         WorkspaceState(atoms=atoms, potential_path="Fe.pot")
     )
@@ -42,13 +48,26 @@ def test_structure_edit_is_atomic_copy_on_write():
     controller.structureChanged.connect(structures.append)
     controller.resultViewChanged.connect(results.append)
     generation, state_id = controller.structure_generation, controller.state_id
+    with monkeypatch.context() as patch:
+        patch.setattr(atoms, "copy", lambda *a, **kw: pytest.fail("An unchanged dialog must not copy"))
+        assert controller.apply_structure_edit(lambda candidate: candidate,
+                                               expected_structure_generation=generation,
+                                               copy_source=False) is None
+    assert controller.atoms is atoms and controller.state_id == state_id
+    assert controller.structure_generation == generation
+    assert not structures and not results
 
     fails = True
 
     def edit(candidate):
         assert candidate is not atoms
+        if promoted:
+            edited = candidate.sites[0].atomic_type(0)
+            assert edited is not original
+            assert np.shares_memory(edited.potential.raw_value, original.potential.raw_value)
         candidate.symbols = "Cu"
         candidate.cell[0, 0] = 9.0
+        candidate.positions[0, 0] = 1.0
         if fails:
             raise RuntimeError("edit failed")
         return candidate
@@ -57,7 +76,7 @@ def test_structure_edit_is_atomic_copy_on_write():
         controller.apply_structure_edit(edit, expected_structure_generation=generation)
     assert controller.atoms is atoms and controller.structure_generation == generation
     assert atoms.get_chemical_symbols() == ["Fe"]
-    assert atoms.cell[0, 0] == 1.0
+    assert atoms.cell[0, 0] == 1.0 and atoms.positions[0, 0] == 0.0
     assert controller.state_id == state_id and controller.result_store.results == ()
     assert controller.potential_path == "Fe.pot" and not structures and not results
 
@@ -72,6 +91,7 @@ def test_structure_edit_is_atomic_copy_on_write():
     assert atoms.get_chemical_symbols() == ["Fe"]
     assert controller.atoms.get_chemical_symbols() == ["Cu"]
     assert atoms.cell[0, 0] == 1.0 and controller.atoms.cell[0, 0] == 9.0
+    assert atoms.positions[0, 0] == 0.0 and controller.atoms.positions[0, 0] == 1.0
     assert controller.result is None
     assert controller.potential_path is None
     assert controller.structure_generation == generation.next()

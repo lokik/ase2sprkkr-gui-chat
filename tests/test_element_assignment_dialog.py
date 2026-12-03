@@ -24,23 +24,19 @@ def test_element_assignment_does_not_apply_draft_to_source(accept):
     dialog.setup(atoms)
     editor = dialog._letter_widgets[0].occupation_editor
     editor.rows[0]["occ"].setValue(0.4)
-    assert [entry.value for entry in dialog._draft.sites[0].occupancies] == [
-        0.4, 0.6
-    ]
-    editor.normalize_check.setChecked(False)
-    editor.rows[1]["occ"].setValue(0.3)
-    assert [entry.value for entry in dialog._draft.sites[0].occupancies] == [
-        0.4, 0.3
-    ]
-    editor.normalize_check.setChecked(True)
-    assert sum(entry.value for entry in dialog._draft.sites[0].occupancies) == (
-        pytest.approx(1.0)
-    )
-    assert not editor.restore_btn.isHidden()
-    editor.rows[0]["elem"].setText("Co")
-    assert dialog._draft.sites[0].occupancies[0].symbol == "Co"
-    editor.restore_initial()
-    assert [entry.symbol for entry in dialog._draft.sites[0].occupancies] == ["Fe", "Ni"]
+    assert [entry.value for entry in dialog._draft.sites[0].occupancies] == [0.4, 0.6]
+    if accept:
+        # Toggle/restore semantics are covered by the shared OccupationEditor
+        # test; check here that its signals update the enclosing draft.
+        editor.normalize_check.setChecked(False)
+        editor.rows[1]["occ"].setValue(0.3)
+        assert [entry.value for entry in dialog._draft.sites[0].occupancies] == [0.4, 0.3]
+        editor.normalize_check.setChecked(True)
+        assert sum(entry.value for entry in dialog._draft.sites[0].occupancies) == pytest.approx(1.0)
+        editor.rows[0]["elem"].setText("Co")
+        assert dialog._draft.sites[0].occupancies[0].symbol == "Co"
+        editor.restore_initial()
+        assert [entry.symbol for entry in dialog._draft.sites[0].occupancies] == ["Fe", "Ni"]
 
     dialog._letter_widgets[0].break_btn.click()
     assert len(dialog._draft.sites) == 2
