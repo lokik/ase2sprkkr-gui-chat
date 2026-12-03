@@ -114,7 +114,7 @@ def test_save_input_uses_native_serializer_and_cancel_is_noop(monkeypatch, tmp_p
         lambda *_args, **_kwargs: (str(path), ""),
     )
     atoms = Atoms("Fe", cell=(3, 3, 3), pbc=(True, True, False))
-    assert input_flows.choose_and_save_input_parameters(parameters, None, atoms=atoms, directory=directory)
+    assert input_flows.choose_and_save_input_parameters(parameters.copy(copy_values=True), None, atoms=atoms, directory=directory)
     saved = path.read_text()
     assert "POTFIL=input.pot" in saved
     assert "NKTAB2D" in saved and "KKRMODE=TB" in saved

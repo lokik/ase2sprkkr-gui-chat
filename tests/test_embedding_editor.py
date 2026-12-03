@@ -689,14 +689,10 @@ def test_2d_multilayer_detail_contains_entire_transition_region_of_one_cell():
     assert len(dialog._local_sites) == 40
     assert HostSite(30, (0, 0)) in dialog._local_sites
 
-    dialog.global_scope.setCurrentIndex(1)
-    dialog._render_global()
-    assert len(dialog._rendered_sites) == 40 * n_cells
-    assert set(dialog._local_sites) <= set(dialog._rendered_sites)
-
-    dialog.global_scope.setCurrentIndex(0)
-    dialog._render_global()
-    assert len(dialog._rendered_sites) == 40 * n_cells
+    for scope in (1, 0):
+        dialog.global_scope.setCurrentIndex(scope)
+        assert len(dialog._rendered_sites) == 40 * n_cells
+        assert set(dialog._local_sites) <= set(dialog._rendered_sites)
 
 
 @pytest.mark.parametrize("dimension,scope", [(2, 1), (3, 0), ("gete", 0), ("gete", 1)])

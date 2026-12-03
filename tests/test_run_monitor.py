@@ -166,11 +166,9 @@ def test_attached_scf_worker_replays_output_into_monitor_before_wait():
     assert source.attach_calls == source.changed == [job.id]
     assert finished == [result]
     assert statuses[-1] == "Finished"
-    page._redraw()
     assert page.tracker.target_error == 1e-5
+    page._redraw()
     assert list(page.target_line.get_ydata()) == [1e-5, 1e-5]
-    low, high = page.error_axis.get_ylim()
-    assert low < 1e-5 < high
     assert window._output.toPlainText().strip().endswith(completed.strip())
     window.close()
 

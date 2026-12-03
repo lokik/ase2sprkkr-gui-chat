@@ -17,10 +17,6 @@ from ase2sprkkr_gui.gui.input_parameters.tasks import (
 
 from gui_test_support import contour_session as _contour_session
 
-def _first(value):
-    return value.flat[0] if isinstance(value, np.ndarray) else value
-
-
 def _backend_task(task):
     return "bsfkk" if task == "bsf" else task
 
@@ -122,6 +118,7 @@ def test_history_tooltips_and_focus_follow_the_next_change():
     assert dialog.session.undo_stack.count() == count
     assert dialog.session.value(path) == initial
     dialog.session.undo_stack.clear()
+    old_tol = dialog.session.value(("SCF", "TOL"))
     candidate = dialog.session.result()
     candidate.SCF.NITER.set(250)
     candidate.SCF.TOL.set(.001)
@@ -131,6 +128,8 @@ def test_history_tooltips_and_focus_follow_the_next_change():
     dialog.session.undo_stack.undo()
     application.processEvents()
     assert dialog.navigation.currentRow() == dialog._page_indexes["convergence"]
+    assert dialog.session.value(path) == initial
+    assert dialog.session.value(("SCF", "TOL")) == old_tol
     assert not dialog.session.is_modified()
     dialog.select_page("quick")
     dialog.show()

@@ -115,42 +115,45 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(applica
     d.close()
 
 
+def test_invalid_expert_text_blocks_ok_until_corrected(application):
+    d = InputParametersDialog(InputParameters.create('scf'))
+    _, editor = tree_editor(d, 'MDIR')
+    editor.setText('garbage')
+    editor.editingFinished.emit()
+    assert 'MDIR:' in d.tree_editor.error_text
+    d._on_ok()
+    assert d.result() != QDialog.DialogCode.Accepted
+    assert d.parameters().MODE.MDIR() is None
+    editor.setText('{0,0,1}')
+    # The backend accepts integer components and explicitly warns when
+    # converting them to the requested floating-point vector type.
+    with pytest.warns(SuspiciousValueWarning, match=r"set <float> value using an <integer>"):
+        editor.editingFinished.emit()
+    assert not d.tree_editor.error_text
+    d._on_ok()
+    assert d.result() == QDialog.DialogCode.Accepted
+    d.close()
+
+
 @pytest.mark.filterwarnings(
     r"ignore:ENERGY\.NE selects BSF-(EK|KK), although BSF-(EK|KK) was requested:"
     r"ase2sprkkr.common.warnings.DataValidityWarning"
 )
-@pytest.mark.parametrize("numeric", [False, True])
-def test_invalid_expert_value_blocks_ok_until_corrected(application, numeric):
-    p = InputParameters.create('bsfek' if numeric else 'scf')
-    if numeric:
-        p.set({'ENERGY': {'NE': [200]}, 'TASK': {
-            'KA': [[0., 0., 0.], [1., 0., 0.]], 'KE': [[1., 0., 0.], [1., 1., 0.]]}})
+def test_expert_numeric_error_is_inline_and_keeps_model(application):
+    p = InputParameters.create('bsfek')
+    p.set({'ENERGY': {'NE': [200]}, 'TASK': {
+        'KA': [[0., 0., 0.], [1., 0., 0.]], 'KE': [[1., 0., 0.], [1., 1., 0.]]}})
     d = InputParametersDialog(p)
-    if numeric:
-        item, _ = tree_editor(d, 'NE')
-        editor = d.tree_editor.tree.itemWidget(item.child(0), 2)
-        with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-KK, although BSF-EK was requested"):
-            editor.setValue(1)
-        assert '[0]:' in d.tree_editor.error_text
-        assert d.parameters().ENERGY.NE()[0] == 200
-    else:
-        _, editor = tree_editor(d, 'MDIR')
-        editor.setText('garbage')
-        editor.editingFinished.emit()
-        assert 'MDIR:' in d.tree_editor.error_text
-        assert d.parameters().MODE.MDIR() is None
+    item, _ = tree_editor(d, 'NE')
+    editor = d.tree_editor.tree.itemWidget(item.child(0), 2)
+    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-KK, although BSF-EK was requested"):
+        editor.setValue(1)
+    assert '[0]:' in d.tree_editor.error_text
+    assert d.parameters().ENERGY.NE()[0] == 200
     d._on_ok()
     assert d.result() != QDialog.DialogCode.Accepted
-    if numeric:
-        editor.setValue(200)
-    else:
-        editor.setText('{0,0,1}')
-        with pytest.warns(SuspiciousValueWarning, match=r"set <float> value using an <integer>"):
-            editor.editingFinished.emit()
+    editor.setValue(200)
     assert not d.tree_editor.error_text
-    if not numeric:
-        d._on_ok()
-        assert d.result() == QDialog.DialogCode.Accepted
     d.close()
 
 
