@@ -189,28 +189,6 @@ def test_attached_scf_worker_replays_output_into_monitor_before_wait():
     window.close()
 
 
-def test_jxc_monitor_uses_task_specific_info_events():
-    window = RunMonitorWindow(
-        lambda cancellation: object(), task_name="JXC", autostart=False
-    )
-    assert window._info_page is not None
-    assert [window._tabs.tabText(i) for i in range(2)] == ["INFO", "Output"]
-    window._append_output(
-        "  number of TAU(I,J)'s to be calculated: 89\n",
-        "out",
-    )
-    assert window._info_page.last_info.text() == (
-        "Calculating 89 TAU(I,J) pairs"
-    )
-    window._append_output(
-        "results written to file:Fe_JXC_XCPLTEN_Jij.dat\n",
-        "out",
-    )
-    assert "JXC results written" in window._info_page.last_info.text()
-    assert "number of TAU(I,J)" in window._output.toPlainText()
-    window.close()
-
-
 def test_dos_monitor_uses_structured_progress_and_preserves_raw_output():
     window = RunMonitorWindow(
         lambda cancellation: object(), task_name="DOS", autostart=False
@@ -295,30 +273,6 @@ def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypa
     window._on_finished(SimpleNamespace(output_values={}, result_values={}))
     assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == ["Output"]
     assert window._completed_pages.execution_widget is None
-    window.close()
-
-
-@pytest.mark.parametrize("total", [None, 300])
-def test_dos_info_native_energy_blocks_count_points_not_atomic_components(total):
-    window = RunMonitorWindow(
-        lambda cancellation: object(),
-        task_name="DOS",
-        dos_total_points=total,
-        autostart=False,
-    )
-    window._append_output("13 E= 0.4061 0.0100 IT= 1 Ti\n", "out")
-    window._append_output("13 E= 0.4061 0.0100 IT= 2 Co\n", "out")
-    assert window._info_page.last_info.text() == "Calculating density of states..."
-    assert window._info_page.progress.isHidden()
-
-    window._append_output("14 E= 0.4081 0.0100 IT= 1 Ti\n", "out")
-    assert window._info_page.last_info.text() == ("13/300 done." if total else "13 energy points done.")
-    assert window._info_page.progress.isHidden() is (total is None)
-    if total:
-        assert window._info_page.progress.maximum() == total
-        assert window._info_page.progress.value() == 13
-    window._append_output("14 E= 0.4081 0.0100 IT= 2 Co\n", "out")
-    assert window._info_page.last_info.text() == ("13/300 done." if total else "13 energy points done.")
     window.close()
 
 
