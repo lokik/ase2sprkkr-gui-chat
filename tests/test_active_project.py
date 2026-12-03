@@ -21,8 +21,8 @@ class _LaunchWindow(QWidget):
         super().__init__()
         self.execution_context = None
 
-    def set_execution_context(self, manager, *, project_id=None):
-        self.execution_context = (manager, project_id)
+    def set_execution_context(self, manager):
+        self.execution_context = (manager, self.launch_project_id)
 
 
 def test_launch_uses_explicit_project_or_session_and_preserves_captured_context(tmp_path, monkeypatch):
