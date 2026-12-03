@@ -36,6 +36,11 @@ def test_native_monitor_routes_parser_events_and_progress(task, stdout, mileston
     assert [window._tabs.tabText(i) for i in range(2)] == ["INFO", "Output"]
     page = window._info_page
     assert page.progress.isHidden()
+    if task != "DOS":
+        initial = page.last_info.text()
+        window._append_output(stdout, "stderr")
+        assert page.last_info.text() == initial
+        assert page.progress.isHidden()
     stream = "out" if task == "DOS" else "stdout"
     window._append_output(stdout[:11], stream)
     if task == "DOS":

@@ -182,13 +182,13 @@ def test_modal_scaling_add_remove_and_reject_invalid_edit(application, monkeypat
         control = modal.editor
         assert isinstance(control, RelativisticScalingEditor)
         assert control._keys == ['def']
-    
+
         control.type_index.setValue(1)
         control.add_button.click()
         assert control._keys == ['def', 1]
         assert control.table.currentRow() == 1
         assert modal.value == {'def': 1., 1: 1.}
-    
+
         row_remove = control.table.cellWidget(1, control._value_columns)
         assert isinstance(row_remove, QToolButton)
         assert row_remove.toolTip() == 'Remove type 1'
