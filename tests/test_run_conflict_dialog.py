@@ -236,11 +236,14 @@ def test_conflict_recheck_failure_releases_dialog_and_prevents_calculate(monkeyp
     window.close()
 
 
-@pytest.mark.parametrize("decision", ["cancel", "calculate", "shutdown"])
+@pytest.mark.parametrize("decision", ["cancel", "calculate", "shutdown", "thread-ended"])
 def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(monkeypatch, tmp_path, decision):
     _manager, conflict = _conflict(tmp_path)
     window = calculation.SprkkrRunWindow(_request(tmp_path))
     actions = []
+    if decision == "thread-ended":
+        window.show()
+        window._close_requested = True
     monkeypatch.setattr(window, "_return_to_setup", lambda: actions.append("setup"))
     monkeypatch.setattr(window, "_retry_after_conflict", lambda: actions.append("retry"))
 
@@ -251,6 +254,15 @@ def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(mon
             dialog.calculate_button.click()
         elif decision == "cancel":
             dialog.cancel_button.click()
+        elif decision == "thread-ended":
+            window._thread_finished()
+            assert window.isVisible()
+            assert not window.close()
+            assert not window.shutdown_blocked
+            dialog.set_operation(("refresh", ()))
+            window._on_conflict_action_finished((conflict, {}), None)
+            assert dialog.cancel_button.isEnabled()
+            dialog.reject()
         else:
             assert not window.shutdown_blocked
             assert window.request_shutdown() == ()
@@ -259,8 +271,13 @@ def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(mon
 
     monkeypatch.setattr(SubmissionConflictDialog, "exec", resolve)
     window._on_conflict(conflict)
-    assert actions == {"cancel": ["setup"], "calculate": ["retry"], "shutdown": []}[decision]
-    window.close()
+    if decision == "thread-ended":
+        assert "retry" not in actions
+        assert not window.isVisible()
+        assert not window.shutdown_blocked
+    else:
+        assert actions == {"cancel": ["setup"], "calculate": ["retry"], "shutdown": []}[decision]
+        window.close()
 
 
 @pytest.mark.parametrize("same_id", [False, True])
@@ -280,35 +297,6 @@ def test_foreign_store_conflicts_select_independently(tmp_path, monkeypatch, sam
     with pytest.raises(FileNotFoundError):
         memory.store.get(other.id)
     assert dialog.details.topLevelItemCount() == 1
-
-
-def test_submission_thread_end_cannot_destroy_open_conflict_dialog(monkeypatch, tmp_path):
-    _manager, conflict = _conflict(tmp_path)
-    window = calculation.SprkkrRunWindow(_request(tmp_path))
-    window.show()
-    window._close_requested = True
-    restarted = []
-    monkeypatch.setattr(window, "_retry_after_conflict", lambda: restarted.append(True))
-
-    def resolve(dialog):
-        # The old submission thread can finish while the conflict dialog is
-        # nested in its modal event loop, even if a close was already latched.
-        window._thread_finished()
-        assert window.isVisible()
-        assert not window.close()
-        assert not window.shutdown_blocked
-        dialog.set_operation(("refresh", ()))
-        window._on_conflict_action_finished((conflict, {}), None)
-        assert dialog.cancel_button.isEnabled()
-        dialog.reject()
-        return dialog.result()
-
-    monkeypatch.setattr(SubmissionConflictDialog, "exec", resolve)
-    window._on_conflict(conflict)
-
-    assert not restarted
-    assert not window.isVisible()
-    assert not window.shutdown_blocked
 
 
 def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatch, tmp_path):

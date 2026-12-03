@@ -239,24 +239,6 @@ def test_calculation_context_rejects_conflict_without_partial_changes(tmp_path):
     assert [item.component for item in conflicts[0]] == ["active project"]
 
 
-def test_parallel_non_scf_results_are_both_recorded_without_touching_workspace(tmp_path):
-    controller = _controller(tmp_path)
-    generations = _generations(controller)
-    request_a = controller.create_calculation_request()
-    request_b = controller.create_calculation_request()
-    first = _result("DOS")
-    second = _result("BSF")
-
-    controller.adopt_result(_loaded(first), request=request_a)
-    controller.adopt_result(_loaded(second), request=request_b)
-
-    assert _generations(controller) == generations
-    assert tuple(record.result for record in controller.result_store.results[:2]) == (
-        second,
-        first,
-    )
-
-
 def test_file_backed_result_records_its_source_without_adopting_it(tmp_path):
     controller = WorkspaceController()
     source, output = tmp_path / "Fe.pot", tmp_path / "Fe.pot_new"

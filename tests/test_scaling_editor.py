@@ -17,6 +17,14 @@ def test_scaling_default_and_type_rows_undo_redo(application, task, name):
     assert not dialog.session.is_modified()
     assert control.table.verticalHeaderItem(0).text() == "Global"
     assert control.table.verticalHeaderItem(1).text() == "Type 2"
+    assert control.table.item(1, 0).text() == "0.4"
+    if task == "scf" and name == "SOC":
+        krmt, = dialog.editors_for(("CONTROL", "KRMT"))
+        krmt.control.setCurrentIndex(krmt.control.findData("0"))
+        assert dialog.session.value(krmt.path) == "0"
+        assert dialog.session.value(("MODE", name)) == {"def": .8, 2: .4}
+        dialog.session.undo_stack.undo()
+        assert krmt.control.currentData() is None
     control.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, "bad")
     assert ("MODE", name) in dialog.form.errors
     assert not dialog.calculate_button.isEnabled() and not dialog.session.is_modified()

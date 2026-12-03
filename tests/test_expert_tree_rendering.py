@@ -15,11 +15,6 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_renderer import Exp
 from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import IntegerEditor, KeywordEditor, RealEditor, TextEditor
 
 
-@pytest.fixture
-def application():
-    return QApplication.instance() or QApplication([])
-
-
 def _row(tree, name, column=0):
     return tree.findItems(
         name,

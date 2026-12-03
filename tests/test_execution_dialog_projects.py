@@ -108,8 +108,8 @@ def test_create_project_in_execution_dialog_is_selected_and_persisted(
     again.close()
 
 
-@pytest.mark.parametrize("browse", [True, False])
-def test_project_directory_switch_and_manual_override(application, tmp_path, monkeypatch, browse):
+@pytest.mark.parametrize("browse, assign", [(True, False), (False, True)])
+def test_project_directory_switch_manual_override_and_assignment(application, tmp_path, monkeypatch, browse, assign):
     repository = ProjectRepository(tmp_path / "projects")
     first_directory = tmp_path / "project_work"
     second_directory = tmp_path / "other_work"
@@ -140,6 +140,8 @@ def test_project_directory_switch_and_manual_override(application, tmp_path, mon
     assert dialog.edit_project_button.isEnabled()
     assert dialog.assign_directory_checkbox.isEnabled()
     assert dialog.assign_directory_checkbox.isChecked()
+    dialog.assign_directory_checkbox.click()
+    assert not dialog.assign_directory_checkbox.isChecked()
     dialog.project_selector.setCurrentIndex(0)
     assert dialog.directory_name() == initial
 
@@ -163,8 +165,39 @@ def test_project_directory_switch_and_manual_override(application, tmp_path, mon
         dialog.project_selector.findData(no_directory.id)
     )
     assert dialog.directory_name() == manual
+    assert not dialog.assign_directory_checkbox.isChecked()
     dialog.project_selector.setCurrentIndex(0)
     assert dialog.directory_name() == manual
+    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
+    assert dialog.assign_directory_checkbox.isEnabled()
+    assert not dialog.assign_directory_checkbox.isChecked()
+    dialog.assign_directory_checkbox.click()
+    assert dialog.assign_directory_checkbox.isChecked()
+    dialog.directory_edit.setText(str(second_directory / ".." / second_directory.name))
+    assert dialog.directory_name() == str(second_directory)
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    assert not dialog.assign_directory_checkbox.isChecked()
+    dialog.directory_edit.setText(manual)
+    assert dialog.assign_directory_checkbox.isEnabled()
+    assert dialog.assign_directory_checkbox.isChecked()
+    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(no_directory.id))
+    assert not dialog.assign_directory_checkbox.isChecked()
+    dialog.project_selector.setCurrentIndex(dialog.project_selector.findData(second.id))
+    assert dialog.assign_directory_checkbox.isChecked()
+    dialog.assign_directory_checkbox.setChecked(assign)
+    dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted
+    assert dialog.directory_name() == manual
+    assert repository.project(second.id).directory == (manual if assign else str(second_directory))
+    assert repository.project(no_directory.id).directory is None
+    dialog.close()
+    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=second.id)
+    assert not dialog.assign_directory_checkbox.isEnabled()
+    assert not dialog.assign_directory_checkbox.isChecked()
+    from unittest.mock import patch
+    with patch.object(repository, "save", side_effect=AssertionError("Redundant project save")):
+        dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
 
 
@@ -289,68 +322,6 @@ def test_assign_directory_by_default_for_project_without_one(application, tmp_pa
     dialog.accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     assert repository.project(project.id).directory == directory
-    dialog.close()
-
-
-@pytest.mark.parametrize("assign", [False, True])
-def test_explicit_directory_assignment_choice_survives_project_switches(
-    application, tmp_path, assign
-):
-    repository = ProjectRepository(tmp_path / "projects")
-    without_directory = repository.create("Unset")
-    with_directory = repository.create("Set", directory=tmp_path / "existing")
-    dialog = ProfileSelectionDialog(
-        project_repository=repository,
-        active_project_id=without_directory.id,
-        directory=str(tmp_path / "workspace"),
-    )
-    assert dialog.assign_directory_checkbox.isChecked()
-    dialog.assign_directory_checkbox.click()
-    assert not dialog.assign_directory_checkbox.isChecked()
-    dialog.project_selector.setCurrentIndex(
-        dialog.project_selector.findData(with_directory.id)
-    )
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
-    override = str(tmp_path / "override")
-    dialog.directory_edit.setText(override)
-    dialog._directory_edited(override)
-    assert dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
-    dialog.assign_directory_checkbox.click()
-    assert dialog.assign_directory_checkbox.isChecked()
-    dialog.directory_edit.setText(str(tmp_path / "existing" / ".." / "existing"))
-    assert dialog.directory_name() == str(tmp_path / "existing")
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
-    dialog.directory_edit.setText(override)
-    assert dialog.assign_directory_checkbox.isEnabled()
-    assert dialog.assign_directory_checkbox.isChecked()
-    dialog.project_selector.setCurrentIndex(
-        dialog.project_selector.findData(without_directory.id)
-    )
-    assert not dialog.assign_directory_checkbox.isChecked()
-    dialog.project_selector.setCurrentIndex(
-        dialog.project_selector.findData(with_directory.id)
-    )
-    assert dialog.assign_directory_checkbox.isChecked()
-    dialog.assign_directory_checkbox.setChecked(assign)
-    dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
-    assert dialog.directory_name() == override
-    assert repository.project(with_directory.id).directory == (
-        override if assign else str(tmp_path / "existing")
-    )
-    assert repository.project(without_directory.id).directory is None
-    dialog.close()
-    dialog = ProfileSelectionDialog(project_repository=repository, active_project_id=with_directory.id)
-    assert not dialog.assign_directory_checkbox.isEnabled()
-    assert not dialog.assign_directory_checkbox.isChecked()
-    # Accepting an equivalent directory must not save the project.
-    from unittest.mock import patch
-    with patch.object(repository, "save", side_effect=AssertionError("Redundant project save")):
-        dialog.accept()
-    assert dialog.result() == dialog.DialogCode.Accepted
     dialog.close()
 
 

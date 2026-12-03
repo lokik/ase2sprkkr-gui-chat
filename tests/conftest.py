@@ -101,10 +101,11 @@ def captured_run_windows(monkeypatch):
             calls.append(kwargs)
 
         def show(self):
-            pass
+            self.shown = True
 
         def start(self):
-            pass
+            assert self.shown
+            self.started = True
 
     monkeypatch.setattr(calculation, "SprkkrRunWindow", Window)
     return calls

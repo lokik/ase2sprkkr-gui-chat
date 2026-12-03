@@ -106,30 +106,25 @@ def test_returning_to_initial_value_removes_the_merged_history_command(atoms):
     assert not stack.canUndo()
 
 
-def test_displacement_typing_merges_across_timer_commits_and_shortcuts_restore_all(dialog):
+@pytest.mark.parametrize("boundary", [None, "enter", "focus"])
+def test_displacement_typing_history_respects_visit_boundaries(dialog, boundary):
     spin = dialog.deltas[0]
     focus(dialog, spin)
     type_number(spin, .1)
-    QTest.qWait(420)
-    assert dialog.undo_stack.count() == 1
-    type_number(spin, .25)
-    QTest.qWait(420)
-    assert dialog.undo_stack.count() == 1
-    shortcut(dialog, QKeySequence.StandardKey.Undo)
-    assert not dialog.draft.entries
-    assert spin.value() == 0.
-    QTest.qWait(420)
-    assert not dialog.draft.entries  # No late timer can recreate the edit.
-    shortcut(dialog, QKeySequence.StandardKey.Redo)
-    np.testing.assert_array_equal(dialog.draft.entries[dialog.draft.center].displacement,
-                                  [.25, 0., 0.])
-
-
-@pytest.mark.parametrize("boundary", ["enter", "focus"])
-def test_a_new_visit_to_the_same_number_is_a_new_undo_step(dialog, boundary):
-    spin = dialog.deltas[0]
-    focus(dialog, spin)
-    type_number(spin, .1)
+    if boundary is None:
+        QTest.qWait(420)
+        assert dialog.undo_stack.count() == 1
+        type_number(spin, .25)
+        QTest.qWait(420)
+        assert dialog.undo_stack.count() == 1
+        shortcut(dialog, QKeySequence.StandardKey.Undo)
+        assert not dialog.draft.entries
+        assert spin.value() == 0.
+        QTest.qWait(420)
+        assert not dialog.draft.entries
+        shortcut(dialog, QKeySequence.StandardKey.Redo)
+        np.testing.assert_array_equal(dialog.draft.entries[dialog.draft.center].displacement, [.25, 0., 0.])
+        return
     if boundary == "enter":
         QTest.keyClick(spin, Qt.Key.Key_Return)
         assert dialog.isVisible()  # Enter commits the field, not the dialog.
