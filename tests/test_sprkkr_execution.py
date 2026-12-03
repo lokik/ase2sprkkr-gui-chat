@@ -277,40 +277,37 @@ def test_cancellation_before_or_during_submission_is_handled_once(monkeypatch, t
     assert events == (["close"] if before_registration else ["submit", "cancel", "wait"])
 
 
-@pytest.mark.parametrize("broken_observer", [False, True])
-def test_execution_notifies_authoritative_records_even_if_observer_fails(
-    monkeypatch, tmp_path, broken_observer,
+@pytest.mark.parametrize("failure_point, broken_observer", [
+    ("none", False), ("none", True), ("submit", False), ("wait", False),
+])
+def test_submission_acknowledgement_and_authoritative_notifications(
+    monkeypatch, tmp_path, failure_point, broken_observer,
 ):
-    changes = []
-
     from kkrunner import MemoryRunStore, RunManager, RunState
+
     manager = RunManager(MemoryRunStore())
+    input_path = tmp_path / "Fe_SCF.inp"
+    events, changes = [], []
+    backend_result = object()
 
     class Runner:
-        record = RunRecord.new(directory=tmp_path)
+        record = RunRecord.new(directory=tmp_path, files=FileManifest.from_declarations(input_file=input_path))
         id = record.id
 
         def run(self, *, validate_inputs=None, on_submitted=None):
-            self.submit()
-            if on_submitted is not None:
-                on_submitted(self)
-            return self.wait()
-
-        def submit(self):
+            events.append("submit")
+            if failure_point == "submit":
+                raise RuntimeError("submission rejected")
             self.record = manager.store.save(replace(self.record, state=RunState.RUNNING,
                                                      file_state=RunFileState.WAITING))
-
-        def wait(self):
+            on_submitted(self)
+            events.append("wait")
+            if failure_point == "wait":
+                raise RuntimeError("calculation failed")
             self.record = manager.store._update(
-                self.record, lambda current: replace(
-                    current, state=RunState.FINISHED, file_state=RunFileState.DONE,
-                ),
+                self.record, lambda current: replace(current, state=RunState.FINISHED, file_state=RunFileState.DONE),
             )
-            return object()
-
-    class Calculator:
-        def create_run(self, **_kwargs):
-            return Runner()
+            return backend_result
 
     def observer(record):
         changes.append(record)
@@ -318,17 +315,29 @@ def test_execution_notifies_authoritative_records_even_if_observer_fails(
             raise RuntimeError("observer failure")
 
     execution = SprkkrExecution(
-        _request(tmp_path),
-        _Cancellation(),
+        _request(tmp_path), _Cancellation(),
         persistent_job_changed=observer,
+        submitted=lambda path: events.append(("acknowledged", path)),
     )
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(execution_module, "load_result", lambda *_args, **_kwargs: object())
-
-    assert execution.run() is not None
-
-    assert [record.state for record in changes] == [RunState.RUNNING, RunState.FINISHED]
-    assert all(record.store is manager.store for record in changes)
+    monkeypatch.setattr(execution, "_calculator", lambda: SimpleNamespace(create_run=lambda **kw: Runner()))
+    monkeypatch.setattr(execution_module, "load_result",
+                        lambda *_args, **_kwargs: events.append("loaded") or backend_result)
+    if failure_point == "submit":
+        with pytest.raises(RuntimeError, match="submission rejected"):
+            execution.run()
+        assert events == ["submit"] and not changes
+    else:
+        expected = ["submit", ("acknowledged", str(input_path)), "wait"]
+        if failure_point == "wait":
+            with pytest.raises(RuntimeError, match="calculation failed"):
+                execution.run()
+            assert [record.state for record in changes] == [RunState.RUNNING, RunState.RUNNING]
+        else:
+            assert execution.run() is backend_result
+            expected.append("loaded")
+            assert [record.state for record in changes] == [RunState.RUNNING, RunState.FINISHED]
+        assert events == expected
+        assert all(record.store is manager.store for record in changes)
 
 
 def test_embedded_execution_uses_native_result_interpretation(
@@ -408,59 +417,6 @@ def test_prepare_only_uses_save_input_without_creating_a_runner(monkeypatch, tmp
     assert captured["run_manager"] is manager
     assert captured["input_file"] == "%a_%T.inp"
     assert captured["potential_file"] == "%a.pot"
-
-
-@pytest.mark.parametrize("failure_point", ["none", "submit", "wait"])
-def test_submission_acknowledgement_precedes_completion_and_ignores_rejected_launches(
-    monkeypatch, tmp_path, failure_point,
-):
-    """A confirmed backend submission saves inputs regardless of later outcome."""
-    events = []
-
-    class Runner:
-        record = None
-        files = FileManifest.from_declarations(input_file=tmp_path / "Fe_SCF.inp")
-
-        def run(self, *, validate_inputs=None, on_submitted=None):
-            self.submit()
-            if on_submitted is not None:
-                on_submitted(self)
-            return self.wait()
-
-        def submit(self):
-            events.append("submit")
-            if failure_point == "submit":
-                raise RuntimeError("submission rejected")
-
-        def wait(self):
-            events.append("wait")
-            if failure_point == "wait":
-                raise RuntimeError("calculation failed")
-            return object()
-
-    class Calculator:
-        def create_run(self, **_kwargs):
-            return Runner()
-
-    execution = SprkkrExecution(
-        _request(tmp_path), _Cancellation(),
-        submitted=lambda path: events.append(("acknowledged", path)),
-    )
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-    monkeypatch.setattr(
-        execution_module, "load_result",
-        lambda *_args, **_kwargs: events.append("loaded") or object(),
-    )
-    if failure_point == "none":
-        execution.run()
-        assert events == ["submit", ("acknowledged", str(tmp_path / "Fe_SCF.inp")), "wait", "loaded"]
-    else:
-        with pytest.raises(RuntimeError):
-            execution.run()
-        assert events == (
-            ["submit"] if failure_point == "submit"
-            else ["submit", ("acknowledged", str(tmp_path / "Fe_SCF.inp")), "wait"]
-        )
 
 
 def test_run_monitor_forwards_worker_submit_signal_on_gui_thread(tmp_path):
