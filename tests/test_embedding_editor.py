@@ -319,9 +319,7 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
 ):
     from types import SimpleNamespace
 
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
-
-    from ase2sprkkr_gui.gui.application.historical_state import _restore_state_atoms
+    from ase2sprkkr_gui.gui.application.historical_state import _load_state_version
     from ase2sprkkr_gui.gui.flows import files as file_flows
     from pathlib import Path
 
@@ -349,7 +347,7 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
         )),
     )
 
-    restored = _restore_state_atoms(state)
+    restored = _load_state_version(path, state.potential_version, state)
     assert restored.embedding_host is parent
     assert restored.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
     assert calls == [(path.resolve(), parent)]

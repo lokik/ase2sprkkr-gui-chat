@@ -155,42 +155,9 @@ def test_host_load_rejects_cancel_and_cluster_then_replaces_structure(
     assert history.paths("structure") == (str(host_file.resolve()),)
 
 
-@pytest.mark.parametrize("readable", [True, False])
-def test_load_output_remembers_only_reusable_potential_without_activating_it(
-    tmp_path, monkeypatch, native_output_result, readable,
-):
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-
-    output = tmp_path / "SCF.out"
-    potential = tmp_path / "SCF.pot_new"
-    output.write_text("output")
-    if readable:
-        potential.write_text("potential")
-    loaded = LoadedResult(
-        result=native_output_result(output), potential_path=potential,
-        atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True) if readable else None,
-        potential_error=None if readable else ValueError("invalid potential"),
-        input_parameters=None,
-    )
-    monkeypatch.setattr(file_flows, "load_result_file", lambda *_args, **_kwargs: loaded)
-    warnings, changed = [], []
-    monkeypatch.setattr(file_flows.QMessageBox, "warning",
-                        lambda _parent, _title, message: warnings.append(message))
-    original = Atoms("Cu", cell=(3, 3, 3), pbc=True)
-    controller = WorkspaceController(WorkspaceState(atoms=original))
-    history = RecentFiles(tmp_path / "recent.json")
-    history.changed.connect(lambda: changed.append(True))
-    assert file_flows.load_output(controller, history, output, None)
-    assert history.paths("output") == (str(output.resolve()),)
-    assert history.paths("structure") == ((str(potential.resolve()),) if readable else ())
-    assert history.last_kind == "output" and len(changed) == 1
-    assert len(warnings) == (0 if readable else 1)
-    assert controller.atoms is original and controller.potential_path is None
-
-
-@pytest.mark.parametrize("from_recent", [False, True])
-def test_batch_import_keeps_successes_and_selects_last_adopted_result(
-    tmp_path, monkeypatch, native_output_result, from_recent,
+@pytest.mark.parametrize("mode", ["directory", "recent", "single_good", "single_missing"])
+def test_output_import_keeps_successes_and_selects_last_adopted_result(
+    tmp_path, monkeypatch, native_output_result, mode,
 ):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 
@@ -200,15 +167,16 @@ def test_batch_import_keeps_successes_and_selects_last_adopted_result(
     for path in (*paths, potential, tmp_path / "ignored.log"):
         path.touch()
     history = RecentFiles(tmp_path / "recent.json")
-    if from_recent:
+    if mode == "recent":
         history.remember_many(("output", path) for path in paths)
         history.remember("structure", tmp_path / "previous.cif")
     original = history.read_snapshot()
     parsed, caches, warnings, changed, selections = [], [], [], [], []
     controller = WorkspaceController(WorkspaceState(atoms=Atoms("Cu"), directory=str(tmp_path / "workspace")))
     before = controller.structure_generation, controller.directory_generation
+    original_atoms = controller.atoms
 
-    def load(path, *, cache):
+    def load(path, *, cache=None):
         parsed.append(path)
         caches.append(cache)
         if path == paths[2]:

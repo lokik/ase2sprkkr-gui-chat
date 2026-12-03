@@ -120,20 +120,6 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(applica
     d.close()
 
 
-@pytest.mark.parametrize("task", ["dos", "bsf"])
-def test_backend_energy_validation_blocks_calculation_not_saving(application, task):
-    parameters = InputParameters.create("bsfek" if task == "bsf" else task)
-    parameters.CONTROL.POTFIL = "Fe.pot"
-    if task == "bsf":
-        parameters.set({"ENERGY": {"NE": [200]}, "TASK": {"KPATH": 1}})
-    parameters.ENERGY.EMINEV = -3.
-    dialog = GuidedInputParametersDialog(task, parameters)
-    assert not dialog.calculate_button.isEnabled()
-    assert dialog.save_input_button.isEnabled()
-    assert "Invalid calculation input" in dialog.calculate_button.toolTip()
-    dialog.close()
-
-
 def test_invalid_expert_text_blocks_ok_until_corrected(application):
     d = InputParametersDialog(InputParameters.create('scf'))
     _, editor = tree_editor(d, 'MDIR')

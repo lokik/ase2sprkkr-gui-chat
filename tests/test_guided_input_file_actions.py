@@ -51,6 +51,7 @@ def test_page_navigation_responds_to_mouse_and_keyboard():
 def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
+    native_validate = InputParameters.validate
     monkeypatch.setattr(InputParameters, "validate", lambda self, *args, **kwargs: [])
     _app, dialog = _dialog(
         calculation_unavailable_reason=lambda p: (
@@ -87,6 +88,7 @@ def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_pat
         patch.setattr(InputParameters, "validate", fail)
         with pytest.raises(RuntimeError, match="validation bug"):
             dialog._update_calculation_availability()
+    monkeypatch.setattr(InputParameters, "validate", native_validate)
     history = RecentFiles(tmp_path / "recent.json")
     dialog.recent_files = history
     target = tmp_path / "saved.inp"

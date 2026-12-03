@@ -145,7 +145,12 @@ def test_lightweight_imports_do_not_load_ui_layers(statement, forbidden):
 assert spacegroup_selector.SpaceGroupSelectorDialog is not None
 assert "pyxtal" not in sys.modules
 assert "pyxtal.symmetry" not in sys.modules""",
-    """from ase2sprkkr_gui.gui.application.viewers import viewer_unavailability
+    """import traceback
+def trace_integrate(event, args):
+    if event == "import" and args[0] == "scipy.integrate":
+        traceback.print_stack(file=sys.stderr)
+sys.addaudithook(trace_integrate)
+from ase2sprkkr_gui.gui.application.viewers import viewer_unavailability
 assert "ase.visualize.viewers" not in sys.modules
 assert viewer_unavailability("ase") is None
 assert "ase.visualize.viewers" not in sys.modules
