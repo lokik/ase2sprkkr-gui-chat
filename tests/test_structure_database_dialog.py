@@ -80,7 +80,7 @@ def test_database_prototypes_can_be_created_and_deferred_work_is_owned(_qt_appli
     _qt_application.processEvents()
 
     assert _qt_application.focusWidget() is dialog._lat_vars["a"]
-    dialog.load_prototype(prototype)
+    dialog.load_prototype(next(item for item in prototypes if item is not prototype))
     assert dialog._draw_timer.isActive()
 
     # Deleting the dialog must cancel its pending redraw rather than leaving a
