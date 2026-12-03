@@ -33,7 +33,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ase2sprkkr.potentials.potentials import PeriodicPotential
+from ase2sprkkr import PeriodicPotential
 from ase2sprkkr.sprkkr.embedding import host_atoms
 from ase2sprkkr_gui.ase.embedding import (
     EmbeddingDraft,
