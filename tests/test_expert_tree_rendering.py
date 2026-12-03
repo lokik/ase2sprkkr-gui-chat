@@ -87,79 +87,73 @@ def test_subtree_rebuild_keeps_dependency_registry_deduplicated(application):
     dialog.close()
 
 
-def test_tree_array_append_commits_numpy_backed_array_once(application, monkeypatch):
-    parameters = InputParameters.create("scf")
-    option = parameters.TAU.CLURAD
-    array_type = Array(Real(), min_length=1, max_length=4)
-    install_grammar(monkeypatch, option, array_type)
-    option.set(np.array([1.5, 2.5]))
-    dialog = InputParametersDialog(parameters)
-    item = _option(dialog, ("TAU", "CLURAD"))
-    tree = dialog.tree_editor.tree
-    append_item = item.child(2)
-    assert append_item.data(0, ExpertTreeRole.APPEND)
-    append_editor = tree.itemWidget(append_item, 2)
-    append_editor.setValue(3.5)
-    application.processEvents()
-
-    result = dialog.session.value(("TAU", "CLURAD"))
-    assert isinstance(result, np.ndarray)
-    np.testing.assert_array_equal(result, [1.5, 2.5, 3.5])
-    item = _option(dialog, ("TAU", "CLURAD"))
-    assert item.child(3).data(0, ExpertTreeRole.APPEND)
-    assert dialog.session.undo_stack.count() == 1
-    dialog.close()
-
-
-
-def _install_sequence_array(option, monkeypatch, *, repeated=False):
+@pytest.mark.parametrize("shape", ["array", "sequence", "repeated"])
+def test_array_append_preserves_native_value_and_one_transaction(application, monkeypatch, shape):
+    repeated = shape == "repeated"
+    parameters = InputParameters.create("xas" if repeated else "scf")
+    path = ("MODE", "MDIR") if repeated else ("TAU", "CLURAD") if shape == "array" else ("SCF", "NITER")
+    option = parameters[path[0]][path[1]]
     inner = Array(Real(), min_length=1, max_length=4)
-    sequence_type = Sequence(Integer(), inner, names=("count", "values"))
-    install_grammar(monkeypatch, option, sequence_type)
-    return inner, sequence_type
-
-
-def test_sequence_nested_array_append_updates_rows_and_one_transaction(application, monkeypatch):
-    parameters = InputParameters.create("scf")
-    option = parameters.SCF.NITER
-    inner, sequence_type = _install_sequence_array(option, monkeypatch)
-    option.set(sequence_type.convert([1, np.array([2.0])]))
+    grammar = inner if shape == "array" else Sequence(Integer(), inner, names=("count", "values"))
+    install_grammar(monkeypatch, option, grammar)
+    if shape == "array":
+        option.set(np.array([1.5, 2.5]))
+        expected, added = [1.5, 2.5, 3.5], 3.5
+    else:
+        expected, added = [2., 3.], 3.
+        option.set({"def": grammar.convert([1, np.array([0.])]), 2: grammar.convert([2, np.array([2.])])}
+                   if repeated else grammar.convert([1, np.array([2.])]))
     dialog = InputParametersDialog(parameters)
-    dialog.show()
-    dialog.activateWindow()
-    application.processEvents()
-    path = ("SCF", "NITER")
-    item = _option(dialog, path)
-    array_item = item.child(1)
-    existing_editor = dialog.tree_editor.tree.itemWidget(array_item.child(0), 2)
-    assert isinstance(existing_editor, RealEditor)
-    existing_editor.setValue(4.0)
-    application.processEvents()
-    assert dialog.tree_editor.tree.itemWidget(array_item.child(0), 2) is existing_editor
-    assert dialog.session.value(path).values[0] == 4.0
-    dialog.session.undo_stack.undo()
-    application.processEvents()
-    array_item = _option(dialog, path).child(1)
-    append_editor = dialog.tree_editor.tree.itemWidget(array_item.child(1), 2)
-    append_editor.setFocus(Qt.FocusReason.OtherFocusReason)
-    application.processEvents()
-    focus = QApplication.focusWidget()
-    assert focus is append_editor or append_editor.isAncestorOf(focus)
+    tree = dialog.tree_editor.tree
 
-    append_editor.setValue(3.0)
-    application.processEvents()
-    application.processEvents()
+    def array_row():
+        item = _option(dialog, path)
+        if repeated:
+            item = item.child(2)
+        return item if shape == "array" else item.child(1)
 
-    result = dialog.session.value(path)
-    assert isinstance(result, sequence_type.value_type)
-    assert result.count == 1
-    np.testing.assert_array_equal(result.values, [2.0, 3.0])
-    item = _option(dialog, path)
-    array_item = item.child(1)
-    assert array_item.childCount() == 3
-    new_append_editor = dialog.tree_editor.tree.itemWidget(array_item.child(2), 2)
-    focus = QApplication.focusWidget()
-    assert focus is new_append_editor or new_append_editor.isAncestorOf(focus)
+    if shape == "sequence":
+        dialog.show()
+        dialog.activateWindow()
+        application.processEvents()
+        row = array_row()
+        existing = tree.itemWidget(row.child(0), 2)
+        assert isinstance(existing, RealEditor)
+        existing.setValue(4.)
+        application.processEvents()
+        assert tree.itemWidget(row.child(0), 2) is existing
+        assert dialog.session.value(path).values[0] == 4.
+        dialog.session.undo_stack.undo()
+        application.processEvents()
+
+    index = len(expected) - 1
+    row = array_row()
+    assert row.child(index).data(0, ExpertTreeRole.APPEND)
+    editor = tree.itemWidget(row.child(index), 2)
+    if shape == "sequence":
+        editor.setFocus(Qt.FocusReason.OtherFocusReason)
+        application.processEvents()
+        focus = QApplication.focusWidget()
+        assert focus is editor or editor.isAncestorOf(focus)
+    editor.setValue(added)
+    application.processEvents()
+    application.processEvents()
+    value = dialog.session.value(path)
+    if repeated:
+        value = value[2]
+    if shape != "array":
+        assert isinstance(value, grammar.value_type)
+        assert value.count == (2 if repeated else 1)
+        value = value.values
+    assert isinstance(value, np.ndarray)
+    np.testing.assert_array_equal(value, expected)
+    row = array_row()
+    assert row.childCount() == len(expected) + 1
+    assert row.child(index + 1).data(0, ExpertTreeRole.APPEND)
+    if shape == "sequence":
+        next_editor = tree.itemWidget(row.child(index + 1), 2)
+        focus = QApplication.focusWidget()
+        assert focus is next_editor or next_editor.isAncestorOf(focus)
     assert dialog.session.undo_stack.count() == 1
     dialog.close()
 
@@ -200,35 +194,6 @@ def test_sequence_switches_to_shared_scalar_editors_when_complete(application, m
         assert result.mode == "A"
     tree.itemWidget(item.child(1), 2).setValue(7.25)
     assert dialog.session.value(path).energy == 7.25
-    dialog.close()
-
-
-def test_repeated_sequence_nested_array_append_refreshes_occurrence(application, monkeypatch):
-    parameters = InputParameters.create("xas")
-    option = parameters.MODE.MDIR
-    inner, sequence_type = _install_sequence_array(option, monkeypatch, repeated=True)
-    option.set({
-        "def": sequence_type.convert([1, np.array([0.0])]),
-        2: sequence_type.convert([2, np.array([2.0])]),
-    })
-    dialog = InputParametersDialog(parameters)
-    path = ("MODE", "MDIR")
-    root = _option(dialog, path)
-    occurrence = root.child(2)
-    array_row = occurrence.child(1)
-    append_editor = dialog.tree_editor.tree.itemWidget(array_row.child(1), 2)
-
-    append_editor.setValue(3.0)
-    application.processEvents()
-
-    value = dialog.session.value(path)[2]
-    assert isinstance(value, sequence_type.value_type)
-    np.testing.assert_array_equal(value.values, [2.0, 3.0])
-    root = _option(dialog, path)
-    occurrence = root.child(2)
-    array_row = occurrence.child(1)
-    assert array_row.childCount() == 3
-    assert dialog.session.undo_stack.count() == 1
     dialog.close()
 
 

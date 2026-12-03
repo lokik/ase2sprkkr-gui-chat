@@ -15,12 +15,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QPlainTextEdit, QSpinBox
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.specs import bsf, scf
-from ase2sprkkr_gui.gui.input_parameters.validation import validate_setup
 from gui_test_support import expert_row as tree_editor
-
-
-def backend_task(task):
-    return 'bsfek' if task == 'bsf' else task
 
 
 @pytest.mark.parametrize('path,value', [(('SCF', 'MIX'), .1234567), (('SCF', 'NITER'), 5000)])
@@ -125,34 +120,18 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(applica
     d.close()
 
 
-@pytest.mark.parametrize('task', ['scf', 'dos', 'bsf'])
-def test_guided_validation_rejects_incomplete_relative_bounds(task):
-    p = InputParameters.create(backend_task(task))
-    p.CONTROL.POTFIL = 'Fe.pot'
-    if task == 'bsf':
-        p.set({'ENERGY': {'NE': [200]}, 'TASK': {'KPATH': 1}})
-    p.ENERGY.EMINEV = -3.
-    with pytest.raises(ValueError, match='supplied together'):
-        validate_setup(p)
-
-
-@pytest.mark.parametrize('created,effective,updates', [
-    ('ARPES', 'ARPES', {'THETA': [-20., 20.]}),
-    ('ARPES', 'ARPES', {'NT': 200}),
-    ('SPLEED', 'ARPES', {'THETA': [-20., 20.]}),
-    ('ARPES', 'SPLEED', {'THETA': [-20., 20.]}),
-])
-def test_guided_angular_validation_follows_effective_task(created, effective, updates):
-    p = InputParameters.create(created)
-    p.TASK.TASK = effective
-    assert p.task_definition.name.upper() == effective
-    p.CONTROL.POTFIL = 'Fe.pot'
-    p.SPEC_EL.set(updates)
-    if effective == 'ARPES':
-        with pytest.raises(ValueError, match='consistent angular scan'):
-            validate_setup(p)
-        p.SPEC_EL.set({'THETA': [-20., 20.], 'NT': 200})
-    validate_setup(p)
+@pytest.mark.parametrize("task", ["dos", "bsf"])
+def test_backend_energy_validation_blocks_calculation_not_saving(application, task):
+    parameters = InputParameters.create("bsfek" if task == "bsf" else task)
+    parameters.CONTROL.POTFIL = "Fe.pot"
+    if task == "bsf":
+        parameters.set({"ENERGY": {"NE": [200]}, "TASK": {"KPATH": 1}})
+    parameters.ENERGY.EMINEV = -3.
+    dialog = GuidedInputParametersDialog(task, parameters)
+    assert not dialog.calculate_button.isEnabled()
+    assert dialog.save_input_button.isEnabled()
+    assert "Invalid calculation input" in dialog.calculate_button.toolTip()
+    dialog.close()
 
 
 def test_invalid_expert_text_blocks_ok_until_corrected(application):

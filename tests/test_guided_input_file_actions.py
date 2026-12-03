@@ -7,7 +7,6 @@ from ase import Atoms
 from ase2sprkkr import InputParameters
 from PyQt6.QtWidgets import QApplication
 
-from ase2sprkkr_gui.gui.dialogs import guided_input as gui_input
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.flows import input_parameters as input_flows
 
@@ -52,7 +51,7 @@ def test_page_navigation_responds_to_mouse_and_keyboard():
 def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    monkeypatch.setattr(gui_input, "validate_setup", lambda _params: None)
+    monkeypatch.setattr(InputParameters, "validate", lambda self, *args, **kwargs: [])
     _app, dialog = _dialog(
         calculation_unavailable_reason=lambda p: (
             "This input needs an existing converged potential"
@@ -74,6 +73,20 @@ def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_pat
     assert dialog.session.set_value(("SCF", "NITER"), 314)
     assert dialog.calculate_button.isEnabled()
     assert "Run a calculation" in dialog.calculate_button.toolTip()
+    from ase2sprkkr.common.warnings import DataValidityError, DataValidityWarning
+    with monkeypatch.context() as patch:
+        patch.setattr(InputParameters, "validate", lambda self, *args, **kwargs:
+                      [DataValidityWarning("Advisory"), DataValidityError("Energy window must be corrected")])
+        dialog._update_calculation_availability()
+        assert not dialog.calculate_button.isEnabled()
+        assert "Energy window" in dialog.calculate_button.toolTip()
+        assert "Advisory" not in dialog.calculate_button.toolTip()
+        assert dialog.save_input_button.isEnabled()
+        def fail(*args, **kwargs):
+            raise RuntimeError("validation bug")
+        patch.setattr(InputParameters, "validate", fail)
+        with pytest.raises(RuntimeError, match="validation bug"):
+            dialog._update_calculation_availability()
     history = RecentFiles(tmp_path / "recent.json")
     dialog.recent_files = history
     target = tmp_path / "saved.inp"
@@ -125,20 +138,5 @@ def test_save_input_uses_native_serializer_and_cancel_is_noop(monkeypatch, tmp_p
         )
         assert not input_flows.choose_and_save_input_parameters(parameters, None)
         assert path.read_text() == saved
-
-
-
-def test_calculate_invalid_input_is_disabled_without_disabling_save(monkeypatch):
-    from ase2sprkkr_gui.gui.input_parameters.validation import InputParametersValidationError
-
-    def fail(_parameters):
-        raise InputParametersValidationError("Energy window must be corrected")
-
-    monkeypatch.setattr(gui_input, "validate_setup", fail)
-    _app, dialog = _dialog()
-    assert not dialog.calculate_button.isEnabled()
-    assert "Energy window" in dialog.calculate_button.toolTip()
-    assert dialog.save_input_button.isEnabled()
-    dialog.close()
 
 

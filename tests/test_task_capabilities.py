@@ -36,6 +36,10 @@ def test_guided_registry_integrates_with_backend_definitions():
     definitions = guided_task_definitions()
     assert definitions
     assert len({definition.backend_task for definition in definitions}) == len(definitions)
+    bsf = guided_task_definition("bsf")
+    assert bsf.backend_task == "bsfek" and bsf.backend_tasks == ("bsfek", "bsfkk")
+    for task in bsf.backend_tasks:
+        assert guided_task_definition(task) is bsf and bsf.accepts_backend_task(task.upper())
 
     from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldRole
 
@@ -68,18 +72,6 @@ def test_guided_registry_integrates_with_backend_definitions():
                     ("STRCONST", "RMAX"),
                     ("CONTROL", "FSOHFF"),
                 } <= paths
-
-
-def test_bsf_guided_family_uses_concrete_backend_tasks():
-    definition = guided_task_definition("bsf")
-
-    assert definition.backend_task == "bsfek"
-    assert definition.backend_tasks == ("bsfek", "bsfkk")
-    assert guided_task_definition("bsfek") is definition
-    assert guided_task_definition("bsfkk") is definition
-    assert definition.accepts_backend_task("BSFEK")
-    assert definition.accepts_backend_task("BSFKK")
-
 
 
 def test_guided_workflow_stages_are_presentation_metadata():

@@ -2,7 +2,6 @@
 import pytest
 from ase import Atoms
 from types import SimpleNamespace
-from ase2sprkkr.common.warnings import DataValidityError
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -11,10 +10,6 @@ from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.flows import files as workspace_file_flows
 from ase2sprkkr_gui.gui.flows import input_parameters as input_parameter_flows
 from ase2sprkkr_gui.gui.input_parameters.session import create_input_parameters_session
-from ase2sprkkr_gui.gui.input_parameters.validation import (
-    InputParametersValidationError,
-    validate_setup,
-)
 
 
 def _raise(error):
@@ -137,25 +132,3 @@ def test_workspace_structure_save_does_not_hide_controller_error(
         workspace_file_flows.save_structure(Controller(), object(), None)
     assert messages == []
 
-
-class _ValidationParameters:
-    task_name = "scf"
-
-    def __init__(self, error):
-        self.error = error
-
-    def validate(self, **_kwargs):
-        raise self.error
-
-    def __contains__(self, _name):
-        return False
-
-
-@pytest.mark.parametrize("error, expected", [
-    (DataValidityError("bad value"), InputParametersValidationError),
-    (RuntimeError("validation bug"), RuntimeError),
-])
-def test_validate_setup_distinguishes_user_and_programming_errors(error, expected):
-    with pytest.raises(expected, match=str(error)) as raised:
-        validate_setup(_ValidationParameters(error))
-    assert type(raised.value) is expected
