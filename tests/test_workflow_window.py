@@ -97,7 +97,7 @@ def test_action_columns_classify_embedded_and_restart_workflows():
     assert column(CustomTask()) == "calculate"
 
 
-def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
+def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monkeypatch):
     application = QApplication.instance() or QApplication([])
     _gui, window = _workflow(tmp_path)
     window.show()
@@ -149,6 +149,10 @@ def test_structure_and_calculation_columns_track_workspace_state(tmp_path):
     assert "Edit Structure" not in names(window._actions)
     assert "Visualize Structure" not in names(window._actions)
     assert all("SCF" not in name for name in names(window._structure_actions))
+    calls = []
+    monkeypatch.setattr(workflow_module.visualization_flow, "visualize_structure", lambda *args: calls.append(args))
+    inspector.external_viewer_button.click()
+    assert calls == [(_gui.controller, _gui.settings, window)]
 
     from ase2sprkkr import InputParameters, SPRKKRAtoms
     import numpy as np
@@ -663,22 +667,6 @@ def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatc
     assert not window._start_over_button.isHidden()
     assert window._custom_button.accessibleName() == "Custom Calculation"
     assert window._custom_button.text() == "Custom Calculation"
-    gui.controller.reset()
-    window.close()
-
-
-def test_external_structure_viewer_dispatches_current_structure(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
-    gui, window = _workflow(tmp_path)
-    gui.controller.replace_structure(Atoms("Fe", cell=(3, 3, 3), pbc=True))
-    application.processEvents()
-    calls = []
-    monkeypatch.setattr(
-        workflow_module.visualization_flow, "visualize_structure",
-        lambda *args: calls.append(args),
-    )
-    window._structure_overview.external_viewer_button.click()
-    assert calls == [(gui.controller, gui.settings, window)]
     gui.controller.reset()
     window.close()
 

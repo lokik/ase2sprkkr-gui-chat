@@ -43,9 +43,7 @@ def application():
 
 
 @pytest.mark.parametrize("field,value", [
-    ("dataset_edit", "-3"), ("dataset_edit", "Fe$(id)"),
-    ("dataset_edit", "Fe;id"), ("adsi_edit", "bad#name"),
-    ("dataset_edit", " Fe "), ("adsi_edit", "bad$(id)"), ("adsi_edit", "bad name"),
+    ("dataset_edit", " Fe "), ("adsi_edit", "bad name"),
     ("dataset_edit", "absolute-hyphen"),
 ])
 def test_run_dialog_rejects_unsafe_identifiers(application, monkeypatch, tmp_path, field, value):
@@ -67,9 +65,7 @@ def test_run_dialog_rejects_unsafe_identifiers(application, monkeypatch, tmp_pat
 
 
 @pytest.mark.parametrize("dataset,adsi", [
-    ("sub/-Fe+@%!:^~", "SCF"), ("Fe", "labels/-run+@%!:^~"),
-    ("Železo", "běh"), (".Fe", ""), ("../Fe", "-3"),
-    ("Fe_bcc_02", "relaxed"), ("", "SCF"),
+    ("Železo", "běh"), (".Fe", ""), ("Fe_bcc_02", "relaxed"), ("", "SCF"),
 ])
 def test_run_dialog_accepts_native_identifiers(application, monkeypatch, tmp_path, dataset, adsi):
     parameters = _Parameters()

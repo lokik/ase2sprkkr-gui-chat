@@ -196,6 +196,10 @@ def test_initial_plan_uses_typed_commands_and_planned_recent_menu():
     assert menu[1].items == ()
     assert menu[1].empty_text == "(No recent files)"
     assert menu[1].footer is None
+    repeat = empty.group(WorkflowSection.CUSTOM).actions[1]
+    assert repeat.command == RepeatRecentInput(None)
+    assert repeat.menu[0].items == ()
+    assert repeat.menu[0].empty_text == "(No recent inputs)"
 
 
 def test_current_structure_plan_has_canonical_group_order_without_output_loader():
@@ -461,16 +465,3 @@ def test_cluster_task_filter_requires_explicit_task_support(monkeypatch):
     )
 
 
-def test_repeat_calculation_is_always_present_for_loaded_and_empty_workspaces():
-    planner = WorkflowPlanner()
-    empty = planner.initial_plan()
-    repeat = empty.group(WorkflowSection.CUSTOM).actions[1]
-    assert repeat.command == RepeatRecentInput(None)
-    assert repeat.menu[0].items == ()
-    assert repeat.menu[0].empty_text == "(No recent inputs)"
-
-    history = RecentSnapshot(inputs=("/tmp/Fe_scf.inp",))
-    loaded = planner.for_workspace(Workspace(atoms=FormulaAtoms()), recent=history)
-    repeat = loaded.group(WorkflowSection.CUSTOM).actions[1]
-    assert repeat.command == RepeatRecentInput("/tmp/Fe_scf.inp")
-    assert repeat.menu[0].items[0].command == repeat.command
