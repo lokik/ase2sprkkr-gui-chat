@@ -8,7 +8,8 @@ from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.misc.icons import application_icon
 from ase2sprkkr_gui.gui.misc.resources import icon_path
-from ase2sprkkr_gui.main import GuiApplication
+from kkrunner.projects import ProjectRepository
+from gui_test_support import make_gui
 
 
 def test_gui_application_icon_is_inherited_by_workflow_window(tmp_path):
@@ -17,7 +18,7 @@ def test_gui_application_icon_is_inherited_by_workflow_window(tmp_path):
     previous_name = app.applicationName()
     app.setWindowIcon(QIcon())
     try:
-        gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+        gui = make_gui(tmp_path, project_repository=ProjectRepository(tmp_path / "projects"))
         assert app.applicationName() == "Ase2sprkkr"
         assert not app.windowIcon().isNull()
         window = gui.create_workflow_window()
