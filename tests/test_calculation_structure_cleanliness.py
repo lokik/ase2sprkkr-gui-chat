@@ -17,9 +17,31 @@ def _calculation_result(atoms, potential):
     return LoadedResult(task_result("SCF", produces_potential=True), atoms=atoms, potential_path=potential)
 
 
-def test_failed_submission_does_not_publish_a_new_workspace_revision(tmp_path, monkeypatch):
+def test_file_backed_result_restoration_and_failed_submission_keep_structure_clean(tmp_path, monkeypatch):
     controller = _controller(tmp_path)
     controller.mark_structure_saved(controller.structure_generation)
+    request = controller.create_calculation_request()
+    potential = tmp_path / "Fe.pot"
+    potential.write_text("available potential", encoding="utf-8")
+
+    adoption = controller.adopt_result(
+        _calculation_result(Atoms("Fe"), potential), request=request
+    )
+
+    assert adoption.workspace_updated
+    assert adoption.record is not None
+    assert not controller.has_unsaved_structure
+
+    controller.replace_structure(Atoms("Cu"))
+    assert controller.has_unsaved_structure
+    monkeypatch.setattr(
+        historical_state, "load_potential_version", lambda _version: Atoms("Fe")
+    )
+
+    controller.use_result_state(adoption.record.id)
+
+    assert controller.atoms.get_chemical_symbols() == ["Fe"]
+    assert not controller.has_unsaved_structure
     controller.use_for_new_calculation()
     assert not controller.has_unsaved_structure
     generation = controller.structure_generation
@@ -55,30 +77,3 @@ def test_failed_submission_does_not_publish_a_new_workspace_revision(tmp_path, m
     assert controller.has_unsaved_structure
     controller.use_for_new_calculation()
     assert controller.has_unsaved_structure
-
-
-def test_file_backed_calculation_result_and_restoration_are_not_unsaved_edits(tmp_path, monkeypatch):
-    controller = _controller(tmp_path)
-    controller.mark_structure_saved(controller.structure_generation)
-    request = controller.create_calculation_request()
-    potential = tmp_path / "Fe.pot"
-    potential.write_text("available potential", encoding="utf-8")
-
-    adoption = controller.adopt_result(
-        _calculation_result(Atoms("Fe"), potential), request=request
-    )
-
-    assert adoption.workspace_updated
-    assert adoption.record is not None
-    assert not controller.has_unsaved_structure
-
-    controller.replace_structure(Atoms("Cu"))
-    assert controller.has_unsaved_structure
-    monkeypatch.setattr(
-        historical_state, "load_potential_version", lambda _version: Atoms("Fe")
-    )
-
-    controller.use_result_state(adoption.record.id)
-
-    assert controller.atoms.get_chemical_symbols() == ["Fe"]
-    assert not controller.has_unsaved_structure
