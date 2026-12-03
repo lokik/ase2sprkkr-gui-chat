@@ -53,14 +53,6 @@ def test_existing_filter_combinations_map_to_checkboxes(
     )
 
 
-def test_checkbox_state_converts_to_core_filter():
-    # Disabled regex text is ignored. Quoted alternatives remain distinct.
-    assert selected_output_filter_value(True, True, True, "[") is True
-    assert selected_output_filter_value(False, True, False, "[") == "info"
-    assert selected_output_filter_value(False, False, False, "ERROR") is False
-    assert selected_output_filter_value(False, True, True, "info") == ("info", "(?:info)")
-
-
 def test_regex_combination_preserves_inline_flags():
     all_output, info, matching, regex = output_filter_selection(
         ("(?i)error", "(?m)^warning")
@@ -106,6 +98,8 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     page.output_filter.setText("[")
     with pytest.raises(ValueError, match="Invalid output regular expression"):
         page.changes()
+    page.output_filter.setText("info")
+    assert page.changes() == [(page._config.running.print_output, ("info", "(?:info)"))]
     page.output_filter.setText("WARNING")
     assert page.changes() == [
         (page._config.running.print_output, ("info", "WARNING"))
@@ -136,8 +130,8 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
         (page._config.running.print_output, False)
     ]
     page.print_info.setChecked(True)
+    assert page.changes() == []  # Disabled invalid regex text is ignored.
     page.output_filter.clear()
-    assert page.changes() == []
     page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(True))
     assert page.print_info.isChecked()
     page.print_regex.setChecked(True)

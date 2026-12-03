@@ -100,50 +100,30 @@ def test_structure_edit_is_atomic_copy_on_write(monkeypatch, promoted):
 
 
 @pytest.mark.parametrize("promoted", [False, True])
-def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path, promoted):
-    class UncopyableAtoms(Atoms):
-        def copy(self):  # pragma: no cover - request creation must not copy Atoms
-            raise AssertionError("calculation request must not copy Atoms")
-
+def test_backend_preparation_does_not_block_new_workspace_version(monkeypatch, tmp_path, promoted):
+    preparation_entered = Event()
+    release_preparation = Event()
+    process_entered = Event()
+    release_process = Event()
+    atoms = Atoms("Fe2", positions=((0, 0, 0), (1, 0, 0)))
     if promoted:
-        atoms = SPRKKRAtoms("Fe2", positions=((0, 0, 0), (1, 0, 0)), symmetry=False)
-        atoms.sites[1].site_type = atoms.sites[0].site_type
-        original_site_type = atoms.sites[0].site_type
-    else:
-        atoms = UncopyableAtoms("Fe")
+        atoms = SPRKKRAtoms.promote_ase_atoms(atoms, symmetry=False)
+        atoms.sites[1].site_type = original_site_type = atoms.sites[0].site_type
     parameters = _Parameters(7)
     controller = workspace_controller(tmp_path, parameters=parameters, atoms=atoms)
-
-    request = controller.create_calculation_request()
-    execution = SprkkrExecution(request, _Cancellation())
-    assert execution.request is request
-    assert request.atoms is controller.atoms is atoms
+    with monkeypatch.context() as patch:
+        patch.setattr(atoms, "copy", lambda *a, **k: pytest.fail("Calculation request must not copy atoms"))
+        request = controller.create_calculation_request()
+        execution = SprkkrExecution(request, _Cancellation())
+    assert execution.request is request and request.atoms is controller.atoms is atoms
     if promoted:
         assert atoms.sites[0].site_type is atoms.sites[1].site_type is original_site_type
         assert original_site_type.atoms is atoms
     else:
         assert SPRKKRAtoms.sites_array_name not in atoms.arrays
     parameters.value = 11
-
-    assert request.atoms is atoms
-    assert request.input_parameters is not parameters
-    assert request.input_parameters.value == 7
-    assert parameters.copy_calls == [True]
-    assert request.state_id == controller.state_id
-
-
-def test_backend_preparation_does_not_block_new_workspace_version(
-    monkeypatch, tmp_path
-):
-    preparation_entered = Event()
-    release_preparation = Event()
-    process_entered = Event()
-    release_process = Event()
-    atoms = Atoms("Fe")
-    parameters = _Parameters(1)
-    controller = workspace_controller(tmp_path, parameters=parameters, atoms=atoms)
-    request = controller.create_calculation_request()
-    execution = SprkkrExecution(request, _Cancellation())
+    assert request.input_parameters is not parameters and request.input_parameters.value == 7
+    assert parameters.copy_calls == [True] and request.state_id == controller.state_id
 
     class Runner:
         record = None
