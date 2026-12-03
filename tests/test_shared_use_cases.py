@@ -27,13 +27,12 @@ from gui_test_support import workspace_controller
 
 def test_workspace_calculation_input_completeness_requires_all_inputs():
     controller = WorkspaceController(WorkspaceState())
-    assert not controller.can_calculate()
-    with pytest.raises(CalculationNotReady):
-        controller.create_calculation_request()
-    controller.replace_structure(Atoms("Fe"))
-    assert not controller.can_calculate()
-    with pytest.raises(CalculationNotReady):
-        controller.create_calculation_request()
+    for atoms in (None, Atoms("Fe")):
+        if atoms is not None:
+            controller.replace_structure(atoms)
+        assert not controller.can_calculate()
+        with pytest.raises(CalculationNotReady):
+            controller.create_calculation_request()
 
     controller.replace_input_parameters(_Parameters("scf"))
     assert controller.can_calculate()

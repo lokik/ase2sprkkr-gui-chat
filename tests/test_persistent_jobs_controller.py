@@ -46,7 +46,7 @@ def _job(
     )
 
 
-from gui_test_support import JobSource as _Source, job
+from gui_test_support import JobSource as _Source, job, deferred_thread
 
 
 class _MonitorWindow(QWidget):
@@ -93,6 +93,13 @@ class _LaunchWindow(_MonitorWindow):
 
 def _view() -> PersistentJobsWidget:
     return PersistentJobsWidget(lambda _value, _action: None)
+
+
+def _bound_view(source, **kwargs):
+    controller = PersistentJobsController(source, **kwargs)
+    view = _view()
+    controller.bind_view(view)
+    return controller, view
 
 
 def test_shared_monitor_registry_handles_attachment_and_download_retry(monkeypatch):
@@ -184,6 +191,13 @@ def _completed_record(tmp_path):
                    file_state=RunFileState.POSTPROCESSED, return_code=0)
 
 
+def _completed_result(record):
+    result = TaskResult(None, None, record.execution.directory.local,
+                        output_file=record.files.outputs.stdout.local_path, task_name="SCF")._bind_run_record(record)
+    result.return_code = record.return_code
+    return result
+
+
 def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch, tmp_path):
     record = _completed_record(tmp_path)
     completed = PersistentJob.from_run_record(record)
@@ -229,9 +243,7 @@ def test_launch_owns_lifecycle_and_supplies_result_without_reparsing(monkeypatch
     controller.bind_view(view)
     monkeypatch.setattr(controller_module, "start_future", lambda *a, **k: pytest.fail("redundant parse"))
     source.publish(completed)
-    result = TaskResult(None, None, record.execution.directory.local,
-                        output_file=record.files.outputs.stdout.local_path, task_name="SCF")._bind_run_record(record)
-    result.return_code = record.return_code
+    result = _completed_result(record)
     late = tmp_path / "late.dos"
     value = result.files.add_file("dos", str(late), "dos")
     monkeypatch.setattr(PersistentJob, "from_run_record",
@@ -263,9 +275,7 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, 
     completed = PersistentJob.from_run_record(record)
     job = replace(completed, file_state="failed", file_failure_phase="postprocessing")
     source = _Source((job,))
-    result = TaskResult(None, None, record.execution.directory.local,
-                        output_file=record.files.outputs.stdout.local_path, task_name="SCF")._bind_run_record(record)
-    result.return_code = record.return_code
+    result = _completed_result(record)
     calls = []
 
     def retry(job_id):
@@ -275,9 +285,7 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, 
 
     source.retry_postprocessing = retry
     adopted = []
-    controller = PersistentJobsController(source, result_adopter=lambda *args: adopted.append(args))
-    view = _view()
-    controller.bind_view(view)
+    controller, view = _bound_view(source, result_adopter=lambda *args: adopted.append(args))
     monkeypatch.setattr(controller_module, 'run_modal_task', lambda parent, operation, **kwargs: operation())
     view.show()
     view.tree.setCurrentItem(view.tree.topLevelItem(0).child(0))
@@ -306,9 +314,7 @@ def test_cancel_preserves_history_and_forgetting_unknown_run_requires_confirmati
             listener((job_id,))
 
     source.forget = forget
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
+    controller, view = _bound_view(source)
     monkeypatch.setattr(controller_module, "run_modal_task", lambda _view, fn, **_kwargs: fn())
     from PyQt6.QtWidgets import QMessageBox
     source.cancel = lambda job_id: calls.append(job_id)
@@ -362,9 +368,7 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
     source.forget = lambda job_id, **kwargs: calls.append((job_id, kwargs))
     source.remote_file_review = lambda _id: FileDeletionPlan(host="cluster")
     monkeypatch.setattr(controller_module, "start_future", lambda *_args, **_kwargs: None)
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
+    controller, view = _bound_view(source)
     monkeypatch.setattr(controller_module, "run_modal_task", lambda _view, fn, **_kwargs: fn())
 
     monkeypatch.setattr(DeleteRunRecordDialog, "exec", lambda dialog: dialog.DialogCode.Rejected)
@@ -539,13 +543,6 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
     events = []
     pending = []
 
-    class FakeThread:
-        def __init__(self, *, target, **kwargs):
-            self.target = target
-
-        def start(self):
-            pending.append(self.target)
-
     source.remote_file_review = lambda _id: remote_review
     removed_record = object()
 
@@ -563,10 +560,8 @@ def test_ssh_cleanup_starts_only_after_local_record_removal(monkeypatch, tmp_pat
 
     source.forget = forget
     source.cleanup_remote_files = cleanup
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
-    monkeypatch.setattr(controller_module, "Thread", FakeThread)
+    controller, view = _bound_view(source)
+    monkeypatch.setattr(controller_module, "Thread", deferred_thread(pending.append))
     monkeypatch.setattr(controller_module, "run_modal_task", lambda _view, fn, **kw: fn())
 
     def prompt(dialog):
@@ -654,9 +649,7 @@ def test_completed_job_reuses_open_result_window_and_recreates_closed_window(mon
                              files={}, require_current_file=lambda path: FileVersion.capture(path, digest=False).fingerprint)
     loads = []
     source.load_result = lambda job_id: (loads.append(job_id), result)[1]
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
+    controller, view = _bound_view(source)
     view._show_job(job)
     assert not view.open_result_window_button.isHidden()
 
@@ -740,9 +733,7 @@ def test_one_controller_owns_both_stores_without_session_history_rows(monkeypatc
         current, state=RunState.RUNNING, file_state=RunFileState.WAITING,
     ))
     source.job_changed(updated)
-    controller = PersistentJobsController(source)
-    view = _view()
-    controller.bind_view(view)
+    controller, view = _bound_view(source)
     assert {job.id for job in view.all_jobs} == {same}
 
     first = _LaunchWindow(SimpleNamespace(id=same, record=disk.store.get(same)))

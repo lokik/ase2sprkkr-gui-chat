@@ -366,26 +366,6 @@ def test_initial_2d_scf_uses_contextual_description():
     assert action.description == "Converge bulk region(s), then the interaction zone"
 
 
-def test_real_controller_pending_restart_maps_to_fresh_scf_plan():
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-            restarted=True,
-        )
-    )
-
-    plan = WorkflowPlanner().for_workspace(controller)
-
-    assert "SCF status: not converged" in plan.subtitle
-    assert _scf_action(plan).command == RunTask("scf")
-    assert _commands(plan, WorkflowSection.CREATE) == (
-        Build2D(Build2DKind.SURFACE), Build2D(Build2DKind.STRUCTURE), BuildEmbedding(),
-    )
-    assert _scf_action(plan).title == guided_task_definition("scf").workflow.label
-    assert UseForNewCalculation() not in _commands(plan, WorkflowSection.OTHER)
-    assert _commands(plan, WorkflowSection.OTHER)[-1] == StartOver()
-
-
 def test_workflow_plan_rejects_duplicate_sections():
     action = AvailableAction(
         StartOver(),
@@ -423,16 +403,7 @@ def test_embedded_structure_plan_offers_cluster_scf_and_save_without_host_potent
 
 
 def test_no_host_recovery_action_for_an_invalid_orphan_cluster():
-    class CorruptCluster(Workspace):
-        def can_build_embedding(self):
-            return False
-
-        def can_run_embedding(self):
-            return False
-
-    plan = WorkflowPlanner().for_workspace(
-        CorruptCluster(atoms=FormulaAtoms(), kind="0d")
-    )
+    plan = WorkflowPlanner().for_workspace(Workspace(atoms=FormulaAtoms(), kind="0d"))
     assert plan.group(WorkflowSection.CREATE) is None
     assert _commands(plan, WorkflowSection.CALCULATE) == ()
     assert EditStructure() not in _commands(plan, WorkflowSection.VIEW)

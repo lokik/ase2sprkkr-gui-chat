@@ -199,8 +199,21 @@ def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, mo
     button = dialog.edit_input_button if guided else dialog.edit_input_btn
     stack = dialog.session.undo_stack
     before = dialog.session.working_parameters.to_string(validate=False)
+    target, method = (dialog, "_commit_pending") if guided else (dialog.tree_editor, "commit_pending")
+    calls = []
+    with monkeypatch.context() as patch:
+        patch.setattr(target, method, lambda: calls.append("commit") or False)
+        patch.setattr(InputFileEditor, "exec", lambda *_: pytest.fail("Uncommitted input must not open"))
+        button.click()
+    assert calls == ["commit"]
+    original_commit = getattr(target, method)
+    def commit():
+        calls.append("commit")
+        return original_commit()
+    monkeypatch.setattr(target, method, commit)
 
     def cancel(editor):
+        assert calls == ["commit", "commit"]
         editor.editor.setPlainText("not an input file")
         editor.reject()
         assert editor.parameters is None
@@ -214,6 +227,7 @@ def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, mo
         assert isinstance(scaling(dialog)[0], RealEditor)
 
     def edit(editor):
+        assert calls == ["commit"] * 3
         source = editor.editor.toPlainText().replace("NITER=200", "NITER=135").replace("NKTAB=250", "NKTAB=500")
         if not guided:
             source += '\nMODE SOC=0.7 SOC2=0.4\n'

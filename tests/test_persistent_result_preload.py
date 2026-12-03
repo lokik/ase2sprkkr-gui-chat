@@ -64,19 +64,15 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
     assert [job for job, _ in source.calls] == ["first"]
 
     # Switching away and back while the first read is running must not queue another parse.
-    second = next(
-        view.tree.topLevelItem(i).child(j)
+    items = {
+        child.data(0, int(Qt.ItemDataRole.UserRole)): child
         for i in range(view.tree.topLevelItemCount())
-        for j in range(view.tree.topLevelItem(i).childCount())
-        if view.tree.topLevelItem(i).child(j).data(0, int(Qt.ItemDataRole.UserRole)) == "second"
-    )
+        for group in (view.tree.topLevelItem(i),)
+        for j in range(group.childCount())
+        for child in (group.child(j),)
+    }
+    first, second = items["first"], items["second"]
     view.tree.setCurrentItem(second)
-    first = next(
-        view.tree.topLevelItem(i).child(j)
-        for i in range(view.tree.topLevelItemCount())
-        for j in range(view.tree.topLevelItem(i).childCount())
-        if view.tree.topLevelItem(i).child(j).data(0, int(Qt.ItemDataRole.UserRole)) == "first"
-    )
     view.tree.setCurrentItem(first)
     source.release.set()
     wait_until(lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "first"})
