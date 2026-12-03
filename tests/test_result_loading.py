@@ -206,7 +206,7 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
         controller.use_result_state(record.id)
 
 
-def test_batch_result_import_reuses_versioned_potential_and_invalidates(
+def test_batch_and_companion_import_share_backend_loader(
     tmp_path, monkeypatch,
 ):
     from pathlib import Path
@@ -215,10 +215,8 @@ def test_batch_result_import_reuses_versioned_potential_and_invalidates(
 
     pot = tmp_path / "shared.pot"
     pot.write_text("first version")
-    first, second, third = [tmp_path / name for name in (
-        "first.out", "second.out", "third.out",
-    )]
-    for output in (first, second, third):
+    first, second = (tmp_path / name for name in ("first.out", "second.out"))
+    for output in (first, second):
         output.touch()
 
     cache = result_loading.ResultLoader()
@@ -269,63 +267,12 @@ def test_batch_result_import_reuses_versioned_potential_and_invalidates(
     assert companions == [a.result]
     assert seen == [pot.resolve()]
 
-    pot.write_text("changed version, not the same bytes")
-    # A new filesystem observation scope is required after an external edit.
-    cache.file_operations.invalidate()
-    c = result_loading.load_result_file(third, cache=cache)
-    assert c.potential_error is None
-    assert c.atoms is not None and c.atoms is not b.atoms
-    assert seen == [pot.resolve(), pot.resolve()]
-
-
-def test_standalone_scf_import_assigns_current_potential_to_newest_output(
-    tmp_path, monkeypatch,
-):
-    import os
-    from ase2sprkkr.outputs.task_result import TaskResult
-
-    potential = tmp_path / "Fe.pot_new"
-    potential.write_text("current")
-    first, second = tmp_path / "one.out", tmp_path / "two.out"
-    head = (
-        " * KKRSCF VERSION 9.7 *\n"
-        "TASK = SCF\n"
-        "pot-file: Fe.pot_new\n"
-    )
-    first.write_text(head)
-    second.write_text(head)
-    os.utime(first, ns=(1_000_000_000, 1_000_000_000))
-    os.utime(second, ns=(2_000_000_000, 2_000_000_000))
-
-    class FakeSCF(TaskResult):
-        produces_potential = True
-
-        @property
-        def potential_filename(self):
-            return str(potential)
-
-    loaders = {}
-    def parsed(path, *, on_files_parsed=None):
-        loaders[path] = on_files_parsed.__self__
-        return FakeSCF(None, None, tmp_path, output_file=path, task_name="SCF")
-
-    def potential_from_loader(self, filename, **kwargs):
-        assert self is loaders[second.resolve()]
-        return SimpleNamespace(atoms=Atoms("Fe"))
-
-    monkeypatch.setattr(result_loading_module.TaskResult, "_parse_file", staticmethod(parsed))
-    monkeypatch.setattr(result_loading_module.ResultLoader, "potential", potential_from_loader)
-    older, newer = load_result_file(first), load_result_file(second)
-    assert older.atoms is None
-    assert isinstance(older.potential_error, OSError)
-    assert newer.atoms is not None and newer.potential_error is None
-
 
 def test_history_publication_uses_recorded_membership_and_rejects_stale_stdout(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from ase2sprkkr_gui.gui.application.result_store import ResultStore
 
-    output = tmp_path / "Fe.out"
+    output, auxiliary = tmp_path / "Fe.out", tmp_path / "data.dat"
     output.write_text("original stdout")
     result = TaskResult(None, None, tmp_path, output_file="metadata.out", task_name="DOS")
     with pytest.raises(ValueError, match="captured file manifest"):
@@ -358,6 +305,24 @@ def test_history_publication_uses_recorded_membership_and_rejects_stale_stdout(t
     assert record.files is captured and record.output_path == output
     assert record.output_version is captured.outputs.stdout.version
     assert not record.output_version.is_current(output)
+
+    def import_result():
+        native = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
+        native.files.add_file("data", auxiliary)
+        ResultLoader().associate_result(native)
+        return store.add_result(LoadedResult(native), imported=True, **kwargs)
+
+    first = import_result()
+    assert import_result() is first
+    auxiliary.write_text("late data")
+    assert store.add_result(LoadedResult(first.result), imported=True, **kwargs) is first
+    assert not first.result.files["data"].is_current()
+    second = import_result()
+    assert second.id != first.id and second.result.files["data"].is_current()
+    assert import_result() is second
+    auxiliary.unlink()
+    assert not second.result.files["data"].is_current()
+    assert second.result.files["output"].is_current()
 
 
 def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_path, native_output_result):

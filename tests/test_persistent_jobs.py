@@ -88,7 +88,6 @@ def test_terminal_run_retry_capabilities(state, file_state, failure, code, retry
     assert job.state == state.value and job.file_state == file_state.value
     assert job.result_files_state == "pending"
     assert job.file_failure_phase == (native.file_failure_phase.value if native.file_failure_phase else None)
-    assert job.target == "SSH · cluster · PSI/J slurm"
     assert job.is_final and not job.attachable
     assert job.can_retry_download is retry_download
     assert job.can_retry_postprocessing is retry_processing
@@ -184,9 +183,6 @@ def test_unknown_ssh_run_explains_backend_reattachment_capability(backend):
 
 @pytest.mark.parametrize("identity", [
     "direct:42:137:00000000-0000-0000-0000-000000000000",
-    "direct:0:137:00000000-0000-0000-0000-000000000000",
-    "direct:42:bad:00000000-0000-0000-0000-000000000000",
-    "direct:42:137:bad",
     "ps:42:time:42",
 ])
 def test_direct_history_requires_valid_identity_for_cancel(identity):

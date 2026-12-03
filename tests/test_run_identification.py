@@ -24,14 +24,17 @@ def _Parameters(dataset="original", adsi="SCF"):
 
 
 class _Profiles:
+    def __init__(self, names=()):
+        self._names = list(names)
+
     def names(self):
-        return []
+        return self._names
 
     def resolved_name(self, _name):
         return None
 
-    def describe(self, _name):
-        return "Built-in local profile"
+    def describe(self, name):
+        return f"Profile: {name}" if name is not None else "Built-in local profile"
 
 
 @pytest.mark.parametrize("dataset, adsi, valid", [
@@ -250,17 +253,7 @@ def test_save_files_only_marks_inputs_saved_only_after_success(
 
 @pytest.mark.parametrize("named", [False, True])
 def test_save_only_is_a_special_non_persistent_profile_choice(application, tmp_path, named):
-    class NamedProfiles:
-        def names(self):
-            return ["local", "remote"]
-
-        def resolved_name(self, _name):
-            return None
-
-        def describe(self, name):
-            return f"Profile: {name}"
-
-    store = NamedProfiles() if named else _Profiles()
+    store = _Profiles(("local", "remote") if named else ())
     dialog = ProfileSelectionDialog(directory=str(tmp_path), store=store)
     assert dialog._confirm_button.text() == "Run"
     assert not dialog.save_only_selected()

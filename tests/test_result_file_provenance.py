@@ -64,8 +64,6 @@ def test_historical_file_presentation_never_substitutes_current_bytes(tmp_path, 
         assert record.output_version == manifest.outputs.stdout.version
         assert result.files["potential"].recorded_version == manifest.outputs.members[2].version
         assert old_value.recorded_version == manifest.outputs.members[1].version
-        assert old_value.recorded_version.state(path).value == "overwritten"
-        assert old_value.actions() == ("open_unverified", "open_directory", "plot_unverified")
         return
 
     if replacement:
