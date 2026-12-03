@@ -855,26 +855,18 @@ def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeyp
     assert window.show_calls == 0
     assert set(controller.monitor_windows()) == {launch, window}
 
-    controller.open_monitor_window(interrupted.id)
+    controller.restore_window(interrupted.id, None)
     assert len(created) == 1
-    assert window.show_calls == 1
-    assert window.start_calls == 1
+    assert window.show_calls == 1 and window.start_calls == 1
 
-
-def test_restoring_windows_does_not_retry_terminal_download(monkeypatch):
-    failed = _job("failed-download", state="failed")
-    running = _job("running")
-    ready = _job("ready", state="finished", file_state="ready")
-    source = _Source((failed, running, ready))
-    controller = PersistentJobsController(source)
     calls = []
-    monkeypatch.setattr(controller, "retry_download", lambda job_id: calls.append(("retry", job_id)))
+    monkeypatch.setattr(controller, "retry_download", lambda job_id: pytest.fail("Unexpected download retry"))
     monkeypatch.setattr(controller, "open_result_window", lambda job_id, parent: calls.append(("result", job_id)))
-    monkeypatch.setattr(controller, "open_monitor_window", lambda job_id: calls.append(("monitor", job_id)))
-
     monkeypatch.setattr(controller, "_retry_postprocessing_requested",
                         lambda parent, job_id: calls.append(("process", job_id)) or True)
     controller.restore_window(failed.id, None)
     controller.restore_window(running.id, None)
     controller.restore_window(ready.id, None)
-    assert calls == [("monitor", running.id), ("process", ready.id), ("result", ready.id)]
+    assert [job_id for job_id, _ in created] == [interrupted.id, running.id]
+    assert created[-1][1].start_calls == created[-1][1].show_calls == 1
+    assert calls == [("process", ready.id), ("result", ready.id)]
