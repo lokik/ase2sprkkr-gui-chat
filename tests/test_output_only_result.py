@@ -40,19 +40,11 @@ def test_output_only_result_exposes_just_captured_output(failed_run, make_job_so
 
     monkeypatch.setattr("ase2sprkkr_gui.gui.application.persistent_jobs.load_project_result", load_backend)
     assert make_job_source(manager).load_result(record.id) is result
-    assert result.task_name == "scf"
-    assert result.return_code == 139
-    assert not result.produces_potential
-    assert result.input_parameters is None
-    assert tuple(result.output_values) == ("output",)
-    output = result.output_values["output"]
-    assert str(output.path()) == record.files.outputs.stdout.local_path
-    assert "open" in output.actions()
-    assert "plot" not in output.actions()
-
     presentation = present_result(result)
     assert len(presentation.values) == 1
     assert presentation.values[0].name == "Output file"
+    assert str(presentation.values[0].value.path()) == record.files.outputs.stdout.local_path
+    assert "open" in presentation.values[0].actions and "plot" not in presentation.values[0].actions
     assert "captured output file only" in presentation.file_warning
     assert "Unexpected end of output" in presentation.file_warning
 

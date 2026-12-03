@@ -103,6 +103,9 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
     before = p.to_string(validate=False)
     d = InputParametersDialog(p) if expert else GuidedInputParametersDialog('scf', p)
     if expert:
+        energy = tree_editor(d, 'EMIN / EMINEV')[1]
+        assert not energy.relative.isEnabled() and not energy.relative.isChecked()
+        assert 'absolute' in energy.relative.toolTip()
         item, control = tree_editor(d, 'MIX')
         d.tree_editor.tree.scrollToItem(item)
         current = d.parameters
@@ -138,15 +141,6 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(app, ex
         assert p.to_string(validate=False) == before
         d.reject()
         assert p.to_string(validate=False) == before
-    d.close()
-
-
-def test_expert_scf_cannot_select_unsupported_relative_bound(app):
-    d = InputParametersDialog(InputParameters.create('scf'))
-    editor = tree_editor(d, 'EMIN / EMINEV')[1]
-    assert not editor.relative.isEnabled()
-    assert not editor.relative.isChecked()
-    assert 'absolute' in editor.relative.toolTip()
     d.close()
 
 

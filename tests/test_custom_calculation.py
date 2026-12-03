@@ -103,24 +103,27 @@ def test_custom_calculation_rejects_unsupported_free_cluster():
     assert "free clusters without a host" in error
 
 
-def test_task_chooser_filters_sorts_and_keeps_unsupported_selectable(monkeypatch):
-    _app()
+@pytest.mark.parametrize("has_structure", [False, True])
+def test_task_chooser_filters_sorts_and_keeps_unsupported_selectable(monkeypatch, has_structure):
     monkeypatch.setattr(task_chooser, "task_choices", lambda _atoms: _rows())
-    chooser = TaskChooserDialog(object())
+    chooser = TaskChooserDialog(object() if has_structure else None)
     assert [chooser.table.horizontalHeaderItem(i).text()
             for i in range(chooser.table.columnCount())] == [
-        "", "Name", "Possible", "Preferred", "Supported", "Experimental", "Info"
+        "", "Name", *(["Possible"] if has_structure else []),
+        "Preferred", "Supported", "Experimental", "Info",
     ]
-    assert _names(chooser.table) == ["A", "Z", "B", "C"]
-
+    assert (chooser.applicability_filter is not None) == has_structure
+    assert _names(chooser.table) == (["A", "Z", "B", "C"] if has_structure else ["A", "C", "B", "Z"])
     experimental_col = chooser._fields.index("experimental")
     chooser._sort_by_column(experimental_col)
     assert chooser._descending is True
-    assert _names(chooser.table) == ["A", "C", "Z", "B"]
+    assert _names(chooser.table) == (["A", "C", "Z", "B"] if has_structure else ["A", "C", "B", "Z"])
     chooser._sort_by_column(experimental_col)
     assert chooser._descending is False
-    assert _names(chooser.table) == ["Z", "B", "A", "C"]
-
+    assert _names(chooser.table) == (["Z", "B", "A", "C"] if has_structure else ["B", "Z", "A", "C"])
+    if not has_structure:
+        chooser.reject()
+        return
     chooser._sort_by_column(chooser._fields.index("name"))
     assert _names(chooser.table) == ["A", "B", "C", "Z"]
     chooser._sort_by_column(chooser._fields.index("name"))
@@ -130,35 +133,11 @@ def test_task_chooser_filters_sorts_and_keeps_unsupported_selectable(monkeypatch
     chooser.search.clear()
     chooser.applicability_filter.setCurrentText("No")
     assert _names(chooser.table) == ["B"]
-
     messages = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: (
-        messages.append(True) or QMessageBox.StandardButton.Yes
-    ))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: messages.append(True) or QMessageBox.StandardButton.Yes)
     chooser._accept_selection()
     assert chooser.result() == QDialog.DialogCode.Accepted
-    assert chooser.selected_task == "B"
-    assert messages
-
-
-def test_task_chooser_without_structure_has_no_applicability_column(monkeypatch):
-    _app()
-    monkeypatch.setattr(task_chooser, "task_choices", lambda _atoms: _rows())
-    chooser = TaskChooserDialog(None)
-    assert [chooser.table.horizontalHeaderItem(i).text()
-            for i in range(chooser.table.columnCount())] == [
-        "", "Name", "Preferred", "Supported", "Experimental", "Info"
-    ]
-    assert chooser.applicability_filter is None
-    assert _names(chooser.table) == ["A", "C", "B", "Z"]
-    experimental_col = chooser._fields.index("experimental")
-    chooser._sort_by_column(experimental_col)
-    assert chooser._descending is True
-    assert _names(chooser.table) == ["A", "C", "B", "Z"]
-    chooser._sort_by_column(experimental_col)
-    assert chooser._descending is False
-    assert _names(chooser.table) == ["B", "Z", "A", "C"]
-    chooser.reject()
+    assert chooser.selected_task == "B" and messages
 
 
 def test_custom_input_is_available_without_structure_and_does_not_publish_ipd(

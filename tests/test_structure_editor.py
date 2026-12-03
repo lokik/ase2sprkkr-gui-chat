@@ -253,6 +253,14 @@ def test_embedded_host_preview_tracks_lattice_and_preserves_undo(monkeypatch):
     dialog.tabs.setCurrentWidget(dialog._embedded_page)
     assert widget.draft.geometry_host is initial_host
     assert not dialog._has_unapplied_changes()
+
+    dialog._require_draft().sites[0].occupancies[0].symbol = "Ni"
+    dialog.tabs.setCurrentWidget(dialog._sites_page)
+    dialog.tabs.setCurrentWidget(dialog._embedded_page)
+    assert widget.draft.geometry_host is not initial_host
+    site = next(s for s in widget._site_rows if s.original_site == 0)
+    assert "Ni" in widget.sites.item(widget._site_rows.index(site), 1).text()
+    assert initial_host[0].symbol == "Fe"
     editor_module.QDialog.reject(dialog)
 
 
@@ -303,21 +311,6 @@ def test_embedded_live_edits_and_host_geometry_are_composed_at_final_apply():
     np.testing.assert_allclose(cluster.positions, original_positions)
     np.testing.assert_array_equal(cluster.embedding_host.cell, original_host_cell)
     dialog.close()
-
-
-def test_embedded_preview_uses_uncommitted_host_occupations():
-    cluster = _cluster()
-    dialog = _dialog(cluster)
-    widget = dialog._embedded_editor
-    host = widget.draft.host
-    first = dialog._require_draft().sites[0]
-    first.occupancies[0].symbol = "Ni"
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    assert widget.draft.geometry_host is not host
-    site = next(s for s in widget._site_rows if s.original_site == 0)
-    assert "Ni" in widget.sites.item(widget._site_rows.index(site), 1).text()
-    assert host[0].symbol == "Fe"
-    editor_module.QDialog.reject(dialog)
 
 
 @pytest.mark.parametrize("window_close", [False, True])

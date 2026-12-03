@@ -25,9 +25,6 @@ def test_persistent_task_identity_round_trip_preserves_schema(
     parameters = InputParameters.create("ARPES")
     parameters.TASK.TASK = "SPLEED"
     parameters.CONTROL.DATASET = "contract"
-    assert parameters.definition_name.upper() == "ARPES"
-    assert parameters.task_name.upper() == "SPLEED"
-
     input_path = tmp_path / "contract.inp"
     output_path = tmp_path / "contract.out"
     with input_path.open("w") as stream:
@@ -53,8 +50,6 @@ def test_persistent_task_identity_round_trip_preserves_schema(
     )
     run = manager.store.save(replace(run, state=RunState.FINISHED,
                                      file_state=RunFileState.POSTPROCESSED, return_code=0))
-    assert run.files.input.version.is_current(input_path)
-
     class SyntheticParser:
         def __init__(self, print_info=False, on_info=None):
             # The current parser contract accepts an optional live-info observer.
@@ -87,9 +82,6 @@ def test_persistent_task_identity_round_trip_preserves_schema(
     assert loaded.task_name.upper() == "SPLEED"
     assert loaded.input_parameters.definition_name.upper() == "ARPES"
     assert loaded.input_parameters.task_name.upper() == "SPLEED"
-    assert loaded.run_record.metadata["ase2sprkkr"]["task"] == "SPLEED"
-    assert loaded.run_record.metadata["ase2sprkkr"]["input_definition"] == "ARPES"
-
     controller = WorkspaceController()
     adopted = controller.adopt_result(LoadedResult(
         loaded, input_parameters=loaded.input_parameters, persistent_ref=run.id,

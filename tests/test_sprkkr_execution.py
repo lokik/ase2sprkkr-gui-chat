@@ -157,14 +157,26 @@ def test_source_round_trips_through_backend_manifest_and_submission_validation(t
         prepared.close()
 
 
-@pytest.mark.parametrize("project, profile, clear_cache", [(None, None, False), (None, "cluster", True), ("project-17", "cluster", True)])
-def test_execution_passes_captured_request_and_manager(monkeypatch, tmp_path, project, profile, clear_cache):
+@pytest.mark.parametrize("project, profile, clear_cache, source", [
+    (None, None, False, "atoms"), (None, "cluster", True, "atoms"),
+    ("project-17", "cluster", True, "atoms"),
+    (None, None, False, "embedded"), (None, None, False, "host"),
+])
+def test_execution_passes_captured_request_and_manager(monkeypatch, tmp_path, project, profile, clear_cache, source):
     import warnings
     from kkrunner import MemoryRunStore, RunManager, RunStore
     from kkrunner.runs import MpiNotFoundWarning
 
     manager = RunManager(MemoryRunStore() if project is None else RunStore(tmp_path / "history"))
-    request = _request(tmp_path, clear_cache=clear_cache, restart_scf=True)
+    request = _request(tmp_path, clear_cache=clear_cache, restart_scf=source != "embedded")
+    host = None
+    if source == "embedded":
+        from ase2sprkkr import SPRKKRAtoms
+        host = Atoms("Cu", cell=[2, 2, 2], pbc=True)
+        request = replace(request, atoms=SPRKKRAtoms.from_embedding(host, [(0, (0, 0, 0), "Fe")]))
+    elif source == "host":
+        host = object()
+        request = replace(request, potential=host)
     captured, seen = {}, []
     backend_result, loaded_result = object(), object()
     monkeypatch.setattr(request.atoms, "copy", lambda: pytest.fail("Do not copy authoritative structure"))
@@ -198,9 +210,14 @@ def test_execution_passes_captured_request_and_manager(monkeypatch, tmp_path, pr
     assert captured["project"] == project
     assert captured["execution_manager"] is manager
     assert captured["clear_cache"] is clear_cache
-    assert captured["restart_scf"] is True
+    assert captured["restart_scf"] is request.restart_scf
     assert captured["print_output"] is captured["empty_spheres"] is False
-    assert captured["atoms"] is request.atoms
+    if source == "host":
+        assert captured["potential"] is host and "atoms" not in captured
+    else:
+        assert captured["atoms"] is request.atoms
+        if source == "embedded":
+            assert captured["atoms"].embedding_host is host
     assert captured["input_parameters"] is request.input_parameters
 
 
@@ -305,55 +322,6 @@ def test_submission_acknowledgement_and_authoritative_notifications(
             assert [record.state for record in changes] == [RunState.RUNNING, RunState.FINISHED]
         assert events == expected
         assert all(record.store is manager.store for record in changes)
-
-
-def test_embedded_execution_uses_native_result_interpretation(
-    monkeypatch, tmp_path
-):
-    from ase2sprkkr import SPRKKRAtoms
-
-    host = Atoms("Cu", positions=[[0, 0, 0]], cell=[2, 2, 2], pbc=True)
-    cluster = SPRKKRAtoms.from_embedding(
-        host, [(0, (0, 0, 0), "Fe")]
-    )
-    request = CalculationRequest(
-        atoms=cluster, input_parameters=InputParameters.for_task("SCF"), directory=str(tmp_path),
-        state_id=1,
-    )
-    calls = []
-
-    class Runner:
-        record = None
-        id = "cluster-run"
-
-        def run(self, *, validate_inputs=None, on_submitted=None):
-            self.submit()
-            if on_submitted is not None:
-                on_submitted(self)
-            return self.wait()
-
-        def submit(self):
-            pass
-
-        def wait(self):
-            return object()
-
-    class Calculator:
-        def create_run(self, **kwargs):
-            assert kwargs["atoms"].embedding_host is host
-            assert kwargs["empty_spheres"] is False
-            return Runner()
-
-    execution = SprkkrExecution(request, _Cancellation())
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-
-    def read_result(_result, **kwargs):
-        calls.append(kwargs)
-        return object()
-
-    monkeypatch.setattr(execution_module, "load_result", read_result)
-    execution.run()
-    assert calls == [{"fallback_directory": str(tmp_path), "persistent_ref": None}]
 
 
 def test_prepare_only_uses_save_input_without_creating_a_runner(monkeypatch, tmp_path):

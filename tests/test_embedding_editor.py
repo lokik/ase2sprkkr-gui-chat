@@ -139,87 +139,40 @@ def test_flow_acceptance_creates_cluster_with_native_host(
     assert controller.structure_generation == revision
 
 
-def test_uncomputed_embedded_structure_saves_cluster_and_generated_host(monkeypatch, tmp_path):
+@pytest.mark.parametrize("native_host", [False, True])
+def test_embedded_structure_saves_cluster_and_host(monkeypatch, tmp_path, native_host):
+    from ase2sprkkr import Potential
     from ase2sprkkr_gui.gui.flows import files as file_flows
+    from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
-    draft = EmbeddingDraft(host())
+    parent = Potential.from_atoms(host()) if native_host else host()
+    draft = EmbeddingDraft(parent)
     draft.include([draft.center])
     cluster = draft.to_atoms()
     controller = WorkspaceController(WorkspaceState(atoms=cluster))
     path = tmp_path / "cluster.clu"
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getSaveFileName",
-        lambda *_args: (str(path), "SPR-KKR cluster potential (*.clu *.pot)"),
-    )
-
-    class Recent:
-        def remember(self, kind, location):
-            assert kind == "structure"
-            assert location == path
-
-    assert file_flows.save_structure(controller, Recent(), None)
-    assert path.is_file()
-    assert (tmp_path / "cluster.host.pot").is_file()
-    assert controller.atoms is cluster
-    assert cluster.embedding_host is draft.host
-    assert not controller.has_unsaved_structure
-
-    cluster.info.pop("sprkkr_embedding_host")
-    messages = []
-    monkeypatch.setattr(file_flows.QMessageBox, "warning", lambda *args: messages.append(args))
+    host_path = tmp_path / "cluster.host.pot"
+    recent = RecentFiles(tmp_path / "recent.json")
     monkeypatch.setattr(file_flows.QFileDialog, "getSaveFileName",
-                        lambda *args: pytest.fail("No save dialog for missing host"))
-    monkeypatch.setattr(file_flows, "ase_write",
-                        lambda *args, **kwargs: pytest.fail("Embedding metadata was lost"))
-    assert not file_flows.save_structure(controller, None, None)
-    assert messages and "Host of embedded structure is missing" in messages[0][2]
-    assert not hasattr(file_flows, "save_orphan_cluster")
-
-
-
-def test_native_structure_save_uses_cluster_potential_writer(monkeypatch, tmp_path):
-    from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
-    from ase2sprkkr.sprkkr.sprkkr_atoms import SPRKKRAtoms
-
-    from ase2sprkkr_gui.gui.flows import files as file_flows
-
-    from ase2sprkkr import PeriodicPotential, Potential
-    host_potential = Potential.from_atoms(host())
-    monkeypatch.setattr(
-        PeriodicPotential, "save_to_file",
-        lambda _self, filename: filename.write_text("HOST POT", encoding="utf-8"),
-    )
-    cluster = SPRKKRAtoms.from_embedding(
-        host_potential, [(0, (0, 0, 0), "Fe")]
-    )
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    output = tmp_path / "cluster.clu"
-    monkeypatch.setattr(
-        file_flows.QFileDialog, "getSaveFileName",
-        lambda *args: (str(output), "SPR-KKR cluster potential (*.clu *.pot)"),
-    )
-
-    class Writer:
-        def save_to_file(self, filename):
-            assert filename.name == output.name
-            filename.write_text("CLUPOT", encoding="utf-8")
-
-    def make_writer(atoms):
-        assert atoms is cluster
-        assert atoms.embedding_host is host_potential
-        return Writer()
-
-    monkeypatch.setattr(ClusterPotential, "from_atoms", staticmethod(make_writer))
-
-    class Recent:
-        def remember(self, kind, path):
-            assert kind == "structure"
-            assert path == output
-
-    assert file_flows.save_structure(controller, Recent(), None) is True
-    assert output.read_text() == "CLUPOT"
-    assert (tmp_path / "cluster.host.pot").read_text() == "HOST POT"
+                        lambda *_: (str(path), "SPR-KKR cluster potential (*.clu *.pot)"))
+    assert file_flows.save_structure(controller, recent, None)
+    assert Potential.is_cluster_file(path)
+    assert host_path.is_file() and not Potential.is_cluster_file(host_path)
+    assert recent.paths("structure") == (str(path),)
+    assert controller.atoms is cluster and cluster.embedding_host is parent
     assert not controller.has_unsaved_structure
+
+    if not native_host:
+        cluster.info.pop("sprkkr_embedding_host")
+        messages = []
+        monkeypatch.setattr(file_flows.QMessageBox, "warning", lambda *args: messages.append(args))
+        monkeypatch.setattr(file_flows.QFileDialog, "getSaveFileName",
+                            lambda *args: pytest.fail("No save dialog for missing host"))
+        monkeypatch.setattr(file_flows, "ase_write",
+                            lambda *args, **kwargs: pytest.fail("Embedding metadata was lost"))
+        assert not file_flows.save_structure(controller, None, None)
+        assert messages and "Host of embedded structure is missing" in messages[0][2]
+        assert not hasattr(file_flows, "save_orphan_cluster")
 
 
 @pytest.mark.parametrize("completion", ["reset", "attach", "create"])
@@ -234,8 +187,9 @@ def test_hostless_clupot_can_be_completed_or_discarded(monkeypatch, tmp_path, na
     from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
 
     host_path, path = native_embedded_potentials
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
+    from ase2sprkkr_gui.main import GuiApplication
+    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    controller, recent = gui.controller, gui.recent_files
     monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *_args: None)
     monkeypatch.setattr(file_flows.QFileDialog, "getOpenFileName", lambda *_args: ("", ""))
     assert file_flows.load_structure(controller, recent, path, None)
@@ -257,6 +211,10 @@ def test_hostless_clupot_can_be_completed_or_discarded(monkeypatch, tmp_path, na
     assert controller.atoms is None and not controller.has_unsaved_structure
 
     if completion == "reset":
+        with monkeypatch.context() as patch:
+            patch.setattr(file_flows.QMessageBox, "question",
+                          lambda *_a: pytest.fail("Read-only CLUPOT must not be saved on exit"))
+            assert gui.request_exit()
         controller.reset()
         assert controller.atoms is None
     elif completion == "attach":
@@ -276,21 +234,6 @@ def test_hostless_clupot_can_be_completed_or_discarded(monkeypatch, tmp_path, na
         assert controller.atoms.embedding_host is host_pot
     assert controller.unresolved_cluster is None
     assert controller.unresolved_cluster_path is None
-
-
-def test_read_only_clupot_does_not_prompt_to_save_on_quit(monkeypatch, tmp_path, native_embedded_potentials):
-    from ase2sprkkr_gui.gui.flows import files as file_flows
-    from ase2sprkkr_gui.main import GuiApplication
-    from PyQt6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    gui = GuiApplication(recent_files_path=tmp_path / "recents.json")
-    _, path = native_embedded_potentials
-    monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *_a: None)
-    monkeypatch.setattr(file_flows.QMessageBox, "question",
-                        lambda *_a: pytest.fail("Read-only CLUPOT must not be saved on exit"))
-    assert file_flows.load_structure(gui.controller, gui.recent_files, path, None)
-    assert gui.request_exit()
 
 
 @pytest.mark.parametrize("explicit", [False, True])
