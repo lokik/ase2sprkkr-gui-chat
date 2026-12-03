@@ -200,7 +200,18 @@ def test_output_import_keeps_successes_and_selects_last_adopted_result(
                         lambda _parent, _title, detail: warnings.append(detail))
     history.changed.connect(lambda: changed.append(True))
     controller.resultViewChanged.connect(selections.append)
-    if from_recent:
+    if mode.startswith("single"):
+        good = mode == "single_good"
+        path = paths[0 if good else 1]
+        assert file_flows.load_output(controller, history, path, None)
+        assert history.paths("output") == (str(path),)
+        assert history.paths("structure") == ((str(potential),) if good else ())
+        assert history.last_kind == "output" and len(changed) == 1
+        assert len(warnings) == (0 if good else 1)
+        assert controller.atoms is original_atoms and controller.potential_path is None
+        assert (controller.structure_generation, controller.directory_generation) == before
+        return
+    if mode == "recent":
         imported = file_flows.load_all_recent_outputs(controller, history, None)
         assert history.paths("output") == original.output
         assert history.last_kind == original.last_kind
