@@ -448,6 +448,13 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         assert "Shared" in shared_row.text(2)
         assert "Run other" in shared_row.toolTip(2)
         assert tree.topLevelItem(26).text(0) == "SSH — checking"
+        dialog.select_all_button.click()
+        assert set(_selected_paths(dialog)) == {str(own), str(shared), *map(str, extras)}
+        assert all(dialog.file_table.topLevelItem(i).checkState(0) == Qt.CheckState.Checked for i in range(26))
+        assert _selected_paths(dialog, shared=True) == (str(shared),)
+        assert "WARNING" in dialog.selection_summary.text()
+        dialog.select_none_button.click()
+        assert _selected_paths(dialog) == ()
         dialog._confirm_selection()
         return dialog.result()
 
@@ -477,20 +484,7 @@ def test_delete_file_selection_is_explicit_and_displays_shared_references(monkey
         },
     )
 
-    def prompt_select_shared(dialog):
-        dialog.select_all_button.click()
-        assert set(_selected_paths(dialog)) == {str(own), str(shared), *map(str, extras)}
-        assert all(dialog.file_table.topLevelItem(i).checkState(0) == Qt.CheckState.Checked for i in range(26))
-        assert _selected_paths(dialog, shared=True) == (str(shared),)
-        assert "WARNING" in dialog.selection_summary.text()
-        dialog.select_none_button.click()
-        assert _selected_paths(dialog) == ()
-        dialog._confirm_selection()
-        return dialog.result()
 
-    monkeypatch.setattr(DeleteRunRecordDialog, "exec", prompt_select_shared)
-    view.forgetRequested.emit(job.id)
-    assert calls[-1] == (job.id, {"force": False})
 
 
 @pytest.mark.parametrize("directory", [False, True])

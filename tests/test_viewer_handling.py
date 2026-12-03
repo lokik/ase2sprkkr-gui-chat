@@ -94,12 +94,6 @@ def test_visualize_missing_executable_offers_ase_fallback(monkeypatch):
         lambda atoms: calls.append((atoms, "ase")),
     )
     messages = []
-    monkeypatch.setattr(
-        visualization.QMessageBox, "warning",
-        lambda _parent, title, message, *_args: (
-            messages.append((title, message)) or QMessageBox.StandardButton.Yes
-        ),
-    )
     parent = QWidget()
     controller = _controller()
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.No)
@@ -115,6 +109,18 @@ def test_visualize_missing_executable_offers_ase_fallback(monkeypatch):
     assert "vmd" in messages[0][1]
     assert "Settings" in messages[0][1]
     assert "PATH" in messages[0][1]
+
+    monkeypatch.setattr(visualization, "viewer_unavailability", lambda name: None)
+
+    def fake_view(atoms, *, viewer):
+        calls.append((atoms, viewer))
+        raise OSError("Cannot launch requested viewer")
+
+    monkeypatch.setattr("ase.visualize.view", fake_view)
+    assert visualization.visualize_structure(controller, settings, parent)
+    assert [viewer for _, viewer in calls] == ["ase", "vmd", "ase"]
+    assert "OSError: Cannot launch requested viewer" in messages[-1][1]
+
     def fail(_atoms):
         raise RuntimeError("Cannot open display")
     monkeypatch.setattr(visualization, "launch_ase_gui", fail)
@@ -126,33 +132,5 @@ def test_visualize_missing_executable_offers_ase_fallback(monkeypatch):
     assert not visualization.visualize_structure(controller, settings, parent)
     assert len(critical) == 2 and "Cannot open display" in critical[1]
     parent.close()
-
-
-def test_visualize_launch_exception_is_visible_and_can_fallback(monkeypatch):
-    settings = ApplicationSettings()
-    settings.viewer = "vmd"
-    monkeypatch.setattr(visualization, "viewer_unavailability", lambda name: None)
-    opened = []
-
-    def fake_view(atoms, *, viewer):
-        opened.append(viewer)
-        if viewer == "vmd":
-            raise OSError("Cannot launch requested viewer")
-
-    monkeypatch.setattr("ase.visualize.view", fake_view)
-    monkeypatch.setattr(
-        visualization, "launch_ase_gui",
-        lambda atoms: opened.append("ase"),
-    )
-    errors = []
-    monkeypatch.setattr(
-        visualization.QMessageBox, "warning",
-        lambda _parent, title, message, *_args: (
-            errors.append(message) or QMessageBox.StandardButton.Yes
-        ),
-    )
-    assert visualization.visualize_structure(_controller(), settings, None)
-    assert opened == ["vmd", "ase"]
-    assert "OSError: Cannot launch requested viewer" in errors[0]
 
 

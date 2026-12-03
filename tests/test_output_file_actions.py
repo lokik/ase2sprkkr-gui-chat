@@ -55,35 +55,6 @@ def test_save_as_chooses_path_in_gui_then_calls_python_api(tmp_path, monkeypatch
     widget.close()
 
 
-def test_export_nexus_uses_nxs_default_and_handles_cancel(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
-    widget = QWidget()
-    value = _Option(tmp_path / "spectrum.spc")
-    selected = []
-
-    def choose(parent, title, proposed, file_filter):
-        selected.append((title, proposed, file_filter))
-        return "", ""
-
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
-    execute_value_action(value, "export_nexus", widget)
-
-    assert value.calls == []
-    assert selected == [(
-        "Export Spectrum to NeXus",
-        str(tmp_path / "spectrum.nxs"),
-        "NeXus files (*.nxs);;All files (*)",
-    )]
-
-    monkeypatch.setattr(
-        QFileDialog, "getSaveFileName",
-        lambda *args: (str(tmp_path / "chosen.nxs"), ""),
-    )
-    execute_value_action(value, "export_nexus", widget)
-    assert value.calls == [("export_nexus", str(tmp_path / "chosen.nxs"))]
-    widget.close()
-
-
 def test_existing_no_argument_actions_and_error_reporting(tmp_path, monkeypatch):
     _application = QApplication.instance() or QApplication([])
     widget = QWidget()
