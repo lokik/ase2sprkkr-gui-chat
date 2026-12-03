@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import signal
+import pytest
 
 from ase import Atoms
 from PyQt6.QtWidgets import QApplication, QMessageBox
@@ -56,30 +57,23 @@ def test_saved_revisions_are_not_marked_clean_after_new_edit():
     assert controller.has_unsaved_input_parameters
 
 
-def test_clean_or_loaded_workspace_exits_without_prompt_and_discard_does_not_save(tmp_path, monkeypatch):
+@pytest.mark.parametrize("state", ["clean", "loaded", "discard"])
+def test_exit_without_unsaved_work_or_with_discard(tmp_path, monkeypatch, state):
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    def fail_prompt(*_args):
-        raise AssertionError("unexpected prompt")
-    monkeypatch.setattr(QMessageBox, "question", fail_prompt)
-    assert gui.request_exit()
+    def prompt(*_args):
+        assert state == "discard", "Unexpected save prompt"
+        return QMessageBox.StandardButton.Discard
 
-    file_path = tmp_path / "Fe.cif"
-    monkeypatch.setattr(
-        file_flows, "ase_read",
-        lambda _path: Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-    )
-    assert file_flows.load_structure(
-        gui.controller, gui.recent_files, file_path, None
-    )
-    assert not gui.controller.has_unsaved_structure
+    monkeypatch.setattr(QMessageBox, "question", prompt)
+    if state == "loaded":
+        monkeypatch.setattr(file_flows, "ase_read",
+                            lambda _: Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True))
+        assert file_flows.load_structure(gui.controller, gui.recent_files, tmp_path / "Fe.cif", None)
+        assert not gui.controller.has_unsaved_structure
+    elif state == "discard":
+        gui.controller.replace_structure(Atoms("Fe"))
     assert gui.request_exit()
-
-    gui.controller.replace_structure(Atoms("Fe"))
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
-    )
-    assert gui.request_exit()
-    assert gui.controller.has_unsaved_structure
+    assert gui.controller.has_unsaved_structure == (state == "discard")
 
 
 def test_cancelled_exit_and_cancelled_save_preserve_workspace(tmp_path, monkeypatch):
@@ -127,70 +121,47 @@ def test_save_exit_uses_both_existing_file_flows(tmp_path, monkeypatch):
     assert not gui.controller.has_unsaved_input_parameters
 
 
-def test_second_ctrl_c_force_exits_while_first_handler_is_running(monkeypatch):
-    import pytest
+@pytest.mark.parametrize("inside_shutdown", [False, True])
+def test_second_ctrl_c_forces_exit_after_debounce(monkeypatch, inside_shutdown):
     from ase2sprkkr_gui.gui.application import console_interrupt as bridge
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     events = []
+    clock = [10.0]
+    monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
 
-    def forced_exit(code):
+    def force(code):
         events.append(("forced", code))
         raise SystemExit(code)
 
-    monkeypatch.setattr(bridge.os, "_exit", forced_exit)
-    clock = [10.0]
-    monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
-    interrupt = None
+    monkeypatch.setattr(bridge.os, "_exit", force)
+
+    def repeat():
+        clock[0] = 10.49
+        interrupt._mark_interrupt(signal.SIGINT, None)
+        clock[0] = 10.51
+        interrupt._mark_interrupt(signal.SIGINT, None)
 
     def shutdown():
         events.append("shutdown")
-        clock[0] = 10.2
-        interrupt._mark_interrupt(signal.SIGINT, None)  # Accidental repeat.
-        clock[0] = 10.51
-        interrupt._mark_interrupt(signal.SIGINT, None)  # Deliberate force.
+        if inside_shutdown:
+            repeat()
 
     interrupt = ConsoleInterrupt(shutdown, parent=app)
     try:
         interrupt._mark_interrupt(signal.SIGINT, None)
         with pytest.raises(SystemExit) as exc:
-            interrupt._on_readable()
+            (interrupt._on_readable if inside_shutdown else repeat)()
         assert exc.value.code == 130
-        assert events == ["shutdown", ("forced", 130)]
-    finally:
-        interrupt.close()
-
-
-def test_second_ctrl_c_force_exits_before_qt_consumes_first(monkeypatch):
-    import pytest
-    from ase2sprkkr_gui.gui.application import console_interrupt as bridge
-
-    app = QApplication.instance() or QApplication([])
-    called = []
-    clock = [0.0]
-    monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(
-        bridge.os, "_exit",
-        lambda code: (_ for _ in ()).throw(SystemExit(code)),
-    )
-    interrupt = ConsoleInterrupt(lambda: called.append(True), parent=app)
-    try:
-        interrupt._mark_interrupt(signal.SIGINT, None)
-        clock[0] = 0.49
-        interrupt._mark_interrupt(signal.SIGINT, None)  # Ignored.
-        clock[0] = 0.51
-        with pytest.raises(SystemExit, match="130"):
-            interrupt._mark_interrupt(signal.SIGINT, None)
-        assert not called
+        assert events == (["shutdown"] if inside_shutdown else []) + [("forced", 130)]
     finally:
         interrupt.close()
 
 
 def test_late_ctrl_c_rearms_force_window_during_modal_shutdown(monkeypatch):
-    import pytest
     from ase2sprkkr_gui.gui.application import console_interrupt as bridge
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     clock = [10.0]
     events = []
     monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
@@ -226,7 +197,7 @@ def test_late_ctrl_c_rearms_force_window_during_modal_shutdown(monkeypatch):
 def test_ctrl_c_after_cancelled_shutdown_starts_fresh_request(monkeypatch):
     from ase2sprkkr_gui.gui.application import console_interrupt as bridge
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     clock = [1.0]
     monkeypatch.setattr(bridge, "monotonic", lambda: clock[0])
     calls = []

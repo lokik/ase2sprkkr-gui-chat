@@ -55,7 +55,7 @@ def _find_project_item(dialog: ProjectBrowserDialog, label: str) -> QTreeWidgetI
 
 
 def test_project_browser_paints_loading_state_before_repository_read_finishes(tmp_path):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     started = Event()
     release = Event()
     events = []
@@ -271,7 +271,7 @@ def test_project_edit_changes_name_and_directory(tmp_path, monkeypatch):
 
 
 def test_project_browser_moves_multiple_completed_records_to_another_project(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     projects = ProjectRepository(tmp_path / "projects")
     origin = projects.create("Origin")
     target = projects.create("Target")
@@ -374,7 +374,7 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
 def test_imported_result_groups_by_estimated_finish_time(tmp_path):
     from datetime import datetime
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Project")
     finished = "2025-07-18T13:42:25+00:00"

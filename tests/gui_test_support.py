@@ -149,7 +149,7 @@ def job(job_id, *, state="running", file_state="waiting",
     )
 
 
-def workspace_controller(tmp_path, *, parameters=None, atoms=None, **state):
+def workspace_controller(tmp_path, *, parameters=None, atoms=None, conflict_resolver=None, **state):
     from ase import Atoms
     from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
     from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -158,9 +158,15 @@ def workspace_controller(tmp_path, *, parameters=None, atoms=None, **state):
         atoms=Atoms("Fe") if atoms is None else atoms,
         input_parameters=Parameters() if parameters is None else parameters,
         directory=str(tmp_path), **state,
-    ))
+    ), conflict_resolver=conflict_resolver)
 
 
 def task_result(task_name, *, produces_potential=False, **fields):
     from types import SimpleNamespace
     return SimpleNamespace(task_name=task_name, produces_potential=produces_potential, **fields)
+
+
+def make_gui(tmp_path, **kwargs):
+    from ase2sprkkr_gui.main import GuiApplication
+    return GuiApplication(recent_files_path=tmp_path / "recent.json",
+                          settings_path=tmp_path / "settings.json", **kwargs)

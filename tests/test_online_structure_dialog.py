@@ -59,7 +59,7 @@ from gui_test_support import wait_until
 
 
 def test_search_fetch_and_open_use_one_provider_flow():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     provider = _FakeProvider()
     dialog = OnlineStructureDialog(providers=(provider,))
 
@@ -105,7 +105,7 @@ def test_search_fetch_and_open_use_one_provider_flow():
 
 
 def test_download_state_color_adapts_to_dark_and_light_palettes():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     provider = _FakeProvider()
     dialog = OnlineStructureDialog(providers=(provider,))
     dialog._fill_table(SearchPage((provider.summary,)))
@@ -150,7 +150,7 @@ def test_download_state_color_adapts_to_dark_and_light_palettes():
 
 
 def test_advanced_controls_build_one_normalized_query():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = OnlineStructureDialog(providers=(_FakeProvider(),))
     dialog._elements_edit.setText("Fe, O")
     dialog._element_match.setCurrentIndex(
@@ -186,7 +186,7 @@ def test_advanced_controls_build_one_normalized_query():
 
 
 def test_default_dialog_lists_all_supported_providers():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = OnlineStructureDialog()
 
     provider_ids = {

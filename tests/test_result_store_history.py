@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,7 +7,6 @@ from ase import Atoms
 from ase2sprkkr import SPRKKRAtoms
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
@@ -17,22 +15,6 @@ from gui_test_support import Parameters as _Parameters, task_result, workspace_c
 
 def _result(task_name):
     return task_result(task_name, produces_potential=task_name.lower() == "scf")
-
-
-def _loaded(
-    result,
-    *,
-    atoms=None,
-    potential_path: str | Path | None = None,
-    input_parameters=None,
-):
-    return LoadedResult(
-        result=result,
-        potential_path=Path(potential_path) if potential_path is not None else None,
-        atoms=atoms,
-        potential_error=None,
-        input_parameters=input_parameters,
-    )
 
 
 def _controller(tmp_path, atoms=None, potential_path=None):
@@ -54,7 +36,7 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
     before = generations()
     requests = [controller.create_calculation_request() for _ in results]
     for result, request in zip(results, requests):
-        adoption = controller.adopt_result(_loaded(result), request=request)
+        adoption = controller.adopt_result(LoadedResult(result), request=request)
         assert not adoption.workspace_updated
         assert controller.result is result
     assert generations() == before
@@ -70,7 +52,7 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
 
     original_atoms, original_state = controller.atoms, controller.state_id
     external = _result("scf")
-    adoption = controller.adopt_result(_loaded(
+    adoption = controller.adopt_result(LoadedResult(
         external, atoms=Atoms("Fe"), potential_path=tmp_path / "external.pot_new",
         input_parameters=_Parameters(7),
     ))
@@ -97,7 +79,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
     result_b = _result("scf")
     atoms_b = atoms_at(.1)
     adoption_b = controller.adopt_result(
-        _loaded(result_b, atoms=atoms_b),
+        LoadedResult(result_b, atoms=atoms_b),
         request=request_b,
     )
     assert adoption_b.workspace_updated
@@ -107,7 +89,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
     result_c = _result("scf")
     atoms_c = atoms_at(.2)
     adoption_c = controller.adopt_result(
-        _loaded(result_c, atoms=atoms_c, potential_path=tmp_path / "pc.pot_new"),
+        LoadedResult(result_c, atoms=atoms_c, potential_path=tmp_path / "pc.pot_new"),
         request=request_c,
     )
     assert adoption_c.workspace_updated
@@ -118,7 +100,7 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
     result_a = _result("scf")
     atoms_a = atoms_at(.3)
     adoption_a = controller.adopt_result(
-        _loaded(result_a, atoms=atoms_a, potential_path=tmp_path / "pa.pot_new"),
+        LoadedResult(result_a, atoms=atoms_a, potential_path=tmp_path / "pa.pot_new"),
         request=request_a,
     )
 
@@ -165,7 +147,7 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
 
     late_result = _result("scf")
     late = controller.adopt_result(
-        _loaded(late_result, atoms=Atoms("Fe"), potential_path=tmp_path / "old.pot_new"),
+        LoadedResult(late_result, atoms=Atoms("Fe"), potential_path=tmp_path / "old.pot_new"),
         request=old_request,
     )
 
@@ -178,7 +160,7 @@ def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
     new_request = controller.create_calculation_request()
     new_result = _result("scf")
     new = controller.adopt_result(
-        _loaded(new_result, atoms=Atoms("Fe"), potential_path=tmp_path / "new.pot_new"),
+        LoadedResult(new_result, atoms=Atoms("Fe"), potential_path=tmp_path / "new.pot_new"),
         request=new_request,
     )
     assert new.workspace_updated

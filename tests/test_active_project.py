@@ -7,10 +7,9 @@ from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QWidget
 from kkrunner.projects import ProjectRepository
 
-from ase2sprkkr_gui.main import GuiApplication
 
 
-from gui_test_support import JobSource
+from gui_test_support import JobSource, make_gui
 
 
 class _LaunchWindow(QWidget):
@@ -29,9 +28,8 @@ def test_launch_uses_explicit_project_or_session_and_preserves_captured_context(
     repository = ProjectRepository(tmp_path / "projects")
     active = repository.create("Active")
     chosen = repository.create("Chosen")
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
+    gui = make_gui(
+        tmp_path,
         persistent_jobs=JobSource(()),
         project_repository=repository,
     )

@@ -3,9 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
@@ -69,7 +67,7 @@ def _view(dialog):
 
 
 def test_history_groups_jobs_and_shows_selected_metadata():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     source = _Source(())
     dialog = _dialog(source)
     view = _view(dialog)
