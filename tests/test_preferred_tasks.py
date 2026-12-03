@@ -190,6 +190,10 @@ def test_newly_supported_tasks_are_confirmed_once_on_open(
     initial.preferred_supported_snapshot = ("DOS",)
     assert initial.save()
 
+    monkeypatch.setattr(prefs, "supported_task_names", lambda: ("DOS", "SCF"))
+    loaded = ApplicationSettings(settings_path)
+    loaded.load()
+    assert loaded.newly_supported_tasks() == ()
     monkeypatch.setattr(prefs, "supported_task_names",
                         lambda: ("DOS", "SCF", "XAS"))
     gui = GuiApplication(
@@ -229,25 +233,12 @@ def test_newly_supported_tasks_are_confirmed_once_on_open(
     assert saved.newly_supported_tasks() == ()
     gui.show_workflow_window()
     assert len(messages) == 1
-    window.close()
-
-
-def test_new_supported_tasks_do_not_prompt_with_default_preferences(
-    tmp_path, monkeypatch,
-):
-    from ase2sprkkr_gui.main import GuiApplication
-
-    gui = GuiApplication(
-        settings_path=tmp_path / "prefs.json",
-        recent_files_path=tmp_path / "recent.json",
-    )
-    monkeypatch.setattr(gui, "_show_window", lambda *_: None)
-    monkeypatch.setattr(
-        QMessageBox, "exec",
-        lambda *_: pytest.fail("No customized preference list exists"),
-    )
+    gui.settings.preferred_tasks = None
+    gui.settings.preferred_supported_snapshot = None
+    monkeypatch.setattr(prefs, "supported_task_names", lambda: ("DOS", "SCF", "XAS", "ARPES"))
     gui.show_workflow_window()
-    gui.create_workflow_window().close()
+    assert len(messages) == 1
+    window.close()
 
 
 def test_legacy_bsf_variant_preferences_collapse_to_one_bsf_without_new_task_popup(
@@ -334,15 +325,3 @@ def test_task_icons_use_separate_unlabelled_columns_on_both_task_lists(
     page.close()
 
 
-def test_scf_alone_is_not_treated_as_a_new_preferred_task(tmp_path, monkeypatch):
-    path = tmp_path / "prefs.json"
-    settings = ApplicationSettings(path)
-    settings.preferred_tasks = ("DOS",)
-    settings.preferred_supported_snapshot = ("DOS",)
-    assert settings.save()
-    monkeypatch.setattr(
-        prefs, "supported_task_names", lambda: ("DOS", "SCF"),
-    )
-    loaded = ApplicationSettings(path)
-    loaded.load()
-    assert loaded.newly_supported_tasks() == ()

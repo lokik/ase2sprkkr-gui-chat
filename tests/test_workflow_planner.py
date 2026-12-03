@@ -211,6 +211,7 @@ def test_current_structure_plan_has_canonical_group_order_without_output_loader(
         WorkflowSection.OTHER,
     )
     assert plan.group(WorkflowSection.LOAD) is None
+    assert CreateStructure(CreateStructureKind.SHELL) not in _commands(plan, WorkflowSection.CREATE)
     assert plan.group(WorkflowSection.VIEW).title == "Structure"
     assert _commands(plan, WorkflowSection.VIEW) == (
         EditStructure(),

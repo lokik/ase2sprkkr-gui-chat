@@ -14,8 +14,6 @@ from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceControl
 from ase2sprkkr_gui.gui.dialogs.structures import shell
 from ase2sprkkr_gui.gui.dialogs.structures import source as source_dialog
 from ase2sprkkr_gui.gui.flows import structures
-from ase2sprkkr_gui.gui.workflow.model import CreateStructure, CreateStructureKind, WorkflowSection
-from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
 
 
 
@@ -169,18 +167,3 @@ def test_source_dialog_uses_shell_result_as_detached_candidate(monkeypatch, tmp_
     assert dialog.result() == QDialog.DialogCode.Accepted
 
 
-def test_guided_initial_plan_exposes_shell_only_without_structure():
-    plan = WorkflowPlanner().initial_plan()
-    create = plan.group(WorkflowSection.CREATE)
-    assert create is not None
-    assert CreateStructure(CreateStructureKind.SHELL) in tuple(
-        action.command for action in create.actions
-    )
-    from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
-
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    active = WorkflowPlanner().for_workspace(controller)
-    assert all(
-        action.command != CreateStructure(CreateStructureKind.SHELL)
-        for group in active.groups for action in group.actions
-    )
