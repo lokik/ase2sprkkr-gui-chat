@@ -228,46 +228,18 @@ def test_recent_potential_load_rebuilds_workflow_once(tmp_path, monkeypatch):
     assert gui.controller.atoms is atoms
     assert gui.recent_files.paths("structure")[0] == str(old_path)
     assert len(rendered) == 2  # One refresh, two action columns.
+    gui.controller.resultChanged.emit(object())
+    assert len(rendered) == 2
 
-    window.close()
-
-
-
-def test_hostless_recent_cluster_refreshes_only_once(tmp_path, monkeypatch):
-    gui, window = _workflow(tmp_path)
-    rendered = []
-    original = window._structure_actions.set_plan
-
-    def count(plan):
-        rendered.append(plan)
-        original(plan)
-
-    monkeypatch.setattr(window._structure_actions, "set_plan", count)
+    rendered.clear()
     path = tmp_path / "without-host.clu.pot"
     gui.controller.load_unresolved_cluster(object(), path)
-    assert len(rendered) == 1
+    assert len(rendered) == 2
     assert gui.controller.unresolved_cluster_path == path.resolve()
-
-    # This read-only plan has no recent-file menu to update.
     gui.recent_files.remember("structure", path)
-    assert len(rendered) == 1
+    assert len(rendered) == 2
     window.close()
 
-
-
-def test_result_only_notification_does_not_rebuild_workflow(tmp_path, monkeypatch):
-    gui, window = _workflow(tmp_path)
-    calls = []
-    original = window._structure_actions.set_plan
-
-    def record(plan):
-        calls.append(plan)
-        original(plan)
-
-    monkeypatch.setattr(window._structure_actions, "set_plan", record)
-    gui.controller.resultChanged.emit(object())
-    assert calls == []
-    window.close()
 
 
 def test_python_bulk_keeps_embedding_action_reachable_in_small_window(tmp_path, monkeypatch):
