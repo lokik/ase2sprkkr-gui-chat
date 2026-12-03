@@ -43,34 +43,14 @@ def _job(
 from gui_test_support import JobSource, job
 
 
-class _Source(JobSource):
-    def __init__(self, jobs):
-        super().__init__(jobs)
-        self.loaded = []
-        self.attach_calls = []
-
-    def attach(self, job_id, **kwargs):
-        self.attach_calls.append(job_id)
-        return object()
-
-    def load_result(self, job_id):
-        self.loaded.append(job_id)
-        return type("Result", (), {"output_values": {}})()
-
-
-def _dialog(source):
-    return CalculationHistoryDialog(PersistentJobsController(source))
-
-
-def _view(dialog):
-    return dialog.jobs
-
-
 def test_history_groups_jobs_and_shows_selected_metadata():
+    from unittest.mock import Mock
     application = QApplication.instance()
-    source = _Source(())
-    dialog = _dialog(source)
-    view = _view(dialog)
+    source = JobSource(())
+    source.attach = Mock(side_effect=AssertionError("History must not attach automatically"))
+    source.load_result = Mock(return_value=type("Result", (), {"output_values": {}})())
+    dialog = CalculationHistoryDialog(PersistentJobsController(source))
+    view = dialog.jobs
     assert not view.backend_notice.isHidden()
     assert view.backend_notice.text() == "No persistent calculation jobs have been recorded yet."
     assert view.tree.topLevelItemCount() == 0
@@ -129,7 +109,7 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     assert view.monitor_button.isHidden()
     assert not view.load_result_button.isHidden()
     view.load_result_button.click()
-    assert source.loaded == [finished.id]
+    source.load_result.assert_called_once_with(finished.id)
 
     # Warning changes must be delivered even without a changed job.
     source.history_warning = "Unreadable run record"
@@ -142,5 +122,5 @@ def test_history_groups_jobs_and_shows_selected_metadata():
         listener(())
     application.processEvents()
     assert view.backend_notice.isHidden()
-    assert not source.attach_calls
+    source.attach.assert_not_called()
     dialog.close()

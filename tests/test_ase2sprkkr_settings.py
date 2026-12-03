@@ -50,26 +50,6 @@ def test_output_filter_value_translates_modes_and_validates_regex():
         output_filter_value("regex", " ")
 
 
-@pytest.mark.parametrize(
-    ("stored", "all_output", "info", "matching", "regex"),
-    [
-        (("info", "info"), False, True, False, ""),
-        ((False, "info", "WARN"), False, True, True, "WARN"),
-        ((True, "info", "WARN"), True, False, False, ""),
-        ((False, False), False, False, False, ""),
-        ((), False, False, False, ""),
-        (("", "ERROR"), False, False, True, '""|"ERROR"'),
-        ("('info', 'WARN')", False, True, True, "WARN"),
-    ],
-)
-def test_existing_filter_combinations_map_to_checkboxes(
-    stored, all_output, info, matching, regex
-):
-    assert output_filter_selection(stored) == (
-        all_output, info, matching, regex
-    )
-
-
 def test_checkbox_state_converts_to_core_filter():
     # Disabled regex text is ignored. Quoted alternatives remain distinct.
     assert selected_output_filter_value(True, True, True, "[") is True
@@ -308,6 +288,13 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
 @pytest.mark.parametrize(
     ("stored", "all_output", "info", "matching", "regex"),
     [
+        (("info", "info"), False, True, False, ""),
+        ((False, "info", "WARN"), False, True, True, "WARN"),
+        ((True, "info", "WARN"), True, False, False, ""),
+        ((False, False), False, False, False, ""),
+        ((), False, False, False, ""),
+        (("", "ERROR"), False, False, True, '""|"ERROR"'),
+        ("('info', 'WARN')", False, True, True, "WARN"),
         (None, None, None, None, None),  # Native configuration default
         (True, True, False, False, ""),
         (False, False, False, False, ""),
@@ -322,6 +309,12 @@ def test_loading_multiple_regexes_does_not_rewrite_them_on_other_changes(monkeyp
     ],
 )
 def test_output_checkboxes_roundtrip_existing_values(stored, all_output, info, matching, regex, monkeypatch):
+    # Raw combinations need not survive the backend grammar unchanged.
+    if stored is not None:
+        assert output_filter_selection(stored) == (all_output, info, matching, regex)
+    if stored in (("info", "info"), (False, "info", "WARN"), (True, "info", "WARN"),
+                  (False, False), (), ("", "ERROR"), "('info', 'WARN')"):
+        return
     configuration = _configuration()
     if stored is None:
         all_output, info, matching, regex = output_filter_selection(configuration.running.print_output())

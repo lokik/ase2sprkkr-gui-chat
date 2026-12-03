@@ -19,9 +19,6 @@ class _Option:
     def copy_to(self, destination):
         self.calls.append(("copy_to", destination))
 
-    def export_nexus(self, destination):
-        self.calls.append(("export_nexus", destination))
-
     def open(self):
         self.calls.append(("open", None))
 
@@ -52,7 +49,7 @@ def test_save_as_chooses_path_in_gui_then_calls_python_api(tmp_path, monkeypatch
     value.open_unverified = lambda: value.calls.append(("open_unverified", None))
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
     execute_value_action(value, "open_unverified", widget)
-    assert value.calls == [("open", None)]
+    assert value.calls == [("copy_to", target), ("open", None)]
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
     execute_value_action(value, "open_unverified", widget)
     assert value.calls[-1] == ("open_unverified", None)
@@ -69,10 +66,6 @@ def test_save_as_chooses_path_in_gui_then_calls_python_api(tmp_path, monkeypatch
         raise RuntimeError("cannot copy")
 
     value.copy_to = fail
-    monkeypatch.setattr(
-        QFileDialog, "getSaveFileName",
-        lambda *args: (str(tmp_path / "copy.out"), ""),
-    )
     execute_value_action(value, "copy_to", widget)
     assert len(errors) == 1 and "cannot copy" in errors[0]
     widget.close()
