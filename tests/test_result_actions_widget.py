@@ -145,7 +145,7 @@ def test_show_all_values_is_disabled_when_no_extra_values_can_be_shown(tmp_path)
     assert missing.actions() == ()
     widget.set_result(present_result(result))
     assert widget._row_count == 1
-    assert widget._grid.itemAtPosition(0, 0).widget().text() == missing.display_name
+    assert widget._grid.itemAtPosition(0, 0).widget().text() == f"{missing.display_name} ⚠"
     assert not checkbox.isEnabled()
 
     already_visible = (value("action", actions=("open",)), value("notice", always_visible=True))
