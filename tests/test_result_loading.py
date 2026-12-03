@@ -267,6 +267,7 @@ def test_batch_and_companion_import_share_backend_loader(
     assert companions == [a.result]
     assert seen == [pot.resolve()]
 
+
 def test_history_publication_uses_recorded_membership_and_rejects_stale_stdout(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from ase2sprkkr_gui.gui.application.result_store import ResultStore

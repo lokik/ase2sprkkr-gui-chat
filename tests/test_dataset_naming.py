@@ -23,11 +23,12 @@ from ase2sprkkr_gui.gui.input_parameters.dataset import (
 ])
 def test_generated_dataset(mode, formula, options, expected):
     assert generated_dataset(mode, Atoms(formula), **options) == expected
-    assert filename_component("Fe run/01") == "Fe_run_01"
 
 
 def test_apply_default_dataset_uses_injected_mode(monkeypatch):
+    assert filename_component("Fe run/01") == "Fe_run_01"
     parameters = InputParameters.create("SCF")
+    parameters.CONTROL.DATASET.set(None)
     calls = []
 
     def generate(mode, atoms):
@@ -57,7 +58,7 @@ def test_preparation_preserves_native_dataset_paths(tmp_path, prefix, operation)
     parameters.CONTROL.DATASET = dataset
     request = CalculationRequest(
         atoms=bulk("Fe"), input_parameters=parameters, directory=str(tmp_path),
-        structure_id=1, state_id=1,
+        state_id=1,
     )
     execution = SprkkrExecution(request, RunCancellation())
     expected = tmp_path / dataset
