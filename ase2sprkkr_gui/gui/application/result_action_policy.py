@@ -56,7 +56,7 @@ def result_action_availability(
         expected = None
         if recorded is not None and recorded.available:
             path = Path(normalized_local_path(state.potential_path))
-            current = FileVersion.capture(path, previous=recorded)
+            current = FileVersion.capture(path)
             if current.available:
                 expected = (path, current)
         changed = expected is not None and expected[1] != recorded
