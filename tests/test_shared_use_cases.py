@@ -83,42 +83,6 @@ def test_run_calculation_does_not_hide_parameter_copy_value_error(tmp_path):
         )
 
 
-def test_run_calculation_does_not_hide_result_adoption_errors(
-    tmp_path, monkeypatch
-):
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters("scf"),
-            directory=str(tmp_path),
-        )
-    )
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", _RunWindow)
-
-    def broken_adoption(_loaded, *, request):
-        assert request.state_id == controller.state_id
-        raise RuntimeError("broken adoption invariant")
-
-    monkeypatch.setattr(
-        controller,
-        "adopt_result",
-        broken_adoption,
-    )
-
-    window = calculation_flow.run_calculation(
-        controller,
-        RecentFiles(),
-        None,
-        select_profile=False,
-    )
-    assert window is not None
-    assert window.shown
-    assert window.started
-
-    with pytest.raises(RuntimeError, match="broken adoption invariant"):
-        window.on_finished(object())
-
-
 def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch, native_output_result):
     output_path = tmp_path / "Fe.out"
     output_path.touch()
@@ -145,9 +109,17 @@ def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch, n
         None,
         select_profile=False,
     )
-    assert window is not None
-    assert window.started
+    assert window is not None and window.shown and window.started
 
+    def broken_adoption(_loaded, *, request):
+        assert request.state_id == window.request.state_id
+        raise RuntimeError("broken adoption invariant")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(controller, "adopt_result", broken_adoption)
+        with pytest.raises(RuntimeError, match="broken adoption invariant"):
+            window.on_finished(loaded)
+    assert not controller.result_store.results
     window.on_finished(loaded)
 
     assert controller.result is backend_result
