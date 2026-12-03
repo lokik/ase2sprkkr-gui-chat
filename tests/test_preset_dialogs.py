@@ -101,7 +101,7 @@ def test_preset_labels_distinguish_owners_and_scopes():
 def test_manage_presets_without_structure(tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QDialog
     from ase2sprkkr.input_parameters import presets
-    from ase2sprkkr_gui.gui.widgets.settings.presets import PresetsSettingsPage
+    from ase2sprkkr_gui.gui.dialogs.presets_settings import PresetsSettingsPage
 
     monkeypatch.setattr(presets, "user_preferences_directory", lambda: tmp_path)
     store = presets.PresetStore()
