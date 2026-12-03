@@ -31,8 +31,21 @@ def test_database_prototypes_preload_and_representative_structures_can_be_create
         "L1_1  hR32  CuPt": 6,
         "Molecular Perovskite x": 12,
     }
+    prototypes = load_structure_database()
+    assert len(prototypes) == 49
+    assert sum(len(prototype.sites) for prototype in prototypes) == 104
+    assert any(prototype.is_rhombohedral_setting for prototype in prototypes)
+    assert any(prototype.name.startswith("A1") for prototype in prototypes)
     created = set()
-    for prototype in load_structure_database():
+    for prototype in prototypes:
+        if prototype.name.startswith("C4 "):
+            assert (prototype.structure_type, prototype.pearson_symbol, prototype.description, prototype.space_group) == ("C4", "tP6", "TiO2 (Rutil)", 136)
+            assert prototype.sites[1].coordinates == ("x", "x", "0")
+            assert prototype.sites[1].position(x=.17, y=.29, z=.41) == (.17, .17, 0.)
+        elif prototype.name == "Molecular Perovskite x":
+            assert prototype.description == prototype.name and prototype.structure_type == ""
+        elif "ZrSi2" in prototype.name:
+            assert (prototype.structure_type, prototype.pearson_symbol, prototype.description) == ("C49", "oC12", "ZrSi2")
         dialog.load_prototype(prototype)
         assert int(dialog.table.item(dialog.table.currentRow(), 0).text()) == prototype.space_group
         assert sum(map(len, dialog._selected_sites.values())) == len(prototype.sites)

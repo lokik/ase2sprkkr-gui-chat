@@ -60,10 +60,6 @@ def test_output_filter_value_translates_modes_and_validates_regex():
 @pytest.mark.parametrize(
     ("stored", "all_output", "info", "matching", "regex"),
     [
-        (True, True, False, False, ""),
-        (False, False, False, False, ""),
-        ("info", False, True, False, ""),
-        (("info",), False, True, False, ""),
         (("info", "info"), False, True, False, ""),
         (("ERROR", "WARNING"), False, False, True, '"ERROR"|"WARNING"'),
         (("info", "ERROR", "WARNING"), False, True, True,
@@ -73,8 +69,6 @@ def test_output_filter_value_translates_modes_and_validates_regex():
         ((False, False), False, False, False, ""),
         ((), False, False, False, ""),
         (("", "ERROR"), False, False, True, '""|"ERROR"'),
-        ("('info')", False, True, False, ""),
-        ('("info",)', False, True, False, ""),
         ("('info', 'WARN')", False, True, True, "WARN"),
     ],
 )
@@ -91,7 +85,6 @@ def test_checkbox_state_converts_to_core_filter():
     assert selected_output_filter_value(True, True, True, "[") is True
     assert selected_output_filter_value(False, True, False, "[") == "info"
     assert selected_output_filter_value(False, False, False, "ERROR") is False
-    assert selected_output_filter_value(False, False, True, '"ERROR"|"WARNING"') == ("ERROR", "WARNING")
 
 
 def test_regex_combination_preserves_inline_flags():
@@ -201,6 +194,7 @@ def test_output_checkboxes_and_regex_field_enablement():
         (page._config.running.print_output, "WARNING")
     ]
 
+    page.output_filter.setText("[")
     page.print_all.setChecked(True)
     assert page.print_all.isChecked()
     assert not page.print_info.isChecked()

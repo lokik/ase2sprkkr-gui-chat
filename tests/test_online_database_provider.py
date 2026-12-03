@@ -82,14 +82,8 @@ def test_cod_search_builds_filters_and_parses_pagination():
     )
     assert page.results[0].name == "hematite"
     assert page.results[0].space_group_number == 167
-
-
-def test_formula_is_normalized_to_the_hill_format_supported_by_cod():
-    provider = CodOptimadeProvider(transport=lambda _url: {"data": []})
-
-    filters = provider._filters(StructureSearchQuery(text="NaCl"))
-
-    assert 'chemical_formula_hill="ClNa"' in filters
+    provider.search(StructureSearchQuery(text="NaCl"))
+    assert 'chemical_formula_hill="ClNa"' in parse_qs(urlparse(requested[-1]).query)["filter"][0]
 
 
 def test_cod_fetch_preserves_partial_occupancies_and_provenance():

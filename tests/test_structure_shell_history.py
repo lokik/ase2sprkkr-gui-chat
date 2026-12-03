@@ -119,7 +119,8 @@ def test_persistent_commands_are_restored_without_execution(tmp_path):
     assert history.load() == repl.load() == expected
 
 
-def test_sharing_disabled_still_restores_and_saves_ase2sprkkr_gui_history(tmp_path):
+@pytest.mark.parametrize("shared", [False, True])
+def test_shell_history_sharing_controls_import_and_append(tmp_path, shared):
     history = ShellHistory(tmp_path / "own.json")
     repl = PythonReplHistory(tmp_path / "python_history")
     history.save(["own = 12"])
@@ -127,10 +128,14 @@ def test_sharing_disabled_still_restores_and_saves_ase2sprkkr_gui_history(tmp_pa
     original_python = repl.path.read_bytes()
 
     dialog = StructureShellDialog(
-        settings=_settings(tmp_path, shared=False),
+        settings=_settings(tmp_path, shared=shared),
         history=history, python_history=repl,
     )
     QTest.keyClick(dialog.console.edit, Qt.Key.Key_Up)
+    if shared:
+        assert dialog.console.input_buffer() == "python_only = 24"
+        assert "python_only" not in dialog.console.interpreter.locals
+        QTest.keyClick(dialog.console.edit, Qt.Key.Key_Up)
     assert dialog.console.input_buffer() == "own = 12"
     assert "own" not in dialog.console.interpreter.locals
     # Clear the recalled, unexecuted input before running a new command.
@@ -138,24 +143,10 @@ def test_sharing_disabled_still_restores_and_saves_ase2sprkkr_gui_history(tmp_pa
     _enter(dialog, "new = 99")
     dialog.reject()
     assert history.load() == ["own = 12", "new = 99"]
-    assert repl.path.read_bytes() == original_python
-
-
-def test_shared_python_commands_load_but_are_not_copied_to_private_store(tmp_path):
-    own = ShellHistory(tmp_path / "own.json")
-    repl = PythonReplHistory(tmp_path / "python_history")
-    own.save(["own_only = 1"])
-    repl.append(["python_only = 2"])
-
-    dialog = StructureShellDialog(
-        settings=_settings(tmp_path), history=own, python_history=repl
-    )
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Up)
-    assert dialog.console.input_buffer() == "python_only = 2"
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Up)
-    assert dialog.console.input_buffer() == "own_only = 1"
-    assert "python_only" not in dialog.console.interpreter.locals
-    dialog.reject()
-    assert own.load() == ["own_only = 1"]
+    if shared:
+        assert repl.load() == ["python_only = 24", "new = 99"]
+        assert repl.path.read_bytes().startswith(original_python)
+    else:
+        assert repl.path.read_bytes() == original_python
 
 
