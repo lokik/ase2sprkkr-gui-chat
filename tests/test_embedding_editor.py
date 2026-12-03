@@ -422,40 +422,28 @@ def test_2d_editor_can_reopen_special_native_translation_vectors():
 def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
-    parent = host()
-    draft = EmbeddingDraft(parent)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-    dialog = BuildEmbeddingDialog(cluster)
-    dialog.occupation.set_occupation({"Fe": 1.0})
-    dialog._assign_occupation()
-    monkeypatch.setattr(dialog.draft, "would_discard_radial_data", lambda: True)
-    prompts = []
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *args: (prompts.append(args) or QMessageBox.StandardButton.Cancel),
-    )
-    dialog._accept()
-    assert len(prompts) == 1
-    assert dialog.result_atoms is None
-    assert dialog.draft.entries[dialog.draft.center].occupation == {"Fe": 1.0}
-    assert cluster.sites[0].occupation.to_dict(True) == {"Cu": 1.0}
-
-
-def test_radial_data_reset_requires_explicit_authorization():
-    parent = host()
-    base = EmbeddingDraft(parent)
+    base = EmbeddingDraft(host())
     base.include([base.center])
     cluster = base.to_atoms()
     atomic_type = cluster.sites[0].atomic_type(0)
     atomic_type.charge = np.ones(len(atomic_type.mesh))
-    edit = EmbeddingDraft(parent, cluster)
-    edit.set_occupation([edit.center], {"Fe": 1.0})
-    assert edit.would_discard_radial_data()
+    dialog = BuildEmbeddingDialog(cluster)
+    dialog.occupation.set_occupation({"Fe": 1.0})
+    dialog._assign_occupation()
+    assert dialog.draft.would_discard_radial_data()
     with pytest.raises(ValueError, match="allow_radial_reset"):
-        edit.to_atoms()
-    changed = edit.to_atoms(allow_radial_reset=True)
-    assert changed.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
+        dialog.draft.to_atoms()
+    prompts = []
+    choice = QMessageBox.StandardButton.Cancel
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: prompts.append(args) or choice)
+    dialog._accept()
+    assert len(prompts) == 1 and dialog.result_atoms is None
+    assert dialog.draft.entries[dialog.draft.center].occupation == {"Fe": 1.0}
+    assert cluster.sites[0].occupation.to_dict(True) == {"Cu": 1.0}
+    choice = QMessageBox.StandardButton.Yes
+    dialog._accept()
+    assert len(prompts) == 2
+    assert dialog.result_atoms.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
     assert cluster.sites[0].occupation.to_dict(True) == {"Cu": 1.0}
 
 
@@ -1704,26 +1692,13 @@ def test_calculated_cluster_edit_keeps_radial_starting_density_and_embedded_tab(
     finally:
         dialog.close()
 
-
-def test_unavailable_new_element_requires_radial_reset():
-    """An unrelated element's potential is never relabeled as a starting guess."""
-    from pathlib import Path
-    import ase2sprkkr
-    from ase2sprkkr import Potential
-
-    examples = Path(ase2sprkkr.__file__).resolve().parent / "potentials" / "examples"
-    cluster_file = examples / "Fe3CoFe3.clu.iterating.pot"
-    host_file = examples / "Fe3CoFe3.host.pot"
-    if not cluster_file.is_file() or not host_file.is_file():
-        pytest.skip("Native calculated cluster fixtures are not installed")
-    parent = Potential.from_file(host_file)
-    source = Potential.from_file(cluster_file, host=parent).atoms
-    draft = EmbeddingDraft(parent, source)
-    key = next(iter(draft.entries))
-    draft.set_occupation([key], {"Au": 1.0})
-    assert draft.would_discard_radial_data()
-    with pytest.raises(ValueError, match="allow_radial_reset"):
-        draft.to_atoms()
-    edited = draft.to_atoms(allow_radial_reset=True)
-    assert edited.info["sprkkr_embedding_scf_status"] == "START"
-    assert "sprkkr_embedding" in edited.arrays
+    if edit == "center":
+        replacement = EmbeddingDraft(parent, original)
+        key = next(iter(replacement.entries))
+        replacement.set_occupation([key], {"Au": 1.0})
+        assert replacement.would_discard_radial_data()
+        with pytest.raises(ValueError, match="allow_radial_reset"):
+            replacement.to_atoms()
+        reset = replacement.to_atoms(allow_radial_reset=True)
+        assert reset.info["sprkkr_embedding_scf_status"] == "START"
+        assert "sprkkr_embedding" in reset.arrays
