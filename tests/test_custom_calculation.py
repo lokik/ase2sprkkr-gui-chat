@@ -271,6 +271,7 @@ def test_file_input_keeps_working_dialog_until_editor_is_prepared(tmp_path, monk
         events.append("refresh")
 
     recent.changed.connect(refresh)
+    monkeypatch.setattr(QMessageBox, "critical", lambda _parent, _title, message: pytest.fail(message))
     monkeypatch.setattr(custom_flow.InputParameters, "from_file", staticmethod(read))
     monkeypatch.setattr(custom_flow, "_custom_input_dialog", build)
     monkeypatch.setattr(custom_flow, "edit_custom_parameters", edit)
@@ -323,6 +324,7 @@ def test_expert_input_supports_independent_save_and_calculation_reason(tmp_path,
         return save(params, parent, **options)
 
     monkeypatch.setattr(expert_input, "choose_and_save_input_parameters", observe_save)
+    monkeypatch.setattr(QMessageBox, "critical", lambda _parent, _title, message: pytest.fail(message))
     dialog.save_btn.click()
     assert len(saved) == 1 and saved[0] is not dialog.session.working_parameters
     assert target.is_file()
