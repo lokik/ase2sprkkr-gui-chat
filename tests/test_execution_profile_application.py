@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import pytest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from ase2sprkkr_gui.gui.dialogs.profiles import ProfilesDialog
+from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
 
 from ase2sprkkr_gui.gui.application import execution_profiles as profile_application
 from ase2sprkkr_gui.gui.application.execution_profiles import (
@@ -9,61 +14,21 @@ from ase2sprkkr_gui.gui.application.execution_profiles import (
 )
 
 
-class _Option:
-    def __init__(self, value=None):
-        self.value = value
-
-    def __call__(self):
-        return self.value
-
-    def set(self, value):
-        self.value = value
-
-
-class _Profile:
-    def __init__(self, values, *, read_only=False):
-        self._values = dict(values)
-        self.read_only = read_only
-
-    def as_dict(self, *args, **kwargs):
-        return dict(self._values)
-
-
-class _Profiles:
-    reserved_names = frozenset(("ase", "legacy"))
-
-    def __init__(self):
-        self.values = {
-            "ase": _Profile({"command": "/opt/sprkkr/kkrscf"}, read_only=True),
-            "local": _Profile({"executor": "local", "mpi": 4}, read_only=False),
-        }
-        self.saved = None
-
-    def __iter__(self):
-        return iter(self.values)
-
-    def items(self):
-        return self.values.items()
-
-    def resolve_name(self, name):
-        return name
-
-    def set(self, values):
-        self.saved = values
-
-
-class _Config:
-    def __init__(self, *, default_profile=None):
-        self.profiles = _Profiles()
-        self.default_profile = _Option(default_profile)
-        self.saved = False
-
-    def save_user_preferences(self):
-        self.saved = True
-
-
 def test_profile_store_persists_mutable_profiles_and_default_lifecycle(monkeypatch):
-    config = _Config()
+    profiles = Mock()
+    profiles.reserved_names = {"ase", "legacy"}
+    profiles.items.return_value = [
+        ("ase", SimpleNamespace(read_only=True, as_dict=lambda **kw: {"command": "/opt/sprkkr/kkrscf"})),
+        ("local", SimpleNamespace(read_only=False, as_dict=lambda **kw: {"executor": "local", "mpi": 4})),
+    ]
+    default = SimpleNamespace(value=None)
+    config = SimpleNamespace(
+        profiles=profiles,
+        default_profile=Mock(side_effect=lambda: default.value),
+        save_user_preferences=Mock(),
+    )
+    config.default_profile.set.side_effect = lambda value: setattr(default, "value", value)
+    profiles.resolve_name.return_value = "ase"
     store = ExecutionProfileStore(config)
     seen = []
     monkeypatch.setattr(
@@ -74,13 +39,22 @@ def test_profile_store_persists_mutable_profiles_and_default_lifecycle(monkeypat
 
     assert store.describe("local") == "ok"
     assert seen == [("local", config)]
+    dialog = ProfilesDialog(store=store)
+    assert isinstance(dialog.page, RunConfigurationsPage)
+    assert dialog.form is dialog.page.form
+    assert dialog.delete_button is dialog.page.delete_button
+    assert dialog.findChildren(RunConfigurationsPage) == [dialog.page]
+    assert not dialog.delete_button.isEnabled()
+    assert not dialog.form.form_widget.isEnabled()
+    dialog.close()
     editor = ExecutionProfileEditor(store)
     assert editor.drafts["ase"].read_only
     assert not editor.drafts["local"].read_only
     editor.drafts["local"].values["mpi"] = 12
     store.save(editor.drafts)
-    assert config.profiles.saved == {"local": {"executor": "local", "mpi": 12}}
-    assert config.saved and config.default_profile() is None
+    profiles.set.assert_called_once_with({"local": {"executor": "local", "mpi": 12}})
+    config.save_user_preferences.assert_called_once()
+    assert config.default_profile() is None
 
     editor.set_default("local")
     assert editor.default_profile == "local" and config.default_profile() is None
@@ -91,7 +65,7 @@ def test_profile_store_persists_mutable_profiles_and_default_lifecycle(monkeypat
     editor.drafts["local"].values["mpi"] = 8
     store.save(editor.drafts)
     assert config.default_profile() == "local"
-    assert config.profiles.saved == {"local": {"executor": "local", "mpi": 8}}
+    profiles.set.assert_called_with({"local": {"executor": "local", "mpi": 8}})
 
     draft = editor.add("cluster")
     assert draft.values == {"executor": "local", "mpi": "auto", "mpi_warning": True}
@@ -105,4 +79,5 @@ def test_profile_store_persists_mutable_profiles_and_default_lifecycle(monkeypat
     editor.delete("local")
     assert editor.default_profile is None
     store.save(editor.drafts)
-    assert config.profiles.saved == {} and config.default_profile() is None
+    profiles.set.assert_called_with({})
+    assert config.default_profile() is None
