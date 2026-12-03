@@ -37,13 +37,8 @@ def test_viewer_availability_uses_registered_ase_cli_command(monkeypatch):
         viewers, "which", lambda executable: "/usr/bin/missing_viewer_executable_test"
     )
     assert viewers.viewer_unavailability("missing_executable_test") is None
-
-
-def test_unknown_and_builtin_viewer_availability():
     assert viewers.viewer_unavailability("ase") is None
-    assert "not registered" in viewers.viewer_unavailability(
-        "this_ase_viewer_does_not_exist"
-    )
+    assert "not registered" in viewers.viewer_unavailability("this_ase_viewer_does_not_exist")
 
 
 def test_settings_show_unavailable_viewers_in_red_and_warn_on_selection(
@@ -127,6 +122,9 @@ def test_visualize_missing_executable_offers_ase_fallback(monkeypatch):
     monkeypatch.setattr(QMessageBox, "critical", lambda _p, title, msg: critical.append(msg))
     assert not visualization.visualize_structure(controller, settings, parent)
     assert critical and "Cannot open display" in critical[0]
+    settings.viewer = "ase"
+    assert not visualization.visualize_structure(controller, settings, parent)
+    assert len(critical) == 2 and "Cannot open display" in critical[1]
     parent.close()
 
 

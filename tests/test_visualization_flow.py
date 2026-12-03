@@ -1,7 +1,7 @@
 """Visualization progress shows until ASE subprocess signals window readiness."""
 from __future__ import annotations
 
-import os
+import pytest
 from threading import Event, get_ident
 from types import SimpleNamespace
 
@@ -18,12 +18,16 @@ def _application() -> QApplication:
     return QApplication.instance() or QApplication([])
 
 
-def test_ase_visualization_waits_for_window_readiness(monkeypatch):
+@pytest.mark.parametrize("viewer", ["ase", "ngl"])
+def test_visualization_uses_configured_viewer_and_detached_snapshot(monkeypatch, viewer):
     _application()
     parent = QWidget()
-    atoms = Atoms("Fe", positions=[(1, 2, 3)], cell=(4, 4, 4), pbc=True)
+    class SpecializedAtoms(Atoms):
+        pass
+    atoms = SpecializedAtoms("Fe", positions=[(1, 2, 3)], cell=(4, 5, 6), pbc=(True, False, True))
+    atoms.info["non_viewer_state"] = lambda: None
     controller = SimpleNamespace(atoms=atoms)
-    settings = SimpleNamespace(viewer="ase")
+    settings = SimpleNamespace(viewer=viewer)
     ready = Event()
     calls = []
     dialog_visible = []
@@ -39,44 +43,32 @@ def test_ase_visualization_waits_for_window_readiness(monkeypatch):
         ready.set()
 
     monkeypatch.setattr(visualization, "viewer_unavailability", lambda name: None)
+    def view(snapshot, *, viewer):
+        assert viewer == "ngl"
+        calls.append((get_ident(), snapshot))
+
     monkeypatch.setattr(visualization, "launch_ase_gui", launch)
-    monkeypatch.setattr("ase.visualize.view", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("unexpected ASE launcher")))
-    QTimer.singleShot(0, inspect_dialog)
+    monkeypatch.setattr("ase.visualize.view", view)
+    if viewer == "ase":
+        QTimer.singleShot(0, inspect_dialog)
     try:
         assert visualization.visualize_structure(controller, settings, parent)
-        assert dialog_visible == [True]
+        assert dialog_visible == ([True] if viewer == "ase" else [])
         assert len(calls) == 1
         thread_id, snapshot = calls[0]
-        assert thread_id != get_ident()
+        if viewer == "ase":
+            assert thread_id != get_ident()
         assert type(snapshot) is Atoms
         assert snapshot is not atoms
         assert snapshot.get_chemical_symbols() == atoms.get_chemical_symbols()
         assert (snapshot.positions == atoms.positions).all()
         assert (snapshot.cell.array == atoms.cell.array).all()
         assert (snapshot.pbc == atoms.pbc).all()
+        assert snapshot.info == {}
         assert all(not dialog.isVisible()
                    for dialog in parent.findChildren(_ModalTaskDialog))
     finally:
         ready.set()
-        parent.close()
-
-
-def test_ase_startup_error_is_shown(monkeypatch):
-    _application()
-    parent = QWidget()
-    controller = SimpleNamespace(atoms=Atoms("Fe"))
-    settings = SimpleNamespace(viewer="ase")
-    messages = []
-    monkeypatch.setattr(visualization, "viewer_unavailability", lambda name: None)
-    monkeypatch.setattr(visualization, "launch_ase_gui",
-                        lambda atoms: (_ for _ in ()).throw(RuntimeError("child crashed")))
-    monkeypatch.setattr(QMessageBox, "critical",
-                        lambda _parent, title, message: messages.append((title, message)))
-    try:
-        assert not visualization.visualize_structure(controller, settings, parent)
-        assert len(messages) == 1
-        assert "child crashed" in messages[0][1]
-    finally:
         parent.close()
 
 

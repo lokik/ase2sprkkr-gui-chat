@@ -43,54 +43,6 @@ def test_settings_round_trip(tmp_path):
     assert defaults.atom_potential_radii is True
 
 
-def test_visualization_uses_configured_viewer(monkeypatch):
-    class SpecializedAtoms(Atoms):
-        pass
-
-    atoms = SpecializedAtoms(
-        "Fe",
-        positions=[[1.0, 2.0, 3.0]],
-        cell=[4.0, 5.0, 6.0],
-        pbc=[True, False, True],
-    )
-    atoms.info["non_viewer_state"] = lambda: None
-
-    class Controller:
-        @property
-        def atoms(self):
-            return atoms
-
-    from ase import visualize
-
-    opened = []
-    monkeypatch.setattr(
-        visualize,
-        "view",
-        lambda value, *, viewer: opened.append((value, viewer)),
-    )
-
-    settings = ApplicationSettings()
-    settings.viewer = "ngl"
-    # This test checks handoff to the configured viewer, not availability.
-    monkeypatch.setattr(visualization, "viewer_unavailability", lambda name: None)
-
-    assert visualization.visualize_structure(
-        Controller(),
-        settings,
-        parent=None,
-    )
-    assert len(opened) == 1
-    snapshot, viewer = opened[0]
-    assert viewer == "ngl"
-    assert type(snapshot) is Atoms
-    assert snapshot is not atoms
-    assert snapshot.symbols == atoms.symbols
-    assert (snapshot.positions == atoms.positions).all()
-    assert (snapshot.cell == atoms.cell).all()
-    assert (snapshot.pbc == atoms.pbc).all()
-    assert snapshot.info == {}
-
-
 class _FakeProfileStore:
     """Isolate settings UI behavior from user configuration files."""
 
@@ -122,13 +74,22 @@ class _FakeProfileStore:
         self.defaults.append(default_profile)
 
 
-def test_settings_exposes_expected_sections(tmp_path, monkeypatch):
+def test_settings_accept_commits_run_profiles_and_application_defaults(tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QDialog
+
+    from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
     from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
 
-    dialog = SettingsDialog(
-        ApplicationSettings(tmp_path / "settings.json"),
-        profile_store=_FakeProfileStore(),
-    )
+    class TwoProfiles(_FakeProfileStore):
+        def drafts(self):
+            return {
+                "first": ProfileDraft("first", {"executor": "local"}),
+                "second": ProfileDraft("second", {"executor": "local"}),
+            }
+
+    settings = ApplicationSettings(tmp_path / "settings.json")
+    store = TwoProfiles()
+    dialog = SettingsDialog(settings, profile_store=store)
     assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
         "General", "Preferred tasks", "Run configurations", "Ase2sprkkr",
         "Optional dependencies", "Presets",
@@ -145,25 +106,10 @@ def test_settings_exposes_expected_sections(tmp_path, monkeypatch):
     dialog.about_button.click()
     assert len(calls) == 1 and calls[0][1] == "About Ase2sprkkr"
     assert dialog.result() == 0
-    dialog.reject()
-
-
-def test_settings_accept_commits_run_profiles_and_application_defaults(tmp_path):
-    from PyQt6.QtWidgets import QDialog
-
-    from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
-    from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
-
-    class TwoProfiles(_FakeProfileStore):
-        def drafts(self):
-            return {
-                "first": ProfileDraft("first", {"executor": "local"}),
-                "second": ProfileDraft("second", {"executor": "local"}),
-            }
-
-    settings = ApplicationSettings(tmp_path / "settings.json")
-    store = TwoProfiles()
-    dialog = SettingsDialog(settings, profile_store=store)
+    from ase2sprkkr_gui.gui.misc.icons import settings_icon
+    from ase2sprkkr_gui.gui.misc.resources import icon_path
+    assert icon_path("settings-cog.svg").is_file()
+    assert not settings_icon().pixmap(24, 24).isNull()
     page = dialog.run_configurations_page
     assert page.list.currentRow() == 0
     page.form.executable_dir.setText("/opt/first")
@@ -226,18 +172,6 @@ def test_settings_profile_save_error_keeps_dialog_open(tmp_path, monkeypatch, ya
     assert dialog.result() == QDialog.DialogCode.Rejected
     assert messages == [("Cannot Save Run Configurations", str(error))]
     dialog.close()
-
-
-def test_bundled_settings_icon_is_renderable():
-    from PyQt6.QtGui import QIcon
-
-    from ase2sprkkr_gui.gui.misc.icons import settings_icon
-    from ase2sprkkr_gui.gui.misc.resources import icon_path
-
-    icon = QIcon(str(icon_path("settings-cog.svg")))
-    assert not icon.isNull()
-    assert not icon.pixmap(24, 24).isNull()
-    assert not settings_icon().pixmap(24, 24).isNull()
 
 
 def test_logarithmic_atom_size_range_and_preview_uses_real_marker_areas(tmp_path):
