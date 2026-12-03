@@ -8,7 +8,6 @@ from ase2sprkkr.sprkkr.profile import SPRKKRProfile
 from ase2sprkkr_gui.gui.application import execution_profiles
 from ase2sprkkr_gui.gui.application.execution_profiles import ProfileDraft
 from ase2sprkkr_gui.gui.dialogs import profiles as profiles_dialogs
-from ase2sprkkr_gui.gui.widgets.execution_profiles import ProfileForm
 
 
 class _ReadOnlyStore:
