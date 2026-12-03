@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator
+from types import MappingProxyType
+from typing import Any, Iterator
 
 from ase2sprkkr import InputParameters, TaskResult
 from kkrunner.files import FileManifest, FileVersion
@@ -15,9 +16,6 @@ from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr.outputs.file_provenance import result_file_manifest
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
 from ase2sprkkr_gui.physics.composition import structure_formula
-
-if TYPE_CHECKING:
-    from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 
 _KEEP_POTENTIAL = object()
 _KEEP_EMPTY_SPHERES = object()
@@ -50,6 +48,25 @@ def _state_snapshot(source, version, dependencies):
     if source is None:
         raise ValueError("A state without usable potential sources requires a structure snapshot.")
     return source if isinstance(source, StructureSnapshot) else StructureSnapshot.capture(source)
+
+
+@dataclass(frozen=True)
+class EmptySpheresState:
+    """Provenance of the latest explicit empty-sphere search."""
+
+    count: int
+    parameters: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        count = int(self.count)
+        if count < 0:
+            raise ValueError("Empty-sphere count cannot be negative.")
+        object.__setattr__(self, "count", count)
+        object.__setattr__(
+            self,
+            "parameters",
+            MappingProxyType(deepcopy(dict(self.parameters))),
+        )
 
 
 @dataclass(frozen=True)
