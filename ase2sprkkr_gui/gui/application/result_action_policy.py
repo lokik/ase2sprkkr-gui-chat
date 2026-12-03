@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kkrunner.files import FileVersion
+from kkrunner.files.paths import normalized_local_path
 from ase2sprkkr_gui.gui.application.result_store import (
     ResultRecord,
     ResultStore,
@@ -54,7 +55,7 @@ def result_action_availability(
         recorded = state.potential_version
         expected = None
         if recorded is not None and recorded.available:
-            path = Path(state.potential_path).expanduser().resolve()
+            path = Path(normalized_local_path(state.potential_path))
             current = FileVersion.capture(path, previous=recorded)
             if current.available:
                 expected = (path, current)

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from kkrunner.files import FileVersion
+from kkrunner.files.paths import normalized_local_path
 from ase2sprkkr_gui.gui.application.result_loading import (
     LoadedResult,
     load_potential_version,
@@ -71,7 +72,7 @@ def resolve_historical_state(
 
     if state.potential_path is None:
         raise ValueError("The selected result has no reusable potential.")
-    path = Path(state.potential_path).expanduser().resolve()
+    path = Path(normalized_local_path(state.potential_path))
     target = state
     if expected_potential is not None:
         expected_path, version = expected_potential

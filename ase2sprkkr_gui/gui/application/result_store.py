@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 
 from ase2sprkkr import InputParameters
 from kkrunner.files import FileManifest, FileVersion
+from kkrunner.files.paths import normalized_local_path
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr.outputs import TaskResult
@@ -87,7 +88,7 @@ class CalculationStateRecord:
                 and self.potential_version == version
                 and self.source_dependencies == source_dependencies
                 and self.potential_path is not None
-                and Path(self.potential_path).expanduser().resolve() == path)
+                and normalized_local_path(self.potential_path) == normalized_local_path(path))
 
 
 @dataclass(frozen=True)
