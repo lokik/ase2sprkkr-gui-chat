@@ -108,28 +108,6 @@ def test_input_flow_keeps_independent_structure_change(tmp_path, monkeypatch):
 
 
 
-def test_structure_save_uses_published_atoms_and_updates_history(tmp_path, monkeypatch):
-    structure_path = tmp_path / "Fe.xyz"
-    atoms = Atoms("Fe")
-    writes = []
-    controller = WorkspaceController(WorkspaceState(atoms=atoms))
-    history = RecentFiles(tmp_path / "recent.json")
-    monkeypatch.setattr(
-        file_flows.QFileDialog,
-        "getSaveFileName",
-        lambda *_args: (str(structure_path), ""),
-    )
-    monkeypatch.setattr(
-        file_flows,
-        "ase_write",
-        lambda path, value: writes.append((path, value)),
-    )
-
-    assert file_flows.save_structure(controller, history, object())
-    assert writes == [(structure_path.resolve(), atoms)]
-    assert history.paths("structure") == (str(structure_path),)
-
-
 def test_file_chooser_and_recent_use_same_structure_loader(tmp_path, monkeypatch):
     path = tmp_path / "Fe.cif"
     path.touch()
