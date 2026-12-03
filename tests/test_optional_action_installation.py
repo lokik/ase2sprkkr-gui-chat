@@ -14,76 +14,31 @@ from ase2sprkkr_gui.gui.dialogs import object_view
 from ase2sprkkr_gui.gui.dialogs.structures import element_selector
 
 
-def test_plot_action_installs_only_after_recognized_missing_module(monkeypatch):
+@pytest.mark.parametrize("module, expected", [
+    ("scipy", ["plot", "install:plot", "plot"]),
+    ("internal_broken", ["plot"]),
+])
+def test_plot_installs_only_for_recognized_missing_module(monkeypatch, module, expected):
     app = QApplication.instance() or QApplication([])
-    calls = []
-    errors = []
+    calls, errors = [], []
 
     class Plottable:
         def plot(self):
             calls.append("plot")
-            if len(calls) == 1:
-                raise ModuleNotFoundError("No module named 'scipy'", name="scipy")
+            if calls == ["plot"]:
+                raise ModuleNotFoundError(f"No module named {module!r}", name=module)
 
-    monkeypatch.setattr(
-        object_view, "install_extra",
-        lambda extra, parent: calls.append("install:" + extra) or True,
-    )
-    monkeypatch.setattr(
-        object_view.QMessageBox, "critical",
-        lambda *args, **kwargs: errors.append(args),
-    )
+    monkeypatch.setattr(object_view, "install_extra",
+                        lambda extra, parent: calls.append("install:" + extra) or True)
+    monkeypatch.setattr(object_view.QMessageBox, "critical",
+                        lambda *args, **kwargs: errors.append(args))
     object_view.execute_value_action(Plottable(), "plot", None)
-    assert calls == ["plot", "install:plot", "plot"]
-    assert not errors
+    assert calls == expected
+    assert bool(errors) == (module == "internal_broken")
 
 
-def test_action_does_not_install_for_unrelated_error(monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    installs = []
-    errors = []
-
-    class Plottable:
-        def plot(self):
-            raise ModuleNotFoundError("No module named 'internal_broken'", name="internal_broken")
-
-    monkeypatch.setattr(
-        object_view, "install_extra",
-        lambda extra, parent: installs.append(extra),
-    )
-    monkeypatch.setattr(
-        object_view.QMessageBox, "critical",
-        lambda *args, **kwargs: errors.append(args),
-    )
-    object_view.execute_value_action(Plottable(), "plot", None)
-    assert installs == []
-    assert errors
-
-
-def test_nexus_export_receives_only_gui_selected_destination(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    destination = str(tmp_path / "arpes.nxs")
-    selections = []
-    calls = []
-
-    class Spectrum:
-        def path(self):
-            return str(tmp_path / "arpes.spc")
-
-        def export_nexus(self, selected):
-            calls.append(selected)
-
-    def select(*args):
-        selections.append(args)
-        return destination, "NeXus files (*.nxs)"
-
-    monkeypatch.setattr(object_view.QFileDialog, "getSaveFileName", select)
-    object_view.execute_value_action(Spectrum(), "export_nexus", None)
-    assert calls == [destination]
-    assert len(selections) == 1
-
-
-def test_nexus_install_retry_keeps_destination(monkeypatch, tmp_path):
+@pytest.mark.parametrize("outcome", ["success", "retry", "cancel"])
+def test_nexus_export_uses_selected_destination_without_reopening_dialog(monkeypatch, tmp_path, outcome):
     app = QApplication.instance() or QApplication([])
     destination = str(tmp_path / "spectrum.nxs")
     selections, calls, installations, errors = [], [], [], []
@@ -94,42 +49,22 @@ def test_nexus_install_retry_keeps_destination(monkeypatch, tmp_path):
 
         def export_nexus(self, selected):
             calls.append(selected)
-            if len(calls) == 1:
+            if outcome == "retry" and len(calls) == 1:
                 raise ModuleNotFoundError("No module named 'h5py'", name="h5py")
 
     monkeypatch.setattr(
         object_view.QFileDialog, "getSaveFileName",
-        lambda *args: (selections.append(args) or destination, ""),
+        lambda *args: (selections.append(args) or ("" if outcome == "cancel" else destination), ""),
     )
-    monkeypatch.setattr(
-        object_view, "install_extra",
-        lambda extra, parent: installations.append(extra) or True,
-    )
-    monkeypatch.setattr(
-        object_view.QMessageBox, "critical",
-        lambda *args, **kwargs: errors.append(args),
-    )
+    monkeypatch.setattr(object_view, "install_extra",
+                        lambda extra, parent: installations.append(extra) or True)
+    monkeypatch.setattr(object_view.QMessageBox, "critical",
+                        lambda *args, **kwargs: errors.append(args))
     object_view.execute_value_action(Spectrum(), "export_nexus", None)
-    assert selections and len(selections) == 1
-    assert calls == [destination, destination]
-    assert installations == ["nexus"]
+    assert len(selections) == 1
+    assert calls == [destination] * {"cancel": 0, "success": 1, "retry": 2}[outcome]
+    assert installations == (["nexus"] if outcome == "retry" else [])
     assert not errors
-
-
-def test_cancelled_nexus_export_never_installs(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    class Spectrum:
-        def path(self):
-            return str(tmp_path / "spectrum.spc")
-        def export_nexus(self, destination):
-            raise AssertionError("No export on cancellation")
-
-    monkeypatch.setattr(object_view.QFileDialog, "getSaveFileName", lambda *args: ("", ""))
-    monkeypatch.setattr(
-        object_view, "install_extra",
-        lambda *args: pytest.fail("No installation on cancellation"),
-    )
-    object_view.execute_value_action(Spectrum(), "export_nexus", None)
 
 
 def test_element_information_uses_shared_core_provider(monkeypatch):

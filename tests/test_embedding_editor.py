@@ -303,6 +303,7 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(monkeypatch, t
     from ase2sprkkr import Potential
     assert not Potential.is_cluster_file(host_path)
     assert Potential.is_cluster_file(cluster_path)
+    assert not Potential.is_cluster_file(tmp_path / "missing.pot")
     pot_alias = cluster_path.with_suffix(".clu")
     if pot_alias != cluster_path:
         pot_alias.write_bytes(cluster_path.read_bytes())
