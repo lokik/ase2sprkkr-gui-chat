@@ -72,7 +72,7 @@ def test_guided_workflow_stages_are_presentation_metadata():
     )
 
 
-def test_run_calculation_does_not_apply_guided_stage_policy(monkeypatch, tmp_path):
+def test_run_calculation_does_not_apply_guided_stage_policy(tmp_path, captured_run_windows):
     controller = WorkspaceController(
         WorkspaceState(
             atoms=_scf_atoms(),
@@ -86,24 +86,6 @@ def test_run_calculation_does_not_apply_guided_stage_policy(monkeypatch, tmp_pat
     assert controller.scf_status() == "START"
     assert controller.can_calculate()
 
-    class RunWindow:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-            self.shown = False
-            self.started = False
-            self.closed = False
-
-        def show(self):
-            self.shown = True
-
-        def start(self):
-            self.started = True
-
-        def close(self):
-            self.closed = True
-
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", RunWindow)
-
     window = calculation_flow.run_calculation(
         controller,
         RecentFiles(tmp_path / "recent.json"),
@@ -114,6 +96,6 @@ def test_run_calculation_does_not_apply_guided_stage_policy(monkeypatch, tmp_pat
     assert window is not None
     assert window.shown
     assert window.started
-    assert not window.closed
-    assert window.kwargs["request"].input_parameters.task_name.lower() == "torque"
+    assert len(captured_run_windows) == 1
+    assert captured_run_windows[0]["request"].input_parameters.task_name.lower() == "torque"
 

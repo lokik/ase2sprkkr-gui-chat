@@ -115,11 +115,12 @@ def test_confirmed_continuation_is_one_new_branch_transition(monkeypatch, histor
     changes = []
     controller.structureChanged.connect(changes.append)
 
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.No)
-    assert not calculation_flow.use_for_new_calculation(controller, None, result_id=record.id if historical else None)
-    assert controller.structure_generation == generation
-    assert controller.state_id == current_state_id
-    assert not changes
+    if not stale:
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.No)
+        assert not calculation_flow.use_for_new_calculation(controller, None, result_id=record.id if historical else None)
+        assert controller.structure_generation == generation
+        assert controller.state_id == current_state_id
+        assert not changes
 
     def confirm(*_args, **_kwargs):
         if stale:

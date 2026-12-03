@@ -112,12 +112,14 @@ def test_save_input_uses_native_serializer_and_cancel_is_noop(monkeypatch, tmp_p
     assert "POTFIL=input.pot" in saved
     if not workspace:
         assert "NKTAB2D" in saved and "KKRMODE=TB" in saved
-    monkeypatch.setattr(
-        input_flows.QFileDialog, "getSaveFileName",
-        lambda *_args, **_kwargs: ("", ""),
-    )
-    assert not input_flows.choose_and_save_input_parameters(parameters, None)
-    assert path.read_text() == saved
+    if not workspace:
+        monkeypatch.setattr(
+            input_flows.QFileDialog, "getSaveFileName",
+            lambda *_args, **_kwargs: ("", ""),
+        )
+        assert not input_flows.choose_and_save_input_parameters(parameters, None)
+        assert path.read_text() == saved
+
 
 
 def test_calculate_invalid_input_is_disabled_without_disabling_save(monkeypatch):

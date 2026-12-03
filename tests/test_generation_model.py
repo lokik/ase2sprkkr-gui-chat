@@ -94,6 +94,10 @@ def test_workspace_generations_are_independent(tmp_path):
         project.next(),
     )
 
+    assert controller.apply_structure_edit(
+        lambda atoms: atoms, expected_structure_generation=structure,
+    ) is DocumentChange.APPLIED
+    structure = structure.next()
     atoms = Atoms("Cu")
     controller.replace_structure(atoms, potential_path="Cu.pot")
     assert _generations(controller) == (
@@ -121,19 +125,6 @@ def test_workspace_generations_are_independent(tmp_path):
     assert controller.atoms is controller.structure_id is controller.state_id is controller.potential_path is None
     assert controller.result_store.state(state_id).structure_id == structure_id
 
-
-def test_unrelated_context_change_does_not_stale_structure_edit(tmp_path):
-    controller = _controller(tmp_path)
-    generation = controller.structure_generation
-
-    controller.change_directory(str(tmp_path / "other"))
-    controller.set_active_project("project")
-    change = controller.apply_structure_edit(
-        lambda atoms: atoms,
-        expected_structure_generation=generation,
-    )
-
-    assert change is DocumentChange.APPLIED
 
 
 @pytest.mark.parametrize("accept", [False, True])

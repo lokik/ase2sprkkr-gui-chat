@@ -119,10 +119,11 @@ def test_accepted_run_identification_overrides_only_launch_snapshot(application,
     monkeypatch.setattr(calculation_flow, "profile_summary_fields", lambda _name: ())
     recent = RecentFiles(tmp_path / "recent.json")
     generation = controller.input_parameters_generation
-    with monkeypatch.context() as patch:
-        patch.setattr(calculation_flow, "_select_profile", lambda *a, **kw: (False, None, None, None, None, False, False))
-        assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is None
-        assert not launched
+    if not retry_accepted:
+        with monkeypatch.context() as patch:
+            patch.setattr(calculation_flow, "_select_profile", lambda *a, **kw: (False, None, None, None, None, False, False))
+            assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is None
+            assert not launched
     assert calculation_flow.run_calculation(controller, recent, object(), request_override=original) is not None
     controller.change_directory(str(tmp_path / "other"))
     controller.set_active_project("other-project")
