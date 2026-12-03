@@ -611,7 +611,7 @@ def test_guided_save_structure_writes_normal_atoms_without_running(tmp_path, mon
     from ase2sprkkr_gui.gui.flows import files as file_flows
     from ase2sprkkr_gui.gui.workflow.model import WorkflowSection
 
-    _gui, window = _workflow(tmp_path)
+    gui, window = _workflow(tmp_path)
     structure = Atoms("Fe", cell=[2.87] * 3, pbc=True)
     window.controller.replace_structure(structure)
     expected = tmp_path / "bulk.xyz"
@@ -624,7 +624,17 @@ def test_guided_save_structure_writes_normal_atoms_without_running(tmp_path, mon
         for action in window.workflow_plan.group(WorkflowSection.VIEW).actions
     )
     assert SaveStructure() in commands
+    writes = []
+    write = file_flows.ase_write
+
+    def observe(path, atoms):
+        writes.append((path, atoms))
+        return write(path, atoms)
+
+    monkeypatch.setattr(file_flows, "ase_write", observe)
     window.execute_workflow_command(SaveStructure())
+    assert writes == [(expected.resolve(), structure)]
+    assert gui.recent_files.paths("structure") == (str(expected.resolve()),)
     assert expected.is_file()
     assert not window.controller.has_unsaved_structure
     assert window.controller.atoms is structure
