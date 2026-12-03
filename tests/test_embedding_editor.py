@@ -279,7 +279,7 @@ def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
     atomic_type.charge = np.ones(len(atomic_type.mesh))
     atomic_type.potential = np.ones((2, len(atomic_type.mesh)))
     atomic_type.moments = (0., 0., 0., 0., 0.)
-    cluster.info["sprkkr_embedding_scf_status"] = "ITERATING"
+    cluster.sprkkr_scf["SCFSTATUS"] = "ITERATING"
     dialog = BuildEmbeddingDialog(cluster)
     dialog.occupation.set_occupation({"Fe": 1.0})
     dialog._assign_occupation()
@@ -297,7 +297,7 @@ def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
     dialog._accept()
     assert len(prompts) == 2
     assert dialog.result_atoms.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
-    assert dialog.result_atoms.info["sprkkr_embedding_scf_status"] == "START"
+    assert dialog.result_atoms.sprkkr_scf["SCFSTATUS"] == "START"
     assert "sprkkr_embedding" in dialog.result_atoms.arrays
     assert cluster.sites[0].occupation.to_dict(True) == {"Cu": 1.0}
 
@@ -1298,7 +1298,7 @@ def test_calculated_cluster_edit_keeps_radial_starting_density_and_embedded_tab(
     assert edited is not original
     assert edited.embedding_host is parent
     assert "sprkkr_embedding" in edited.arrays
-    assert edited.info["sprkkr_embedding_scf_status"] == "ITERATING"
+    assert edited.sprkkr_scf["SCFSTATUS"] == "ITERATING"
     for before, after in zip(original.sites, edited.sites):
         for atom_type in before.occupation:
             copied = next(a for a in after.occupation if a.symbol == atom_type.symbol)
@@ -1315,7 +1315,7 @@ def test_calculated_cluster_edit_keeps_radial_starting_density_and_embedded_tab(
     Potential.from_atoms(edited).save_to_file(output)
     reopened = Potential.from_file(output, host=parent).atoms
     assert "sprkkr_embedding" in reopened.arrays
-    assert reopened.info["sprkkr_embedding_scf_status"] == "ITERATING"
+    assert reopened.sprkkr_scf["SCFSTATUS"] == "ITERATING"
     dialog = StructureEditorDialog(reopened)
     try:
         assert dialog._embedded_index() >= 0
