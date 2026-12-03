@@ -31,20 +31,9 @@ def _loaded_result(task, atoms):
                         potential_path=Path("Fe.pot"), atoms=atoms)
 
 
-def _controller(*, restarted=True):
-    return WorkspaceController(
-        WorkspaceState(
-            atoms=_scf_atoms(),
-            input_parameters=_Parameters(),
-            directory="calculation",
-            restarted=restarted,
-        )
-    )
-
-
-def test_structure_edit_overrides_native_convergence():
+def test_structure_edit_restart_override_cleared_only_by_active_scf(tmp_path):
     atoms = _scf_atoms()
-    controller = WorkspaceController(WorkspaceState(atoms=atoms))
+    controller = WorkspaceController(WorkspaceState(atoms=atoms, input_parameters=_Parameters(), directory="calculation"))
     assert controller.scf_status() == "CONVERGED"
     assert controller.is_scf_converged()
     assert controller.structure_change_requires_scf_restart()
@@ -77,9 +66,6 @@ def test_structure_edit_overrides_native_convergence():
     assert UseForNewCalculation() not in commands(WorkflowSection.OTHER)
     assert commands(WorkflowSection.OTHER)[-1] == StartOver()
 
-
-def test_only_active_scf_result_with_new_potential_clears_restart_override(tmp_path):
-    controller = _controller()
     request = controller.create_calculation_request()
     assert request.restart_scf is True
     new_atoms = _scf_atoms()

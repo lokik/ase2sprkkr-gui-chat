@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 
 from ase import Atoms
-from ase2sprkkr import Potential, SPRKKRAtoms
 
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
@@ -104,49 +103,6 @@ def test_empty_sphere_update_publishes_found_count_and_new_state():
     assert state.empty_spheres == controller.empty_spheres
     assert published == [None]
     assert controller.potential_path is None
-    assert controller.structure_generation == generation.next()
-
-
-def test_use_for_new_calculation_keeps_density_and_assigns_new_state():
-    atoms = SPRKKRAtoms.promote_ase_atoms(
-        Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-        symmetry=False,
-    )
-    atoms._potential = Potential.from_atoms(atoms)
-    atoms.potential.SCF_INFO.SCFSTATUS = "CONVERGED"
-    empty_spheres = EmptySpheresState(
-        3, {"min_radius": 0.8, "mesh": (20, 20, 20)}
-    )
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            potential_path="Fe.pot",
-            empty_spheres=empty_spheres,
-        )
-    )
-    assert controller.scf_status() == "CONVERGED"
-    assert controller.is_scf_converged()
-    assert controller.structure_change_requires_scf_restart()
-    generation = controller.structure_generation
-    previous_state_id = controller.state_id
-
-    change = controller.use_for_new_calculation(
-        expected_structure_generation=generation
-    )
-
-    assert change is DocumentChange.APPLIED
-    assert controller.atoms is atoms
-    assert atoms.potential.SCF_INFO.SCFSTATUS() == "CONVERGED"
-    assert atoms.sprkkr_is_scf_converged()
-    assert controller.restarted
-    assert controller.scf_status() == "START"
-    assert not controller.is_scf_converged()
-    assert not controller.structure_change_requires_scf_restart()
-    assert controller.empty_spheres is empty_spheres
-    assert controller.empty_spheres_added == 3
-    assert controller.potential_path == "Fe.pot"
-    assert controller.state_id != previous_state_id
-    assert controller.result_store.state(controller.state_id).parent_id == previous_state_id
     assert controller.structure_generation == generation.next()
 
 

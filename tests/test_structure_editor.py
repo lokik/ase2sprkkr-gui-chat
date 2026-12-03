@@ -41,6 +41,9 @@ def test_noop_and_cancel_do_not_modify_source():
     assert dialog.tabs.currentIndex() == 0
     assert dialog.overview.site_table.rowCount() == 2
     assert not dialog.tabs.tabIcon(0).isNull()
+    symmetry = dialog.overview.symmetry.text()
+    assert "Space group: Im-3m (No. 229)" in symmetry
+    assert "Hall symbol:" in symmetry and "?" not in symmetry
     dialog.tabs.setCurrentIndex(3)
     assert not dialog.derived_group.isHidden()
     assert not dialog.build_surface_button.isEnabled()
@@ -86,7 +89,7 @@ def test_transform_uses_staged_edit_and_no_early_publication(monkeypatch):
     dialog.close()
 
 
-def test_embedded_page_edits_host_and_hides_shared_preview():
+def test_embedded_page_navigation_and_incomplete_edit_guard(monkeypatch):
     atoms = _cluster()
     dialog = _dialog(atoms, allow_build_embedding=True)
     assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
@@ -119,7 +122,30 @@ def test_embedded_page_edits_host_and_hides_shared_preview():
     assert dialog.preview_stack.currentWidget() is dialog._overview_previews
     assert dialog._shared_preview.isHidden()
     assert dialog.footer_hint.text() == ""
-    dialog.close()
+
+    dialog.tabs.setCurrentWidget(dialog._embedded_page)
+    embedded = dialog._embedded_editor
+    monkeypatch.setattr(embedded, "_unfinished_numbers", lambda: [object()])
+    monkeypatch.setattr(
+        dialog, "_confirm_close_changes",
+        lambda: (_ for _ in ()).throw(AssertionError("navigation must not prompt")),
+    )
+    dialog.tabs.setCurrentWidget(dialog.overview)
+    assert dialog.tabs.currentWidget() is dialog.overview
+    assert dialog._embedded_editor is embedded
+    dialog.tabs.setCurrentWidget(dialog._embedded_page)
+    assert dialog._embedded_editor is embedded
+    warnings = []
+    monkeypatch.setattr(
+        editor_module.QMessageBox, "warning",
+        lambda _parent, title, message, *_args, **_kwargs:
+            warnings.append((title, message)),
+    )
+    dialog._on_ok()
+    assert dialog._result is None
+    assert any("Incomplete Cluster Edit" == title for title, _ in warnings)
+    assert dialog._embedded_editor is embedded
+    editor_module.QDialog.reject(dialog)
 
 
 @pytest.mark.parametrize("edit", [None, "before", "after"])
@@ -168,33 +194,6 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
         assert dialog._result.potential is host
     assert host.SCF_INFO.SCFSTATUS() == "CONVERGED"
     dialog.close()
-
-
-def test_incomplete_cluster_field_allows_navigation_but_blocks_final_apply(monkeypatch):
-    dialog = _dialog(_cluster())
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    embedded = dialog._embedded_editor
-    monkeypatch.setattr(embedded, "_unfinished_numbers", lambda: [object()])
-    monkeypatch.setattr(
-        dialog, "_confirm_close_changes",
-        lambda: (_ for _ in ()).throw(AssertionError("navigation must not prompt")),
-    )
-    dialog.tabs.setCurrentWidget(dialog.overview)
-    assert dialog.tabs.currentWidget() is dialog.overview
-    assert dialog._embedded_editor is embedded
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    assert dialog._embedded_editor is embedded
-    warnings = []
-    monkeypatch.setattr(
-        editor_module.QMessageBox, "warning",
-        lambda _parent, title, message, *_args, **_kwargs:
-            warnings.append((title, message)),
-    )
-    dialog._on_ok()
-    assert dialog._result is None
-    assert any("Incomplete Cluster Edit" == title for title, _ in warnings)
-    assert dialog._embedded_editor is embedded
-    editor_module.QDialog.reject(dialog)
 
 
 def test_embedded_host_preview_tracks_lattice_and_preserves_undo(monkeypatch):
@@ -382,25 +381,16 @@ def test_guided_edit_commits_accepted_result_once(monkeypatch):
     assert controller.atoms is not source
 
 
-def test_overview_reports_hall_number_for_3d_and_left_right_bulk_for_2d():
+def test_overview_reports_left_and_right_bulk_symmetry_for_2d():
     from ase.build import bulk
     from ase2sprkkr.sprkkr.build import semiinfinite_system
-    dialog = _dialog()
-    assert "Space group: Im-3m (No. 229)" in dialog.overview.symmetry.text()
-    assert "Hall symbol:" in dialog.overview.symmetry.text()
-    assert "?" not in dialog.overview.symmetry.text()
-    dialog.close()
-
     slab = semiinfinite_system(bulk("Cu", "sc", a=2.0), (0, 0))
     dialog = _dialog(slab)
     assert not dialog.overview.bulk_boxes["left"][0].isHidden()
     assert not dialog.overview.bulk_boxes["right"][0].isHidden()
-    left_text = dialog.overview.bulk_boxes["left"][1].text()
-    right_text = dialog.overview.bulk_boxes["right"][1].text()
-    assert "Space group:" in left_text
-    assert "Space group:" in right_text
-    assert "Hall symbol:" in left_text
-    assert "Hall symbol:" in right_text
+    for side in ("left", "right"):
+        text = dialog.overview.bulk_boxes[side][1].text()
+        assert "Space group:" in text and "Hall symbol:" in text
     dialog.close()
 
 

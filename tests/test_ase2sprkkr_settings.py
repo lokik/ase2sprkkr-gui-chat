@@ -230,8 +230,14 @@ def test_settings_dialog_accept_saves_shared_configuration(tmp_path, monkeypatch
     )
     profiles = dialog.run_configurations_page
     assert profiles.list.currentItem().data(Qt.ItemDataRole.UserRole) == "local"
+    assert profiles.make_default_button.isEnabled()
+    assert configuration.default_profile() is None
     profiles.make_default_button.click()
-    assert configuration.default_profile() is None  # Staged until Save.
+    assert configuration.default_profile() is None
+    assert profiles.list.currentItem().text().startswith("★ local")
+    assert "default" in profiles.list.currentItem().text()
+    assert not profiles.make_default_button.isEnabled()
+    assert profiles.automatic_default_button.isEnabled()
     page = dialog.ase2sprkkr_page
     page.empty_spheres.setCurrentIndex(page.empty_spheres.findData(False))
 
@@ -242,32 +248,8 @@ def test_settings_dialog_accept_saves_shared_configuration(tmp_path, monkeypatch
     assert saved
     dialog.close()
 
-
-def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypatch):
-    from ase2sprkkr_gui.gui.application.execution_profiles import ExecutionProfileStore
     from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurationsPage
-
-    configuration = _configuration()
-    saved = _capture_saves(monkeypatch, configuration)
-    page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
-    item = page.list.currentItem()
-    assert item.data(Qt.ItemDataRole.UserRole) == "local"
-    assert page.make_default_button.isEnabled()
-    assert configuration.default_profile() is None
-
-    page.make_default_button.click()
-    assert configuration.default_profile() is None  # Save/OK not pressed.
-    item = page.list.currentItem()
-    assert item.text().startswith("★ local")
-    assert "default" in item.text()
-    assert not page.make_default_button.isEnabled()
-    assert page.automatic_default_button.isEnabled()
-
-    page.save()
-    assert configuration.default_profile() == "local"
-    assert len(saved) == 1
-
-    page.close()
+    initial_saves = len(saved)
     page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
     assert page.list.currentItem().text().startswith("★ local")
     assert page.default_status.text() == "Default: local"
@@ -277,7 +259,7 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
     assert "Automatic" in page.default_status.text()
     page.save()
     assert configuration.default_profile() is None
-    assert len(saved) == 2
+    assert len(saved) == initial_saves + 1
     page.close()
     page = RunConfigurationsPage(store=ExecutionProfileStore(configuration))
     page.make_default_button.click()
@@ -290,7 +272,7 @@ def test_explicit_default_is_highlighted_and_editable_on_profiles_page(monkeypat
     page.save()
     assert configuration.default_profile() is None
     assert "local" not in configuration.profiles
-    assert len(saved) == 4
+    assert len(saved) == initial_saves + 3
     page.close()
 
 

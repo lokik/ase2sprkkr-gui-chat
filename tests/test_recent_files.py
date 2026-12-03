@@ -63,25 +63,6 @@ def test_recent_files_canonicalize_saved_and_legacy_paths_and_ignore_corruption(
     assert restored.last_kind is None
 
 
-def test_recent_files_snapshot_captures_paths_and_last_kind_together(tmp_path):
-    structure = tmp_path / "Fe.cif"
-    output = tmp_path / "SCF.out"
-    structure.touch()
-    output.touch()
-    history = RecentFiles(tmp_path / "recent.json")
-    history.remember("structure", structure)
-
-    snapshot = history.read_snapshot()
-    history.remember("output", output)
-
-    assert snapshot.paths("structure") == (str(structure.resolve()),)
-    assert snapshot.paths("output") == ()
-    assert snapshot.last_kind == "structure"
-    current = history.read_snapshot()
-    assert current.paths("output") == (str(output.resolve()),)
-    assert current.last_kind == "output"
-
-
 def test_recent_file_save_failure_is_logged_but_model_changes(tmp_path, caplog):
     history = RecentFiles(tmp_path / "recent.json")
     history.path = tmp_path  # writing text to a directory fails
@@ -123,7 +104,7 @@ def test_recent_menu_labels_do_not_touch_filesystem(tmp_path, monkeypatch):
     assert items[0].tooltip == str(path)
 
 
-def test_background_recent_scan_only_prunes_definitely_missing(tmp_path, monkeypatch):
+def test_background_recent_scan_prunes_only_definitely_missing_and_current_snapshot(tmp_path, monkeypatch):
     existing = tmp_path / "present.cif"
     existing.touch()
     missing = tmp_path / "missing.inp"
@@ -141,37 +122,24 @@ def test_background_recent_scan_only_prunes_definitely_missing(tmp_path, monkeyp
 
     monkeypatch.setattr(Path, "stat", stat_with_network_error)
     snapshot = history.read_snapshot()
-    assert find_missing_recent_paths(snapshot) == {
-        "input": (str(missing),),
-    }
+    obsolete = find_missing_recent_paths(snapshot)
+    assert obsolete == {"input": (str(missing),)}
 
-
-def test_checked_recent_files_cleanup_is_atomic_and_snapshot_guarded(tmp_path):
-    first = tmp_path / "missing-structure.cif"
-    next_file = tmp_path / "later.cif"
-    first_history = RecentFiles(tmp_path / "recent.json")
-    first_history.remember("structure", first)
-    stale_snapshot = first_history.read_snapshot()
-    first_history.remember("structure", next_file)
+    later = tmp_path / "later.cif"
+    later.touch()
+    history.remember("structure", later)
     notifications = []
-    first_history.changed.connect(lambda: notifications.append(True))
+    history.changed.connect(lambda: notifications.append(True))
+    assert not history.remove_known_missing(snapshot, obsolete)
+    assert history.paths("input") == (str(missing),)
+    assert not notifications
 
-    # A slow scan must not remove items from a newer history.
-    assert not first_history.remove_known_missing(
-        stale_snapshot, {"structure": (str(first),)}
-    )
-    assert first_history.paths("structure") == (str(next_file), str(first))
-    assert notifications == []
-
-    current = first_history.read_snapshot()
-    assert first_history.remove_known_missing(
-        current, {"structure": (str(first),)}
-    )
-    assert first_history.paths("structure") == (str(next_file),)
-    assert notifications == [True]
-    assert not first_history.remove_known_missing(
-        current, {"structure": (str(first),)}
-    )
+    current = history.read_snapshot()
+    assert history.remove_known_missing(current, find_missing_recent_paths(current))
+    assert history.paths("input") == ()
+    assert history.paths("structure") == (str(later), str(existing))
+    assert history.paths("output") == (str(inaccessible),)
+    assert not history.remove_known_missing(current, obsolete)
     assert notifications == [True]
 
 
@@ -181,12 +149,18 @@ def test_result_and_potential_history_are_atomic_and_keep_output_primary(tmp_pat
     output.touch()
     potential.touch()
     history = RecentFiles(tmp_path / "recent.json")
+    structure = tmp_path / "Fe.cif"
+    structure.touch()
+    history.remember("structure", structure)
+    snapshot = history.read_snapshot()
     changes = []
     history.changed.connect(lambda: changes.append(history.read_snapshot()))
 
     history.remember_result(output, potential_path=potential)
 
-    assert history.paths("structure") == (str(potential.resolve()),)
+    assert snapshot.paths("structure") == (str(structure.resolve()),)
+    assert snapshot.paths("output") == () and snapshot.last_kind == "structure"
+    assert history.paths("structure") == (str(potential.resolve()), str(structure.resolve()))
     assert history.paths("output") == (str(output.resolve()),)
     assert history.last_kind == "output"
     assert len(changes) == 1

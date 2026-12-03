@@ -100,84 +100,47 @@ def test_workspace_generations_are_independent(tmp_path):
 
 
 
-@pytest.mark.parametrize("accept", [False, True])
-def test_conflict_resolver_applies_or_rejects_one_atomic_commit(tmp_path, accept):
+@pytest.mark.parametrize("component, accept", [
+    ("input", False), ("input", True), ("structure_directory", True), ("context", False),
+])
+def test_conflict_resolver_applies_or_rejects_one_atomic_commit(tmp_path, component, accept):
     conflicts = []
-
     def resolve(items):
         conflicts.append(items)
         return accept
 
     controller = _controller(tmp_path, conflict_resolver=resolve)
-    generation = controller.input_parameters_generation
-    newer = _Parameters("newer")
-    controller.replace_input_parameters(newer)
-    before = controller.input_parameters_generation
-    replacement = _Parameters("chosen")
-    change = controller.replace_input_parameters(
-        replacement, expected_input_parameters_generation=generation,
-    )
+    structure, inputs, directory, project = _generations(controller)
+    if component == "input":
+        newer, chosen = _Parameters("newer"), _Parameters("chosen")
+        controller.replace_input_parameters(newer)
+        before = controller.input_parameters_generation
+        change = controller.replace_input_parameters(chosen, expected_input_parameters_generation=inputs)
+        assert controller.input_parameters is (chosen if accept else newer)
+        assert controller.input_parameters_generation == (before.next() if accept else before)
+        expected = {"input parameters"}
+    elif component == "structure_directory":
+        controller.replace_structure(Atoms("Cu"))
+        controller.change_directory(str(tmp_path / "newer"))
+        change = controller.replace_structure(
+            Atoms("Ni"), directory=str(tmp_path / "chosen"),
+            expected_structure_generation=structure, expected_directory_generation=directory,
+        )
+        assert controller.atoms.get_chemical_symbols() == ["Ni"]
+        assert controller.directory == str(tmp_path / "chosen")
+        expected = {"structure", "working directory"}
+    else:
+        controller.set_active_project("concurrent")
+        change = controller.set_calculation_context(
+            str(tmp_path / "new-directory"), "chosen",
+            expected_directory_generation=directory, expected_active_project_generation=project,
+        )
+        assert controller.directory == str(tmp_path)
+        assert controller.active_project_id == "concurrent"
+        expected = {"active project"}
     assert change is (DocumentChange.APPLIED if accept else DocumentChange.CANCELLED)
-    assert controller.input_parameters is (replacement if accept else newer)
-    assert controller.input_parameters_generation == (before.next() if accept else before)
     assert len(conflicts) == 1
-    assert [item.component for item in conflicts[0]] == ["input parameters"]
-
-
-def test_multi_value_conflict_is_resolved_once(tmp_path):
-    conflicts = []
-
-    def accept(items):
-        conflicts.append(items)
-        return True
-
-    controller = _controller(tmp_path, conflict_resolver=accept)
-    structure_generation = controller.structure_generation
-    directory_generation = controller.directory_generation
-    controller.replace_structure(Atoms("Cu"))
-    controller.change_directory(str(tmp_path / "newer"))
-
-    change = controller.replace_structure(
-        Atoms("Ni"),
-        directory=str(tmp_path / "chosen"),
-        expected_structure_generation=structure_generation,
-        expected_directory_generation=directory_generation,
-    )
-
-    assert change is DocumentChange.APPLIED
-    assert controller.atoms.get_chemical_symbols() == ["Ni"]
-    assert controller.directory == str(tmp_path / "chosen")
-    assert len(conflicts) == 1
-    assert {item.component for item in conflicts[0]} == {
-        "structure",
-        "working directory",
-    }
-
-
-def test_calculation_context_rejects_conflict_without_partial_changes(tmp_path):
-    conflicts = []
-
-    def reject(items):
-        conflicts.append(items)
-        return False
-
-    controller = _controller(tmp_path, conflict_resolver=reject)
-    directory_generation = controller.directory_generation
-    project_generation = controller.active_project_generation
-    controller.set_active_project("concurrent")
-
-    change = controller.set_calculation_context(
-        str(tmp_path / "new-directory"),
-        "chosen",
-        expected_directory_generation=directory_generation,
-        expected_active_project_generation=project_generation,
-    )
-
-    assert change is DocumentChange.CANCELLED
-    assert controller.directory == str(tmp_path)
-    assert controller.active_project_id == "concurrent"
-    assert len(conflicts) == 1
-    assert [item.component for item in conflicts[0]] == ["active project"]
+    assert {item.component for item in conflicts[0]} == expected
 
 
 def test_file_backed_result_records_its_source_without_adopting_it(tmp_path):

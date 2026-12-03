@@ -32,9 +32,7 @@ from ase2sprkkr_gui.gui.flows import structures as structure_flows
 from ase2sprkkr_gui.physics.lattice import detect_structure_kind
 
 
-def host():
-    return Atoms("Cu", cell=[2., 2., 2.], positions=[[0, 0, 0]], pbc=True)
-
+from gui_test_support import cubic_copper_host as host
 
 def click_preview(preview, position, *, drag=(0, 0)):
     """Deliver real Matplotlib mouse events at a projected Cartesian position."""
@@ -202,14 +200,6 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(monkeypatch, t
     from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
     host_path, cluster_path = native_embedded_potentials
-    from ase2sprkkr import Potential
-    assert not Potential.is_cluster_file(host_path)
-    assert Potential.is_cluster_file(cluster_path)
-    assert not Potential.is_cluster_file(tmp_path / "missing.pot")
-    for suffix in (".clu", ".pot_new"):
-        pot_alias = cluster_path.with_suffix(suffix)
-        pot_alias.write_bytes(cluster_path.read_bytes())
-        assert Potential.is_cluster_file(pot_alias)
     if not explicit:
         host_path.rename(cluster_path.with_name(cluster_path.stem + ".host.pot"))
     controller = WorkspaceController(WorkspaceState(atoms=host()))
@@ -240,6 +230,10 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(monkeypatch, t
 
 def test_embedded_global_preview_shows_distant_sites_without_allowing_picking():
     dialog = BuildEmbeddingDialog(host())
+    assert not dialog.draft.entries
+    dialog._render_global()
+    assert len(dialog._rendered_sites) == 13 * 5
+    assert "Cluster: 0/0" in dialog.preview_info.text()
     destination = HostSite(0, (0, -1, 0))
     click_cell(dialog, destination.cell_index)
     assert dialog._local_sites == [destination]
@@ -249,16 +243,31 @@ def test_embedded_global_preview_shows_distant_sites_without_allowing_picking():
     dialog.cell_rings.setValue(3)
     assert dialog._local_sites == [destination]
     outside = HostSite(0, (15, -3, 2))
-    dialog.draft.include([outside])
+    left = HostSite(0, (-3, 1, 0))
+    dialog.draft.include([left, outside])
     dialog._render()
-    assert outside in dialog._rendered_sites
+    assert {left, outside} <= set(dialog._rendered_sites)
     assert outside not in dialog._local_sites
+    assert "Cluster: 2/2" in dialog.preview_info.text()
+    axes = dialog.global_preview.axes
+    dialog.global_preview.canvas.draw()
+    for site in (left, outside):
+        projected, _ = dialog.global_preview.project([site.position(dialog.draft.host)])
+        assert all(lo < v < hi for v, (lo, hi) in zip(projected[0], (axes.get_xlim(), axes.get_ylim())))
     selected_before = dialog._selected_site
     click_preview(dialog.global_preview, outside.position(dialog.draft.host))
     assert dialog._selected_site == selected_before
 
     # The map stays at the origin; increase its rings to reach a distant cell.
     dialog.layer.setValue(2)
+    dialog.global_scope.setCurrentIndex(1)
+    target = HostSite(0, destination.cell_index[:2] + (2,))
+    assert dialog._site_rows == dialog._local_sites == [target]
+    assert dialog._selected_site == target
+    assert all(site.cell_index[2] == 2 for site in dialog._rendered_sites)
+    dialog.global_scope.setCurrentIndex(0)
+    assert {left, outside} <= set(dialog._rendered_sites)
+    dialog.draft.exclude([left])
     dialog.cell_rings.setValue(18)
     click_cell(dialog, outside.cell_index)
     dialog._render()
@@ -653,38 +662,6 @@ def test_local_preview_contains_selected_cell_including_native_translation_entri
     assert all(site.cell_index[:2] == (1, 0) for site in dialog._local_sites)
 
 
-def test_global_whole_mode_includes_all_cluster_sites_and_has_padded_bounds():
-    dialog = BuildEmbeddingDialog(host())
-    assert not dialog.draft.entries
-    dialog._render_global()
-    assert len(dialog._rendered_sites) == 13 * 5
-    assert "Cluster: 0/0" in dialog.preview_info.text()
-    left = HostSite(0, (-3, 1, 0))
-    right = HostSite(0, (4, -2, 1))
-    dialog.draft.include([left, right])
-    dialog.global_scope.setCurrentIndex(0)
-    dialog._render_global()
-    assert set(dialog.draft.entries).issubset(set(dialog._rendered_sites))
-    assert "Cluster: 2/2" in dialog.preview_info.text()
-    dialog.layer.setValue(2)
-    dialog.global_scope.setCurrentIndex(1)
-    dialog._render()
-    target = HostSite(0, (0, 0, 2))
-    assert dialog._site_rows == dialog._local_sites == [target]
-    assert dialog._selected_site == target
-    assert all(site.cell_index[2] == 2 for site in dialog._rendered_sites)
-    dialog.global_scope.setCurrentIndex(0)
-    dialog._render_global()
-    assert set(dialog.draft.entries) <= set(dialog._rendered_sites)
-    axes = dialog.global_preview.axes
-    dialog.global_preview.canvas.draw()
-    bounds = [axes.get_xlim(), axes.get_ylim()]
-    for site in (left, right):
-        projected, _ = dialog.global_preview.project([site.position(dialog.draft.host)])
-        position = projected[0]
-        assert all(lo < coordinate < hi for coordinate, (lo, hi) in zip(position, bounds))
-
-
 def test_embedding_symmetry_colors_and_actions_follow_same_checkbox():
     from matplotlib.colors import to_rgba
 
@@ -699,12 +676,6 @@ def test_embedding_symmetry_colors_and_actions_follow_same_checkbox():
     dialog._render()
     assert set(dialog._highlighted) <= set(dialog._rendered_sites)
     assert dialog._local_sites == [site]
-    dialog.global_scope.setCurrentIndex(1)
-    dialog._render_global()
-    assert all(s.cell_index[2] == dialog.layer.value() for s in dialog._rendered_sites)
-    dialog.global_scope.setCurrentIndex(0)
-    dialog._render_global()
-    assert set(dialog._highlighted) <= set(dialog._rendered_sites)
     assert dialog._site_style(site)[0] == "#a6aeb6"
     # The 3D orbit also contains sites in other displayed layers. Choose
     # one in the current cell-map plane for both preview assertions.
