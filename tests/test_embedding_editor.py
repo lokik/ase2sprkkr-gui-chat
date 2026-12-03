@@ -765,6 +765,16 @@ def test_embedding_auto_occupation_overwrites_other_symmetry_sites_only_with_con
     assert all(dialog.draft.entries[s].occupation == {"Mn": 1.0} for s in orbit)
     assert len(messages) == 2  # Cancel once, then approve the edit sequence
 
+    dialog.draft.set_occupation([other], {"Co": 1.})
+    dialog._changed()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Cancel)
+    dialog.occupation.restore_btn.click()
+    assert dialog.draft.entries[selected].occupation == {"Mn": 1.}
+    assert dialog.draft.entries[other].occupation == {"Co": 1.}
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    dialog.occupation.restore_btn.click()
+    assert all(entry.occupation == {"Cu": 1.} for entry in dialog.draft.entries.values())
+
 
 def test_incomplete_occupation_is_not_discarded_by_selection_or_ok(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
@@ -1442,26 +1452,6 @@ def test_shift_selection_keeps_range_and_uses_clicked_site_as_active():
     assert dialog._selected_site == dialog._site_rows[2]
 
 
-def test_restore_respects_independent_edits_of_other_symmetry_sites(monkeypatch):
-    from PyQt6.QtWidgets import QMessageBox
-
-    dialog = BuildEmbeddingDialog(host())
-    click_cell(dialog, (1, 0, 0))
-    selected = dialog._selected_site
-    dialog.symmetric.setChecked(True)
-    other = next(site for site in dialog._highlighted if site != selected)
-    dialog.draft.set_occupation([selected], {"Fe": 1.})
-    dialog.draft.set_occupation([other], {"Co": 1.})
-    dialog._changed()
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Cancel)
-    dialog.occupation.restore_btn.click()
-    assert dialog.draft.entries[selected].occupation == {"Fe": 1.}
-    assert dialog.draft.entries[other].occupation == {"Co": 1.}
-    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
-    dialog.occupation.restore_btn.click()
-    assert all(entry.occupation == {"Cu": 1.} for entry in dialog.draft.entries.values())
-
-
 def test_symmetry_displacement_rejects_conflicting_orbits_atomically():
     draft = EmbeddingDraft(host())
     with pytest.raises(ValueError, match="conflicts"):
@@ -1585,7 +1575,7 @@ def test_focused_expansion_previews_the_exact_addition_without_mutating_entries(
     assert all(dialog._site_style(site)[0] == "#4b92cf" for site in set(expected) - {centre})
 
 
-def test_expansion_preview_tracks_mode_value_and_centre_and_clears_on_focus_out():
+def test_expansion_preview_tracks_mode_value_centre_errors_and_focus(monkeypatch):
     dialog = BuildEmbeddingDialog(host())
     dialog.radius.setValue(0.)
     focus_embedding_control(dialog, dialog.radius)
@@ -1609,22 +1599,17 @@ def test_expansion_preview_tracks_mode_value_and_centre_and_clears_on_focus_out(
     assert not dialog._expansion_timer.isActive()
     assert dialog.expansion_info.isHidden()
 
-
-def test_invalid_expansion_preview_is_inline_and_does_not_leave_old_candidates(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
-
-    dialog = BuildEmbeddingDialog(host())
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
     dialog.radius.setValue(2.01)
     focus_embedding_control(dialog, dialog.radius)
     assert len(dialog._expansion_sites) == 7
-    warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
     dialog.radius.setValue(1000.)
     focus_embedding_control(dialog, dialog.radius)
     assert not dialog._expansion_sites
     assert "Cannot preview expansion" in dialog.expansion_info.text()
-    assert not warnings
-    assert not dialog.draft.entries
+    assert not warnings and not dialog.draft.entries
 
 
 def test_expansion_preview_uses_only_the_gete_transition_region(gete_host):
