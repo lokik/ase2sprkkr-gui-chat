@@ -544,80 +544,60 @@ def test_closing_owned_running_monitor_requires_confirmation_and_stops(monkeypat
     assert not window.isVisible()
 
 
-def test_close_waits_for_refresh_result_before_destroying_monitor(_qt_application):
-    from PyQt6.QtCore import QCoreApplication, QEvent
-    from PyQt6 import sip
-
-    pending = []
-
-    class DeferredThread:
-        def __init__(self, *, target, **_kwargs):
-            self.target = target
-
-        def start(self):
-            pending.append(self.target)
-
-    window = RunMonitorWindow(
-        lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
-    )
-    window._cancellation.register(SimpleNamespace(
-        refresh=lambda: "running", file_state="waiting", detached=True,
-    ))
-    window.show()
-    received = []
-    window.refreshed.connect(received.append)
-    window._refresh_btn.click()
-    assert not window._refresh_btn.isEnabled()
-
-    window.close()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    assert not sip.isdeleted(window)
-    assert not window.isVisible()
-    pending.pop()()
-    assert received == ["Running / Waiting"]
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    assert sip.isdeleted(window)
-
-
-@pytest.mark.parametrize("failed", [False, True])
-def test_exit_waits_for_pending_refresh_even_without_run_thread(_qt_application, failed):
+@pytest.mark.parametrize("action", ["close", "exit", "failed-exit"])
+def test_monitor_close_and_exit_wait_for_pending_refresh(_qt_application, action):
     from asyncio import CancelledError
-    from PyQt6.QtCore import QTimer
+    from PyQt6.QtCore import QCoreApplication, QEvent, QTimer
     from PyQt6.QtWidgets import QWidget
+    from PyQt6 import sip
     from ase2sprkkr_gui.main import GuiApplication
 
+    pending = []
     class DeferredThread:
         def __init__(self, *, target, **_kwargs):
             self.target = target
 
         def start(self):
-            QTimer.singleShot(0, self.target)
+            if action == "close":
+                pending.append(self.target)
+            else:
+                QTimer.singleShot(0, self.target)
 
     parent = QWidget()
-    window = RunMonitorWindow(
-        lambda _: object(), autostart=False, background_thread_factory=DeferredThread,
-    )
+    window = RunMonitorWindow(lambda _: object(), autostart=False, background_thread_factory=DeferredThread)
+
     def refresh():
-        if failed:
+        if action == "failed-exit":
             raise CancelledError("status request cancelled")
-        return "finished"
+        return "running" if action == "close" else "finished"
 
     window._cancellation.register(SimpleNamespace(
-        refresh=refresh, file_state="finalizing", detached=True,
+        refresh=refresh, file_state="waiting" if action == "close" else "finalizing", detached=True,
     ))
+    if action == "close":
+        window.show()
     received = []
     window.refreshed.connect(received.append)
     window._refresh_btn.click()
-    gui = SimpleNamespace(
-        persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: (window,)),
-        _workflow_window=parent,
-    )
-    assert received == []
-    assert GuiApplication._stop_run_monitors_for_exit(gui)
-    assert received == ["Refresh failed: status request cancelled" if failed else "Finished / Finalizing"]
-    window._on_refresh()
-    assert not window._background_operations
-    window.close()
+    assert not window._refresh_btn.isEnabled() and not received
+    if action == "close":
+        window.close()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not sip.isdeleted(window) and not window.isVisible()
+        pending.pop()()
+        assert received == ["Running / Waiting"]
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sip.isdeleted(window)
+    else:
+        gui = SimpleNamespace(
+            persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: (window,)),
+            _workflow_window=parent,
+        )
+        assert GuiApplication._stop_run_monitors_for_exit(gui)
+        assert received == ["Refresh failed: status request cancelled" if action == "failed-exit" else "Finished / Finalizing"]
+        window._on_refresh()
+        assert not window._background_operations
+        window.close()
     parent.close()
 
 

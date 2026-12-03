@@ -430,6 +430,15 @@ def test_single_site_history_branch_does_not_reuse_future_cache(task):
     session.set_value(flag, True)
     assert list(session.value(ne)) == [original, original]
     assert not session.undo_stack.canRedo()
+    force = ("CONTROL", "FSOHFF")
+    session.set_value(force, True)
+    session.set_value(flag, False)
+    assert len(session.value(("ENERGY", "GRID"))) == 2
+    session.set_value(force, False)
+    assert len(session.value(("ENERGY", "GRID"))) == 1
+    assert not session.is_modified()
+    session.undo_stack.undo()
+    assert len(session.value(("ENERGY", "GRID"))) == 2
     application.processEvents()
 
 
@@ -460,23 +469,6 @@ def test_replace_parameters_discards_dormant_state_and_restores_it_on_undo(via_p
     assert session.display_value(ne, 1) is None
     session.set_value(flag, True)
     assert session.value(ne)[1] == session.value(ne)[0] != 87
-
-
-@pytest.mark.parametrize("task", ["scf", "bsf"])
-def test_forced_single_site_contour_stays_active_until_last_flag_is_off(task):
-    application = QApplication.instance()
-    session = _contour_session(task)
-    flag, force = ("ENERGY", "SPLITSS"), ("CONTROL", "FSOHFF")
-    session.set_value(flag, True)
-    session.set_value(force, True)
-    session.set_value(flag, False)
-    assert len(session.value(("ENERGY", "GRID"))) == 2
-    session.set_value(force, False)
-    assert len(session.value(("ENERGY", "GRID"))) == 1
-    assert not session.is_modified()
-    session.undo_stack.undo()
-    assert len(session.value(("ENERGY", "GRID"))) == 2
-    application.processEvents()
 
 
 def test_requested_task_provenance_does_not_force_single_site_contour(monkeypatch):
