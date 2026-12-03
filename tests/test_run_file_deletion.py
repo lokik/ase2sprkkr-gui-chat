@@ -90,7 +90,7 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     assert wrong_file.is_dir() and wrong_dir.is_file()
 
 
-def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
+def test_cleanup_requires_current_preview_and_explicit_shared_override(tmp_path, make_job_source):
     output = tmp_path / "one.out"
     output.write_text("data")
     first = _record(
@@ -118,7 +118,7 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
     assert store.get(first.id).id == first.id
     plan = source.referenced_file_deletion(first.id)
 
-    store.save(_record("second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(output)),))))
+    second = store.save(_record("second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(output)),))))
     with pytest.raises(RuntimeError, match="changed since confirmation"):
         source.forget(
             first.id,
@@ -126,6 +126,42 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
         )
     assert output.exists()
     assert store.get(first.id).id == first.id
+
+    source.reload()
+    plan = source.referenced_file_deletion(first.id)
+    assert _paths(plan, kind="file", shared=False) == ()
+    assert _paths(plan, kind="file", shared=True) == (str(output),)
+    assert plan.referrers(str(output)) and "second" in plan.referrers(str(output))[0]
+
+    with pytest.raises(RuntimeError, match="Shared file references changed"):
+        source.forget(first.id, confirmed=FileDeletionPlan(_observations(plan, kind="file", shared=True)))
+    assert output.exists() and store.get(first.id).id == first.id
+
+    confirmed = plan.confirmed((str(output),))
+    from kkrunner.runs import DuplicateSubmissionError
+
+    # Confirmation of sharing cannot override an active local consumer.
+    reader = store.save(replace(RunRecord.new(directory=tmp_path, files=FileManifest(input_declarations=(FileEntry(output),))),
+                                state=RunState.RUNNING, file_state=RunFileState.WAITING))
+    active_plan = source.referenced_file_deletion(first.id)
+    assert _paths(active_plan, kind="file", shared=True) == (str(output),)
+    with pytest.raises(DuplicateSubmissionError):
+        source.forget(first.id, confirmed=active_plan.confirmed((str(output),)))
+    assert output.read_text() == "contents replaced after dialog opened" and store.get(first.id).id == first.id
+    _update(store, reader, state=RunState.FINISHED, file_state=RunFileState.DONE, return_code=0)
+    store.forget(reader.id)
+
+    third = store.save(_record("third", tmp_path, second.files))
+    with pytest.raises(RuntimeError, match="Shared file references changed"):
+        source.forget(first.id, confirmed=confirmed)
+    assert output.exists()
+    store.forget(third.id)
+    _update(store, second, metadata={"ase2sprkkr": {"task": "DOS", "dataset": "renamed"}})
+    source.forget(first.id, confirmed=confirmed)
+    assert not output.exists()
+    with pytest.raises(FileNotFoundError):
+        store.get(first.id)
+    assert store.get(second.id).id == second.id
 
 
 def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, make_job_source):
@@ -153,52 +189,6 @@ def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, ma
     source.forget(imported.id, confirmed=plan.confirmed((str(output),)))
     assert not output.exists()
     assert source.job(imported.id) is None
-
-
-def test_shared_file_requires_explicit_override_and_matching_references(tmp_path, make_job_source):
-    shared = tmp_path / "shared.pot"
-    shared.write_text("shared")
-    first = _record(
-        "first", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(shared)),))),
-    )
-    second = _record(
-        "second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(shared)),)),
-    )
-    source, store = _source(make_job_source, first, second)
-    plan = source.referenced_file_deletion(first.id)
-    assert _paths(plan, kind="file", shared=False) == ()
-    assert _paths(plan, kind="file", shared=True) == (str(shared),)
-    assert plan.referrers(str(shared)) and "second" in plan.referrers(str(shared))[0]
-
-    with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget(first.id, confirmed=FileDeletionPlan(_observations(plan, kind="file", shared=True)))
-    assert shared.exists() and store.get(first.id).id == first.id
-
-    confirmed = plan.confirmed((str(shared),))
-    from kkrunner.runs import DuplicateSubmissionError
-
-    # Confirmation of sharing cannot override an active local consumer.
-    reader = store.save(replace(RunRecord.new(directory=tmp_path, files=FileManifest(input_declarations=(FileEntry(shared),))),
-                                state=RunState.RUNNING, file_state=RunFileState.WAITING))
-    active_plan = source.referenced_file_deletion(first.id)
-    assert _paths(active_plan, kind="file", shared=True) == (str(shared),)
-    with pytest.raises(DuplicateSubmissionError):
-        source.forget(first.id, confirmed=active_plan.confirmed((str(shared),)))
-    assert shared.read_text() == "shared" and store.get(first.id).id == first.id
-    _update(store, reader, state=RunState.FINISHED, file_state=RunFileState.DONE, return_code=0)
-    store.forget(reader.id)
-
-    third = store.save(_record("third", tmp_path, second.files))
-    with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget(first.id, confirmed=confirmed)
-    assert shared.exists()
-    store.forget(third.id)
-    _update(store, second, metadata={"ase2sprkkr": {"task": "DOS", "dataset": "renamed"}})
-    source.forget(first.id, confirmed=confirmed)
-    assert not shared.exists()
-    with pytest.raises(FileNotFoundError):
-        store.get(first.id)
-    assert store.get(second.id).id == second.id
 
 
 @pytest.mark.parametrize("other_host", ("cluster", "cluster-alias", None))
