@@ -335,7 +335,7 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     from matplotlib import pyplot as plt
     from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage, ResultPlotPage
+    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow, ResultFilePage, ResultPlotPage
 
     calls = []
 
@@ -375,7 +375,7 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     values = {"dos": value, "other": OtherFile("second.dat", True),
               "third": OtherFile("third.log")}
     result = SimpleNamespace(
-        output_values={**values, "potential": OtherFile("Fe.pot_new"),
+        task_name="unknown", output_values={**values, "potential": OtherFile("Fe.pot_new"),
                        "output": OtherFile("Fe_DOS.out")},
         result_values=values,
     )
@@ -414,7 +414,17 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     window._tabs.setCurrentIndex(2)
     _qt_application.processEvents()
     assert calls == [False]  # a second selection must not regenerate the plot
+    saved = CompletedResultWindow(result, title="Saved DOS results")
+    assert saved.windowTitle() == "Saved DOS results"
+    assert [saved._tabs.tabText(i) for i in range(saved._tabs.count())] == [
+        window._tabs.tabText(i) for i in range(window._tabs.count())
+    ]
+    assert "not been loaded" in saved._output.toPlainText()
+    saved.show()
+    _qt_application.processEvents()
+    saved.close()
     window.close()
+    _qt_application.processEvents()
 
 
 def test_monitor_formats_native_run_state_and_history_label():
@@ -460,41 +470,6 @@ def test_native_auxiliary_files_are_not_scientific_result_tabs(_qt_application, 
     ]
     assert window._completed_pages.execution_widget._row_count == 1
     window.close()
-
-
-def test_saved_result_window_reuses_completed_run_pages(_qt_application):
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    class OutputFile:
-        name = "DOS"
-        info = "Density of states"
-        display_name = "DOS"
-
-        def value_label(self):
-            return "DOS file"
-
-        def actions(self):
-            return ()
-
-        def path(self):
-            return "/tmp/example.dos"
-
-    value = OutputFile()
-    result = SimpleNamespace(
-        task_name="unknown", output_values={"DOS": value},
-        result_values={"DOS": value},
-    )
-    window = CompletedResultWindow(result, title="Saved DOS results")
-
-    assert window.windowTitle() == "Saved DOS results"
-    assert [window._tabs.tabText(i) for i in range(window._tabs.count())] == [
-        "Output", "Result Overview", "example.dos",
-    ]
-    assert "not been loaded" in window._output.toPlainText()
-    window.show()
-    _qt_application.processEvents()
-    window.close()
-    _qt_application.processEvents()
 
 
 @pytest.mark.parametrize("available", [True, False])
