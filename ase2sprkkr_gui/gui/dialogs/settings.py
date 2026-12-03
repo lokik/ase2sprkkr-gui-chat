@@ -22,7 +22,7 @@ from ase2sprkkr_gui.gui.widgets.settings.run_configurations import RunConfigurat
 from ase2sprkkr_gui.gui.widgets.settings.general import GeneralSettingsPage
 from ase2sprkkr_gui.gui.widgets.settings.ase2sprkkr import Ase2sprkkrSettingsPage
 from ase2sprkkr_gui.gui.widgets.settings.optional_dependencies import OptionalDependenciesPage
-from ase2sprkkr_gui.gui.widgets.settings.presets import PresetsSettingsPage
+from ase2sprkkr_gui.gui.dialogs.presets_settings import PresetsSettingsPage
 
 
 class SettingsDialog(QDialog):
