@@ -113,13 +113,14 @@ def test_explicit_potential_replacement_does_not_inherit_old_source(tmp_path):
     store = ResultStore()
     structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=None)
     scf = store.add_result(
-        LoadedResult(_result("scf", "scf"), atoms=Atoms("Fe"), potential_path=first, parsed_potential_version=FileVersion.capture(first)),
+        LoadedResult(_result("not-scf", "scf", produces_potential=True), atoms=Atoms("Fe"), potential_path=first, parsed_potential_version=FileVersion.capture(first)),
         input_state_id=root,
         input_parameters=object(),
         directory="run",
     )
     scf_state = scf.output_state_id
     assert scf_state is not None
+    assert store.potential_source_result(scf_state) is scf
     unchanged = store.add_result(
         LoadedResult(EmptySpheresResult(found=0)),
         input_state_id=scf_state, input_parameters={}, directory="run",
