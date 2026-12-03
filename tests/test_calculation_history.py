@@ -108,27 +108,20 @@ def _view(dialog):
 
 def test_history_groups_jobs_and_shows_selected_metadata():
     application = QApplication.instance() or QApplication([])
-    source = _Source(
-        (
-            _job(
-                "newer-running",
-                state="running",
-                task="SCF",
-                dataset="Fe-SCF",
-                created_at="2026-10-13T08:00:00+00:00",
-            ),
-            _job(
-                "older-dos",
-                state="finished",
-                task="DOS",
-                dataset="Fe-DOS",
-                created_at="2026-10-12T08:00:00+00:00",
-                finished_at="2026-10-12T08:45:00+00:00",
-            ),
-        )
-    )
+    source = _Source(())
     dialog = _dialog(source)
     view = _view(dialog)
+    assert not view.backend_notice.isHidden()
+    assert view.backend_notice.text() == "No persistent calculation jobs have been recorded yet."
+    assert view.tree.topLevelItemCount() == 0
+    running = _job("newer-running", state="running", task="SCF", dataset="Fe-SCF",
+                   created_at="2026-10-13T08:00:00+00:00")
+    older = _job("older-dos", state="finished", task="DOS", dataset="Fe-DOS",
+                 created_at="2026-10-12T08:00:00+00:00", finished_at="2026-10-12T08:45:00+00:00")
+    source._jobs = (running, older)
+    for listener in tuple(source._listeners):
+        listener((running.id, older.id))
+    application.processEvents()
 
     assert dialog.windowTitle() == "Calculation Jobs"
     # Grouping is controlled by clicking the tree's column headers, not by
@@ -162,38 +155,16 @@ def test_history_groups_jobs_and_shows_selected_metadata():
     assert not view.monitor_button.isHidden()
     assert not view.monitor_button.isEnabled()
     assert view.monitor_button.toolTip() == "Reattachment is not available for this calculation."
-    dialog.close()
-
-
-def test_source_change_rebuilds_view_without_widget_owned_recovery():
-    application = QApplication.instance() or QApplication([])
-    running = _job(
-        "job",
-        state="running",
-        task="DOS",
-        dataset="Fe-DOS",
-        created_at="2026-10-13T08:00:00+00:00",
-    )
-    finished = _job(
-        "job",
-        state="finished",
-        task="DOS",
-        dataset="Fe-DOS",
-        created_at=running.created_at,
-        finished_at="2026-10-13T08:45:00+00:00",
-        attachable=False,
-    )
-    source = _Source((running,))
-    dialog = _dialog(source)
-    view = _view(dialog)
-
+    finished = replace(running, state="finished", file_state="done", return_code=0,
+                       finished_at="2026-10-13T08:45:00+00:00", attachable=False,
+                       result_files_state="current")
     source.replace_job(finished)
     application.processEvents()
 
-    assert view.all_jobs == (finished,)
+    assert view.all_jobs == (finished, older)
     timestamp = _local_timestamp(finished.finished_at)
     assert view.finished_value.text() == timestamp
-    assert view.tree.topLevelItem(0).child(0).text(3) == timestamp
+    assert view.tree.currentItem().text(3) == timestamp
     assert view.result_files_value.text() == "Current (stored, not checked)"
     assert view.monitor_button.isHidden()
     assert not view.load_result_button.isHidden()
@@ -211,18 +182,5 @@ def test_source_change_rebuilds_view_without_widget_owned_recovery():
         listener(())
     application.processEvents()
     assert view.backend_notice.isHidden()
+    assert not source.attach_calls
     dialog.close()
-
-
-def test_empty_backend_shows_empty_state():
-    _application = QApplication.instance() or QApplication([])
-    dialog = _dialog(_Source(()))
-    view = _view(dialog)
-
-    assert not view.backend_notice.isHidden()
-    assert view.backend_notice.text() == (
-        "No persistent calculation jobs have been recorded yet."
-    )
-    assert view.tree.topLevelItemCount() == 0
-    dialog.close()
-

@@ -137,6 +137,14 @@ def test_results_toolbar_actions_without_selection(assignment_controls):
     assert widget.load_result_button.shortcut().toString() == "Ctrl+Shift+O"
     widget.import_directory_button.click()
     assert loaded == ["load", "directory"]
+    requested = []
+    widget.openResultWindowRequested.connect(requested.append)
+    widget.set_result(ResultPresentation(result_id=42))
+    assert widget.open_result_window_button.isEnabled()
+    widget.open_result_window_button.click()
+    assert requested == [42]
+    widget.set_result(None)
+    assert not widget.open_result_window_button.isEnabled()
     widget.close()
 
 
@@ -291,42 +299,19 @@ def test_recompute_availability_is_independent_of_show_all_values():
     assert widget._recompute_button.isVisible()
     assert widget._recompute_button.isEnabled()
     assert widget.show_all_values_checkbox.isVisible()
-    # Disabling recompute must not hide the independent values control.
-    widget._refresh_record_actions(
-        type(widget._current_presentation.actions)(use_state=None, recompute=None)
-    )
-    application.processEvents()
-    assert widget._recompute_button.isVisible()
-    assert not widget._recompute_button.isEnabled()
-    assert widget.show_all_values_checkbox.isVisible()
-    widget.close()
-
-
-def test_empty_spheres_is_not_presented_as_recomputable_task():
-    store = ResultStore()
-    structure_id, state_id = store.new_structure_state(Atoms("Fe"), potential_path=None)
-    record = store.add_result(
+    empty = store.add_result(
         LoadedResult(EmptySpheresResult(found=7)),
-        input_state_id=state_id,
-        input_parameters={"min_radius": 0.8},
-        directory=None,
+        input_state_id=state_id, input_parameters={"min_radius": 0.8}, directory=None,
     )
-    widget = _widget(show_values_without_actions=False)
-    _set_store(
-        widget,
-        store,
-        structure_id=structure_id,
-        state_id=state_id,
-        selected_result_id=record.id,
-    )
-
-    assert widget.selected_result_id == record.id
+    _set_store(widget, store, structure_id=structure_id, state_id=state_id, selected_result_id=empty.id)
+    application.processEvents()
+    assert widget.selected_result_id == empty.id
     assert widget._selector.currentItem().text(0) == "Empty spheres"
     assert widget._row_count == 1
     assert widget._grid.itemAtPosition(0, 0).widget().text() == "Empty spheres found"
     assert widget._grid.itemAtPosition(0, 2).widget().toolTip() == "7"
-    assert not widget._recompute_button.isEnabled()
-    assert widget._recompute_button.isVisible() is False  # Widget is not shown.
+    assert widget._recompute_button.isVisible() and not widget._recompute_button.isEnabled()
+    assert widget.show_all_values_checkbox.isVisible()
     widget.close()
 
 
@@ -342,18 +327,3 @@ def test_file_without_available_actions_is_still_shown_in_main_result_list(tmp_p
     widget.close()
 
 
-def test_selected_workspace_result_can_request_standalone_window():
-    from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation
-
-    widget = _widget()
-    requested = []
-    widget.openResultWindowRequested.connect(requested.append)
-
-    widget.set_result(ResultPresentation(result_id=42))
-    assert widget.open_result_window_button.isEnabled()
-    widget.open_result_window_button.click()
-    assert requested == [42]
-
-    widget.set_result(None)
-    assert not widget.open_result_window_button.isEnabled()
-    widget.close()
