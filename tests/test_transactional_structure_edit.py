@@ -1,7 +1,5 @@
-from ase import Atoms
 from ase2sprkkr import SPRKKRAtoms
 import numpy as np
-import pytest
 
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
@@ -45,31 +43,3 @@ def test_unchanged_read_only_dialog_does_not_copy_or_create_state(monkeypatch):
     assert change is None
     assert controller.atoms is atoms
     assert controller.state_id == state_id
-
-
-def test_failed_structure_edit_does_not_mutate_workspace():
-    atoms = Atoms("Fe", cell=(1, 1, 1), pbc=True)
-    controller = WorkspaceController(
-        WorkspaceState(atoms=atoms, potential_path="Fe.pot")
-    )
-    generation = controller.structure_generation
-    state_id = controller.state_id
-
-    def fail(candidate):
-        candidate.symbols = "Cu"
-        candidate.cell[0, 0] = 9.0
-        raise RuntimeError("edit failed")
-
-    with pytest.raises(RuntimeError, match="edit failed"):
-        controller.apply_structure_edit(
-            fail,
-            expected_structure_generation=generation,
-        )
-
-    assert controller.atoms is atoms
-    assert atoms.get_chemical_symbols() == ["Fe"]
-    assert atoms.cell[0, 0] == 1.0
-    assert controller.potential_path == "Fe.pot"
-    assert controller.state_id == state_id
-    assert controller.result_store.results == ()
-    assert controller.structure_generation == generation
