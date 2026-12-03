@@ -153,42 +153,6 @@ def test_scf_spec_covers_xband_and_common_input_groups():
     } <= paths
 
 
-def test_grid_choices_come_from_keyword_and_both_meshes_survive_edits_and_undo():
-    application = QApplication.instance()
-    parameters = InputParameters.create("scf")
-    parameters.ENERGY.GRID.set([5, 3])
-    parameters.ENERGY.NE.set([32, 80])
-    parameters.ENERGY.SPLITSS.set(True)
-    dialog = GuidedInputParametersDialog("scf", parameters)
-    first, second = dialog.editors_for(("ENERGY", "GRID"))
-    grammar = parameters.ENERGY.GRID._definition.type.type
-    assert isinstance(first.control, QComboBox)
-    assert {first.control.itemData(i) for i in range(first.control.count())} == {
-        grammar.convert(key) for key, _ in grammar.items()
-    }
-    assert first.control.currentData() == grammar.convert(5)
-    assert second.control.currentData() == grammar.convert(3)
-    assert "arc" in first.control.currentText()
-    first.control.setCurrentIndex(first.control.findData(grammar.convert(11)))
-    assert list(dialog.session.value(first.path)) == [grammar.convert(11), grammar.convert(3)]
-
-    quick_ne, main_ne, single_ne = dialog.editors_for(("ENERGY", "NE"))
-    quick_ne.control.setValue(40)
-    quick_ne.control.editingFinished.emit()
-    assert list(dialog.session.value(quick_ne.path)) == [40, 80]
-    assert main_ne.control.value() == 40
-    single_ne.control.setValue(100)
-    single_ne.control.editingFinished.emit()
-    assert list(dialog.session.value(quick_ne.path)) == [40, 100]
-    dialog.session.undo_stack.undo()
-    assert list(dialog.session.value(quick_ne.path)) == [40, 80]
-    dialog.session.undo_stack.undo()
-    dialog.session.undo_stack.undo()
-    assert not dialog.session.is_modified()
-    dialog.close()
-    application.processEvents()
-
-
 def test_krmt_zero_is_not_automatic_and_repeated_values_remain_visible():
     application = QApplication.instance()
     parameters = InputParameters.create("scf")
@@ -302,7 +266,7 @@ def test_history_tooltips_describe_next_change_and_its_direction():
     dialog.close()
 
 
-def test_history_returns_to_quick_mirror_and_exact_single_site_field():
+def test_energy_mesh_choices_mirrors_and_history_focus():
     application = QApplication.instance()
     parameters = InputParameters.create("scf")
     parameters.ENERGY.NE.set([32, 80])
@@ -311,19 +275,34 @@ def test_history_returns_to_quick_mirror_and_exact_single_site_field():
     dialog = GuidedInputParametersDialog("scf", parameters)
     dialog.show()
     application.processEvents()
+    first, second = dialog.editors_for(("ENERGY", "GRID"))
+    grammar = parameters.ENERGY.GRID._definition.type.type
+    assert isinstance(first.control, QComboBox)
+    assert {first.control.itemData(i) for i in range(first.control.count())} == {
+        grammar.convert(key) for key, _ in grammar.items()
+    }
+    assert first.control.currentData() == grammar.convert(5)
+    assert second.control.currentData() == grammar.convert(3)
+    assert "arc" in first.control.currentText()
+    first.control.setCurrentIndex(first.control.findData(grammar.convert(11)))
+    assert list(dialog.session.value(first.path)) == [grammar.convert(11), grammar.convert(3)]
     quick, main, single = dialog.editors_for(("ENERGY", "NE"))
     quick.control.setValue(40)
     quick.control.editingFinished.emit()
+    assert main.control.value() == 40
+    assert list(dialog.session.value(quick.path)) == [40, 80]
     dialog.select_page("output")
     dialog.undo_button.click()
     application.processEvents()
     assert dialog.navigation.currentRow() == dialog._page_indexes["quick"]
     assert quick.control.hasFocus()
+    assert quick.control.value() == main.control.value() == 32
     dialog.redo_button.click()
     application.processEvents()
     dialog.select_page("energy")
     single.control.setValue(100)
     single.control.editingFinished.emit()
+    assert list(dialog.session.value(quick.path)) == [40, 100]
     assert "ENERGY.NE[2]: 100 → 80" in dialog.undo_button.toolTip()
     dialog.select_page("physical")
     dialog.undo_button.click()
@@ -337,6 +316,16 @@ def test_history_returns_to_quick_mirror_and_exact_single_site_field():
     application.processEvents()
     assert single.control.hasFocus()
     assert single.control.value() == 100
+    while dialog.session.undo_stack.canUndo():
+        dialog.session.undo_stack.undo()
+    assert not dialog.session.is_modified()
+    candidate = dialog.session.result()
+    candidate.ENERGY.NE.set([32, 100])
+    dialog.session.replace_parameters(candidate, source_page="expert")
+    dialog.undo_button.click()
+    application.processEvents()
+    assert single.control.hasFocus()
+    assert not dialog.session.is_modified()
     dialog.close()
 
 
@@ -379,24 +368,6 @@ def test_bulk_history_describes_changes_and_finds_a_guided_field():
     application.processEvents()
     assert dialog.navigation.currentRow() == dialog._page_indexes["convergence"]
     assert not dialog.session.is_modified()
-    dialog.close()
-
-
-def test_expert_history_finds_changed_array_component():
-    application = QApplication.instance()
-    parameters = InputParameters.create("scf")
-    parameters.ENERGY.NE.set([32, 80])
-    parameters.ENERGY.GRID.set([5, 3])
-    parameters.ENERGY.SPLITSS.set(True)
-    dialog = GuidedInputParametersDialog("scf", parameters)
-    dialog.show()
-    application.processEvents()
-    candidate = dialog.session.result()
-    candidate.ENERGY.NE.set([32, 100])
-    dialog.session.replace_parameters(candidate, source_page="expert")
-    dialog.undo_button.click()
-    application.processEvents()
-    assert dialog.editors_for(("ENERGY", "NE"))[-1].control.hasFocus()
     dialog.close()
 
 
