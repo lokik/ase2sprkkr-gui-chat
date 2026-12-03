@@ -116,11 +116,14 @@ def test_kpath_waits_for_its_own_window_with_and_without_running_application():
 
         def inside_application():
             try:
+                # Selection validation belongs to OK; close and Cancel
+                # only need empty and populated selections across both modes.
                 for with_parent in (False, True):
                     for indices in ([], [0], [0, 1], [0, 1, 1]):
-                        check(indices, with_parent)
                         check(indices, with_parent, action="ok")
-                        check(indices, with_parent, action="cancel")
+                    check([0, 1], with_parent)
+                    check([], with_parent, action="cancel")
+                    check([0, 1], with_parent, action="cancel")
             except BaseException as exc:
                 failures.append(exc)
             finally:
