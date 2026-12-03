@@ -76,14 +76,14 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
     assert historical_version is not None
 
     result = controller.result_store.add_result(
-        LoadedResult(_result("dos"), potential_path=path),
+        LoadedResult(_result("dos"), potential_path=alias),
         input_state_id=historical_state_id,
         input_parameters=_Parameters(),
         directory=str(tmp_path),
     )
 
     path.write_text("externally modified current potential is a different version")
-    current_version = FileVersion.capture(path)
+    current_version = FileVersion.capture(alias)
     assert current_version.available
     assert current_version != historical_version
 
@@ -100,17 +100,22 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
         load,
     )
 
+    with pytest.raises(ValueError, match="does not belong"):
+        resolve_historical_state(
+            controller.result_store, result.id, expected_potential=(path, current_version),
+        )
+
     resolution = resolve_historical_state(
         controller.result_store, result.id, active_state_id=historical_state_id,
-        expected_potential=(path, current_version),
+        expected_potential=(alias, current_version),
     )
     assert resolution == (loaded_atoms, historical_state)
     assert controller.state_id == historical_state_id
-    assert controller.result_store.state_for_potential_version(path, current_version) is None
+    assert controller.result_store.state_for_potential_version(alias, current_version) is None
 
     calls.clear()
-    controller.use_result_state(result.id, expected_potential=(path, current_version))
-    assert calls == [(path, current_version)]
+    controller.use_result_state(result.id, expected_potential=(alias, current_version))
+    assert calls == [(alias, current_version)]
     assert controller.atoms is loaded_atoms
     assert controller.structure_id == structure_id
     assert len(controller.result_store.structures) == 1
@@ -118,7 +123,7 @@ def test_unknown_potfil_resolution_is_read_only_until_activation(
     current_state = controller.result_store.state(controller.state_id)
     assert current_state.structure_id == structure_id
     assert current_state.parent_id == historical_state_id
-    assert current_state.potential_path == str(path)
+    assert current_state.potential_path == str(alias)
     assert current_state.potential_version == current_version
     assert current_state.potential_source_result_id is None
     assert current_state.empty_spheres is None

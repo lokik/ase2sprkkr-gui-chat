@@ -39,7 +39,6 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     result = TaskResult(parameters, None, run_directory, output_file=output.name, task_name="DOS")
     result.files.add_file("converged", converged.name)
     result.files.add_file("potential", fallback_potential.name)
-    result.__dict__["potential"] = SimpleNamespace(atoms=Atoms("Cu"))
 
     def read_potential(path):
         potential_reads.append(path)
@@ -60,6 +59,7 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
     assert loaded.potential_error is None
     assert loaded.input_parameters is parameters
     assert loaded.input_parameters_error is None
+    assert load_result(result, fallback_directory=tmp_path / "unused-fallback").atoms is atoms
     assert potential_reads == [str(converged)]
     if not symlink:
         controller = WorkspaceController()
