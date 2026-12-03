@@ -68,8 +68,14 @@ def test_optional_keyword_can_be_unset_and_undone(application, expert):
     assert not session.option(("TAU", "KKRMODE")).is_set()
     assert combo.currentData() is None
     session.undo_stack.undo()
+    assert session.value(("TAU", "KKRMODE")) == "TB"
+    if expert:
+        editor.refresh()  # Standalone value editor has no owning Expert tree.
     assert combo.currentData() == "TB"
     session.undo_stack.redo()
+    assert session.value(("TAU", "KKRMODE")) is None
+    if expert:
+        editor.refresh()
     assert combo.currentData() is None
     editor.close()
 
@@ -223,7 +229,7 @@ def test_unsupported_lattice_switches_to_custom_path(application):
     dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfek"), atoms=atoms)
     mode = dialog.editors_for(("ENERGY", "NE"))[0]
     mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData("EK"))
-    assert not mode._error
+    assert not mode.error
     assert dialog.session.value(("TASK", "KPATH")) is None
     path = dialog.editors_for(("TASK", "KPATH"))[0]
     assert choices(path.control.path_combo) == {None}
