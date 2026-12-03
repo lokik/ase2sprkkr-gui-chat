@@ -3,60 +3,28 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from gui_test_support import RecentSnapshot
 
 from ase2sprkkr_gui.gui.presentation import empty_spheres_action_title
 from ase2sprkkr_gui.gui.recent_presentation import RecentLaunch, recent_launch_presentation
 from ase2sprkkr_gui.gui.workspace_semantics import EmptySpheresAction
 
 
-class RecentSnapshot:
-    def __init__(self, *, structures=(), outputs=(), last_kind=None):
-        self._paths = {
-            "structure": tuple(structures),
-            "input": (),
-            "output": tuple(outputs),
-        }
-        self.last_kind = last_kind
-
-    def paths(self, kind):
-        return self._paths[kind]
-
-
 def _primary(snapshot: RecentSnapshot) -> RecentLaunch | None:
     return recent_launch_presentation(snapshot).primary
 
 
-def test_recent_launch_is_none_without_launchable_files():
-    assert _primary(RecentSnapshot()) is None
-
-
-def test_recent_launch_uses_last_kind_when_available():
-    launch = _primary(
-        RecentSnapshot(
-            structures=("structure.cif",),
-            outputs=("calculation.out",),
-            last_kind="structure",
-        )
-    )
-
-    assert launch == RecentLaunch("structure", "structure.cif")
-    assert launch.title == "Continue: structure.cif"
-
-
-def test_recent_launch_falls_back_to_output():
-    assert _primary(
-        RecentSnapshot(
-            structures=("structure.cif",),
-            outputs=("calculation.out",),
-            last_kind=None,
-        )
-    ) == RecentLaunch("output", "calculation.out")
-
-
-def test_recent_launch_falls_back_when_last_kind_is_empty():
-    assert _primary(
-        RecentSnapshot(structures=("structure.cif",), last_kind="output")
-    ) == RecentLaunch("structure", "structure.cif")
+@pytest.mark.parametrize("snapshot, expected", [
+    (RecentSnapshot(), None),
+    (RecentSnapshot(structures=("structure.cif",), outputs=("calculation.out",), last_kind="structure"), RecentLaunch("structure", "structure.cif")),
+    (RecentSnapshot(structures=("structure.cif",), outputs=("calculation.out",)), RecentLaunch("output", "calculation.out")),
+    (RecentSnapshot(structures=("structure.cif",), last_kind="output"), RecentLaunch("structure", "structure.cif")),
+])
+def test_recent_launch_priority(snapshot, expected):
+    launch = _primary(snapshot)
+    assert launch == expected
+    if launch is not None:
+        assert launch.title == f"Continue: {expected.path}"
 
 
 def test_recent_launch_rejects_input_history_kind():

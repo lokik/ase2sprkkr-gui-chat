@@ -33,6 +33,9 @@ def test_scf_is_not_an_optional_preference(
     ) == ("DOS", "ARPES")
 
 
+_NINE_TASKS = tuple(f"T{i:02d}" for i in range(9))
+
+
 @pytest.mark.parametrize(
     ("preferred", "supported", "ordinary", "experimental", "expected"),
     (
@@ -40,6 +43,8 @@ def test_scf_is_not_an_optional_preference(
         ((), ("B", "A"), ("B", "A", "C"), ("A", "B", "C"), ("A", "B")),
         ((), (), ("C", "A"), ("A", "B", "C"), ("A", "C")),
         ((), (), (), ("Z", "A"), ("A", "Z")),
+        ((), _NINE_TASKS, _NINE_TASKS, _NINE_TASKS, ()),
+        (_NINE_TASKS, _NINE_TASKS, _NINE_TASKS, _NINE_TASKS, _NINE_TASKS),
     ),
 )
 def test_task_fallback_priority(
@@ -55,18 +60,6 @@ def test_task_fallback_priority(
     monkeypatch.setattr(prefs, "applicable_task_names", lambda _kind: experimental)
     # Preferred action order must never be alphabetized. Fallbacks must.
     assert prefs.displayed_tasks("3d", preferred) == expected
-
-
-def test_fallback_above_eight_suppresses_tasks_but_not_custom_action(monkeypatch):
-    names = tuple(f"T{i:02d}" for i in range(9))
-    monkeypatch.setattr(
-        prefs.InputParameters, "task_registry",
-        {name: SimpleNamespace(experimental=False) for name in names},
-    )
-    monkeypatch.setattr(prefs, "supported_task_names", lambda: names)
-    monkeypatch.setattr(prefs, "applicable_task_names", lambda _kind: names)
-    assert prefs.displayed_tasks("3d", ()) == ()
-    assert prefs.displayed_tasks("3d", names) == names
 
 
 def test_task_ordering_prioritizes_possible_preferred_supported_and_nonexperimental():

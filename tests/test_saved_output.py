@@ -12,7 +12,8 @@ from ase2sprkkr_gui.gui.application.saved_output import read_saved_output
 
 def test_saved_output_replays_native_and_record_versions_and_rejects_replacement(tmp_path, monkeypatch):
     path = tmp_path / "Fe_SCF.out"
-    path.write_text("historical", encoding="utf-8")
+    historical = "discard this line\nkeep this line\nlast line\n"
+    path.write_text(historical, encoding="utf-8")
     version = FileVersion.capture(path)
     result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
     ResultLoader().associate_result(result)
@@ -22,8 +23,12 @@ def test_saved_output_replays_native_and_record_versions_and_rejects_replacement
             members=(FileEntry(path, version=version),), stdout_index=0)),
     )
     replay = read_saved_output(result)
-    assert (replay.text, replay.warning, replay.truncated) == ("historical", None, False)
+    assert (replay.text, replay.warning, replay.truncated) == (historical, None, False)
     assert read_saved_output(result, record=record) == replay
+    for kwargs in ({}, {"record": record}):
+        tail = read_saved_output(result, max_bytes=27, **kwargs)
+        assert tail.warning is None and tail.truncated
+        assert "discard" not in tail.text and tail.text.endswith("last line\n")
     verify = result.require_current_file
 
     def replace_after_verification(source):
@@ -42,19 +47,6 @@ def test_saved_output_replays_native_and_record_versions_and_rejects_replacement
     assert "changed" in replay.warning
     native = read_saved_output(result)
     assert not native.text and native.warning
-
-
-def test_saved_output_bounds_tail_and_skips_partial_line(tmp_path):
-    path = tmp_path / "big.out"
-    path.write_text("discard this line\nkeep this line\nlast line\n")
-    result = TaskResult(None, None, tmp_path, output_file=path, task_name="SCF")
-    ResultLoader().associate_result(result)
-    replay = read_saved_output(result, max_bytes=27)
-
-    assert replay.warning is None
-    assert replay.truncated
-    assert "discard" not in replay.text
-    assert replay.text.endswith("last line\n")
 
 
 def test_saved_output_without_path_reports_unavailable():

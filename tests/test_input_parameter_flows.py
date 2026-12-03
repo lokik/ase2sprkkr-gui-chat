@@ -23,6 +23,16 @@ def test_load_input_parameters_accepts_parsed_compatible_task_family(tmp_path, m
             "NK2": 55,
         },
     })
+    from ase2sprkkr_gui.gui.dialogs.input_file import InputFileEditor
+
+    editor = InputFileEditor(InputParameters.create("bsfek"))
+    editor.editor.setPlainText(plane.to_string(validate=False))
+    editor.accept()
+
+    assert editor.parameters is not None
+    assert editor.parameters.definition_name.lower() == "bsf"
+    assert editor.parameters.task_name.lower() == "bsfkk"
+
     path = tmp_path / "plane.inp"
     plane.save_to_file(path)
 
