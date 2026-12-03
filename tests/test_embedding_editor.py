@@ -82,7 +82,7 @@ def test_occupation_input_is_exact_and_not_silently_renormalized():
 
 @pytest.mark.parametrize("native_host", [False, True])
 def test_embedded_structure_saves_cluster_and_host(monkeypatch, tmp_path, native_host):
-    from ase2sprkkr import Potential
+    from ase2sprkkr import ClusterPotential, PeriodicPotential, Potential
     from ase2sprkkr_gui.gui.flows import files as file_flows
     from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 
@@ -97,8 +97,8 @@ def test_embedded_structure_saves_cluster_and_host(monkeypatch, tmp_path, native
     monkeypatch.setattr(file_flows.QFileDialog, "getSaveFileName",
                         lambda *_: (str(path), "SPR-KKR cluster potential (*.clu *.pot)"))
     assert file_flows.save_structure(controller, recent, None)
-    assert Potential.is_cluster_file(path)
-    assert host_path.is_file() and not Potential.is_cluster_file(host_path)
+    assert isinstance(Potential.from_file(path), ClusterPotential)
+    assert isinstance(Potential.from_file(host_path), PeriodicPotential)
     assert recent.paths("structure") == (str(path),)
     assert controller.atoms is cluster and cluster.embedding_host is parent
     assert not controller.has_unsaved_structure
