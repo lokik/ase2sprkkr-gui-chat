@@ -71,7 +71,8 @@ def test_saved_revisions_are_not_marked_clean_after_new_edit():
 
 @pytest.mark.parametrize("state", ["clean", "loaded", "discard"])
 def test_exit_without_unsaved_work_or_with_discard(tmp_path, monkeypatch, state):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    gui = GuiApplication(recent_files_path=tmp_path / "recent.json",
+                         settings_path=tmp_path / "settings.json")
     prompts = []
     def prompt(*args):
         prompts.append(args)
@@ -91,7 +92,8 @@ def test_exit_without_unsaved_work_or_with_discard(tmp_path, monkeypatch, state)
 
 
 def test_exit_cancellation_and_successful_save_preserve_revision_contract(tmp_path, monkeypatch):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    gui = GuiApplication(recent_files_path=tmp_path / "recent.json",
+                         settings_path=tmp_path / "settings.json")
     atoms = Atoms("Fe")
     gui.controller.replace_structure(atoms)
     monkeypatch.setattr(
