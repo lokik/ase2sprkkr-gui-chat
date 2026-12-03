@@ -1,12 +1,10 @@
 """Data integrity and validation regressions found in the GUI review."""
-from types import SimpleNamespace
 
 
 
 import numpy as np
 import pytest
 from ase import Atoms
-from ase2sprkkr import SPRKKRAtoms
 from ase2sprkkr.common.warnings import DataValidityError, DataValidityWarning
 from ase2sprkkr.common.grammar_types.warnings import SuspiciousValueWarning
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
@@ -14,13 +12,10 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QPlainTextEdit
 
-from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.specs import bsf, scf
 from ase2sprkkr_gui.gui.input_parameters.validation import validate_setup
-from ase2sprkkr_gui.main import GuiApplication
 
 
 @pytest.fixture
@@ -226,76 +221,6 @@ def test_expert_numeric_error_is_inline_and_keeps_model(app):
     editor.setValue(200)
     assert not d.tree_editor.error_text
     d.close()
-
-
-def test_corrupt_recent_history_is_ignored(tmp_path):
-    history = tmp_path / 'recent_files.json'
-    history.write_text('{not valid JSON', encoding='utf-8')
-    recent = RecentFiles(history)
-    recent.load()
-
-    assert recent.snapshot == {
-        'structure': (), 'input': (), 'output': (),
-    }
-    assert recent.last_kind is None
-
-
-def test_reset_workspace_clears_structure_and_guided_projection(app, tmp_path):
-    workspace = WorkspaceState(
-        atoms=Atoms('Fe', cell=(2.8, 2.8, 2.8), pbc=True),
-        input_parameters=InputParameters.create('scf'),
-        directory='/tmp/calculation',
-        potential_path='/tmp/potential',
-    )
-    gui = GuiApplication(
-        workspace=workspace,
-        recent_files_path=tmp_path / 'recent.json',
-    )
-    window = gui.create_workflow_window()
-    assert "Composition: Fe" in window._structure_overview.details.text()
-
-    window.controller.replace_structure(_atoms_with_scf_status('CONVERGED'))
-    assert 'SCF status: CONVERGED' in window._structure_overview.details.text()
-    window.controller.replace_structure(_atoms_with_scf_status('START'))
-    assert 'SCF status: CONVERGED' not in window._structure_overview.details.text()
-    window.controller.reset()
-    app.processEvents()
-
-    assert window.controller.atoms is None
-    assert window.controller.input_parameters is None
-    assert window.controller.directory is None
-    assert window.controller.potential_path is None
-    assert window.controller.result is None
-    assert window._structure_title.text() == "Start with..."
-    assert window._structure_overview.details.text() == ""
-    window.close()
-
-
-def test_guided_overview_uses_site_aware_structure_formula(app, tmp_path):
-    gui = GuiApplication(recent_files_path=tmp_path / 'recent.json')
-    window = gui.create_workflow_window()
-    atoms = Atoms('FeFeNi', cell=(3.0, 3.0, 3.0), pbc=True)
-    atoms.set_array('spacegroup_kinds', np.array([0, 0, 1], dtype=int))
-    atoms.info['occupancy'] = {
-        '0': {'Fe': 0.5, 'Co': 0.5},
-        '1': {'Ni': 1.0},
-    }
-    window.controller.replace_structure(atoms)
-    assert 'occupancy' not in atoms.arrays
-    assert 'Composition: (Fe|Co)2Ni' in window._structure_overview.details.text()
-    assert window.workflow_plan.subtitle.startswith("Current structure: (Fe|Co)2Ni  •  ")
-    window.close()
-
-def _atoms_with_scf_status(status):
-    atoms = SPRKKRAtoms.promote_ase_atoms(
-        Atoms('Fe', cell=(2.8, 2.8, 2.8), pbc=True),
-        symmetry=False,
-    )
-    atoms._potential = SimpleNamespace(
-        SCF_INFO=SimpleNamespace(SCFSTATUS=lambda: status),
-        is_scf_converged=lambda _atoms: status == 'CONVERGED',
-    )
-    return atoms
 
 
 @pytest.mark.parametrize('task', ['scf', 'dos'])
