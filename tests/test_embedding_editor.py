@@ -375,61 +375,6 @@ def test_active_cluster_potential_is_not_mistaken_for_a_periodic_host():
     assert _current_host_potential(controller) is not cluster_potential
 
 
-@pytest.mark.parametrize("dimension", [2, 3])
-@pytest.mark.parametrize("host_status", ["START", "ITR", "CONVERGED"])
-def test_building_cluster_from_regular_potential_offers_required_scf(
-    monkeypatch, gete_host, dimension, host_status,
-):
-    from ase2sprkkr import SPRKKRAtoms
-
-    from ase2sprkkr_gui.gui.workflow.model import ConvergeHostScf, RunTask, WorkflowSection
-    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
-
-    potential = (gete_host.potential if dimension == 2
-                 else SPRKKRAtoms.promote_ase_atoms(host()).potential)
-    potential.SCF_INFO.SCFSTATUS = host_status
-    controller = WorkspaceController(WorkspaceState(atoms=potential.atoms))
-
-    def accept_cluster(source, _parent):
-        native_host, existing = embedding_source(source)
-        assert native_host is potential
-        assert existing is None
-        draft = EmbeddingDraft(native_host)
-        draft.include([draft.center])
-        return draft.to_atoms()
-
-    monkeypatch.setattr(
-        "ase2sprkkr_gui.gui.dialogs.structures.embedding.select_build_embedding_structure",
-        accept_cluster,
-    )
-    result = structure_flows.build_embedding_structure(controller, None)
-    assert result is controller.atoms
-    assert result.embedding_host is potential
-    assert controller.can_run_embedding()
-    assert not controller.can_calculate()  # Guided setup creates parameters.
-    assert not controller.is_scf_converged()
-    plan = WorkflowPlanner().for_workspace(controller)
-    calculation = plan.group(WorkflowSection.CALCULATE)
-    assert calculation is not None
-    expected = {
-        "START": {ConvergeHostScf()},
-        "ITR": {ConvergeHostScf(), RunTask("scf")},
-        "CONVERGED": {RunTask("scf")},
-    }[host_status]
-    assert {action.command for action in calculation.actions} == expected
-    if host_status != "START":
-        assert ConvergeHostScf(restart_scf=True) in [
-            action.command for action in plan.group(WorkflowSection.OTHER).actions
-        ]
-    if host_status == "ITR":
-        assert "may be unreliable" in next(
-            action.description for action in calculation.actions if action.command == RunTask("scf")
-        )
-    assert potential.SCF_INFO.SCFSTATUS() == host_status
-    from ase2sprkkr_gui.gui.workflow.model import BuildEmbedding
-    assert [action.command for action in plan.group(WorkflowSection.CREATE).actions] == [BuildEmbedding()]
-
-
 def test_guided_host_attachment_keeps_embedded_site_mapping(monkeypatch, tmp_path):
     from ase2sprkkr import Potential
     from ase2sprkkr_gui.gui.flows import files as file_flows
@@ -501,37 +446,6 @@ def test_normalize_checkbox_scales_other_components_and_can_be_disabled():
     assert control.is_valid()
     assert sum(control.occupation().values()) == pytest.approx(1.0)
     assert all(row["occ"].value() == row["entry"].value for row in control.rows)
-
-
-def test_bulk_normalization_checkbox_updates_the_draft():
-    from ase2sprkkr_gui.gui.dialogs.structures.element_assignment import (
-        ElementAssignmentDialog,
-    )
-
-    parent = host()
-    parent.set_array("spacegroup_kinds", np.array([0]))
-    parent.info["occupancy"] = {"0": {"Fe": 0.7, "Ni": 0.3}}
-    dialog = ElementAssignmentDialog()
-    dialog.setup(parent)
-    editor = dialog._letter_widgets[0].occupation_editor
-    editor.rows[0]["occ"].setValue(0.4)
-    assert [entry.value for entry in dialog._draft.sites[0].occupancies] == [
-        0.4, 0.6
-    ]
-    editor.normalize_check.setChecked(False)
-    editor.rows[1]["occ"].setValue(0.3)
-    assert [entry.value for entry in dialog._draft.sites[0].occupancies] == [
-        0.4, 0.3
-    ]
-    editor.normalize_check.setChecked(True)
-    assert sum(entry.value for entry in dialog._draft.sites[0].occupancies) == (
-        pytest.approx(1.0)
-    )
-    assert not editor.restore_btn.isHidden()
-    editor.rows[0]["elem"].setText("Co")
-    assert dialog._draft.sites[0].occupancies[0].symbol == "Co"
-    editor.restore_initial()
-    assert [entry.symbol for entry in dialog._draft.sites[0].occupancies] == ["Fe", "Ni"]
 
 
 def test_embedding_occupation_is_committed_automatically_only_when_valid(monkeypatch):

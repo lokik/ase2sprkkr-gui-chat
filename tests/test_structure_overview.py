@@ -39,6 +39,13 @@ def test_periodicity_and_cell_data_are_physical_properties():
     assert "Type: 2D structure" in slab_facts
     assert "Periodicity: x, y (2D)" in slab_facts
     assert "Cell (Å)" in slab_facts
+    from ase2sprkkr_gui.gui.dialogs.structures.structure_editor import StructureEditorDialog
+    dialog = StructureEditorDialog(slab)
+    for side in ("left", "right"):
+        box, label = dialog.overview.bulk_boxes[side]
+        assert not box.isHidden()
+        assert "Space group:" in label.text() and "Hall symbol:" in label.text()
+    dialog.close()
 
 
 def test_overview_shows_separate_host_and_cluster_information(application, monkeypatch):

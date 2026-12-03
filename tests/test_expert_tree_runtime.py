@@ -11,7 +11,7 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.value_editor import ParameterVa
 
 def make_tree():
     tree = QTreeWidget()
-    tree.setColumnCount(3)
+    tree.setColumnCount(4)
     root = QTreeWidgetItem(["root"])
     child = QTreeWidgetItem(["child"])
     tree.addTopLevelItem(root)
@@ -33,6 +33,7 @@ def test_runtime_retires_editors_and_errors_at_replacement_and_teardown(applicat
     assert runtime.option_row(("SCF", "NITER")) is None
     assert runtime.option_row(("SCF", "MIX")) == (child, shape)
     tree.setItemWidget(child, 3, QToolButton(tree))
+    assert tree.itemWidget(child, 3) is not None
     placement = FieldPlacement(("SCF", "MIX"), "MIX")
     first = ParameterValueEditorWidget(tree)
     runtime.install_editor(first, child, placement)
