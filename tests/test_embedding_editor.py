@@ -1233,6 +1233,7 @@ def test_focused_expansion_previews_the_exact_addition_without_mutating_entries(
     centre = dialog.draft.center
     dialog.draft.set_occupation([centre], {"Fe": 1.})
     dialog.draft.set_displacement([centre], [.1, 0., 0.])
+    before = dialog.draft.snapshot()
     dialog.cell_rings.setValue(0)  # The preview must reach beyond the viewport.
     dialog.radius.setValue(2.01)
     control = dialog.radius if mode == "radius" else dialog.shells
@@ -1261,6 +1262,24 @@ def test_focused_expansion_previews_the_exact_addition_without_mutating_entries(
     assert dialog.draft.entries[centre].occupation == {"Fe": 1.}
     np.testing.assert_array_equal(dialog.draft.entries[centre].displacement, [.1, 0., 0.])
     assert all(dialog._site_style(site)[0] == "#4b92cf" for site in set(expected) - {centre})
+    expanded = dialog.draft.snapshot()
+    assert dialog.undo_stack.count() == 1
+    (dialog._add_shells if mode == "radius" else dialog._add_radius)()
+    assert dialog.undo_stack.count() == 1
+    dialog._undo()
+    assert dialog.draft.snapshot() == before
+    dialog._include()  # Already included: redo must survive a no-op.
+    assert dialog.redo_action.isEnabled()
+    dialog._redo()
+    assert dialog.draft.snapshot() == expanded
+    draft = dialog.draft
+    result = draft.to_atoms()
+    again = EmbeddingDraft(draft.host, result)
+    assert again.is_unchanged() and len(again.entries) == 7
+    again.exclude([HostSite(0, (1, 0, 0))])
+    edited = again.to_atoms()
+    assert len(edited) == 6 and len(result) == 7
+    assert edited.embedding_host is result.embedding_host is draft.host
 
 
 def test_expansion_preview_tracks_mode_value_centre_errors_and_focus(monkeypatch):

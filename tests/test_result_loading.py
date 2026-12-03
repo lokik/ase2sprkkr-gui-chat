@@ -31,7 +31,7 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
         target.touch()
         converged.symlink_to(target)
     else:
-        converged.touch()
+        converged.write_text("original potential")
     atoms = Atoms("Fe")
     potential_reads = []
     parameters = InputParameters.create("DOS")
@@ -67,7 +67,7 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
         assert adoption.loaded is loaded
         record = adoption.record
         monkeypatch.setattr(result_loading_module, "load_potential_atoms",
-                            lambda path, **kwargs: read_potential(path))
+                            lambda path, **kwargs: read_potential(path).atoms)
         state = controller.result_store.state_for_result(record)
         assert loaded.parsed_potential_version is state.potential_version
         approved = (converged.resolve(), state.potential_version)
