@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from ase import Atoms
+from ase2sprkkr import SPRKKRAtoms
 from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
@@ -25,8 +26,8 @@ def _atoms() -> Atoms:
 def test_historical_state_keeps_only_the_snapshot_or_potential_and_restores_structure(tmp_path):
     potential = tmp_path / "Fe.pot"
     potential.write_text("potential", encoding="utf-8")
-    original = _atoms()
-    original.potential = object()
+    original = SPRKKRAtoms.promote_ase_atoms(_atoms(), symmetry=False)
+    original._potential = SimpleNamespace(atoms=original)
     controller = WorkspaceController(WorkspaceState(atoms=original))
     store = controller.result_store
     state_id = controller.state_id
@@ -40,9 +41,10 @@ def test_historical_state_keeps_only_the_snapshot_or_potential_and_restores_stru
     assert backed.potential_version == version and version.available
     assert backed.structure_snapshot is None
 
+    child = store.new_child_state(state_id, potential_path=None)
     record = store.add_result(
         LoadedResult(SimpleNamespace(task_name="dos", produces_potential=False, output_values={})),
-        input_state_id=state_id, input_parameters={}, directory=None,
+        input_state_id=child, input_parameters={}, directory=None,
     )
     controller.replace_structure(Atoms("Cu"))
     original.positions[:] = 9
@@ -56,3 +58,4 @@ def test_historical_state_keeps_only_the_snapshot_or_potential_and_restores_stru
     assert restored.arrays["labels"].tolist() == ["a", "b"]
     assert restored.info["occupancy"]["0"] == {"Fe": 0.75, "Co": 0.25}
     assert not getattr(restored, "has_potential", lambda: False)()
+    assert controller.potential_path is None and controller.restarted
