@@ -172,41 +172,6 @@ def test_incomplete_fixed_array_is_presentation_draft_only(application, monkeypa
     ]
     dialog.close()
 
-def test_modal_scaling_add_remove_and_reject_invalid_edit(application, monkeypatch):
-    dialog = InputParametersDialog(InputParameters.create('scf'))
-    control, item = scaling(dialog)
-    assert isinstance(control, RealEditor)
-
-    def reject_invalid(modal):
-        control = modal.editor
-        assert isinstance(control, RelativisticScalingEditor)
-        assert control._keys == ['def']
-
-        control.type_index.setValue(1)
-        control.add_button.click()
-        assert control._keys == ['def', 1]
-        assert control.table.currentRow() == 1
-        assert modal.value == {'def': 1., 1: 1.}
-
-        row_remove = control.table.cellWidget(1, control._value_columns)
-        assert isinstance(row_remove, QToolButton)
-        assert row_remove.toolTip() == 'Remove type 1'
-        row_remove.click()
-        assert control._keys == ['def']
-        assert control.table.rowCount() == 1
-        assert modal.value == {'def': 1.}
-        modal.editor.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, 'bad')
-        modal._accept_if_valid()
-        assert modal.result() != QDialog.DialogCode.Accepted
-        assert not modal.error_label.isHidden()
-        return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(ExpertFieldEditorDialog, 'exec', reject_invalid)
-    dialog.tree_editor.tree.itemWidget(item, 3).click()
-    assert dialog.parameters().MODE.SOC(all_values=True) == {'def': 1.}
-    dialog.close()
-
-
 @pytest.mark.parametrize("guided", [False, True])
 def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, monkeypatch, guided):
     parameters = InputParameters.create("scf")
@@ -242,7 +207,36 @@ def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, mo
     assert dialog.session.working_parameters.to_string(validate=False) == before
     assert stack.count() == 0 and not dialog.session.is_modified()
     if not guided:
-        assert isinstance(scaling(dialog)[0], RealEditor)
+        control, item = scaling(dialog)
+        assert isinstance(control, RealEditor)
+        def reject_invalid(modal):
+            control = modal.editor
+            assert isinstance(control, RelativisticScalingEditor)
+            assert control._keys == ['def']
+
+            control.type_index.setValue(1)
+            control.add_button.click()
+            assert control._keys == ['def', 1]
+            assert control.table.currentRow() == 1
+            assert modal.value == {'def': 1., 1: 1.}
+
+            row_remove = control.table.cellWidget(1, control._value_columns)
+            assert isinstance(row_remove, QToolButton)
+            assert row_remove.toolTip() == 'Remove type 1'
+            row_remove.click()
+            assert control._keys == ['def']
+            assert control.table.rowCount() == 1
+            assert modal.value == {'def': 1.}
+            modal.editor.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, 'bad')
+            modal._accept_if_valid()
+            assert modal.result() != QDialog.DialogCode.Accepted
+            assert not modal.error_label.isHidden()
+            return QDialog.DialogCode.Rejected
+
+        monkeypatch.setattr(ExpertFieldEditorDialog, 'exec', reject_invalid)
+        dialog.tree_editor.tree.itemWidget(item, 3).click()
+        assert dialog.parameters().MODE.SOC(all_values=True) == {'def': 1.}
+        assert stack.count() == 0 and not dialog.session.is_modified()
 
     def edit(editor):
         assert calls == ["commit"] * 3

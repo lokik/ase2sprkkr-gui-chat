@@ -335,6 +335,19 @@ def test_finished_monitor_adds_file_named_tabs_and_renders_selected_plot(_qt_app
     window.close()
     _qt_application.processEvents()
 
+    # Closing either kind before its first scheduled render must not plot.
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    calls.clear()
+    saved = CompletedResultWindow(result)
+    pending = RunMonitorWindow(lambda _: object(), autostart=False)
+    pending._on_finished(loaded)
+    assert pending._tabs.tabText(pending._tabs.currentIndex()) == "example.dos"
+    saved.close()
+    pending.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    _qt_application.processEvents()
+    assert not calls
+
 
 def test_monitor_formats_native_run_state_and_history_label():
     from kkrunner import RunState
@@ -441,31 +454,6 @@ def test_saved_dos_progress_replays_live_output(_qt_application, truncated):
         assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
         live.close()
     reopened.close()
-
-
-@pytest.mark.parametrize("saved", [True, False])
-def test_closing_result_or_monitor_cancels_pending_plot_render(_qt_application, monkeypatch, saved):
-    from PyQt6.QtCore import QCoreApplication, QEvent
-    from ase2sprkkr.outputs import TaskResult
-    from ase2sprkkr_gui.gui.dialogs.run_results import ResultFilePage, CompletedResultWindow
-
-    result = TaskResult(None, None, None, task_name="DOS")
-    result.files.add_file("DOS", "plot.dos", "dos")
-    value = result.files["DOS"]
-    monkeypatch.setattr(value, "actions", lambda: ("plot",))
-    monkeypatch.setattr(TaskResult, "result_values", property(lambda self: {"DOS": value}))
-    calls = []
-    monkeypatch.setattr(ResultFilePage, "render", lambda self: calls.append(self))
-    if saved:
-        window = CompletedResultWindow(result)
-    else:
-        window = RunMonitorWindow(lambda _: object(), autostart=False)
-        window._on_finished(result)
-        assert window._tabs.tabText(window._tabs.currentIndex()) == "plot.dos"
-    window.close()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    _qt_application.processEvents()
-    assert not calls
 
 
 def test_closing_owned_running_monitor_requires_confirmation_and_stops(monkeypatch, _qt_application):
