@@ -5,6 +5,7 @@ from ase.build import bulk
 from ase2sprkkr import SPRKKRAtoms
 from ase2sprkkr.sprkkr.build import semiinfinite_system
 
+from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.application.workspace import (
     Generation,
     OptimisticLocked,
@@ -60,6 +61,18 @@ def test_workspace_owns_independently_revisioned_values():
     assert workspace.context.directory.generation == Generation()
     assert workspace.context.active_project_id.generation == Generation()
     assert not hasattr(workspace, "generation")
+
+    controller = WorkspaceController(workspace)
+    controller.reset()
+    assert workspace.structure.generation == Generation(1)
+    assert workspace.input_parameters.generation == Generation(1)
+    assert workspace.context.directory.generation == Generation(1)
+    assert workspace.context.active_project_id.generation == Generation()
+    assert controller.active_project_id == "project"
+    assert controller.atoms is controller.input_parameters is controller.directory is None
+    controller.reset()
+    assert workspace.structure.generation == workspace.input_parameters.generation == Generation(1)
+    assert workspace.context.directory.generation == Generation(1)
 
 
 def test_structure_kind_is_derived_from_structure_state_atoms():
