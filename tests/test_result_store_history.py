@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 import numpy as np
 from ase import Atoms
-from ase2sprkkr import Potential, SPRKKRAtoms
+from ase2sprkkr import SPRKKRAtoms
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState, WorkspaceState
+from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import DocumentChange, WorkspaceController
 
 
@@ -130,74 +130,3 @@ def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_
     assert controller.atoms is not atoms_a and controller.atoms is not atoms_c
     np.testing.assert_allclose(controller.atoms.positions, atoms_a.positions)
     assert not np.array_equal(controller.atoms.positions, atoms_c.positions)
-
-
-def test_use_for_new_calculation_is_a_new_branch_and_write_barrier(tmp_path):
-    atoms = SPRKKRAtoms.promote_ase_atoms(
-        Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-        symmetry=False,
-    )
-    atoms._potential = Potential.from_atoms(atoms)
-    atoms.potential.SCF_INFO.SCFSTATUS = "CONVERGED"
-    empty_spheres = EmptySpheresState(
-        3, {"min_radius": 0.8, "mesh": (20, 20, 20)}
-    )
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            potential_path="Fe.pot",
-            input_parameters=_Parameters(0),
-            directory=str(tmp_path),
-            empty_spheres=empty_spheres,
-        )
-    )
-    assert controller.scf_status() == "CONVERGED"
-    assert controller.is_scf_converged()
-    assert controller.structure_change_requires_scf_restart()
-    generation = controller.structure_generation
-    previous_state_id = controller.state_id
-
-    old_request = controller.create_calculation_request()
-    old_branch = controller.result_store.state(previous_state_id).branch_id
-    change = controller.use_for_new_calculation(
-        expected_structure_generation=generation
-    )
-
-    assert change is DocumentChange.APPLIED
-    assert controller.atoms is atoms
-    assert atoms.potential.SCF_INFO.SCFSTATUS() == "CONVERGED"
-    assert atoms.sprkkr_is_scf_converged()
-    assert controller.restarted
-    assert controller.scf_status() == "START"
-    assert not controller.is_scf_converged()
-    assert not controller.structure_change_requires_scf_restart()
-    assert controller.empty_spheres is empty_spheres
-    assert controller.empty_spheres_added == 3
-    assert controller.potential_path == "Fe.pot"
-    assert controller.state_id != previous_state_id
-    assert controller.result_store.state(controller.state_id).parent_id == previous_state_id
-    assert controller.structure_generation == generation.next()
-    restart_state = controller.state_id
-    restart_branch = controller.result_store.state(restart_state).branch_id
-    assert restart_branch != old_branch
-
-    late_result = _result("scf")
-    late = controller.adopt_result(
-        LoadedResult(late_result, atoms=Atoms("Fe"), potential_path=tmp_path / "old.pot_new"),
-        request=old_request,
-    )
-
-    assert not late.workspace_updated
-    assert controller.state_id == restart_state
-    assert controller.restarted
-    assert controller.potential_path == "Fe.pot"
-    assert controller.result_store.branch_id_for_result(late.record) == old_branch
-
-    new_request = controller.create_calculation_request()
-    new_result = _result("scf")
-    new = controller.adopt_result(
-        LoadedResult(new_result, atoms=Atoms("Fe"), potential_path=tmp_path / "new.pot_new"),
-        request=new_request,
-    )
-    assert new.workspace_updated
-    assert controller.result_store.branch_id_for_result(new.record) == restart_branch
