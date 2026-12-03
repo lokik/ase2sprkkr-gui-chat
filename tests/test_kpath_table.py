@@ -135,7 +135,7 @@ def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog):
             assert ("TASK", "KA") not in dialog.form.errors
             assert widget.table.item(0, 0).data(Qt.ItemDataRole.EditRole) == original
             edit(widget, 0, 0, value)
-        edit(widget, 0, 0, repr(original))
+        edit(widget, 0, 0, repr(float(original)))
         assert dialog._commit_pending()
         assert not dialog.session.is_modified()
 
