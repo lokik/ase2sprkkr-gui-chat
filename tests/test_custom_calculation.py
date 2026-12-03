@@ -140,33 +140,6 @@ def test_task_chooser_filters_sorts_and_keeps_unsupported_selectable(monkeypatch
     assert chooser.selected_task == "B" and messages
 
 
-def test_custom_input_is_available_without_structure_and_does_not_publish_ipd(
-    tmp_path, monkeypatch,
-):
-    _app()
-    controller = WorkspaceController(WorkspaceState())
-    history = RecentFiles(tmp_path / "recent.json")
-    edited = []
-    monkeypatch.setattr(custom_flow, "TaskChooserDialog", lambda *_args, **_kwargs: SimpleNamespace(
-        exec=lambda: QDialog.DialogCode.Accepted, selected_task="SCF",
-    ))
-    monkeypatch.setattr(
-        custom_flow, "edit_custom_parameters",
-        lambda ctrl, files, parent, parameters, **_kw: (
-            edited.append((ctrl, files, parameters.task_name)) or True
-        ),
-    )
-    assert custom_flow.choose_custom_task(
-        controller, history, None, dataset_default_mode="empty"
-    )
-    assert edited == [(controller, history, "SCF")]
-    assert controller.input_parameters is None
-    assert controller.atoms is None
-    assert "CONTROL.POTFIL" in custom_flow.calculation_unavailable_reason(
-        controller, InputParameters.for_task("SCF"),
-    )
-
-
 @pytest.mark.parametrize(("guided", "embedded"), [(True, False), (False, True)])
 def test_file_input_prepares_without_workspace_structure(tmp_path, monkeypatch, guided, embedded):
     _app()
@@ -234,10 +207,21 @@ def test_file_input_prepares_without_workspace_structure(tmp_path, monkeypatch, 
     monkeypatch.setattr(
         QMessageBox, "critical", lambda _parent, _title, message: pytest.fail(message),
     )
-    assert custom_flow.edit_custom_parameters(
-        controller, history, None, InputParameters.for_task("SCF"),
-        input_directory=tmp_path,
-    )
+    if guided:
+        # Exercise the entire task selection flow with no workspace structure,
+        # not a stub that stops before the input editor.
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(custom_flow, "TaskChooserDialog", lambda *a, **kw: SimpleNamespace(
+            exec=lambda: QDialog.DialogCode.Accepted, selected_task="SCF",
+        ))
+        assert "CONTROL.POTFIL" in custom_flow.calculation_unavailable_reason(
+            controller, InputParameters.for_task("SCF"),
+        )
+        assert custom_flow.choose_custom_task(controller, history, None, dataset_default_mode="empty")
+    else:
+        assert custom_flow.edit_custom_parameters(
+            controller, history, None, InputParameters.for_task("SCF"), input_directory=tmp_path,
+        )
     assert len(prepared_files) == 1
     assert controller.atoms is None
     assert controller.input_parameters is None

@@ -50,20 +50,14 @@ def test_build_2d_replacement_uses_shared_structure_source(monkeypatch, tmp_path
     ]
 
 
-def _build_2d_match_dialog():
-    statuses = []
-    changed = []
+@pytest.mark.parametrize("failure", ["input", "backend", "pane"])
+def test_build_2d_match_axis_distinguishes_invalid_input_from_bug(monkeypatch, failure):
+    statuses, changed = [], []
     dialog = SimpleNamespace(
         _axis=SimpleNamespace(currentData=lambda: 2),
         _set_status=lambda message, **kwargs: statuses.append((message, kwargs)),
         _structures_changed=lambda: changed.append(True),
     )
-    return dialog, statuses, changed
-
-
-@pytest.mark.parametrize("failure", ["input", "backend", "pane"])
-def test_build_2d_match_axis_distinguishes_invalid_input_from_bug(monkeypatch, failure):
-    dialog, statuses, changed = _build_2d_match_dialog()
     def fail(*_args, **_kwargs):
         raise (ValueError if failure == "input" else RuntimeError)(
             "pane bug" if failure == "pane" else "incompatible cell")
@@ -81,14 +75,9 @@ def test_build_2d_match_axis_distinguishes_invalid_input_from_bug(monkeypatch, f
             match(dialog, pane, other, "Match axis")
 
 
-def _copyable(value):
-    return SimpleNamespace(copy=lambda: value)
-
-
-def _build_2d_preview_dialog():
-    statuses = []
-    preview_errors = []
-    ok_states = []
+@pytest.mark.parametrize("failure", ["input", "backend", "plot"])
+def test_build_2d_preview_distinguishes_invalid_input_from_bug(monkeypatch, failure):
+    statuses, preview_errors, ok_states = [], [], []
     dialog = SimpleNamespace(
         _result_ax=SimpleNamespace(clear=lambda: None),
         _semiinfinite_atoms=object(),
@@ -97,18 +86,12 @@ def _build_2d_preview_dialog():
         _repeat_left=SimpleNamespace(value=lambda: 1.0),
         _repeat_right=SimpleNamespace(value=lambda: 1.0),
         _axis=SimpleNamespace(currentData=lambda: 2),
-        left=SimpleNamespace(atoms=_copyable("left")),
-        right=SimpleNamespace(atoms=_copyable("right")),
+        left=SimpleNamespace(atoms=SimpleNamespace(copy=lambda: "left")),
+        right=SimpleNamespace(atoms=SimpleNamespace(copy=lambda: "right")),
         _show_preview_error=preview_errors.append,
         _set_status=lambda message, **kwargs: statuses.append((message, kwargs)),
         _result_canvas=object(),
     )
-    return dialog, statuses, preview_errors, ok_states
-
-
-@pytest.mark.parametrize("failure", ["input", "backend", "plot"])
-def test_build_2d_preview_distinguishes_invalid_input_from_bug(monkeypatch, failure):
-    dialog, statuses, preview_errors, ok_states = _build_2d_preview_dialog()
     error = (ValueError if failure == "input" else RuntimeError)(
         "plot bug" if failure == "plot" else "incompatible cell")
     def fail(*_args, **_kwargs):
