@@ -30,6 +30,10 @@ def test_populate_recent_menu_uses_shared_path_labels_and_tooltips(tmp_path, mon
     monkeypatch.chdir(work)
     opened = []
     menu = QMenu()
+    populate_recent_menu(menu, history.read_snapshot(), "input", opened.append)
+    empty, = menu.actions()
+    assert empty.text() == "(No recent files)"
+    assert not empty.isEnabled()
 
     populate_recent_menu(menu, history.read_snapshot(), "structure", opened.append)
 
@@ -44,19 +48,6 @@ def test_populate_recent_menu_uses_shared_path_labels_and_tooltips(tmp_path, mon
     ]
     actions[1].trigger()
     assert opened == [str(outside.resolve())]
-
-
-def test_populate_recent_menu_has_disabled_empty_action(tmp_path):
-    _app()
-    history = RecentFiles(tmp_path / "recent.json")
-    menu = QMenu()
-
-    populate_recent_menu(menu, history.read_snapshot(), "input", lambda _path: None)
-
-    actions = menu.actions()
-    assert len(actions) == 1
-    assert actions[0].text() == "(No recent files)"
-    assert not actions[0].isEnabled()
 
 
 def test_structure_source_recent_success_moves_path_to_front(tmp_path, monkeypatch):

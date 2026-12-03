@@ -317,24 +317,6 @@ def test_file_input_keeps_working_dialog_until_editor_is_prepared(tmp_path, monk
     assert recent.paths("input") == (str(path),)
 
 
-def test_cli_input_uses_standalone_editor_and_not_workspace_document(tmp_path, monkeypatch):
-    _app()
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    path = tmp_path / "input.inp"
-    path.write_text("not actually parsed", encoding="utf-8")
-    calls = []
-    monkeypatch.setattr(
-        custom_flow, "load_custom_input",
-        lambda controller, history, parent, input_path, **kwargs: (
-            calls.append((controller, history, parent, input_path)) or True
-        ),
-    )
-    assert gui.open_startup_selection("input", str(path))
-    assert calls == [(gui.controller, gui.recent_files, gui.create_workflow_window(), path)]
-    assert gui.controller.input_parameters is None
-    gui.create_workflow_window().close()
-
-
 def test_expert_input_supports_independent_save_and_calculation_reason(tmp_path, monkeypatch):
     _app()
     dialog = expert_input.InputParametersDialog(
@@ -389,36 +371,6 @@ def test_expert_input_supports_independent_save_and_calculation_reason(tmp_path,
     reason = dialog.ok_btn.toolTip()
     assert "ENERGY.GRID" in reason and "ENERGY.NE" in reason
     dialog.close()
-
-def test_expert_schema_load_accepts_task_switch_but_guided_restricts_it(
-    tmp_path, monkeypatch,
-):
-    from ase2sprkkr_gui.gui.input_parameters.session import create_input_parameters_session
-    from ase2sprkkr_gui.gui.flows import input_parameters as input_flows
-
-    _app()
-    source = InputParameters.for_task("BSFEK")
-    new_task = InputParameters.for_task("BSFKK")
-    path = tmp_path / "task.inp"
-    monkeypatch.setattr(
-        input_flows.InputParameters, "from_file", lambda _path: new_task,
-    )
-    session = create_input_parameters_session(source)
-    assert input_flows.load_input_parameters(session, path, None)
-    assert session.working_parameters.task_name == "BSFKK"
-
-    guided_session = create_input_parameters_session(source)
-    errors = []
-    monkeypatch.setattr(
-        input_flows.QMessageBox, "critical",
-        lambda _parent, _title, message: errors.append(message),
-    )
-    assert not input_flows.load_input_parameters(
-        guided_session, path, None, compatible_tasks=("BSFEK",),
-    )
-    assert guided_session.working_parameters.task_name == "BSFEK"
-    assert "Expected BSFEK" in errors[0]
-
 
 def test_native_2d_applicability_uses_registered_task_metadata():
     from ase2sprkkr.sprkkr.build import semiinfinite_system

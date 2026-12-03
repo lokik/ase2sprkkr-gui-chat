@@ -40,53 +40,32 @@ def test_importing_gui_command_does_not_load_qt():
     )
 
 
-@pytest.mark.parametrize("exit_code", [0, 3])
-def test_gui_command_invokes_main_with_clean_arguments(monkeypatch, exit_code):
-    calls = []
-    fake_main_module = ModuleType("ase2sprkkr_gui.main")
-
-    def fake_main(*, argv):
-        calls.append(argv)
-        return exit_code
-
-    fake_main_module.main = fake_main
-    monkeypatch.setitem(sys.modules, "ase2sprkkr_gui.main", fake_main_module)
-    command = importlib.import_module("ase2sprkkr_gui.cli.gui")
-
-    command_parser = argparse.ArgumentParser()
-    command.parser(command_parser)
-    with pytest.raises(SystemExit) as exc:
-        command.run(command_parser.parse_args([]), {"debug": False, "profile": False})
-
-    assert exc.value.code == exit_code
-    assert calls == [[]]
-
-
 @pytest.mark.parametrize(
-    ("arguments", "expected"),
+    ("arguments", "exit_code"),
     [
-        (["Fe.cif"], ["Fe.cif"]),
-        (["result.out"], ["result.out"]),
-        (["--open-last"], ["--open-last"]),
-        (["--structure", "ambiguous.txt"], ["--structure", "ambiguous.txt"]),
-        (["--input", "ambiguous.txt"], ["--input", "ambiguous.txt"]),
-        (["--output", "ambiguous.txt"], ["--output", "ambiguous.txt"]),
-        (["--job", "run-17"], ["--job", "run-17"]),
+        ([], 0), ([], 3),
+        (["Fe.cif"], 0),
+        (["result.out"], 0),
+        (["--open-last"], 0),
+        (["--structure", "ambiguous.txt"], 0),
+        (["--input", "ambiguous.txt"], 0),
+        (["--output", "ambiguous.txt"], 0),
+        (["--job", "run-17"], 0),
     ],
 )
-def test_gui_plugin_forwards_startup_options(monkeypatch, arguments, expected):
+def test_gui_plugin_forwards_startup_options(monkeypatch, arguments, exit_code):
     command = importlib.import_module("ase2sprkkr_gui.cli.gui")
     command_parser = argparse.ArgumentParser()
     command.parser(command_parser)
     calls = []
     fake_main_module = ModuleType("ase2sprkkr_gui.main")
-    fake_main_module.main = lambda *, argv: calls.append(argv) or 0
+    fake_main_module.main = lambda *, argv: calls.append(argv) or exit_code
     monkeypatch.setitem(sys.modules, "ase2sprkkr_gui.main", fake_main_module)
 
     with pytest.raises(SystemExit) as exc:
         command.run(command_parser.parse_args(arguments), {})
-    assert exc.value.code == 0
-    assert calls == [expected]
+    assert exc.value.code == exit_code
+    assert calls == [arguments]
 
 
 @pytest.mark.parametrize(
