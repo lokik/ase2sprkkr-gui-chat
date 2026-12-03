@@ -336,21 +336,12 @@ def test_continue_recent_is_semantic_and_validates_kind():
     ),
 )
 def test_interrupted_scf_preserves_exact_stage(status, description):
-    action = _scf_action(
-        WorkflowPlanner().for_workspace(Workspace(atoms=FormulaAtoms(), status=status))
-    )
+    plan = WorkflowPlanner().for_workspace(Workspace(atoms=FormulaAtoms(), status=status))
+    assert _commands(plan, WorkflowSection.CALCULATE) == (RunTask("scf"),)
+    action = _scf_action(plan)
     assert action.title == "Continue SCF"
     assert action.description == description
 
-
-
-@pytest.mark.parametrize("status", ("ITR", "ITERATING", "ITR-BULK"))
-def test_periodic_iteration_only_offers_continue_scf(status):
-    plan = WorkflowPlanner().for_workspace(
-        Workspace(atoms=FormulaAtoms(), status=status, kind="3d")
-    )
-    assert _commands(plan, WorkflowSection.CALCULATE) == (RunTask("scf"),)
-    assert _scf_action(plan).title == "Continue SCF"
 
 
 def test_unknown_scf_status_remains_visible_for_forward_compatibility():
