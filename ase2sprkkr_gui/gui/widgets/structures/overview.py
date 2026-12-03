@@ -19,8 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ase2sprkkr import SPRKKRAtoms
-from ase2sprkkr.potentials.potentials import PeriodicPotential
+from ase2sprkkr import PeriodicPotential, SPRKKRAtoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_HOST, host_atoms
 from ase2sprkkr_gui.gui.presentation import structure_kind_label
 from ase2sprkkr_gui.gui.misc.colors import blend
