@@ -17,6 +17,7 @@ from ase2sprkkr_gui.gui.input_parameters.tasks import (
     guided_task_definitions,
 )
 
+from gui_test_support import contour_session as _contour_session
 
 def _first(value):
     return value.flat[0] if isinstance(value, np.ndarray) else value
@@ -24,13 +25,6 @@ def _first(value):
 
 def _backend_task(task):
     return "bsfkk" if task == "bsf" else task
-
-
-def _contour_session(task):
-    return InputParametersSession(
-        InputParameters.create(_backend_task(task)),
-        plugins=(SingleSiteContourPlugin(),),
-    )
 
 
 def test_session_undo_redo_and_content_based_modified_state():

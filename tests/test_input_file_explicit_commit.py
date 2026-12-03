@@ -1,7 +1,5 @@
 """Regressions for explicit commits before opening the input-file editor."""
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
@@ -13,7 +11,7 @@ from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 
 
 def _application():
-    return QApplication.instance() or QApplication([])
+    return QApplication.instance()
 
 
 @pytest.mark.parametrize("guided", [True, False])

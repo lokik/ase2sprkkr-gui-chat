@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QPlainTextEdit
 
-from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from ase2sprkkr_gui.gui.dialogs.attached_run import (
     create_attached_run_monitor_window,
 )
@@ -49,27 +48,13 @@ class _Source:
 
         self.runner = Runner()
         return self.runner
+from gui_test_support import job
 
 
 def _job():
-    return PersistentJob(
-        id="0123456789abcdef0123456789abcdef",
-        state="running", file_state="waiting",
-        created_at="2026-10-13T08:00:00+00:00",
-        updated_at="2026-10-13T08:00:00+00:00",
-        finished_at=None,
-        task="SCF",
-        directory="/tmp/calc",
-        dataset="Fe-SCF",
-        target="Local",
-        return_code=None,
-        message=None,
-        result_files_state=None,
-        attachable=True,
-    )
+    return job("0123456789abcdef0123456789abcdef", directory="/tmp/calc", attachable=True)
 
 
-@pytest.mark.parametrize("observation_only", [False, True])
 def test_generic_monitor_has_cancellation_state_before_worker_start(observation_only):
     app = QApplication.instance()
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False, observation_only=observation_only)

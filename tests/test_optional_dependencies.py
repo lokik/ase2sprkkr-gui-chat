@@ -19,11 +19,7 @@ def test_requirements_use_core_distribution_metadata(monkeypatch):
     monkeypatch.setattr(extras.metadata, "distribution", lambda _: distribution)
     assert extras.requirements_for_extra("nexus") == ("h5py>=3.8", "nexusformat>=1.0")
     assert extras.requirements_for_extra("plot") == ("scipy", "scikit-image")
-
-
-def test_undeclared_extra_is_not_installed(monkeypatch):
-    distribution = SimpleNamespace(requires=('pytest>=9',))
-    monkeypatch.setattr(extras.metadata, "distribution", lambda _: distribution)
+    distribution.requires = ('pytest>=9',)
     with pytest.raises(ValueError, match="does not declare"):
         extras.requirements_for_extra("plot")
 

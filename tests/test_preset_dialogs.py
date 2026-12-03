@@ -1,7 +1,5 @@
 """Preset integration contracts shared by the two input editors."""
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMessageBox
@@ -15,7 +13,7 @@ from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     store = PresetStore(tmp_path)
     monkeypatch.setattr(preset_flows, "PresetStore", lambda: store)
     monkeypatch.setattr(QMessageBox, "critical", lambda *args: pytest.fail(str(args[-1])))
@@ -115,7 +113,6 @@ def test_manage_presets_without_structure(tmp_path, monkeypatch):
     from ase2sprkkr.input_parameters import presets
     from ase2sprkkr_gui.gui.widgets.settings.presets import PresetsSettingsPage
 
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(presets, "user_preferences_directory", lambda: tmp_path)
     store = presets.PresetStore()
     names = iter(("first", "first", "copy"))

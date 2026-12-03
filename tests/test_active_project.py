@@ -1,22 +1,15 @@
 """Tests for active-project ownership of newly created persistent runs."""
 from __future__ import annotations
 
-import os
-import time
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QWidget
 from kkrunner.projects import ProjectRepository
 
-from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
-from ase2sprkkr_gui.gui.dialogs.project_browser import ProjectBrowserDialog
-from ase2sprkkr_gui.main import GuiApplication
 
 
-from gui_test_support import JobSource
+from gui_test_support import JobSource, make_gui
 
 
 class _LaunchWindow(QWidget):
@@ -31,45 +24,12 @@ class _LaunchWindow(QWidget):
         self.execution_context = (manager, project_id)
 
 
-def test_active_project_is_explicit_not_current_browser_selection(tmp_path):
-    _application = QApplication.instance() or QApplication([])
-    repository = ProjectRepository(tmp_path / "projects")
-    first = repository.create("First")
-    second = repository.create("Second")
-    source = JobSource(())
-    dialog = ProjectBrowserDialog(repository, PersistentJobsController(source))
-    dialog.show()
-    deadline = time.monotonic() + 5
-    while not dialog._initial_load_complete and time.monotonic() < deadline:
-        _application.processEvents()
-        time.sleep(0.002)
-    assert dialog._initial_load_complete
-    requested = []
-    dialog.activeProjectRequested.connect(requested.append)
-
-    dialog.set_active_project(first.id)
-    assert dialog.active_project_id == first.id
-    assert dialog.active_project_label.text() == "First"
-
-    # Browsing another project does not silently change calculation ownership.
-    second_item = dialog.project_tree.topLevelItem(1)
-    assert second_item.text(0) == "Second"
-    dialog.project_tree.setCurrentItem(second_item)
-    assert dialog.active_project_id == first.id
-    assert requested == []
-
-    dialog.set_active_project_button.click()
-    assert requested == [second.id]
-    dialog.close()
-
-
 def test_launch_uses_explicit_project_or_session_and_preserves_captured_context(tmp_path, monkeypatch):
     repository = ProjectRepository(tmp_path / "projects")
     active = repository.create("Active")
     chosen = repository.create("Chosen")
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
+    gui = make_gui(
+        tmp_path,
         persistent_jobs=JobSource(()),
         project_repository=repository,
     )

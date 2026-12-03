@@ -174,22 +174,6 @@ def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, fac
     dialog.close()
 
 
-def test_fixed_energy_labels_and_missing_geometry_validation(application):
-    dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfkk"))
-    assert not dialog.calculate_button.isEnabled()
-    emin = dialog.editors_for(("ENERGY", "EMIN"))
-    assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
-    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-EK, although BSF-KK was requested"):
-        switch(dialog, "EK")
-    assert {editor.accessibleName() for editor in emin} == {"Minimum energy"}
-    dialog.session.undo_stack.undo()
-    assert not dialog.calculate_button.isEnabled()
-    assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
-    dialog.session.replace_parameters(kk_parameters())
-    assert dialog._commit_pending()
-    assert dialog.calculate_button.isEnabled()
-    dialog.close()
-
 
 def test_bsf_bulk_and_layered_integration_fields(application):
     bulk = Atoms("Fe", cell=(2.8, 2.8, 8.), pbc=True)
@@ -311,7 +295,19 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLineEdit
 
-    dialog = GuidedInputParametersDialog("bsf", kk_parameters())
+    dialog = GuidedInputParametersDialog("bsf", InputParameters.create("bsfkk"))
+    assert not dialog.calculate_button.isEnabled()
+    emin = dialog.editors_for(("ENERGY", "EMIN"))
+    assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
+    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-EK, although BSF-KK was requested"):
+        switch(dialog, "EK")
+    assert {editor.accessibleName() for editor in emin} == {"Minimum energy"}
+    dialog.session.undo_stack.undo()
+    assert not dialog.calculate_button.isEnabled()
+    assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
+    dialog.session.replace_parameters(kk_parameters())
+    assert dialog._commit_pending()
+    assert dialog.calculate_button.isEnabled()
     dialog.show()
     dialog.select_page("path")
     application.processEvents()

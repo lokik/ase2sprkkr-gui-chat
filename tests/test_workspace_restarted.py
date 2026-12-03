@@ -1,6 +1,5 @@
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 from ase import Atoms
 from ase2sprkkr import Potential, SPRKKRAtoms
@@ -14,7 +13,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 )
 
 
-from gui_test_support import Parameters as _Parameters
+from gui_test_support import Parameters as _Parameters, task_result
 
 
 def _scf_atoms(status="CONVERGED"):
@@ -28,15 +27,8 @@ def _scf_atoms(status="CONVERGED"):
 
 
 def _loaded_result(task, atoms):
-    return LoadedResult(
-        result=SimpleNamespace(
-            task_name=task,
-            produces_potential=task.lower() == "scf",
-        ),
-        potential_path=Path("Fe.pot"),
-        atoms=atoms,
-        potential_error=None,
-    )
+    return LoadedResult(task_result(task, produces_potential=task.lower() == "scf"),
+                        potential_path=Path("Fe.pot"), atoms=atoms)
 
 
 def _controller(*, restarted=True):

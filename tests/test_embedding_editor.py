@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 import numpy as np
@@ -626,7 +625,15 @@ def test_embedding_auto_occupation_overwrites_other_symmetry_sites_only_with_con
     assert len(orbit) > 1
 
     dialog.occupation.rows[0]["elem"].setText("Fe")
-    assert all(dialog.draft.entries[s].occupation == {"Fe": 1.0} for s in orbit)
+    assert set(dialog.draft.entries) == set(orbit)
+    assert len(orbit) == 6 and dialog.undo_stack.count() == 1
+    dialog._undo()
+    assert not dialog.draft.entries
+    dialog._redo()
+    result = dialog.draft.to_atoms()
+    assert len(result) == 6
+    assert all(s.occupation.to_dict(True) == {"Fe": 1.} for s in result.sites)
+    assert dialog.draft.host.get_chemical_symbols() == ["Cu"]
 
     other = next(s for s in orbit if s != selected)
     dialog.draft.set_occupation([other], {"Ni": 1.0})
@@ -779,6 +786,14 @@ def test_embedding_symmetry_colors_and_actions_follow_same_checkbox():
     dialog.include_button.click()
     assert set(dialog.draft.entries) == {site}
     assert dialog._site_style(site)[0] == "#4b92cf"
+    preview = dialog.global_preview
+    mask = preview._bulk_mask
+    assert len(mask) == len(dialog._rendered_sites) and np.any(mask)
+    assert not mask[dialog._rendered_sites.index(site)]
+    preview.bulk_opacity_slider.setValue(25)
+    np.testing.assert_allclose(preview._scatter.get_facecolors()[:, 3],
+                               np.where(mask, .25, 1.)[preview._point_order])
+    assert dialog.local_preview.bulk_opacity_slider is None
     dialog.occupation.rows[0]["elem"].setText("Ni")
     assert dialog._site_style(site)[0] == "#d88c49"
 
@@ -1071,32 +1086,28 @@ def gete_host():
     return Potential.from_file(path).atoms
 
 
-@pytest.mark.parametrize("cell_index", [(0, 0), (1, 1), (2, 0)])
-def test_gete_transition_cell_outline_encloses_its_native_sites(gete_host, cell_index):
+def test_gete_navigation_keeps_native_geometry_and_complete_symmetry_surroundings(gete_host):
     from ase2sprkkr_gui.ase.embedding import embedding_cell
 
     dialog = BuildEmbeddingDialog(gete_host)
-    click_cell(dialog, cell_index)
-    dialog._render()
-    assert dialog.local_info.text() == f"Transition region {cell_index} · 40 sites"
-    assert dialog.cell_label.text() == f"Cell {cell_index}"
     origin, cell = embedding_cell(gete_host)
     np.testing.assert_allclose(origin, gete_host.regions["left"].cell[2])
     np.testing.assert_allclose(cell, gete_host.regions["central"].cell)
-    corner = dialog._selected_cell_corners()[0]
-    np.testing.assert_allclose(corner, origin + np.asarray(cell_index) @ gete_host.cell[:2])
-    # Native basis sites remain in their actual host cell; no modulo/wrapping
-    # of atom positions may disguise an incorrectly drawn cell boundary.
-    positions = np.array([site.position(gete_host) for site in dialog._local_sites])
-    fractions = np.linalg.solve(cell.T, (positions - corner).T).T
-    assert fractions.min() >= -1e-8
-    assert fractions.max() <= 1 + 1e-8
-    assert len(positions) == 40
+    for cell_index in ((0, 0), (1, 1), (2, 0)):
+        click_cell(dialog, cell_index)
+        dialog._render()
+        assert dialog.local_info.text() == f"Transition region {cell_index} · 40 sites"
+        assert dialog.cell_label.text() == f"Cell {cell_index}"
+        corner = dialog._selected_cell_corners()[0]
+        np.testing.assert_allclose(corner, origin + np.asarray(cell_index) @ gete_host.cell[:2])
+        # Native basis sites remain in their actual host cell; no modulo/wrapping
+        # of atom positions may disguise an incorrectly drawn cell boundary.
+        positions = np.array([site.position(gete_host) for site in dialog._local_sites])
+        fractions = np.linalg.solve(cell.T, (positions - corner).T).T
+        assert fractions.min() >= -1e-8
+        assert fractions.max() <= 1 + 1e-8
+        assert len(positions) == 40
 
-
-def test_gete_symmetry_preview_has_real_host_surroundings_outside_navigation_box(gete_host):
-    dialog = BuildEmbeddingDialog(gete_host)
-    click_cell(dialog, (2, 0))
     dialog.sites.selectRow(dialog._site_rows.index(HostSite(24, (2, 0))))
     dialog._render()
     assert len(dialog._highlighted) == 6
@@ -1112,6 +1123,14 @@ def test_gete_symmetry_preview_has_real_host_surroundings_outside_navigation_box
                    for i in range(len(gete_host)))
         rendered = dialog.global_preview._positions[dialog._rendered_sites.index(site)]
         np.testing.assert_allclose(rendered, site.position(gete_host))
+
+    click_cell(dialog, (-1, 0))
+    dialog.sites.selectRow(17)  # Screenshot's #22 site
+    dialog._render()
+    cells = {site.cell_index for site in dialog._rendered_host_sites}
+    for y in {cell[1] for cell in cells}:
+        xvalues = sorted(x for x, row in cells if row == y)
+        assert xvalues == list(range(min(xvalues), max(xvalues) + 1))
 
 
 def test_oblique_cell_map_preserves_angles_lengths_and_click_coordinates():
@@ -1191,17 +1210,6 @@ def test_projected_fit_uses_full_canvas_without_cropping_on_resize(gete_host, si
         assert pixels[:, 1].max() <= height - 20
         assert max(np.ptp(pixels[:, 0]) / width, np.ptp(pixels[:, 1]) / height) > .7
         np.testing.assert_allclose(preview.axes.get_position().bounds, (0, 0, 1, 1), atol=1e-12)
-
-
-def test_gete_overview_fills_gaps_between_symmetry_surroundings(gete_host):
-    dialog = BuildEmbeddingDialog(gete_host)
-    click_cell(dialog, (-1, 0))
-    dialog.sites.selectRow(17)  # Screenshot's #22 site
-    dialog._render()
-    cells = {site.cell_index for site in dialog._rendered_host_sites}
-    for y in {cell[1] for cell in cells}:
-        xvalues = sorted(x for x, row in cells if row == y)
-        assert xvalues == list(range(min(xvalues), max(xvalues) + 1))
 
 
 def select_table_rows(dialog, rows):

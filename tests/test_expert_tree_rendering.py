@@ -1,7 +1,5 @@
 """Behavioral coverage for direct recursive Expert QTreeWidget rendering."""
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
@@ -14,6 +12,7 @@ from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_renderer import ExpertTreeRole
 from ase2sprkkr_gui.gui.widgets.input_parameters.scalar import IntegerEditor, KeywordEditor, RealEditor, TextEditor
 
+from gui_test_support import install_grammar
 
 def _row(tree, name, column=0):
     return tree.findItems(
@@ -34,8 +33,7 @@ def test_table_cells_render_through_shared_scalar_editors(application, monkeypat
     parameters = InputParameters.create("scf")
     option = parameters.SCF.NITER
     table_type = Table(columns=[Integer(), Real()], header=False)
-    monkeypatch.setattr(option._definition, "type", table_type)
-    monkeypatch.setattr(option._definition, "grammar_type", table_type)
+    install_grammar(monkeypatch, option, table_type)
     if imported:
         option._value = table_type.convert([[1, 2.5], [3, 4.5]])
     else:
@@ -93,8 +91,7 @@ def test_tree_array_append_commits_numpy_backed_array_once(application, monkeypa
     parameters = InputParameters.create("scf")
     option = parameters.TAU.CLURAD
     array_type = Array(Real(), min_length=1, max_length=4)
-    monkeypatch.setattr(option._definition, "type", array_type)
-    monkeypatch.setattr(option._definition, "grammar_type", array_type)
+    install_grammar(monkeypatch, option, array_type)
     option.set(np.array([1.5, 2.5]))
     dialog = InputParametersDialog(parameters)
     item = _option(dialog, ("TAU", "CLURAD"))
@@ -118,8 +115,7 @@ def test_tree_array_append_commits_numpy_backed_array_once(application, monkeypa
 def _install_sequence_array(option, monkeypatch, *, repeated=False):
     inner = Array(Real(), min_length=1, max_length=4)
     sequence_type = Sequence(Integer(), inner, names=("count", "values"))
-    monkeypatch.setattr(option._definition, "type", sequence_type)
-    monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
+    install_grammar(monkeypatch, option, sequence_type)
     return inner, sequence_type
 
 
@@ -174,8 +170,7 @@ def test_sequence_switches_to_shared_scalar_editors_when_complete(application, m
     option = parameters.SCF.NITER
     sequence_type = (Sequence(Integer(), Real(), Keyword("A", "B"), names=("count", "energy", "mode"))
                      if initial == "complete" else Sequence(Integer(), Real(), names=("count", "energy")))
-    monkeypatch.setattr(option._definition, "type", sequence_type)
-    monkeypatch.setattr(option._definition, "grammar_type", sequence_type)
+    install_grammar(monkeypatch, option, sequence_type)
     if initial == "complete":
         option.set(sequence_type.convert([3, 2.5, "A"]))
     else:
@@ -242,8 +237,7 @@ def test_composite_fixed_array_draft_components_are_leaf_editors(application, mo
     option = parameters.TAU.CLURAD
     child_type = Sequence(Integer(), Real(), names=("count", "energy"))
     outer_type = Array(child_type, length=2)
-    monkeypatch.setattr(option._definition, "type", outer_type)
-    monkeypatch.setattr(option._definition, "grammar_type", outer_type)
+    install_grammar(monkeypatch, option, outer_type)
     dialog = InputParametersDialog(parameters)
     path = ("TAU", "CLURAD")
     item = _option(dialog, path)

@@ -1,4 +1,3 @@
-import time
 
 
 from ase import Atoms
@@ -56,21 +55,11 @@ class _FakeProvider(StructureDatabaseProvider):
         )
         atoms.info["online_database"] = provenance.as_dict()
         return DownloadedStructure(atoms, summary, provenance)
-
-
-def _process_until(application, predicate, timeout=2.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        application.processEvents()
-        if predicate():
-            return
-        time.sleep(0.005)
-    application.processEvents()
-    assert predicate()
+from gui_test_support import wait_until
 
 
 def test_search_fetch_and_open_use_one_provider_flow():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     provider = _FakeProvider()
     dialog = OnlineStructureDialog(providers=(provider,))
 
@@ -79,7 +68,7 @@ def test_search_fetch_and_open_use_one_provider_flow():
 
     dialog._elements_edit.setText("fe, O")
     dialog._start_new_search()
-    _process_until(application, lambda: dialog._table.rowCount() == 1)
+    wait_until(lambda: dialog._table.rowCount() == 1)
 
     assert provider.search_calls[0][0].elements == ("Fe", "O")
     assert dialog._results_stack.currentWidget() is dialog._table_panel
@@ -88,7 +77,7 @@ def test_search_fetch_and_open_use_one_provider_flow():
     assert not dialog._open_button.isEnabled()
 
     dialog._table.selectRow(0)
-    _process_until(application, dialog._open_button.isEnabled)
+    wait_until(dialog._open_button.isEnabled)
 
     assert provider.fetch_calls == [provider.summary]
     assert dialog.selected_atoms.get_chemical_formula() == "FeO"
@@ -99,7 +88,7 @@ def test_search_fetch_and_open_use_one_provider_flow():
                               name="second structure", site_count=1)
     dialog._fill_table(SearchPage((provider.summary, second)))
     dialog._table.selectRow(1)
-    _process_until(application, lambda: len(provider.fetch_calls) == 2)
+    wait_until(lambda: len(provider.fetch_calls) == 2)
     dialog._table.selectRow(0)
     application.processEvents()
     assert dialog._open_button.isEnabled()
@@ -116,7 +105,7 @@ def test_search_fetch_and_open_use_one_provider_flow():
 
 
 def test_download_state_color_adapts_to_dark_and_light_palettes():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     provider = _FakeProvider()
     dialog = OnlineStructureDialog(providers=(provider,))
     dialog._fill_table(SearchPage((provider.summary,)))
@@ -161,7 +150,7 @@ def test_download_state_color_adapts_to_dark_and_light_palettes():
 
 
 def test_advanced_controls_build_one_normalized_query():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = OnlineStructureDialog(providers=(_FakeProvider(),))
     dialog._elements_edit.setText("Fe, O")
     dialog._element_match.setCurrentIndex(
@@ -197,7 +186,7 @@ def test_advanced_controls_build_one_normalized_query():
 
 
 def test_default_dialog_lists_all_supported_providers():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     dialog = OnlineStructureDialog()
 
     provider_ids = {

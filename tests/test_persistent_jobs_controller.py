@@ -36,25 +36,17 @@ def _job(
 ) -> PersistentJob:
     if file_state is None:
         file_state = "failed" if state == "failed" else "done" if state in {"finished", "cancelled"} else "waiting"
-    return PersistentJob(
-        id=job_id,
-        state="finished" if state == "failed" else state,
-        file_state=file_state,
-        created_at="2026-10-14T08:00:00+00:00",
-        updated_at=updated_at,
-        task="SCF",
-        directory=f"/tmp/{job_id}",
-        dataset="Fe-SCF",
-        target="Local",
-        message=None,
+    return job(
+        job_id, state="finished" if state == "failed" else state, file_state=file_state,
+        created_at="2026-10-14T08:00:00+00:00", updated_at=updated_at,
         attachable=file_state in {"waiting", "discovering", "collecting"},
-        file_failure_phase=("download" if file_state == "failed" else None),
+        file_failure_phase="download" if file_state == "failed" else None,
         can_delete_files=state in {"finished", "failed", "cancelled"} and file_state in {"done", "failed", "postprocessed"},
         return_code=0 if state == "failed" else None,
     )
 
 
-from gui_test_support import JobSource as _Source
+from gui_test_support import JobSource as _Source, job
 
 
 class _MonitorWindow(QWidget):

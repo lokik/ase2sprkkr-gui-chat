@@ -1,39 +1,22 @@
 from __future__ import annotations
 
-import os
-from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QWidget
 from ase import Atoms
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
-from ase2sprkkr_gui.main import GuiApplication
+from gui_test_support import task_result, make_gui
 
 
-def _loaded(name: str) -> LoadedResult:
-    return LoadedResult(
-        result=SimpleNamespace(
-            task_name="dos",
-            produces_potential=False,
-            output_file=f"{name}.out",
-            output_values={},
-        ),
-        potential_path=None,
-        atoms=None,
-        potential_error=None,
-        input_parameters=None,
-    )
+def _loaded(name):
+    return LoadedResult(task_result("dos", output_file=f"{name}.out", output_values={}))
 
 
 def test_result_import_rebuilds_tree_once_and_selection_does_not_rebuild(tmp_path, monkeypatch):
-    _application = QApplication.instance() or QApplication([])
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
-    )
+    _application = QApplication.instance()
+    gui = make_gui(tmp_path)
     widget = ResultActionsWidget(
         lambda _value, _action: None,
         show_values_without_actions=True,

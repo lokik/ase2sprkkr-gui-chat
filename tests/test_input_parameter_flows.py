@@ -1,7 +1,4 @@
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtWidgets import QApplication
@@ -11,7 +8,7 @@ from ase2sprkkr_gui.gui.input_parameters.session import create_input_parameters_
 
 
 def test_load_input_parameters_accepts_parsed_compatible_task_family(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     assert application is not None
     session = create_input_parameters_session(InputParameters.create("bsfek"))
     plane = InputParameters.create("bsfkk")

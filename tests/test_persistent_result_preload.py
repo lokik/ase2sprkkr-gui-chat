@@ -11,7 +11,6 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import pytest
 
-from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from ase2sprkkr_gui.gui.application.result_presentation import ResultPresentation, ResultValuePresentation
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.widgets.persistent_jobs import PersistentJobsWidget
@@ -28,15 +27,12 @@ def _fail_on_warning(monkeypatch):
                         lambda result: ResultPresentation(None, (ResultValuePresentation(result, "Result", "", ""),)))
 
 
-def _job(job_id: str, updated: str = "2026-11-13T10:00:00+00:00") -> PersistentJob:
-    return PersistentJob(
-        id=job_id, state="finished", file_state="done", created_at=updated, updated_at=updated,
-        finished_at=updated, task="DOS", directory="/tmp", dataset=job_id,
-        target="Local", return_code=0, message=None,
-    )
+def _job(job_id: str, updated="2026-11-13T10:00:00+00:00"):
+    return job(job_id, state="finished", file_state="done", created_at=updated,
+               finished_at=updated, task="DOS", directory="/tmp", dataset=job_id, return_code=0)
 
 
-from gui_test_support import JobSource
+from gui_test_support import JobSource, job, wait_until
 
 
 class _Source(JobSource):
@@ -51,17 +47,6 @@ class _Source(JobSource):
         self.started.set()
         assert self.release.wait(timeout=5)
         return {"name": job_id}
-
-
-def _spin_until(app, predicate, timeout=5):
-    import time
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        app.processEvents()
-        if predicate():
-            return
-        time.sleep(0.01)
-    assert predicate(), "Timed out waiting for background result"
 
 
 def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_closed(monkeypatch):
@@ -94,11 +79,11 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
     )
     view.tree.setCurrentItem(first)
     source.release.set()
-    _spin_until(app, lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "first"})
+    wait_until(lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "first"})
     assert [name for name, _thread in source.calls] == ["first"]
     assert adopted == []
     view.tree.setCurrentItem(second)
-    _spin_until(app, lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "second"})
+    wait_until(lambda: shown and shown[-1] is not None and shown[-1].values[0].value == {"name": "second"})
     view.tree.setCurrentItem(first)
     assert shown[-1].values[0].value == {"name": "first"}
     assert [name for name, _thread in source.calls] == ["first", "second"]
@@ -113,7 +98,7 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
     source.metadata["first"] = replace(source.metadata["first"], return_code=7)
     controller._source_changed(("first",))
     assert shown and shown[0] is None
-    _spin_until(app, lambda: not controller._loads and shown[-1] is not None)
+    wait_until(lambda: not controller._loads and shown[-1] is not None)
     assert [name for name, _ in source.calls] == ["first", "second", "first"]
 
     # A complete snapshot uses the same invalidation path. Closing the
@@ -130,7 +115,7 @@ def test_selected_preview_reuses_reads_invalidates_revisions_and_stops_when_clos
         assert not any(bound() is view for bound in controller._views)
     finally:
         source.release.set()
-    _spin_until(app, lambda: not controller._loads)
+    wait_until(lambda: not controller._loads)
     assert not any(isinstance(result, ResultPresentation) for result in shown)
     assert [name for name, _ in source.calls] == ["first", "second", "first", "first"]
     view.close()
@@ -155,7 +140,7 @@ def test_cached_errors_and_manual_refresh_follow_result_revision(monkeypatch):
     controller = PersistentJobsController(source, result_adopter=lambda *args: adopted.append(args))
     view = PersistentJobsWidget(lambda *_: None, auto_load_results=True)
     controller.bind_view(view)
-    _spin_until(app, lambda: "invalid output" in view.result_widget._empty_label.text())
+    wait_until(lambda: "invalid output" in view.result_widget._empty_label.text())
     source.metadata["first"] = replace(source.metadata["first"], updated_at="2026-11-13T10:30:00+00:00")
     controller._source_changed(("first",))
     controller._resume_previews()
@@ -164,13 +149,13 @@ def test_cached_errors_and_manual_refresh_follow_result_revision(monkeypatch):
 
     source.metadata["first"] = replace(source.metadata["first"], return_code=139)
     controller._source_changed(("first",))
-    _spin_until(app, lambda: len(attempts) == 2 and not controller._loads)
+    wait_until(lambda: len(attempts) == 2 and not controller._loads)
     evict = False
 
     def modal(_view, operation, **kwargs):
         result = resolve_operation(operation)
         if evict:
-            _spin_until(app, lambda: not controller._loads)
+            wait_until(lambda: not controller._loads)
             controller._result_cache.clear()
         return kwargs["on_success"](result)
 
@@ -213,7 +198,7 @@ def test_cached_errors_and_manual_refresh_follow_result_revision(monkeypatch):
     source.load_result = lambda job_id: {"new": job_id}
     assert controller.load_result("first") == {"new": "first"}
     controller.unbind_view(view)
-    _spin_until(app, lambda: not controller._loads)
+    wait_until(lambda: not controller._loads)
     view.close()
 
 

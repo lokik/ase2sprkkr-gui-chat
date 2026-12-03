@@ -3,9 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
@@ -34,25 +32,15 @@ def _job(
         attachable = state not in {"finished", "failed", "cancelled"}
     if result_files_state is None and state == "finished":
         result_files_state = "current"
-    return PersistentJob(
-        id=job_id,
-        state=state,
-        file_state="done" if state in {"finished", "failed", "cancelled"} else "waiting",
-        created_at=created_at,
-        updated_at=created_at,
-        finished_at=finished_at,
-        task=task,
-        directory=f"/tmp/{job_id}",
-        dataset=dataset,
-        target=target,
+    return job(
+        job_id, state=state, file_state="done" if state in {"finished", "failed", "cancelled"} else "waiting",
+        task=task, dataset=dataset, created_at=created_at, finished_at=finished_at,
+        target=target, attachable=attachable, result_files_state=result_files_state,
         return_code=0 if state == "finished" else None,
-        message=None,
-        result_files_state=result_files_state,
-        attachable=attachable,
     )
 
 
-from gui_test_support import JobSource
+from gui_test_support import JobSource, job
 
 
 class _Source(JobSource):
@@ -79,7 +67,7 @@ def _view(dialog):
 
 
 def test_history_groups_jobs_and_shows_selected_metadata():
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     source = _Source(())
     dialog = _dialog(source)
     view = _view(dialog)

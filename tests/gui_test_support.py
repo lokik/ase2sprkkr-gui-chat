@@ -119,3 +119,94 @@ def equivalent_iron_sites(
         str(kind): {"Fe": 1.0} for kind in set(kinds)
     }
     return atoms
+
+
+def wait_until(predicate, timeout=5):
+    """Dispatch GUI events while waiting for an asynchronous observable result."""
+    import time
+    from PyQt6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + timeout
+    app = QApplication.instance()
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return
+        time.sleep(0.005)
+    app.processEvents()
+    assert predicate(), "Timed out waiting for GUI state"
+
+
+def job(job_id, *, state="running", file_state="waiting",
+        created_at="2026-10-13T08:00:00+00:00", updated_at=None,
+        task="SCF", dataset="Fe-SCF", directory=None, target="Local",
+        return_code=None, **fields):
+    return PersistentJob(
+        id=job_id, state=state, file_state=file_state, created_at=created_at,
+        updated_at=updated_at or created_at, task=task, dataset=dataset,
+        directory=directory if directory is not None else f"/tmp/{job_id}",
+        target=target, return_code=return_code, message=None, **fields,
+    )
+
+
+def workspace_controller(tmp_path, *, parameters=None, atoms=None, conflict_resolver=None, **state):
+    from ase import Atoms
+    from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
+    from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
+
+    return WorkspaceController(WorkspaceState(
+        atoms=Atoms("Fe") if atoms is None else atoms,
+        input_parameters=Parameters() if parameters is None else parameters,
+        directory=str(tmp_path), **state,
+    ), conflict_resolver=conflict_resolver)
+
+
+def task_result(task_name, *, produces_potential=False, **fields):
+    from types import SimpleNamespace
+    return SimpleNamespace(task_name=task_name, produces_potential=produces_potential, **fields)
+
+
+def make_gui(tmp_path, **kwargs):
+    from ase2sprkkr_gui.main import GuiApplication
+    return GuiApplication(recent_files_path=tmp_path / "recent.json",
+                          settings_path=tmp_path / "settings.json", **kwargs)
+
+
+def expert_row(dialog, name):
+    from PyQt6.QtCore import Qt
+    tree = dialog.tree_editor.tree
+    item, = tree.findItems(name, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0)
+    return item, tree.itemWidget(item, 2)
+
+
+def contour_session(task="scf"):
+    from ase2sprkkr import InputParameters
+    from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
+    from ase2sprkkr_gui.gui.input_parameters.single_site_contour import SingleSiteContourPlugin
+
+    return InputParametersSession(InputParameters.create("bsfkk" if task == "bsf" else task),
+                                  plugins=(SingleSiteContourPlugin(),))
+
+
+def secondary_ne_binding(session):
+    from ase2sprkkr_gui.gui.input_parameters.field_binding import create_field_binding
+    from ase2sprkkr_gui.gui.input_parameters.specs.schema import field
+
+    return create_field_binding(session, field("ENERGY", "NE", "Single-site energy points",
+                                               "integer", index=1), "energy")
+
+
+def install_grammar(monkeypatch, option, grammar):
+    monkeypatch.setattr(option._definition, "type", grammar)
+    monkeypatch.setattr(option._definition, "grammar_type", grammar)
+
+
+def enter_shell(dialog, source):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
+
+    dialog.console.insert_input_text(source)
+    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
+    for _ in range(10):
+        QApplication.instance().processEvents()

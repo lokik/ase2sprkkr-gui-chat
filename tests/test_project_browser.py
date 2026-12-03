@@ -4,7 +4,6 @@ from __future__ import annotations
 import pytest
 
 from dataclasses import replace
-import time
 from threading import Event
 
 
@@ -12,41 +11,23 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QTreeWidgetItem, QWidget
 from kkrunner.projects import ProjectRepository, ProjectRepositoryError
 
-from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJob
 from ase2sprkkr_gui.gui.controllers.persistent_jobs import PersistentJobsController
 from ase2sprkkr_gui.gui.dialogs.project_browser import ProjectBrowserDialog
 
 
-def _job(job_id: str, *, dataset: str, project_id=None, profile=None) -> PersistentJob:
-    return PersistentJob(
-        id=job_id,
-        state="finished", file_state="done",
-        created_at="2026-10-13T08:00:00+00:00",
-        updated_at="2026-10-13T08:45:00+00:00",
-        finished_at="2026-10-13T08:45:00+00:00",
-        task="DOS",
-        directory=f"/tmp/{job_id}",
-        dataset=dataset,
-        target="Local",
-        return_code=0,
-        message=None,
-        result_files_state="current",
-        project_id=project_id,
-        profile=profile,
+def _job(job_id: str, *, dataset: str, project_id=None, profile=None):
+    return job(
+        job_id, state="finished", file_state="done", task="DOS", dataset=dataset,
+        updated_at="2026-10-13T08:45:00+00:00", finished_at="2026-10-13T08:45:00+00:00",
+        return_code=0, result_files_state="current", project_id=project_id, profile=profile,
     )
 
 
-from gui_test_support import JobSource as _JobSource
+from gui_test_support import JobSource as _JobSource, job, wait_until
 
 
-def _await_initial_load(dialog: ProjectBrowserDialog) -> None:
-    app = QApplication.instance()
-    deadline = time.monotonic() + 5
-    while not dialog._initial_load_complete and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(0.002)
-    assert dialog._initial_load_complete, "Project Browser did not finish loading"
-    app.processEvents()
+def _await_initial_load(dialog):
+    wait_until(lambda: dialog._initial_load_complete)
 
 
 def _dialog(repository, source):
@@ -56,13 +37,8 @@ def _dialog(repository, source):
     return dialog
 
 
-def _await_background_start(started: Event) -> None:
-    app = QApplication.instance()
-    deadline = time.monotonic() + 5
-    while not started.is_set() and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(0.002)
-    assert started.is_set(), "Background loading did not begin after the first paint"
+def _await_background_start(started):
+    wait_until(started.is_set)
 
 
 def _find_project_item(dialog: ProjectBrowserDialog, label: str) -> QTreeWidgetItem:
@@ -79,7 +55,7 @@ def _find_project_item(dialog: ProjectBrowserDialog, label: str) -> QTreeWidgetI
 
 
 def test_project_browser_paints_loading_state_before_repository_read_finishes(tmp_path):
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     started = Event()
     release = Event()
     events = []
@@ -170,7 +146,16 @@ def test_project_browser_uses_parent_hierarchy_and_direct_run_membership(tmp_pat
     dialog.jobs.add_result_button.click()
     assert requested == [root.id]
 
+    active_requested = []
+    dialog.activeProjectRequested.connect(active_requested.append)
+    dialog.set_active_project(root.id)
+    assert dialog.active_project_id == root.id
+    assert dialog.active_project_label.text() == "Root"
     dialog.project_tree.setCurrentItem(root_item.child(0))
+    assert dialog.active_project_id == root.id
+    assert not active_requested
+    dialog.set_active_project_button.click()
+    assert active_requested == [child.id]
     assert [job.id for job in dialog.jobs.visible_jobs] == ["child-run"]
     assert dialog.jobs.detail_title.text() == "Child"
     assert dialog.jobs.add_result_button.isEnabled()
@@ -286,7 +271,7 @@ def test_project_edit_changes_name_and_directory(tmp_path, monkeypatch):
 
 
 def test_project_browser_moves_multiple_completed_records_to_another_project(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     projects = ProjectRepository(tmp_path / "projects")
     origin = projects.create("Origin")
     target = projects.create("Target")
@@ -389,7 +374,7 @@ def test_project_browser_moves_multiple_completed_records_to_another_project(tmp
 def test_imported_result_groups_by_estimated_finish_time(tmp_path):
     from datetime import datetime
 
-    app = QApplication.instance() or QApplication([])
+    app = QApplication.instance()
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Project")
     finished = "2025-07-18T13:42:25+00:00"

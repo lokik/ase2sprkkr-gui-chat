@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from threading import Event, Thread
-from types import SimpleNamespace
 
 from ase import Atoms
 from ase2sprkkr import SPRKKRAtoms
@@ -23,7 +22,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 from ase2sprkkr_gui.gui.flows import files as file_flows
 
 
-from gui_test_support import Parameters as _Parameters
+from gui_test_support import Parameters as _Parameters, workspace_controller
 
 
 class _Cancellation:
@@ -93,13 +92,7 @@ def test_run_request_borrows_atoms_and_owns_parameter_values(tmp_path, promoted)
     else:
         atoms = UncopyableAtoms("Fe")
     parameters = _Parameters(7)
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            input_parameters=parameters,
-            directory=str(tmp_path),
-        )
-    )
+    controller = workspace_controller(tmp_path, parameters=parameters, atoms=atoms)
 
     request = controller.create_calculation_request()
     execution = SprkkrExecution(request, _Cancellation())
@@ -128,13 +121,7 @@ def test_backend_preparation_does_not_block_new_workspace_version(
     release_process = Event()
     atoms = Atoms("Fe")
     parameters = _Parameters(1)
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            input_parameters=parameters,
-            directory=str(tmp_path),
-        )
-    )
+    controller = workspace_controller(tmp_path, parameters=parameters, atoms=atoms)
     request = controller.create_calculation_request()
     execution = SprkkrExecution(request, _Cancellation())
 
@@ -179,13 +166,7 @@ def test_backend_preparation_does_not_block_new_workspace_version(
 
 
 def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(1),
-            directory=str(tmp_path),
-        )
-    )
+    controller = workspace_controller(tmp_path, parameters=_Parameters(1))
     execution = SprkkrExecution(controller.create_calculation_request(), _Cancellation())
 
     class Calculator:
@@ -204,13 +185,7 @@ def test_run_handoff_retains_launch_provenance(tmp_path, native_output_result, m
 
     structure_changed = workspace_change == "structure"
     original = Atoms("Fe", cell=(1, 1, 1), pbc=True)
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=original,
-            input_parameters=_Parameters(1),
-            directory=str(tmp_path),
-        )
-    )
+    controller = workspace_controller(tmp_path, parameters=_Parameters(1), atoms=original)
     source_generation = controller.structure_generation
     draft = ElementAssignmentDraft(controller.atoms)
     history = RecentFiles(tmp_path / "recent.json")

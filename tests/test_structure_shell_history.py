@@ -19,11 +19,7 @@ from ase2sprkkr_gui.gui.application.shell_history import (
 from ase2sprkkr_gui.gui.dialogs.structures.shell import StructureShellDialog
 
 
-def _enter(dialog, source):
-    dialog.console.insert_input_text(source)
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
-    for _ in range(10):
-        QApplication.instance().processEvents()
+from gui_test_support import enter_shell as _enter
 
 
 def _settings(tmp_path, shared=True):

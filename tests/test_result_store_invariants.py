@@ -14,7 +14,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 )
 
 
-from gui_test_support import Parameters as _Parameters
+from gui_test_support import Parameters as _Parameters, task_result as _result
 
 
 @pytest.fixture
@@ -28,12 +28,6 @@ def failing_parameters(monkeypatch):
     monkeypatch.setattr(type(parameters), "copy", fail_copy)
     return parameters
 
-
-def _result(task_name: str, *, produces_potential: bool = False):
-    return SimpleNamespace(
-        task_name=task_name,
-        produces_potential=produces_potential,
-    )
 
 
 def test_add_result_uses_input_state_lineage():

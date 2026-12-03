@@ -12,7 +12,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceControl
 from ase2sprkkr_gui.gui.flows import files as file_flows
 from ase2sprkkr_gui.gui.misc.modal_task import _ModalTaskDialog
 from ase2sprkkr_gui.gui.workflow.model import RunTask
-from ase2sprkkr_gui.main import GuiApplication
+from gui_test_support import make_gui
 
 
 def _loaded_scf(path, native_output_result, *, atoms=None) -> LoadedResult:
@@ -38,7 +38,7 @@ def _commands(window):
 
 
 def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkeypatch, native_output_result):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     def unexpected_dialog(_parent, title, message, *_args, **_kwargs):
         raise AssertionError(f"Unexpected {title} dialog: {message}")
 
@@ -47,12 +47,8 @@ def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkey
     output = tmp_path / "SCF.out"
     output.write_text("calculation", encoding="utf-8")
     loaded = _loaded_scf(output, native_output_result)
-    gui = GuiApplication(
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
-        # Do not load or recover actual jobs from the user's global database.
-        project_repository=ProjectRepository(tmp_path / "projects"),
-    )
+    # Do not load or recover actual jobs from the user's global database.
+    gui = make_gui(tmp_path, project_repository=ProjectRepository(tmp_path / "projects"))
     window = gui.create_workflow_window()
     scf_command = RunTask("scf")
 

@@ -115,18 +115,6 @@ def test_missing_referenced_potential_is_nonfatal_and_does_not_replace_workspace
     assert controller.potential_path == "Cu.pot"
 
 
-def test_native_cluster_result_requires_and_reuses_original_host(native_embedded_potentials):
-    from ase2sprkkr import PeriodicPotential
-
-    host_path, cluster_path = native_embedded_potentials
-    host = PeriodicPotential.from_file(host_path)
-    with pytest.raises(ValueError, match="requires a host"):
-        result_loading_module.load_potential_atoms(cluster_path)
-
-    loaded = result_loading_module.load_potential_atoms(cluster_path, embedding_host=host)
-    assert loaded.embedding_host is host
-
-
 def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_embedded_potentials):
     """The reusable imported CLUPOT must retain its specific periodic host."""
     from ase2sprkkr import InputParameters
@@ -134,6 +122,11 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     from ase2sprkkr_gui.gui.application.result_loading import PotentialVersionChanged
 
     host, cluster = native_embedded_potentials
+    from ase2sprkkr import PeriodicPotential
+    native_host = PeriodicPotential.from_file(host)
+    with pytest.raises(ValueError, match="requires a host"):
+        result_loading_module.load_potential_atoms(cluster)
+    assert result_loading_module.load_potential_atoms(cluster, embedding_host=native_host).embedding_host is native_host
 
     parameters = InputParameters.for_task("DOS")
     parameters.CONTROL.CLUTYPE = "embedded"

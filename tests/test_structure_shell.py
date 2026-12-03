@@ -38,10 +38,7 @@ def _flush():
         QApplication.instance().processEvents()
 
 
-def _enter(dialog, source):
-    dialog.console.insert_input_text(source)
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
-    _flush()
+from gui_test_support import enter_shell as _enter
 
 
 def test_shell_pastes_and_executes_whole_python_block():

@@ -87,39 +87,30 @@ def test_file_flow_publishes_changes_before_modal_close(tmp_path, monkeypatch, k
     assert history.paths(kind) == (str(path),)
 
 
-def test_file_chooser_and_recent_use_same_structure_loader(tmp_path, monkeypatch):
-    path = tmp_path / "Fe.cif"
+def test_file_chooser_and_recent_share_loader_and_keep_unknown_structure(tmp_path, monkeypatch):
+    path = tmp_path / "layer.xyz"
     path.touch()
-    controller = WorkspaceController()
-    history = RecentFiles(tmp_path / "recent.json")
-    calls = []
-
-    monkeypatch.setattr(file_flows, "load_structure", lambda *args: calls.append(args) or True)
-    monkeypatch.setattr(
-        file_flows.QFileDialog,
-        "getOpenFileName",
-        lambda *_args: (str(path), ""),
-    )
-
-    assert file_flows.choose_and_load_structure(controller, history, object())
-    assert file_flows.open_recent(controller, history, "structure", path, object())
-    assert len(calls) == 2
-
-
-def test_loading_unknown_structure_from_file_warns_but_keeps_it(tmp_path, monkeypatch):
     atoms = Atoms("Fe", cell=(2.8, 2.8, 8.0), pbc=(True, True, False))
     controller = WorkspaceController()
     history = RecentFiles(tmp_path / "recent.json")
-    monkeypatch.setattr(file_flows, "ase_read", lambda _source: atoms)
-    warnings = []
-    monkeypatch.setattr(
-        structure_flows.QMessageBox,
-        "warning",
-        lambda _parent, title, message: warnings.append((title, message)),
-    )
+    calls, warnings = [], []
+    load_structure = file_flows.load_structure
 
-    assert file_flows.load_structure(controller, history, tmp_path / "layer.xyz", object())
-    assert [title for title, _message in warnings] == ["Unknown Structure Type"]
+    def load(*args):
+        calls.append(args)
+        return load_structure(*args)
+
+    monkeypatch.setattr(file_flows, "load_structure", load)
+    monkeypatch.setattr(file_flows, "ase_read", lambda _source: atoms)
+    monkeypatch.setattr(file_flows.QFileDialog, "getOpenFileName", lambda *_: (str(path), ""))
+    monkeypatch.setattr(structure_flows.QMessageBox, "warning",
+                        lambda _parent, title, _message: warnings.append(title))
+    parent = object()
+    assert file_flows.choose_and_load_structure(controller, history, parent)
+    assert file_flows.open_recent(controller, history, "structure", path, parent)
+    assert len(calls) == 2
+    assert controller.atoms is atoms
+    assert warnings == ["Unknown Structure Type"] * 2
 
 
 def test_host_load_rejects_cancel_and_cluster_then_replaces_structure(
