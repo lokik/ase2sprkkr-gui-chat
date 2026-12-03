@@ -2,7 +2,6 @@
 
 from PyQt6.QtCore import QRect, QSize, Qt
 from PyQt6.QtGui import QFont, QIcon, QPixmap
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.widgets.centered_icon_buttons import (
     CenteredIconToolButton,
@@ -41,7 +40,6 @@ class _PainterRecorder:
 
 
 def _button(label, mode=Qt.ToolButtonStyle.ToolButtonTextBesideIcon):
-    app = QApplication.instance() or QApplication([])
     button = CenteredIconToolButton()
     pixmap = QPixmap(24, 24)
     pixmap.fill(Qt.GlobalColor.red)

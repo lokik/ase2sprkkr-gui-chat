@@ -1,17 +1,13 @@
 """Contract for the shared text-only INFO page."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.dialogs.info_progress import InfoProgressPage
 
 
 def test_info_page_filters_stderr_and_only_displays_formatted_parser_events():
-    app = QApplication.instance() or QApplication([])
 
     class Parser:
         def __init__(self, *, on_info):
