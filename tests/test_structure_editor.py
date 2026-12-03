@@ -43,8 +43,9 @@ def _dialog(atoms=None, **kwargs):
     )
 
 
-def test_overview_first_and_advanced_removed_with_shared_preview():
-    dialog = _dialog()
+def test_noop_and_cancel_do_not_modify_source():
+    source = _atoms()
+    dialog = _dialog(source)
     assert dialog.windowTitle() == "Structure Editor"
     assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
         "Overview", "Sites", "Lattice", "Transform"
@@ -57,25 +58,6 @@ def test_overview_first_and_advanced_removed_with_shared_preview():
     assert not dialog.build_surface_button.isEnabled()
     assert not dialog.build_2d_button.isEnabled()
     assert not dialog.embedding_button.isEnabled()
-    dialog.close()
-
-
-def test_editor_page_hints_follow_selected_page():
-    dialog = _dialog(_cluster())
-    dialog.tabs.setCurrentWidget(dialog._sites_page)
-    assert "host sites and occupations" in dialog.footer_hint.text()
-    dialog.tabs.setCurrentWidget(dialog._lattice_page)
-    assert "HOST POTENTIAL lattice" in dialog.footer_hint.text()
-    dialog.tabs.setCurrentWidget(dialog._embedded_page)
-    assert "Select a repeated host cell" in dialog.footer_hint.text()
-    dialog.tabs.setCurrentWidget(dialog.overview)
-    assert dialog.footer_hint.text() == ""
-    dialog.close()
-
-
-def test_noop_and_cancel_do_not_modify_source():
-    source = _atoms()
-    dialog = _dialog(source)
     dialog._on_ok()
     assert dialog._result is None
     dialog.close()
@@ -130,12 +112,24 @@ def test_embedded_page_edits_host_and_hides_shared_preview():
     assert not dialog.rotate_button.isEnabled()
     assert all(not row.break_btn.isEnabled() for row in dialog._letter_widgets)
     assert dialog._embedded_editor is not None
+    overview = dialog.overview
+    assert "Type:" in overview.main.text()
+    assert "Cell (Å):" in overview.host_facts.text()
+    assert "Cell (Å):" not in overview.symmetry.text()
+    assert "Cluster symmetry:" in overview.symmetry.text()
+    assert "Space group:" in overview.host_facts.text()
+    dialog.tabs.setCurrentWidget(dialog._sites_page)
+    assert "host sites and occupations" in dialog.footer_hint.text()
+    dialog.tabs.setCurrentWidget(dialog._lattice_page)
+    assert "HOST POTENTIAL lattice" in dialog.footer_hint.text()
     dialog.tabs.setCurrentIndex(1)
+    assert "Select a repeated host cell" in dialog.footer_hint.text()
     assert dialog.preview_stack.isHidden()
     dialog.tabs.setCurrentIndex(0)
     assert not dialog.preview_stack.isHidden()
     assert dialog.preview_stack.currentWidget() is dialog._overview_previews
     assert dialog._shared_preview.isHidden()
+    assert dialog.footer_hint.text() == ""
     dialog.close()
 
 
@@ -425,17 +419,6 @@ def test_overview_reports_hall_number_for_3d_and_left_right_bulk_for_2d():
     assert "Hall symbol:" in right_text
     dialog.close()
 
-
-
-def test_overview_distinguishes_host_and_cluster_facts():
-    dialog = _dialog(_cluster())
-    overview = dialog.overview
-    assert "Type:" in overview.main.text()
-    assert "Cell (Å):" in overview.host_facts.text()
-    assert "Cell (Å):" not in overview.symmetry.text()
-    assert "Cluster symmetry:" in overview.symmetry.text()
-    assert "Space group:" in overview.host_facts.text()
-    dialog.close()
 
 
 def test_edit_lengths_angles_preserves_fractional_coordinates():

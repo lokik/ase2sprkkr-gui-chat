@@ -402,21 +402,15 @@ def test_embedded_global_preview_shows_distant_sites_without_allowing_picking():
     assert outside in dialog._local_sites
     click_preview(dialog.local_preview, outside.position(dialog.draft.host))
     assert dialog._selected_site == outside
-
-
-def test_2d_editor_can_reopen_special_native_translation_vectors():
-    from ase2sprkkr.sprkkr.sprkkr_atoms import SPRKKRAtoms
-
-    parent = Atoms("Cu", positions=[[0, 0, 0]], cell=[2, 2, 12],
-                   pbc=(True, True, False))
-    original = HostSite(0, (1, 0, 0, 0, 1))
-    cluster = SPRKKRAtoms.from_embedding(
-        parent, [(original.original_site, original.cell_index, "Fe")]
-    )
-    draft = EmbeddingDraft(parent, cluster)
-    assert original in draft.cell_sites((1, 0))
-    assert original in draft.entries
-    assert draft.to_atoms().sites[0].embedding.translation_vector == (1, 0, 0, 0, 1)
+    # Reopen a cluster with only the distant native site, beyond the default ring extent.
+    cluster = dialog.draft.to_atoms()
+    reopened = BuildEmbeddingDialog(cluster)
+    reopened._render()
+    assert reopened._selected_cell == outside.cell_index
+    assert reopened._selected_site == outside
+    assert reopened.layer.value() == outside.cell_index[2]
+    assert reopened._local_sites == [outside]
+    assert (0, 0, outside.cell_index[2]) in reopened.cells._cells
 
 
 def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
@@ -821,6 +815,8 @@ def test_local_preview_contains_selected_cell_including_native_translation_entri
     dialog = BuildEmbeddingDialog(cluster)
     dialog._selected_cell = (1, 0)
     assert special in dialog.draft.cell_sites((1, 0))  # still editable in table
+    assert special in dialog.draft.entries
+    assert dialog.draft.to_atoms().sites[0].embedding.translation_vector == (1, 0, 0, 0, 1)
     dialog._render_local()
     assert HostSite(0, (1, 0)) in dialog._local_sites
     assert set(dialog._local_sites) == {HostSite(0, (1, 0)), special}
@@ -1165,21 +1161,6 @@ def test_overlapping_projection_selects_frontmost_site():
     dialog.local_preview.projection.setCurrentIndex(1)  # XY: same screen position
     click_preview(dialog.local_preview, atoms.positions[1])
     assert dialog._selected_site == HostSite(1, (0, 0, 0))
-
-
-def test_reopened_cluster_starts_at_its_own_cell_and_native_site():
-    from ase2sprkkr import SPRKKRAtoms
-
-    parent = host()
-    target = HostSite(0, (15, -3, 102))
-    cluster = SPRKKRAtoms.from_embedding(parent, [(0, target.cell_index, "Ni")])
-    dialog = BuildEmbeddingDialog(cluster)
-    dialog._render()
-    assert dialog._selected_site == target
-    assert dialog._selected_cell == target.cell_index
-    assert dialog.layer.value() == 102
-    assert dialog._local_sites == [target]
-    assert (0, 0, 102) in dialog.cells._cells
 
 
 def test_2d_detail_fit_excludes_lead_positions_and_vacuum():

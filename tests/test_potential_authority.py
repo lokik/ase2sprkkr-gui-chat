@@ -59,26 +59,6 @@ def test_potential_loader_delegates_stable_read_and_rejects_version_races(tmp_pa
     assert len(calls) == 3
 
 
-def test_calculation_request_uses_atoms_not_potential_path(tmp_path):
-    atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
-    potential = SimpleNamespace(atoms=atoms)
-    atoms._potential = potential
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=atoms,
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-            potential_path="source-only.pot",
-        )
-    )
-
-    request = controller.create_calculation_request()
-
-    assert request.atoms is atoms
-    assert request.atoms.potential is potential
-    assert not hasattr(request, "potential_path")
-
-
 def test_potless_historical_state_restores_structure_not_runtime_potential(tmp_path):
     atoms = SPRKKRAtoms.promote_ase_atoms(Atoms("Fe"))
     potential = SimpleNamespace(atoms=atoms)
@@ -130,6 +110,10 @@ def test_deleted_pot_backed_state_does_not_fall_back_to_retained_atoms(
             potential_path=str(path),
         )
     )
+    request = controller.create_calculation_request()
+    assert request.atoms is atoms
+    assert request.atoms.potential is potential
+    assert not hasattr(request, "potential_path")
     state_id = controller.state_id
     assert state_id is not None
     state = controller.result_store.state(state_id)
