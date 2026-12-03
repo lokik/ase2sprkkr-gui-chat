@@ -169,6 +169,8 @@ def test_default_providers_and_advanced_query_controls():
     editor.value_edit.setText("VASP")
     editor._add_filter()
 
+    dialog._text_edit.setText("A2B")
+    dialog._query_mode.setCurrentIndex(dialog._query_mode.findData("anonymous"))
     dialog._elements_edit.setText("Fe, O")
     dialog._element_match.setCurrentIndex(
         dialog._element_match.findData("any")
@@ -177,7 +179,7 @@ def test_default_providers_and_advanced_query_controls():
     dialog._element_count.minimum.setValue(2)
     dialog._element_count.maximum.setValue(4)
     dialog._site_count.minimum.setValue(3)
-    dialog._site_count.maximum.setValue(20)
+    dialog._site_count.maximum.setValue(24)
     dialog._dimensionality.setCurrentIndex(
         dialog._dimensionality.findData(2)
     )
@@ -191,7 +193,7 @@ def test_default_providers_and_advanced_query_controls():
     assert query.element_match == "any"
     assert query.excluded_elements == ("Pb", "U")
     assert (query.min_elements, query.max_elements) == (2, 4)
-    assert (query.min_sites, query.max_sites) == (3, 20)
+    assert (query.min_sites, query.max_sites) == (3, 24)
     assert query.dimensionality == 2
     assert query.structure_order == "disordered"
     assert query.modified_after.isoformat() == "2020-01-02"
@@ -200,6 +202,20 @@ def test_default_providers_and_advanced_query_controls():
     assert query.property_filters[0].key == "program"
     assert query.property_filters[0].operator == "CONTAINS"
     assert query.property_filters[0].value == "VASP"
+
+    # The query produced by the real controls must also generate the
+    # expected OPTIMADE filter; no duplicate manually constructed query.
+    from ase2sprkkr_gui.online_databases import NomadOptimadeProvider
+    filters = NomadOptimadeProvider()._filters(query)
+    assert {
+        'chemical_formula_anonymous="A2B"', 'elements HAS ANY "Fe", "O"',
+        'NOT elements HAS ANY "Pb", "U"', "nelements>=2", "nelements<=4",
+        "nsites>=3", "nsites<=24", "nperiodic_dimensions=2",
+        'structure_features HAS "disorder"',
+        'last_modified>="2020-01-02T00:00:00Z"',
+        'last_modified<="2024-03-04T23:59:59Z"',
+        '_nmd_results_method_simulation_program_name CONTAINS "VASP"',
+    } <= set(filters)
 
     materials_cloud_index = dialog._provider_combo.findData(
         "materials-cloud-mc3d-pbe"

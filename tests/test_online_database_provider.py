@@ -1,4 +1,3 @@
-from datetime import date
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -37,56 +36,7 @@ def _summary_resource(entry_id="1000001"):
     }
 
 
-def test_cod_search_builds_filters_and_parses_pagination():
-    requested = []
-
-    def transport(url):
-        requested.append(url)
-        return {
-            "data": [_summary_resource()],
-            "meta": {"data_returned_available": 123},
-            "links": {
-                "next": "/cod/optimade/v1/structures?page_offset=50",
-                "prev": None,
-            },
-        }
-
-    provider = CodOptimadeProvider(transport=transport)
-    page = provider.search(
-        StructureSearchQuery(
-            text="Fe2O3",
-            elements=("Fe", "O"),
-            element_match="only",
-            space_group=167,
-            min_sites=2,
-            max_sites=20,
-            structure_order="ordered",
-        )
-    )
-
-    query = parse_qs(urlparse(requested[0]).query)
-    assert query["page_limit"] == ["10"]
-    filter_text = query["filter"][0]
-    assert 'chemical_formula_hill="Fe2O3"' in filter_text
-    assert 'elements HAS ALL "Fe", "O"' in filter_text
-    assert "nelements=2" in filter_text
-    assert "_cod_sgnumber=167" in filter_text
-    assert "nsites<=20" not in filter_text
-    assert "nsites>=2" not in filter_text
-    assert "_cod_duplicateof IS UNKNOWN" in filter_text
-    assert 'NOT structure_features HAS "disorder"' not in filter_text
-    assert page.total == 123
-    assert page.next_url == (
-        "https://www.crystallography.net/cod/optimade/v1/"
-        "structures?page_offset=50"
-    )
-    assert page.results[0].name == "hematite"
-    assert page.results[0].space_group_number == 167
-    provider.search(StructureSearchQuery(text="NaCl"))
-    assert 'chemical_formula_hill="ClNa"' in parse_qs(urlparse(requested[-1]).query)["filter"][0]
-
-
-def test_cod_fetch_preserves_partial_occupancies_and_provenance():
+def test_cod_search_and_fetch_preserve_filters_and_provenance():
     full_resource = _summary_resource()
     full_resource["attributes"].update(
         {
@@ -128,12 +78,55 @@ def test_cod_fetch_preserves_partial_occupancies_and_provenance():
         }
     )
 
-    provider = CodOptimadeProvider(
-        transport=lambda _url: {"data": full_resource}
-    )
-    summary = provider._summary(_summary_resource())
-    downloaded = provider.fetch(summary)
+    requested = []
 
+    def transport(url):
+        requested.append(url)
+        if urlparse(url).path.endswith("/1000001"):
+            return {"data": full_resource}
+        return {
+            "data": [_summary_resource()],
+            "meta": {"data_returned_available": 123},
+            "links": {
+                "next": "/cod/optimade/v1/structures?page_offset=50",
+                "prev": None,
+            },
+        }
+
+    provider = CodOptimadeProvider(transport=transport)
+    page = provider.search(
+        StructureSearchQuery(
+            text="Fe2O3",
+            elements=("Fe", "O"),
+            element_match="only",
+            space_group=167,
+            min_sites=2,
+            max_sites=20,
+            structure_order="ordered",
+            property_filters=(PropertyFilter("year", ">=", 2020),),
+        )
+    )
+
+    query = parse_qs(urlparse(requested[0]).query)
+    assert query["page_limit"] == ["10"]
+    filter_text = query["filter"][0]
+    assert 'chemical_formula_hill="Fe2O3"' in filter_text
+    assert 'elements HAS ALL "Fe", "O"' in filter_text
+    assert "nelements=2" in filter_text
+    assert "_cod_sgnumber=167" in filter_text
+    assert "nsites<=20" not in filter_text
+    assert "nsites>=2" not in filter_text
+    assert "_cod_duplicateof IS UNKNOWN" in filter_text
+    assert "_cod_year >= 2020" in filter_text
+    assert 'NOT structure_features HAS "disorder"' not in filter_text
+    assert page.total == 123
+    assert page.next_url == (
+        "https://www.crystallography.net/cod/optimade/v1/"
+        "structures?page_offset=50"
+    )
+    assert page.results[0].name == "hematite"
+    assert page.results[0].space_group_number == 167
+    downloaded = provider.fetch(page.results[0])
     assert downloaded.atoms.get_chemical_symbols() == ["Fe", "Fe", "X"]
     assert downloaded.atoms.info["occupancy"]["0"] == {"Fe": 1.0}
     assert downloaded.atoms.info["occupancy"]["1"] == {
@@ -150,6 +143,8 @@ def test_cod_fetch_preserves_partial_occupancies_and_provenance():
         "optimade_assemblies"
     ] == full_resource["attributes"]["assemblies"]
     assert any("Correlated disorder" in item for item in downloaded.warnings)
+    provider.search(StructureSearchQuery(text="NaCl"))
+    assert 'chemical_formula_hill="ClNa"' in parse_qs(urlparse(requested[-1]).query)["filter"][0]
 
 
 def test_unknown_optimade_species_is_rejected():
@@ -263,99 +258,6 @@ def test_nomad_omits_only_records_rejected_by_provider_validation():
     assert (3, 1) in requested_ranges
 
 
-def test_materials_cloud_supports_mc3d_and_optimade_ids():
-    provider = MaterialsCloudMc3dOptimadeProvider(
-        transport=lambda _url: {"data": []}
-    )
-
-    mc3d_filters = provider._filters(
-        StructureSearchQuery(text="mc3d-38464", dimensionality=3)
-    )
-    uuid_filters = provider._filters(
-        StructureSearchQuery(
-            text="3f646254-95ef-45a8-a2b4-236a6fb174a6"
-        )
-    )
-
-    assert '(_mcloud_mc3d_id CONTAINS "mc3d-38464")' in mc3d_filters
-    assert (
-        'id="3f646254-95ef-45a8-a2b4-236a6fb174a6"'
-        in uuid_filters
-    )
-    assert "nperiodic_dimensions=3" in mc3d_filters
-
-
-def test_common_optimade_filters_cover_ranges_and_search_modes():
-    provider = NomadOptimadeProvider(
-        transport=lambda _url: {"data": [], "links": {}}
-    )
-
-    filters = provider._filters(
-        StructureSearchQuery(
-            text="A2B",
-            query_mode="anonymous",
-            elements=("Fe", "O"),
-            element_match="any",
-            excluded_elements=("Pb", "U"),
-            min_elements=2,
-            max_elements=4,
-            min_sites=3,
-            max_sites=24,
-            dimensionality=2,
-            structure_order="disordered",
-            modified_after=date(2020, 1, 2),
-            modified_before=date(2024, 3, 4),
-        )
-    )
-
-    assert 'chemical_formula_anonymous="A2B"' in filters
-    assert 'elements HAS ANY "Fe", "O"' in filters
-    assert 'NOT elements HAS ANY "Pb", "U"' in filters
-    assert "nelements>=2" in filters
-    assert "nelements<=4" in filters
-    assert "nsites>=3" in filters
-    assert "nsites<=24" in filters
-    assert "nperiodic_dimensions=2" in filters
-    assert 'structure_features HAS "disorder"' in filters
-    assert 'last_modified>="2020-01-02T00:00:00Z"' in filters
-    assert 'last_modified<="2024-03-04T23:59:59Z"' in filters
-
-
-@pytest.mark.parametrize(
-    ("provider", "criterion", "expected"),
-    (
-        (
-            CodOptimadeProvider,
-            PropertyFilter("year", ">=", 2020),
-            "_cod_year >= 2020",
-        ),
-        (
-            NomadOptimadeProvider,
-            PropertyFilter("program", "CONTAINS", "VASP"),
-            (
-                "_nmd_results_method_simulation_program_name "
-                'CONTAINS "VASP"'
-            ),
-        ),
-        (
-            MaterialsCloudMc3dOptimadeProvider,
-            PropertyFilter("cell_volume", "<=", 100.5),
-            "_mcloud_cell_volume <= 100.5",
-        ),
-    ),
-)
-def test_provider_specific_filters_are_validated(
-    provider, criterion, expected
-):
-    instance = provider(transport=lambda _url: {"data": []})
-
-    filters = instance._filters(
-        StructureSearchQuery(property_filters=(criterion,))
-    )
-
-    assert expected in filters
-
-
 def test_search_query_rejects_conflicting_element_constraints():
     with pytest.raises(ValueError, match="Required and excluded"):
         StructureSearchQuery(
@@ -429,10 +331,20 @@ def test_standard_provider_fetch_uses_shared_conversion_and_provenance(
             **extra_attributes,
         },
     }
-    instance = provider(transport=lambda _url: {"data": resource})
-    summary = instance._summary(resource)
-
+    instance = provider(transport=lambda url: {"data": resource if urlparse(url).path.endswith("/test-1") else [resource]})
+    summary, = instance.search(StructureSearchQuery(text="Fe")).results
     downloaded = instance.fetch(summary)
+    if provider is MaterialsCloudMc3dOptimadeProvider:
+        filters = instance._filters(StructureSearchQuery(
+            text="mc3d-38464", dimensionality=3,
+            property_filters=(PropertyFilter("cell_volume", "<=", 100.5),),
+        ))
+        assert '(_mcloud_mc3d_id CONTAINS "mc3d-38464")' in filters
+        assert "nperiodic_dimensions=3" in filters
+        assert "_mcloud_cell_volume <= 100.5" in filters
+        assert 'id="3f646254-95ef-45a8-a2b4-236a6fb174a6"' in instance._filters(
+            StructureSearchQuery(text="3f646254-95ef-45a8-a2b4-236a6fb174a6")
+        )
 
     assert downloaded.atoms.get_chemical_formula() == "Fe"
     assert downloaded.summary.name == expected_name
