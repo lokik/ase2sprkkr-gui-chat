@@ -32,7 +32,19 @@ from ase2sprkkr_gui.gui.flows import structures as structure_flows
 from ase2sprkkr_gui.physics.lattice import detect_structure_kind
 
 
-from gui_test_support import cubic_copper_host as host
+from gui_test_support import cubic_copper_host as host, make_gui
+
+
+@pytest.fixture(autouse=True)
+def unexpected_message_boxes(monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    def fail(_parent, title, message, *_args, **_kwargs):
+        pytest.fail(f"Unexpected {title} dialog: {message}")
+
+    for name in ("critical", "warning", "question", "information"):
+        monkeypatch.setattr(QMessageBox, name, fail)
+
 
 def click_preview(preview, position, *, drag=(0, 0)):
     """Deliver real Matplotlib mouse events at a projected Cartesian position."""
@@ -116,8 +128,7 @@ def test_hostless_clupot_can_be_completed_or_discarded(monkeypatch, tmp_path, na
     from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
 
     host_path, path = native_embedded_potentials
-    from ase2sprkkr_gui.main import GuiApplication
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
+    gui = make_gui(tmp_path)
     controller, recent = gui.controller, gui.recent_files
     monkeypatch.setattr(file_flows.QMessageBox, "information", lambda *_args: None)
     monkeypatch.setattr(file_flows.QFileDialog, "getOpenFileName", lambda *_args: ("", ""))
