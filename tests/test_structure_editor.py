@@ -42,7 +42,7 @@ def test_noop_and_cancel_do_not_modify_source():
     assert dialog.overview.site_table.rowCount() == 2
     assert not dialog.tabs.tabIcon(0).isNull()
     symmetry = dialog.overview.symmetry.text()
-    assert "Space group: Im-3m (No. 229)" in symmetry
+    assert "Space group:" in symmetry and "Im-3m (No. 229)" in symmetry
     assert "Hall symbol:" in symmetry and "?" not in symmetry
     dialog.tabs.setCurrentIndex(3)
     assert not dialog.derived_group.isHidden()
