@@ -25,7 +25,7 @@ def test_gui_distinguishes_unsupported_execution_from_corrupt_history(tmp_path, 
         )
         if run_id == obsolete:
             record = replace(record, state=state,
-                             file_state=RunFileState.NEW if state == RunState.NEW else RunFileState.WAITING)
+                             file_state=RunFileState.PREPROCESSING if state == RunState.NEW else RunFileState.WAITING)
             if component == "both":
                 record = replace(record, execution=replace(record.execution, backend_id="saved-id"))
         store.save(record)
