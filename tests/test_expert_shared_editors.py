@@ -173,39 +173,29 @@ def test_incomplete_fixed_array_is_presentation_draft_only(application, monkeypa
     ]
     dialog.close()
 
-def test_modal_scaling_add_and_remove_refreshes_its_rows(application):
-    parameters = InputParameters.create('scf')
-    modal = ExpertFieldEditorDialog(
-        parameters,
-        EXPERT_FIELDS[('MODE', 'SOC')],
-    )
-    control = modal.editor
-    assert isinstance(control, RelativisticScalingEditor)
-    assert control._keys == ['def']
-
-    control.type_index.setValue(1)
-    control.add_button.click()
-    assert control._keys == ['def', 1]
-    assert control.table.currentRow() == 1
-    assert modal.value == {'def': 1., 1: 1.}
-
-    row_remove = control.table.cellWidget(1, control._value_columns)
-    assert isinstance(row_remove, QToolButton)
-    assert row_remove.toolTip() == 'Remove type 1'
-    row_remove.click()
-    assert control._keys == ['def']
-    assert control.table.rowCount() == 1
-    assert modal.value == {'def': 1.}
-    modal.close()
-
-
-def test_invalid_modal_scaling_stays_isolated(application, monkeypatch):
+def test_modal_scaling_add_remove_and_reject_invalid_edit(application, monkeypatch):
     dialog = InputParametersDialog(InputParameters.create('scf'))
     control, item = scaling(dialog)
     assert isinstance(control, RealEditor)
 
     def reject_invalid(modal):
-        assert isinstance(modal.editor, RelativisticScalingEditor)
+        control = modal.editor
+        assert isinstance(control, RelativisticScalingEditor)
+        assert control._keys == ['def']
+
+        control.type_index.setValue(1)
+        control.add_button.click()
+        assert control._keys == ['def', 1]
+        assert control.table.currentRow() == 1
+        assert modal.value == {'def': 1., 1: 1.}
+
+        row_remove = control.table.cellWidget(1, control._value_columns)
+        assert isinstance(row_remove, QToolButton)
+        assert row_remove.toolTip() == 'Remove type 1'
+        row_remove.click()
+        assert control._keys == ['def']
+        assert control.table.rowCount() == 1
+        assert modal.value == {'def': 1.}
         modal.editor.table.item(0, 0).setData(Qt.ItemDataRole.EditRole, 'bad')
         modal._accept_if_valid()
         assert modal.result() != QDialog.DialogCode.Accepted
