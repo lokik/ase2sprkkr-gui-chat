@@ -32,8 +32,7 @@ class _Cancellation:
         return True
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_structure_edit_is_atomic_copy_on_write(fails):
+def test_structure_edit_is_atomic_copy_on_write():
     atoms = Atoms("Fe", cell=(1, 1, 1), pbc=True)
     controller = WorkspaceController(
         WorkspaceState(atoms=atoms, potential_path="Fe.pot")
@@ -44,6 +43,8 @@ def test_structure_edit_is_atomic_copy_on_write(fails):
     controller.resultViewChanged.connect(results.append)
     generation, state_id = controller.structure_generation, controller.state_id
 
+    fails = True
+
     def edit(candidate):
         assert candidate is not atoms
         candidate.symbols = "Cu"
@@ -52,16 +53,15 @@ def test_structure_edit_is_atomic_copy_on_write(fails):
             raise RuntimeError("edit failed")
         return candidate
 
-    if fails:
-        with pytest.raises(RuntimeError, match="edit failed"):
-            controller.apply_structure_edit(edit, expected_structure_generation=generation)
-        assert controller.atoms is atoms and controller.structure_generation == generation
-        assert atoms.get_chemical_symbols() == ["Fe"]
-        assert atoms.cell[0, 0] == 1.0
-        assert controller.state_id == state_id and controller.result_store.results == ()
-        assert controller.potential_path == "Fe.pot" and not structures and not results
-        return
+    with pytest.raises(RuntimeError, match="edit failed"):
+        controller.apply_structure_edit(edit, expected_structure_generation=generation)
+    assert controller.atoms is atoms and controller.structure_generation == generation
+    assert atoms.get_chemical_symbols() == ["Fe"]
+    assert atoms.cell[0, 0] == 1.0
+    assert controller.state_id == state_id and controller.result_store.results == ()
+    assert controller.potential_path == "Fe.pot" and not structures and not results
 
+    fails = False
     returned = controller.apply_structure_edit(
         edit,
         expected_structure_generation=generation,
