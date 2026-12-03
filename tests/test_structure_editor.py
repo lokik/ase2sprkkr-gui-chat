@@ -89,43 +89,6 @@ def test_transform_uses_staged_edit_and_no_early_publication(monkeypatch):
     dialog.close()
 
 
-def test_embedded_page_navigation_and_incomplete_edit_guard(monkeypatch):
-    atoms = _cluster()
-    dialog = _dialog(atoms, allow_build_embedding=True)
-    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
-        "Overview", "Embedded", "Sites", "Lattice", "Transform"
-    ]
-    assert dialog.tabs.currentIndex() == 0
-    assert dialog.scroll.isEnabled()
-    assert dialog.lattice_spinboxes[0][0].isEnabled()
-    assert dialog.scale_button.isEnabled()
-    assert dialog.repeat_button.isEnabled()
-    assert not dialog.rotate_button.isEnabled()
-    assert "mapping" in dialog.rotate_button.toolTip()
-    assert all(not row.break_btn.isEnabled() for row in dialog._letter_widgets)
-    assert dialog._embedded_editor is not None
-    overview = dialog.overview
-    assert "Type:" in overview.main.text()
-    assert "Cell (Å):" in overview.host_facts.text()
-    assert "Cell (Å):" not in overview.symmetry.text()
-    assert "Cluster symmetry:" in overview.symmetry.text()
-    assert "Space group:" in overview.host_facts.text()
-    dialog.tabs.setCurrentWidget(dialog._sites_page)
-    assert "host sites and occupations" in dialog.footer_hint.text()
-    dialog.tabs.setCurrentWidget(dialog._lattice_page)
-    assert "HOST POTENTIAL lattice" in dialog.footer_hint.text()
-    dialog.tabs.setCurrentIndex(1)
-    assert "Select a repeated host cell" in dialog.footer_hint.text()
-    assert dialog.preview_stack.isHidden()
-    dialog.tabs.setCurrentIndex(0)
-    assert not dialog.preview_stack.isHidden()
-    assert dialog.preview_stack.currentWidget() is dialog._overview_previews
-    assert dialog._shared_preview.isHidden()
-    assert dialog.footer_hint.text() == ""
-
-    editor_module.QDialog.reject(dialog)
-
-
 @pytest.mark.parametrize("edit", [None, "before", "after"])
 def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatch, edit):
     from ase2sprkkr.potentials.potential_base import Potential
@@ -174,9 +137,40 @@ def test_discard_cluster_preserves_native_host_and_checks_later_edits(monkeypatc
     dialog.close()
 
 
-def test_embedded_host_preview_tracks_lattice_and_preserves_undo(monkeypatch):
+def test_embedded_navigation_host_preview_and_undo(monkeypatch):
     cluster = _cluster()
-    dialog = _dialog(cluster)
+    dialog = _dialog(cluster, allow_build_embedding=True)
+    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
+        "Overview", "Embedded", "Sites", "Lattice", "Transform"
+    ]
+    assert dialog.tabs.currentIndex() == 0
+    assert dialog.scroll.isEnabled()
+    assert dialog.lattice_spinboxes[0][0].isEnabled()
+    assert dialog.scale_button.isEnabled()
+    assert dialog.repeat_button.isEnabled()
+    assert not dialog.rotate_button.isEnabled()
+    assert "mapping" in dialog.rotate_button.toolTip()
+    assert all(not row.break_btn.isEnabled() for row in dialog._letter_widgets)
+    assert dialog._embedded_editor is not None
+    overview = dialog.overview
+    assert "Type:" in overview.main.text()
+    assert "Cell (Å):" in overview.host_facts.text()
+    assert "Cell (Å):" not in overview.symmetry.text()
+    assert "Cluster symmetry:" in overview.symmetry.text()
+    assert "Space group:" in overview.host_facts.text()
+    dialog.tabs.setCurrentWidget(dialog._sites_page)
+    assert "host sites and occupations" in dialog.footer_hint.text()
+    dialog.tabs.setCurrentWidget(dialog._lattice_page)
+    assert "HOST POTENTIAL lattice" in dialog.footer_hint.text()
+    dialog.tabs.setCurrentIndex(1)
+    assert "Select a repeated host cell" in dialog.footer_hint.text()
+    assert dialog.preview_stack.isHidden()
+    dialog.tabs.setCurrentIndex(0)
+    assert not dialog.preview_stack.isHidden()
+    assert dialog.preview_stack.currentWidget() is dialog._overview_previews
+    assert dialog._shared_preview.isHidden()
+    assert dialog.footer_hint.text() == ""
+
     widget = dialog._embedded_editor
     initial_host = widget.draft.host
     saved_undo = widget.undo_stack

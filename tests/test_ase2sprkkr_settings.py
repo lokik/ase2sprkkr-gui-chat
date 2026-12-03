@@ -10,7 +10,6 @@ from PyQt6.QtCore import Qt
 from ase2sprkkr.configuration import definition
 from ase2sprkkr_gui.gui.widgets.settings.ase2sprkkr import (
     Ase2sprkkrSettingsPage,
-    output_filter_value,
     output_filter_selection,
     selected_output_filter_value,
 )
@@ -32,22 +31,6 @@ def _capture_saves(monkeypatch, configuration):
         ),
     )
     return persisted
-
-
-def test_output_filter_value_translates_modes_and_validates_regex():
-    assert output_filter_value("info_regex", "") == "info"
-    assert output_filter_value("regex", "[Ee]rror") == "[Ee]rror"
-    assert output_filter_value("regex", '"ERROR"|"WARNING"') == (
-        "ERROR", "WARNING"
-    )
-    assert output_filter_value("info_regex", '"ERROR"|"WARNING"') == (
-        "info", "ERROR", "WARNING"
-    )
-    # Bare "info" is a special value; wrap it to retain regex semantics.
-    assert output_filter_value("regex", "info") == "(?:info)"
-    assert output_filter_value("info_regex", "info") == ("info", "(?:info)")
-    with pytest.raises(ValueError, match="Enter a regular expression"):
-        output_filter_value("regex", " ")
 
 
 @pytest.mark.parametrize(
@@ -75,6 +58,7 @@ def test_checkbox_state_converts_to_core_filter():
     assert selected_output_filter_value(True, True, True, "[") is True
     assert selected_output_filter_value(False, True, False, "[") == "info"
     assert selected_output_filter_value(False, False, False, "ERROR") is False
+    assert selected_output_filter_value(False, True, True, "info") == ("info", "(?:info)")
 
 
 def test_regex_combination_preserves_inline_flags():

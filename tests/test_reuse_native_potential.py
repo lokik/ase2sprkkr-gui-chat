@@ -65,21 +65,11 @@ def test_native_input_references_original_bytes_without_generating_fe2_pot(tmp_p
     assert source.read_bytes() == content
     assert source.stat().st_mtime_ns == mtime
     assert not (tmp_path / "Fe2.pot").exists()
+    controller.use_for_new_calculation()
+    _assert_no_file_reuse(controller)
 
 
-@pytest.mark.parametrize("edit", [False, True])
-def test_restart_or_edit_invalidates_direct_file_reuse(tmp_path, edit):
-    _source, controller = _file_backed_workspace(tmp_path)
-    assert controller.create_calculation_request().source_versions
-    if edit:
-        def change_geometry(atoms):
-            atoms.positions[0, 0] += 0.2
-            return atoms
-        controller.apply_structure_edit(
-            change_geometry, expected_structure_generation=controller.structure_generation
-        )
-    else:
-        controller.use_for_new_calculation()
+def _assert_no_file_reuse(controller):
     assert controller.restarted
     request = controller.create_calculation_request()
     assert request.restart_scf
@@ -87,4 +77,14 @@ def test_restart_or_edit_invalidates_direct_file_reuse(tmp_path, edit):
     assert _execution(request)._input_source("Fe2.pot") == {
         "atoms": request.atoms, "potential_file": "Fe2.pot"
     }
+
+
+def test_geometry_edit_invalidates_direct_file_reuse(tmp_path):
+    _source, controller = _file_backed_workspace(tmp_path)
+    assert controller.create_calculation_request().source_versions
+    def change_geometry(atoms):
+        atoms.positions[0, 0] += 0.2
+        return atoms
+    controller.apply_structure_edit(change_geometry, expected_structure_generation=controller.structure_generation)
+    _assert_no_file_reuse(controller)
 

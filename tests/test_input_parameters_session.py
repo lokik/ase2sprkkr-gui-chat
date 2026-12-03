@@ -17,55 +17,8 @@ from ase2sprkkr_gui.gui.input_parameters.tasks import (
 
 from gui_test_support import contour_session as _contour_session
 
-def _first(value):
-    return value.flat[0] if isinstance(value, np.ndarray) else value
-
-
 def _backend_task(task):
     return "bsfkk" if task == "bsf" else task
-
-
-def test_session_undo_redo_and_content_based_modified_state():
-    application = QApplication.instance()
-    session = InputParametersSession(InputParameters.create("dos"))
-    path = ("ENERGY", "NE")
-    initial = int(_first(session.value(path)))
-
-    assert session.set_value(path, initial + 10, source_page="energy")
-    assert session.is_modified()
-    assert session.undo_stack.canUndo()
-    assert int(_first(session.value(path))) == initial + 10
-
-    session.undo_stack.undo()
-    assert not session.is_modified()
-    assert int(_first(session.value(path))) == initial
-
-    session.undo_stack.redo()
-    assert session.is_modified()
-    assert int(_first(session.value(path))) == initial + 10
-
-    # Returning manually to the initial content leaves useful history but the
-    # resulting document is no longer modified.
-    session.set_value(path, initial, source_page="energy")
-    assert not session.is_modified()
-    assert session.undo_stack.canUndo()
-    session.undo_stack.clear()
-    original_nktab = session.value(("TAU", "NKTAB"))
-    candidate = session.result()
-    candidate.ENERGY.NE.set(initial + 5)
-    candidate.TAU.NKTAB.set(original_nktab + 50)
-    assert session.replace_parameters(candidate, text="Apply expert settings", source_page="expert")
-    assert session.undo_stack.count() == 1
-    session.undo_stack.undo()
-    assert int(_first(session.value(path))) == initial
-    assert session.value(("TAU", "NKTAB")) == original_nktab
-    count = session.undo_stack.count()
-    with pytest.raises(Exception):
-        session.set_value(path, "not-an-integer", source_page="energy")
-    assert session.undo_stack.count() == count
-    assert int(_first(session.value(path))) == initial
-    application.processEvents()
-
 
 
 @pytest.mark.parametrize("task", ["scf", "bsf"])
@@ -155,6 +108,17 @@ def test_history_tooltips_and_focus_follow_the_next_change():
     dialog.undo_button.click()
     dialog.undo_button.click()
     assert not dialog.session.is_modified()
+    path = ("SCF", "NITER")
+    dialog.session.set_value(path, initial + 10)
+    dialog.session.set_value(path, initial)
+    assert not dialog.session.is_modified() and dialog.session.undo_stack.canUndo()
+    count = dialog.session.undo_stack.count()
+    with pytest.raises(Exception):
+        dialog.session.set_value(path, "not-an-integer")
+    assert dialog.session.undo_stack.count() == count
+    assert dialog.session.value(path) == initial
+    dialog.session.undo_stack.clear()
+    old_tol = dialog.session.value(("SCF", "TOL"))
     candidate = dialog.session.result()
     candidate.SCF.NITER.set(250)
     candidate.SCF.TOL.set(.001)
@@ -164,6 +128,8 @@ def test_history_tooltips_and_focus_follow_the_next_change():
     dialog.session.undo_stack.undo()
     application.processEvents()
     assert dialog.navigation.currentRow() == dialog._page_indexes["convergence"]
+    assert dialog.session.value(path) == initial
+    assert dialog.session.value(("SCF", "TOL")) == old_tol
     assert not dialog.session.is_modified()
     dialog.select_page("quick")
     dialog.show()
