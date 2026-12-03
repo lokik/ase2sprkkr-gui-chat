@@ -82,6 +82,10 @@ def test_generic_monitor_has_cancellation_state_before_worker_start(observation_
 
     assert window.runner is None
     assert not window._stop_btn.isEnabled()
+    assert window._cancellation.requested
+    assert not window._cancellation.register(object())
+    assert window.runner is None
+    window.close()
 
 
 @pytest.mark.parametrize("observation_only", [False, True])
