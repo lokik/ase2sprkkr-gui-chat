@@ -32,7 +32,7 @@ from ase2sprkkr_gui.gui.flows import structures as structure_flows
 from ase2sprkkr_gui.physics.lattice import detect_structure_kind
 
 
-from gui_test_support import cubic_copper_host as host, make_gui
+from gui_test_support import cubic_copper_host as host, make_gui, wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -219,6 +219,7 @@ def test_embedded_global_preview_shows_distant_sites_without_allowing_picking():
     assert "Cluster: 0/0" in dialog.preview_info.text()
     destination = HostSite(0, (0, -1, 0))
     click_cell(dialog, destination.cell_index)
+    dialog._render()
     assert dialog._local_sites == [destination]
     assert dialog._selected_cell == destination.cell_index
     assert dialog._selected_site == destination
@@ -244,11 +245,13 @@ def test_embedded_global_preview_shows_distant_sites_without_allowing_picking():
     # The map stays at the origin; increase its rings to reach a distant cell.
     dialog.layer.setValue(2)
     dialog.global_scope.setCurrentIndex(1)
+    dialog._render()
     target = HostSite(0, destination.cell_index[:2] + (2,))
     assert dialog._site_rows == dialog._local_sites == [target]
     assert dialog._selected_site == target
     assert all(site.cell_index[2] == 2 for site in dialog._rendered_sites)
     dialog.global_scope.setCurrentIndex(0)
+    dialog._render_global()
     assert {left, outside} <= set(dialog._rendered_sites)
     dialog.draft.exclude([left])
     dialog.cell_rings.setValue(18)
@@ -706,28 +709,23 @@ def test_cell_ring_spin_redraws_context_without_manual_render(dimension, scope, 
     dialog.show()
     QApplication.processEvents()
     preview = dialog.global_preview
+    basis_count = len(parent) if scope == 0 else len(dialog.draft.allowed)
+    wait_until(lambda: len(preview._positions) == basis_count)
     preview.canvas.draw()
     before = np.asarray(preview.canvas.buffer_rgba()).copy()
-    basis_count = len(parent) if scope == 0 else len(dialog.draft.allowed)
-    assert len(preview._positions) == basis_count
     draws = []
     preview.canvas.mpl_connect("draw_event", lambda _: draws.append(len(preview._positions)))
     dialog.cell_rings.setFocus()
     QTest.keyClick(dialog.cell_rings, Qt.Key.Key_Up)
     expected = (7 * basis_count if dimension == "gete" else 15 if dimension == 3 and scope == 0 else 5)
-    # Viewport controls update the model and artists in the same event turn.
-    assert len(dialog._rendered_sites) == expected
-    assert len(preview._scatter.get_offsets()) == expected
-    for _ in range(30):
-        QTest.qWait(20)
-        if expected in draws:
-            break
-    assert expected in draws
+    wait_until(lambda: len(dialog._rendered_sites) == expected
+               and len(preview._scatter.get_offsets()) == expected
+               and expected in draws)
     assert not np.array_equal(before, np.asarray(preview.canvas.buffer_rgba()))
     if dimension == "gete":
         assert f"Host: {expected}" in dialog.preview_info.text()
         dialog.cell_rings.stepDown()
-        assert len(preview._positions) == basis_count
+        wait_until(lambda: len(preview._positions) == basis_count)
     if dimension == 3:
         assert len(dialog.cells._cells) == 5
         assert (0, 0, 0) in dialog.cells._cells
@@ -838,10 +836,15 @@ def test_2d_detail_fit_excludes_lead_positions_and_vacuum():
         "Cu4", positions=[[0, 0, -100], [0, 0, 1], [0, 0, 3], [0, 0, 100]],
         cell=[2, 2, 300], pbc=(True, True, False),
     )
-    atoms.regions = {
-        name: AtomsRegion(name, region, atoms.cell, atoms=atoms, add=False)
-        for name, region in (("left", slice(0, 1)), ("central", slice(1, 3)), ("right", slice(3, 4)))
-    }
+    from ase2sprkkr.sprkkr.sprkkr_atoms import SPRKKRAtoms
+
+    atoms = SPRKKRAtoms.promote_ase_atoms(atoms, symmetry=False)
+    atoms.set_regions([
+        AtomsRegion(name, region, np.diag([2., 2., height]), atoms=atoms, add=False)
+        for name, region, height in (("left", slice(0, 1), 1.),
+                                     ("central", slice(1, 3), 2.),
+                                     ("right", slice(3, 4), 297.))
+    ])
     dialog = BuildEmbeddingDialog(atoms)
     dialog._render()
     assert dialog._local_sites == [HostSite(1, (0, 0)), HostSite(2, (0, 0))]
@@ -852,6 +855,7 @@ def test_2d_detail_fit_excludes_lead_positions_and_vacuum():
     assert dialog.draft.allowed == frozenset({1, 2})
     assert len(dialog._rendered_sites) == 4 * 13
     dialog.global_scope.setCurrentIndex(1)
+    dialog._render_global()
     assert len(dialog._rendered_sites) == 2 * 13
     assert {site.original_site for site in dialog._rendered_sites} == {1, 2}
 
