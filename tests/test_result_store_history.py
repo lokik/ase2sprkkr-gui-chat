@@ -77,30 +77,18 @@ def test_result_history_is_independent_and_not_bounded_to_ten(tmp_path):
     assert controller.result is None
     assert controller.result_store.latest_result_for_state(state_id).result is results[-1]
 
-
-def test_external_result_is_recorded_without_replacing_workspace(tmp_path):
-    controller = _controller(tmp_path, atoms=Atoms("Cu"), potential_path="current.pot")
-    original_atoms = controller.atoms
-    original_state_id = controller.state_id
-    external_atoms = Atoms("Fe")
+    original_atoms, original_state = controller.atoms, controller.state_id
     external = _result("scf")
-
-    adoption = controller.adopt_result(
-        _loaded(
-            external,
-            atoms=external_atoms,
-            potential_path=tmp_path / "external.pot_new",
-            input_parameters=_Parameters(7),
-        )
-    )
-
+    adoption = controller.adopt_result(_loaded(
+        external, atoms=Atoms("Fe"), potential_path=tmp_path / "external.pot_new",
+        input_parameters=_Parameters(7),
+    ))
     assert not adoption.workspace_updated
-    assert controller.atoms is original_atoms
-    assert controller.state_id == original_state_id
+    assert controller.atoms is original_atoms and controller.state_id == original_state
     record = controller.result_store.results[0]
-    assert record.result is external
+    assert record.result is external and record.imported
     assert record.output_state_id is not None
-    assert record.imported
+    assert _results(controller)[1:] == tuple(reversed(results))
 
 
 def test_active_scf_advances_workspace_but_late_sibling_stays_in_old_branch(tmp_path):
