@@ -133,7 +133,10 @@ def test_worker_routes_conflicts_and_execution_errors_to_distinct_signals(monkey
     assert not rejected
 
 
-def test_refresh_and_delete_only_selected_conflicts(monkeypatch, tmp_path):
+@pytest.mark.parametrize("store_kind", ["disk", "memory", "same-id"])
+def test_refresh_and_delete_only_selected_conflicts(monkeypatch, tmp_path, store_kind):
+    from kkrunner import MemoryRunStore
+
     manager, conflict = _conflict(tmp_path)
     window, dialog = _window(tmp_path, manager, conflict)
     original = conflict.conflicts[0]
@@ -146,26 +149,35 @@ def test_refresh_and_delete_only_selected_conflicts(monkeypatch, tmp_path):
     assert not dialog.calculate_button.isEnabled() and not dialog.delete_button.isEnabled()
     assert dialog.cancel_button.isDefault()
 
-    added = manager.store.save(replace(RunRecord.new(
+    if store_kind == "disk":
+        store = manager.store
+    else:
+        memory = RunManager(MemoryRunStore(), conflict_stores=(manager.store,))
+        store = memory.store
+        manager.conflict_stores = (store,)
+    added = store.save(replace(RunRecord.new(
         directory=tmp_path, files=original.files,
+        run_id=original.id if store_kind == "same-id" else None,
         metadata={"ase2sprkkr": {"dataset": "Other", "task": "SCF"}},
     ), state=RunState.RUNNING, file_state=RunFileState.WAITING))
     dialog.refresh_button.click()
-    assert {record.id for record in dialog._conflict.conflicts} == {original.id, added.id}
+    records = dialog._conflict.conflicts
+    assert len(records) == 2
+    assert any(r.store is manager.store and r.id == original.id for r in records)
+    index = next(i for i, r in enumerate(records) if r.store is store and r.id == added.id)
     assert not dialog.calculate_button.isEnabled() and not window._background_operations
-    first, second = (r.id for r in dialog._conflict.conflicts)
-    _select(dialog, 0)
+    _select(dialog, index)
     assert dialog.delete_button.isEnabled()
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Cancel)
     dialog.delete_button.click()
-    assert manager.store.get(first).state == RunState.RUNNING
+    assert store.get(added.id).state == RunState.RUNNING
     assert len(dialog._conflict.conflicts) == 2
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
     dialog.delete_button.click()
 
     with pytest.raises(FileNotFoundError):
-        manager.store.get(first)
-    assert manager.store.get(second).state == RunState.RUNNING
+        store.get(added.id)
+    assert manager.store.get(original.id).state == RunState.RUNNING
     assert dialog.details.topLevelItemCount() == 1
     assert not dialog.calculate_button.isEnabled()
     assert dialog.result() == QDialog.DialogCode.Rejected
@@ -285,25 +297,6 @@ def test_conflict_dialog_returns_to_setup_or_retries_only_on_explicit_action(mon
     else:
         assert actions == {"cancel": ["setup"], "calculate": ["retry"], "shutdown": []}[decision]
         window.close()
-
-
-@pytest.mark.parametrize("same_id", [False, True])
-def test_foreign_store_conflicts_select_independently(tmp_path, monkeypatch, same_id):
-    from kkrunner import MemoryRunStore
-    disk, original = _conflict(tmp_path)
-    old = original.conflicts[0]
-    memory = RunManager(MemoryRunStore(), conflict_stores=(disk.store,))
-    disk.conflict_stores = (memory.store,)
-    other = memory.store.save(replace(RunRecord.new(directory=tmp_path, files=old.files, run_id=old.id if same_id else None),
-                                     state=RunState.RUNNING, file_state=RunFileState.WAITING))
-    window, dialog = _window(tmp_path, disk, DuplicateSubmissionError(original.record, disk.conflicts(original.record, all_details=True)))
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Yes)
-    _select(dialog, next(i for i, record in enumerate(dialog._conflict.conflicts) if record.store is memory.store))
-    dialog.delete_button.click()
-    assert disk.store.get(old.id).state == RunState.RUNNING
-    with pytest.raises(FileNotFoundError):
-        memory.store.get(other.id)
-    assert dialog.details.topLevelItemCount() == 1
 
 
 def test_shutdown_waits_for_current_conflict_action_and_closes_dialog(monkeypatch, tmp_path):

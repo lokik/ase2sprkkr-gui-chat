@@ -41,45 +41,27 @@ def _flush():
 from gui_test_support import enter_shell as _enter
 
 
-def test_shell_pastes_and_executes_whole_python_block():
+def test_shell_paste_and_shift_enter_edit_whole_block_before_execution():
     dialog = shell.StructureShellDialog()
     block = (
         "from ase.build import bulk\n"
         "atoms = bulk('Ni', 'fcc', a=3.52)\n"
-        "atoms *= (2, 1, 1)\n"
-        "use_structure(atoms)"
+        "atoms *= (2, 1, 1)"
     )
     QApplication.instance().clipboard().setText(block)
-    QTest.keyClick(
-        dialog.console.edit,
-        Qt.Key.Key_V,
-        Qt.KeyboardModifier.ControlModifier,
-    )
+    QTest.keyClick(dialog.console.edit, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
     assert dialog.console.input_buffer() == block
+    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert dialog.console.input_buffer() == block + "\n"
+    assert dialog.candidate is None
+    dialog.console.insert_input_text("use_structure(atoms)")
     QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
     _flush()
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert dialog.candidate.get_chemical_symbols() == ["Ni", "Ni"]
-
-
-def test_shell_shift_enter_edits_multiline_before_execution():
-    dialog = shell.StructureShellDialog()
-    dialog.console.insert_input_text("structure = Atoms('Ni')")
-    QTest.keyClick(
-        dialog.console.edit,
-        Qt.Key.Key_Return,
-        Qt.KeyboardModifier.ShiftModifier,
-    )
-    assert dialog.console.input_buffer() == "structure = Atoms('Ni')\n"
-    dialog.console.insert_input_text("use_structure(structure)")
-    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
-    _flush()
-    assert dialog.result() == QDialog.DialogCode.Accepted
-    assert dialog.candidate.get_chemical_symbols() == ["Ni"]
-    assert dialog.candidate is dialog.console.interpreter.locals["structure"]
-    # Publication retains the selected structure as is.
-    dialog.console.interpreter.locals["structure"].set_chemical_symbols(["Cu"])
-    assert dialog.candidate.get_chemical_symbols() == ["Cu"]
+    assert dialog.candidate is dialog.console.interpreter.locals["atoms"]
+    dialog.console.interpreter.locals["atoms"].set_chemical_symbols(["Cu", "Cu"])
+    assert dialog.candidate.get_chemical_symbols() == ["Cu", "Cu"]
 
 
 def test_shell_python_exceptions_keep_dialog_open_and_console_usable():

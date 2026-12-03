@@ -353,35 +353,20 @@ def test_versioned_cluster_history_restores_native_file_using_same_host(
     assert calls == [(path.resolve(), parent)]
 
 
-def test_active_cluster_potential_is_not_mistaken_for_a_periodic_host():
-    from ase2sprkkr_gui.gui.flows.files import _current_host_potential
-
-    from ase2sprkkr import SPRKKRAtoms
-
-    base = host()
-    controller = WorkspaceController(WorkspaceState(atoms=base))
-    assert _current_host_potential(controller) is None
-    native_host = SPRKKRAtoms.promote_ase_atoms(base).potential
-    assert _current_host_potential(controller) is native_host
-
-    draft = EmbeddingDraft(native_host)
-    draft.include([draft.center])
-    cluster = draft.to_atoms()
-    cluster_potential = cluster.potential
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
-    assert _current_host_potential(controller) is native_host
-    assert _current_host_potential(controller) is not cluster_potential
-
-
-def test_guided_host_attachment_keeps_embedded_site_mapping(monkeypatch, tmp_path):
+def test_guided_host_attachment_keeps_embedded_site_mapping_and_host_identity(monkeypatch, tmp_path):
     from ase2sprkkr import Potential
     from ase2sprkkr_gui.gui.flows import files as file_flows
 
-    draft = EmbeddingDraft(host())
+    periodic = host()
+    controller = WorkspaceController(WorkspaceState(atoms=periodic))
+    assert file_flows._current_host_potential(controller) is None
+    draft = EmbeddingDraft(periodic)
     draft.include([draft.center])
     cluster = draft.to_atoms()
-    controller = WorkspaceController(WorkspaceState(atoms=cluster))
     potential = Potential.from_atoms(host())
+    controller.replace_structure(potential.atoms)
+    assert file_flows._current_host_potential(controller) is potential
+    controller.replace_structure(cluster)
     path = tmp_path / "host.pot"
     monkeypatch.setattr(
         file_flows.QFileDialog, "getOpenFileName",
@@ -394,6 +379,8 @@ def test_guided_host_attachment_keeps_embedded_site_mapping(monkeypatch, tmp_pat
     assert controller.can_run_embedding()
     assert controller.atoms is not cluster
     assert controller.atoms.embedding_host is potential
+    assert file_flows._current_host_potential(controller) is potential
+    assert file_flows._current_host_potential(controller) is not controller.atoms.potential
     np.testing.assert_array_equal(
         controller.atoms.arrays["sprkkr_embedding"],
         cluster.arrays["sprkkr_embedding"],
@@ -490,21 +477,78 @@ def test_embedding_occupation_is_committed_automatically_only_when_valid(monkeyp
     assert prompts == []
 
 
-def test_embedding_auto_occupation_overwrites_other_symmetry_sites_only_with_consent(
-    monkeypatch,
-):
+def test_local_preview_contains_selected_cell_including_native_translation_entries():
+    from ase2sprkkr import SPRKKRAtoms
+
+    parent = Atoms(
+        "Cu", positions=[[0, 0, 0]], cell=[2, 2, 12],
+        pbc=(True, True, False)
+    )
+    special = HostSite(0, (1, 0, 0, 0, 1))
+    cluster = SPRKKRAtoms.from_embedding(
+        parent, [(special.original_site, special.cell_index, "Fe")]
+    )
+    dialog = BuildEmbeddingDialog(cluster)
+    dialog._selected_cell = (1, 0)
+    assert special in dialog.draft.cell_sites((1, 0))  # still editable in table
+    assert special in dialog.draft.entries
+    assert dialog.draft.to_atoms().sites[0].embedding.translation_vector == (1, 0, 0, 0, 1)
+    dialog._render_local()
+    assert HostSite(0, (1, 0)) in dialog._local_sites
+    assert set(dialog._local_sites) == {HostSite(0, (1, 0)), special}
+    assert all(site.cell_index[:2] == (1, 0) for site in dialog._local_sites)
+
+
+def test_embedding_symmetry_colors_actions_and_occupation_consent(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
+    from matplotlib.colors import to_rgba
+
+    from ase2sprkkr_gui.gui.widgets.structures.host_cell_map import (
+        SELECTED_COLOR, SYMMETRY_APPLY_COLOR, SYMMETRY_PREVIEW_COLOR,
+    )
 
     dialog = BuildEmbeddingDialog(host())
-    selected = HostSite(0, (1, 0, 0))
-    dialog._selected_cell = selected.cell_index
-    dialog._selected_site = selected
-    dialog._selected_sites = {selected}
-    dialog._refresh_sites()
-    dialog.symmetric.setChecked(True)
-    orbit = dialog.draft.targets([selected], symmetric=True)
-    assert len(orbit) > 1
+    click_cell(dialog, (1, 0, 0))
+    site = dialog._selected_site
+    assert len(dialog._highlighted) == 6
+    dialog._render()
+    assert set(dialog._highlighted) <= set(dialog._rendered_sites)
+    assert dialog._local_sites == [site]
+    assert dialog._site_style(site)[0] == "#a6aeb6"
+    # The 3D orbit also contains sites in other displayed layers. Choose
+    # one in the current cell-map plane for both preview assertions.
+    related = next(
+        other for other in dialog._highlighted
+        if other != site and other.cell_index in dialog.cells._cells
+    )
+    assert dialog.symmetric.isChecked()
+    assert dialog._site_style(site)[2] == SELECTED_COLOR
+    assert dialog._site_style(related)[2] == SYMMETRY_APPLY_COLOR
+    dialog.symmetric.setChecked(False)
+    assert dialog._site_style(related)[2] == SYMMETRY_PREVIEW_COLOR
 
+    def map_edge(cell):
+        view = dialog.cells
+        index = view._cells.index(cell)
+        polygon = view._polygons[index]
+        outline, = [patch for patch in view.axes.patches
+                    if np.allclose(patch.get_xy()[:4], polygon)]
+        return outline.get_edgecolor()
+
+    np.testing.assert_allclose(map_edge(site.cell_index), to_rgba(SELECTED_COLOR))
+    np.testing.assert_allclose(
+        map_edge(related.cell_index), to_rgba(SYMMETRY_PREVIEW_COLOR)
+    )
+    dialog.symmetric.setChecked(True)
+    assert dialog._site_style(site)[2] == SELECTED_COLOR
+    assert dialog._site_style(related)[2] == SYMMETRY_APPLY_COLOR
+    np.testing.assert_allclose(
+        map_edge(related.cell_index), to_rgba(SYMMETRY_APPLY_COLOR)
+    )
+
+    selected = site
+    orbit = dialog.draft.targets([site], symmetric=True)
+    assert set(orbit) == set(dialog._highlighted)
     dialog.occupation.rows[0]["elem"].setText("Fe")
     assert set(dialog.draft.entries) == set(orbit)
     assert len(orbit) == 6 and dialog.undo_stack.count() == 1
@@ -550,75 +594,8 @@ def test_embedding_auto_occupation_overwrites_other_symmetry_sites_only_with_con
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     dialog.occupation.restore_btn.click()
     assert all(entry.occupation == {"Cu": 1.} for entry in dialog.draft.entries.values())
-
-
-def test_local_preview_contains_selected_cell_including_native_translation_entries():
-    from ase2sprkkr import SPRKKRAtoms
-
-    parent = Atoms(
-        "Cu", positions=[[0, 0, 0]], cell=[2, 2, 12],
-        pbc=(True, True, False)
-    )
-    special = HostSite(0, (1, 0, 0, 0, 1))
-    cluster = SPRKKRAtoms.from_embedding(
-        parent, [(special.original_site, special.cell_index, "Fe")]
-    )
-    dialog = BuildEmbeddingDialog(cluster)
-    dialog._selected_cell = (1, 0)
-    assert special in dialog.draft.cell_sites((1, 0))  # still editable in table
-    assert special in dialog.draft.entries
-    assert dialog.draft.to_atoms().sites[0].embedding.translation_vector == (1, 0, 0, 0, 1)
-    dialog._render_local()
-    assert HostSite(0, (1, 0)) in dialog._local_sites
-    assert set(dialog._local_sites) == {HostSite(0, (1, 0)), special}
-    assert all(site.cell_index[:2] == (1, 0) for site in dialog._local_sites)
-
-
-def test_embedding_symmetry_colors_and_actions_follow_same_checkbox():
-    from matplotlib.colors import to_rgba
-
-    from ase2sprkkr_gui.gui.widgets.structures.host_cell_map import (
-        SELECTED_COLOR, SYMMETRY_APPLY_COLOR, SYMMETRY_PREVIEW_COLOR,
-    )
-
-    dialog = BuildEmbeddingDialog(host())
-    click_cell(dialog, (1, 0, 0))
-    site = dialog._selected_site
-    assert len(dialog._highlighted) == 6
-    dialog._render()
-    assert set(dialog._highlighted) <= set(dialog._rendered_sites)
-    assert dialog._local_sites == [site]
-    assert dialog._site_style(site)[0] == "#a6aeb6"
-    # The 3D orbit also contains sites in other displayed layers. Choose
-    # one in the current cell-map plane for both preview assertions.
-    related = next(
-        other for other in dialog._highlighted
-        if other != site and other.cell_index in dialog.cells._cells
-    )
-    assert dialog.symmetric.isChecked()
-    assert dialog._site_style(site)[2] == SELECTED_COLOR
-    assert dialog._site_style(related)[2] == SYMMETRY_APPLY_COLOR
-    dialog.symmetric.setChecked(False)
-    assert dialog._site_style(related)[2] == SYMMETRY_PREVIEW_COLOR
-
-    def map_edge(cell):
-        view = dialog.cells
-        index = view._cells.index(cell)
-        polygon = view._polygons[index]
-        outline, = [patch for patch in view.axes.patches
-                    if np.allclose(patch.get_xy()[:4], polygon)]
-        return outline.get_edgecolor()
-
-    np.testing.assert_allclose(map_edge(site.cell_index), to_rgba(SELECTED_COLOR))
-    np.testing.assert_allclose(
-        map_edge(related.cell_index), to_rgba(SYMMETRY_PREVIEW_COLOR)
-    )
-    dialog.symmetric.setChecked(True)
-    assert dialog._site_style(site)[2] == SELECTED_COLOR
-    assert dialog._site_style(related)[2] == SYMMETRY_APPLY_COLOR
-    np.testing.assert_allclose(
-        map_edge(related.cell_index), to_rgba(SYMMETRY_APPLY_COLOR)
-    )
+    dialog.exclude_button.click()
+    assert not dialog.draft.entries
 
     expected = set(dialog._highlighted)
     dialog.include_button.click()
