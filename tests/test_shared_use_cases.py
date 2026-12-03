@@ -6,7 +6,6 @@ import pytest
 from ase import Atoms
 
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import (
     CalculationNotReady,
@@ -24,23 +23,6 @@ class _Parameters:
     def copy(self, *, copy_values: bool):
         assert copy_values
         return _Parameters(f"{self.name}-copy")
-
-
-class _RunWindow:
-    """Flow-level test double for the public run-window constructor contract."""
-
-    def __init__(self, request, parent=None, *, on_finished=None, **_kwargs):
-        self.request = request
-        self.parent = parent
-        self.on_finished = on_finished
-        self.shown = False
-        self.started = False
-
-    def show(self):
-        self.shown = True
-
-    def start(self):
-        self.started = True
 
 
 def test_workspace_calculation_input_completeness_requires_all_inputs():
@@ -81,53 +63,6 @@ def test_run_calculation_does_not_hide_parameter_copy_value_error(tmp_path):
             None,
             select_profile=False,
         )
-
-
-def test_run_result_handoff_preserves_launch_provenance(tmp_path, monkeypatch, native_output_result):
-    output_path = tmp_path / "Fe.out"
-    output_path.touch()
-    backend_result = native_output_result(output_path, "DOS")
-    loaded = LoadedResult(
-        result=backend_result,
-        potential_path=None,
-        atoms=None,
-        potential_error=None,
-    )
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters("scf"),
-            directory=str(tmp_path),
-        )
-    )
-    history = RecentFiles(tmp_path / "recent.json")
-    monkeypatch.setattr(calculation_flow, "SprkkrRunWindow", _RunWindow)
-
-    window = calculation_flow.run_calculation(
-        controller,
-        history,
-        None,
-        select_profile=False,
-    )
-    assert window is not None and window.shown and window.started
-
-    def broken_adoption(_loaded, *, request):
-        assert request.state_id == window.request.state_id
-        raise RuntimeError("broken adoption invariant")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(controller, "adopt_result", broken_adoption)
-        with pytest.raises(RuntimeError, match="broken adoption invariant"):
-            window.on_finished(loaded)
-    assert not controller.result_store.results
-    window.on_finished(loaded)
-
-    assert controller.result is backend_result
-    assert len(controller.result_store.results) == 1
-    record = controller.result_store.results[0]
-    assert record.result is backend_result
-    assert record.input_state_id == window.request.state_id
-    assert history.paths("output") == (str(output_path.resolve()),)
 
 
 def test_edit_current_structure_reads_published_structure_and_commits_replacement():

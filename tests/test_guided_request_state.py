@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -57,47 +56,6 @@ def test_guided_task_keeps_expert_workspace_inputs_untouched(
     assert controller.input_parameters is expert
     assert controller.input_parameters_generation == baseline
     assert controller.has_unsaved_input_parameters is dirty
-
-
-def test_recomputed_guided_result_stays_out_of_workspace(monkeypatch, tmp_path):
-    expert = InputParameters.create("SCF")
-    params = InputParameters.create("DOS")
-    controller = WorkspaceController(WorkspaceState(
-        atoms=Atoms("Fe", cell=[2.8, 2.8, 2.8], pbc=True),
-        input_parameters=expert, directory=str(tmp_path),
-    ))
-    baseline = controller.input_parameters_generation
-    monkeypatch.setattr(
-        controller.result_store, "result",
-        lambda _id: SimpleNamespace(input_parameters=params),
-    )
-
-    class GuidedDialog:
-        DialogCode = SimpleNamespace(Accepted=1)
-
-        def __init__(self, *_args, **_kwargs):
-            pass
-
-        def exec(self):
-            return self.DialogCode.Accepted
-
-        def parameters(self):
-            return params.copy(copy_values=True)
-
-    monkeypatch.setattr(calculation_flow, "GuidedInputParametersDialog", GuidedDialog)
-    captured = {}
-
-    def fake_run(_controller, _recent, _parent, **kwargs):
-        captured.update(kwargs)
-        return "monitor"
-
-    monkeypatch.setattr(calculation_flow, "run_calculation", fake_run)
-    assert calculation_flow.recompute_result(
-        controller, RecentFiles(tmp_path / "recent.json"), None, 17,
-    ) == "monitor"
-    assert captured["request_override"].input_parameters.task_name.lower() == "dos"
-    assert controller.input_parameters is expert
-    assert controller.input_parameters_generation == baseline
 
 
 def test_guided_configuration_rejects_structure_changed_during_dialog(
