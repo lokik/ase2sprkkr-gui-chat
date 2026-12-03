@@ -90,8 +90,9 @@ def test_history_groups_jobs_and_shows_selected_metadata():
                    created_at="2026-10-13T08:00:00+00:00")
     older = _job("older-dos", state="finished", task="DOS", dataset="Fe-DOS",
                  created_at="2026-10-12T08:00:00+00:00", finished_at="2026-10-12T08:45:00+00:00")
-    source.publish(older)
-    source.publish(running)
+    source._jobs = {job.id: job for job in (running, older)}
+    for listener in tuple(source.listeners):
+        listener((running.id, older.id))
     application.processEvents()
 
     assert dialog.windowTitle() == "Calculation Jobs"
