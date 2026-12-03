@@ -8,13 +8,11 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from ase2sprkkr.outputs import ResultLoader
-from ase2sprkkr.potentials.cluster_potentials import ClusterPotential
 from ase2sprkkr.potentials.potential_base import require_unchanged_potential
 from kkrunner.files import FileVersion
 from kkrunner.files.fingerprints import file_fingerprint
 from ase2sprkkr_gui.ase.io import read as ase_read, write as ase_write
-from ase2sprkkr import InputParameters, PeriodicPotential, Potential, SPRKKRAtoms
+from ase2sprkkr import ClusterPotential, InputParameters, PeriodicPotential, Potential, ResultLoader, SPRKKRAtoms
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_ARRAY, EMBEDDING_HOST, host_atoms
 from PyQt6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
@@ -669,8 +667,6 @@ def save_embedded_cluster(
         if response != QMessageBox.StandardButton.Yes:
             return False
     try:
-        from ase2sprkkr import ClusterPotential
-
         host_potential = (
             source_host if isinstance(source_host, PeriodicPotential)
             else Potential.from_atoms(source_host)
