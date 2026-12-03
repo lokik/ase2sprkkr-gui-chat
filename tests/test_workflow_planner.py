@@ -204,6 +204,7 @@ def test_current_structure_plan_has_canonical_group_order_without_output_loader(
         VisualizeStructure(),
         SaveStructure(),
     )
+    assert all(Load(LoadKind.OUTPUT) not in _commands(plan, group.section) for group in plan.groups)
 
 
 def test_calculation_order_follows_default_preferred_tasks():

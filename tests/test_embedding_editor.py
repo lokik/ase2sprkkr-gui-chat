@@ -294,6 +294,9 @@ def test_editor_requires_approval_to_drop_calculated_radial_data(monkeypatch):
     cluster = base.to_atoms()
     atomic_type = cluster.sites[0].atomic_type(0)
     atomic_type.charge = np.ones(len(atomic_type.mesh))
+    atomic_type.potential = np.ones((2, len(atomic_type.mesh)))
+    atomic_type.moments = (0., 0., 0., 0., 0.)
+    cluster.info["sprkkr_embedding_scf_status"] = "ITERATING"
     dialog = BuildEmbeddingDialog(cluster)
     dialog.occupation.set_occupation({"Fe": 1.0})
     dialog._assign_occupation()
