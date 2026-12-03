@@ -38,14 +38,16 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Install Qt runtime libraries
+      - name: Install Qt and native build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libegl1 \
             libgl1 \
             libxkbcommon-x11-0 \
-            libxcb-cursor0
+            libxcb-cursor0 \
+            libxml2-dev \
+            libxslt1-dev
 
       - name: Check Python 3.9 source compatibility
         run: python tests/test_python39_compat.py
