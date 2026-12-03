@@ -423,6 +423,8 @@ def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
         assert "Cluster settings are active" in note.text()
         assert centre.control.isEnabled()
         dialog.session.undo_stack.undo()
+    if task == "scf":
+        dialog.session.undo_stack.undo()  # SCF also exercises STANDARD + WEYL.
     bzint = dialog.editors_for(("TAU", "BZINT"))[0].control
     nkmin = dialog.editors_for(("TAU", "NKMIN"))[0].control
     nktab = dialog.editors_for(("TAU", "NKTAB"))[-1].control

@@ -174,7 +174,7 @@ def assert_serialized_mode(dialog, mode, tmp_path):
 
 
 
-def test_kpath_choices_use_type_metadata_without_probing_values(application, monkeypatch):
+def test_kpath_choices_use_type_metadata_without_probing_values(application, monkeypatch, tmp_path):
     import ase2sprkkr_gui.gui.widgets.input_parameters.bsf as editors
 
     def unexpected_mode_switch(*args):
@@ -189,6 +189,8 @@ def test_kpath_choices_use_type_metadata_without_probing_values(application, mon
         assert {combo.itemData(i) for i in range(1, combo.count())} == expected
     assert not dialog.session.is_modified()
     assert bsf_mode(dialog.session.working_parameters) == "KK"
+    assert dialog._commit_pending()
+    assert_serialized_mode(dialog, "KK", tmp_path)
     dialog.close()
 
 
@@ -265,7 +267,6 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     assert dialog.session.value(("TASK", "KPATH")) is None
     assert dialog._commit_pending()
     assert dialog.calculate_button.isEnabled()
-    assert_serialized_mode(dialog, "KK", tmp_path)
     dialog.show()
     dialog.select_page("path")
     application.processEvents()
