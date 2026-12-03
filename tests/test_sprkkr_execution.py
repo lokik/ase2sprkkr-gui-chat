@@ -7,17 +7,13 @@ from types import SimpleNamespace
 import pytest
 from dataclasses import replace
 from kkrunner import ExecutionOutcome, RunFileState
-from kkrunner.files import FileEntry, FileManifest, FileVersion
+from kkrunner.files import FileManifest, FileVersion
 from kkrunner.runs import RunRecord
 
 from ase2sprkkr_gui.gui.application import sprkkr_execution as execution_module
 from ase2sprkkr_gui.gui.application.execution_cancellation import ExecutionCancelled
 from ase2sprkkr_gui.gui.application.sprkkr_execution import SprkkrExecution
 from ase2sprkkr_gui.gui.application.workspace_controller import CalculationRequest
-
-
-def _manifest_with_input_versions(versions):
-    return FileManifest(input_declarations=None, input_members=tuple(FileEntry(path, version=version) for path, version in versions))
 
 
 class _Cancellation:
@@ -89,49 +85,9 @@ def _request(tmp_path, *, restart_scf: bool = False, clear_cache: bool = False) 
     )
 
 
-def test_file_based_submission_uses_geometry_from_validated_launch_files(tmp_path, monkeypatch):
-    from pathlib import Path
-    from shutil import copyfile
-
-    import ase2sprkkr
-    from ase2sprkkr import InputParameters
-    from ase2sprkkr.sprkkr.input_sources import load_existing_potential_input
-    from kkrunner.backends.contracts import SubmissionNotStarted
-    from kkrunner.files import FileManifest
-
-    path = tmp_path / "host.pot"
-    examples = Path(ase2sprkkr.__file__).parent / "potentials" / "examples"
-    copyfile(examples / "Fe3CoFe3.host.pot", path)
-    parameters = InputParameters.for_task("SCF")
-    parameters.CONTROL.POTFIL = str(path)
-    source = load_existing_potential_input(parameters, tmp_path)
-    manifest = _manifest_with_input_versions(source.versions)
-    request = CalculationRequest(
-        source.potential.atoms, source.parameters, str(tmp_path), None,
-        source_versions=source.versions,
-    )
-    execution = SprkkrExecution(request, _Cancellation())
-    launched = []
-
-    def run(*, validate_inputs, on_submitted):
-        validate_inputs(manifest)
-        launched.append(True)
-        return object()
-
-    monkeypatch.setattr(
-        execution, "_create_runner", lambda _calculator: SimpleNamespace(record=None, run=run),
-    )
-    execution._execute(object())
-    assert launched == [True]
-
-    path.write_text("changed after staging")
-    with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
-        execution._execute(object())
-    assert launched == [True]
-
-
-def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, native_embedded_potentials):
-    """Real calculator execution spec stages both potential files unchanged."""
+@pytest.mark.parametrize("embedded", [False, True])
+def test_source_round_trips_through_backend_manifest_and_submission_validation(tmp_path, native_embedded_potentials, monkeypatch, embedded):
+    """Validate the actual staged manifest before a file-based submission."""
     from dataclasses import replace
     from ase2sprkkr import InputParameters, SPRKKR
     from ase2sprkkr.sprkkr.input_sources import load_existing_potential_input
@@ -139,10 +95,11 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
     from kkrunner.files import FileManifest
     from kkrunner.backends.contracts import SubmissionNotStarted
 
-    parameters = InputParameters.for_task("DOS")
-    parameters.CONTROL.CLUTYPE = "embedded"
+    parameters = InputParameters.for_task("DOS" if embedded else "SCF")
     parameters.CONTROL.POTFIL = "host.pot"
-    parameters.CONTROL.POTFIL_CLU = "cluster.pot"
+    if embedded:
+        parameters.CONTROL.CLUTYPE = "embedded"
+        parameters.CONTROL.POTFIL_CLU = "cluster.pot"
     source = load_existing_potential_input(parameters, tmp_path)
 
     request = CalculationRequest(
@@ -169,7 +126,16 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
                 for entry in manifest.inputs if entry.local_path is not None
             ),
         )
-        execution._validate_file_input(staged)
+        launched = []
+
+        def run(*, validate_inputs, on_submitted):
+            validate_inputs(staged)
+            launched.append(True)
+            return object()
+
+        monkeypatch.setattr(execution, "_create_runner", lambda _: SimpleNamespace(record=None, run=run))
+        execution._execute(calculator)
+        assert launched == [True]
         path, version = source.versions[0]
         members = staged.input_members
         with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
@@ -183,7 +149,8 @@ def test_embedded_source_round_trips_through_backend_file_manifest(tmp_path, nat
 
         (tmp_path / "host.pot").write_text("overwritten after staging")
         with pytest.raises(SubmissionNotStarted, match="does not match the launch input"):
-            execution._validate_file_input(staged)
+            execution._execute(calculator)
+        assert launched == [True]
     finally:
         if runner is not None:
             runner.close()
