@@ -335,10 +335,11 @@ def test_cli_input_uses_standalone_editor_and_not_workspace_document(tmp_path, m
     gui.create_workflow_window().close()
 
 
-def test_expert_input_supports_independent_save_and_calculation_reason(monkeypatch):
+def test_expert_input_supports_independent_save_and_calculation_reason(tmp_path, monkeypatch):
     _app()
     dialog = expert_input.InputParametersDialog(
         InputParameters.for_task("SCF"),
+        recent_files=RecentFiles(tmp_path / "recent.json"),
         calculation_mode=True,
         calculation_unavailable_reason=lambda _params: "No structure loaded",
     )
@@ -364,15 +365,23 @@ def test_expert_input_supports_independent_save_and_calculation_reason(monkeypat
     dialog._on_ok()
     assert validated == [dialog.session.working_parameters]
     assert dialog.result() == 0
+    from ase2sprkkr_gui.gui.flows import input_parameters as input_flows
+    target = tmp_path / "expert_scf.inp"
+    monkeypatch.setattr(input_flows.QFileDialog, "getSaveFileName",
+                        lambda *_args, **_kwargs: (str(target), ""))
     saved = []
-    monkeypatch.setattr(
-        expert_input, "choose_and_save_input_parameters",
-        lambda params, parent, **_options: saved.append((params, parent)) or True,
-    )
+    save = expert_input.choose_and_save_input_parameters
+
+    def observe_save(params, parent, **options):
+        saved.append(params)
+        assert parent is dialog
+        return save(params, parent, **options)
+
+    monkeypatch.setattr(expert_input, "choose_and_save_input_parameters", observe_save)
     dialog.save_btn.click()
-    assert len(saved) == 1
-    assert saved[0][1] is dialog
-    assert saved[0][0] is not dialog.session.working_parameters
+    assert len(saved) == 1 and saved[0] is not dialog.session.working_parameters
+    assert target.is_file()
+    assert dialog.recent_files.paths("input") == (str(target.resolve()),)
     assert dialog.result() == 0
     incomplete = dialog.session.result()
     incomplete.ENERGY.SPLITSS.set(True)
@@ -426,21 +435,3 @@ def test_native_2d_applicability_uses_registered_task_metadata():
     bulk_choices = {row.name: row for row in task_metadata.task_choices(bulk)}
     assert bulk_choices["CHILANDAU"].applicable == "Yes"
     assert bulk_choices["BONDING"].applicable == "No"
-
-
-def test_expert_explicit_save_populates_recent_history(tmp_path, monkeypatch):
-    _app()
-    history = RecentFiles(tmp_path / "recent.json")
-    dialog = expert_input.InputParametersDialog(
-        InputParameters.create("scf"), recent_files=history,
-    )
-    target = tmp_path / "expert_scf.inp"
-    from ase2sprkkr_gui.gui.flows import input_parameters as input_flows
-    monkeypatch.setattr(
-        input_flows.QFileDialog, "getSaveFileName",
-        lambda *_args, **_kwargs: (str(target), ""),
-    )
-    dialog.save_btn.click()
-    assert target.is_file()
-    assert history.paths("input") == (str(target.resolve()),)
-    dialog.close()
