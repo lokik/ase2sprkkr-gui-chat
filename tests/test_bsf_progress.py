@@ -8,6 +8,7 @@ STOP = "program stopped regularly via STOP_REGULAR\n"
 
 
 @pytest.mark.parametrize("task, stdout, milestone, event, progress", [
+    ("DOS", "13/300 done.\n14/300 done.\n", "14/300 done.", None, (14, 300)),
     ("BSFEK", "MPI calculation with NPROCS = 4\nE(k)-relation mode for:\n"
      "with  NE =  200  NK =  297\n"
      "IE= 151 E= -0.8079 0.0010 all matrices set up - enter k-loop\n"
@@ -34,18 +35,27 @@ def test_native_monitor_routes_parser_events_and_progress(task, stdout, mileston
     window = RunMonitorWindow(lambda _: object(), task_name=task, autostart=False)
     assert [window._tabs.tabText(i) for i in range(2)] == ["INFO", "Output"]
     page = window._info_page
-    initial = page.last_info.text()
-    window._append_output(stdout, "stderr")
-    assert page.last_info.text() == initial
     assert page.progress.isHidden()
-    window._append_output(stdout[:11], "stdout")
-    window._append_output(stdout[11:], "stdout")
+    stream = "out" if task == "DOS" else "stdout"
+    window._append_output(stdout[:11], stream)
+    if task == "DOS":
+        assert page.last_info.text() == "Preparing DOS calculation..."
+    window._append_output(stdout[11:], stream)
     assert milestone in page.last_info.text()
-    assert event in page.events.toPlainText()
+    if event is not None:
+        assert event in page.events.toPlainText()
     assert page.progress.isHidden() is (progress is None)
     if progress is not None:
         assert (page.progress.value(), page.progress.maximum()) == progress
-    assert stdout.strip() in window._output.toPlainText().strip()
+    if task == "DOS":
+        assert window._output.toPlainText() == stdout
+    else:
+        assert stdout.strip() in window._output.toPlainText().strip()
+    last = page.last_info.text()
+    window._append_output("15/300 done.\n" if task == "DOS" else stdout, "stderr")
+    assert page.last_info.text() == last
+    if progress is not None:
+        assert (page.progress.value(), page.progress.maximum()) == progress
     if task == "ARPES":
         assert "Stokes vector" in page.events.toPlainText()
         assert "100%" in page.events.toPlainText()

@@ -189,27 +189,6 @@ def test_attached_scf_worker_replays_output_into_monitor_before_wait():
     window.close()
 
 
-def test_dos_monitor_uses_structured_progress_and_preserves_raw_output():
-    window = RunMonitorWindow(
-        lambda cancellation: object(), task_name="DOS", autostart=False
-    )
-    assert window._info_page is not None
-    assert [window._tabs.tabText(i) for i in range(2)] == ["INFO", "Output"]
-    assert window._info_page.progress.isHidden()
-
-    window._append_output("13/300 do", "out")
-    assert window._info_page.last_info.text() == "Preparing DOS calculation..."
-    window._append_output("ne.\n14/300 done.\n", "out")
-    assert window._info_page.last_info.text() == "14/300 done."
-    assert window._info_page.progress.maximum() == 300
-    assert window._info_page.progress.value() == 14
-    assert window._output.toPlainText() == "13/300 done.\n14/300 done.\n"
-
-    window._append_output("15/300 done.\n", "stderr")
-    assert window._info_page.progress.value() == 14
-    window.close()
-
-
 def test_run_monitor_copy_and_save_export_complete_raw_output(tmp_path, monkeypatch):
     app = QApplication.instance()
     window = RunMonitorWindow(lambda cancellation: object(), autostart=False)

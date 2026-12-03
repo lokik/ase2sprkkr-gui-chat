@@ -90,11 +90,19 @@ def test_plan_skips_shared_symlinks_directories_and_missing_files(tmp_path):
     assert wrong_file.is_dir() and wrong_dir.is_file()
 
 
-def test_cleanup_requires_current_preview_and_explicit_shared_override(tmp_path, make_job_source):
-    output = tmp_path / "one.out"
-    output.write_text("data")
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_cleanup_requires_current_preview_and_explicit_shared_override(tmp_path, make_job_source, kind):
+    directory = kind == "directory"
+    output = tmp_path / ("tau" if directory else "one.out")
+    consumer = output / "nested" / "Fe.tau" if directory else output
+    consumer.parent.mkdir(parents=True, exist_ok=True)
+    consumer.write_text("data")
+    outside = tmp_path / "other-run.out"
+    outside.write_text("keep")
+    if directory:
+        (output / "save.dat").write_text("save")
     first = _record(
-        "first", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output)),), stdout_index=0)),
+        "first", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(local_path=str(output), kind=kind),), stdout_index=None if directory else 0)),
     )
     source, store = _source(make_job_source, first)
     plan = source.referenced_file_deletion(first.id)
@@ -111,31 +119,44 @@ def test_cleanup_requires_current_preview_and_explicit_shared_override(tmp_path,
     assert not source.job(first.id).can_delete_files
     _update(store, first, state=RunState.FINISHED)
     plan = source.referenced_file_deletion(first.id)
-    output.write_text("contents replaced after dialog opened")
+    if directory:
+        assert len(_observations(plan, kind=kind, shared=False)[0]["contents"]) == 3
+    changed = output / "unexpected.tau" if directory else output
+    changed.write_text("contents replaced after dialog opened")
     with pytest.raises(RuntimeError, match="last-modified times"):
         source.forget(first.id, confirmed=plan.confirmed((str(output),)))
-    assert output.read_text() == "contents replaced after dialog opened"
+    assert changed.read_text() == "contents replaced after dialog opened"
     assert store.get(first.id).id == first.id
     plan = source.referenced_file_deletion(first.id)
 
-    second = store.save(_record("second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(output)),))))
+    second = store.save(_record("second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(consumer)),))))
     with pytest.raises(RuntimeError, match="changed since confirmation"):
         source.forget(
             first.id,
-            confirmed=plan.confirmed(_paths(plan, kind="file", shared=False)),
+            confirmed=plan.confirmed(_paths(plan, kind=kind, shared=False)),
         )
     assert output.exists()
     assert store.get(first.id).id == first.id
 
     source.reload()
     plan = source.referenced_file_deletion(first.id)
-    assert _paths(plan, kind="file", shared=False) == ()
-    assert _paths(plan, kind="file", shared=True) == (str(output),)
+    assert _paths(plan, kind=kind, shared=False) == ()
+    assert _paths(plan, kind=kind, shared=True) == (str(output),)
     assert plan.referrers(str(output)) and "second" in plan.referrers(str(output))[0]
 
     with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget(first.id, confirmed=FileDeletionPlan(_observations(plan, kind="file", shared=True)))
+        source.forget(first.id, confirmed=FileDeletionPlan(_observations(plan, kind=kind, shared=True)))
     assert output.exists() and store.get(first.id).id == first.id
+
+    if directory:
+        source.forget(second.id)
+        plan = source.referenced_file_deletion(first.id)
+        assert _paths(plan, kind=kind, shared=False) == (str(output),)
+        source.forget(first.id, confirmed=plan.confirmed((str(output),)))
+        assert not output.exists() and outside.read_text() == "keep"
+        with pytest.raises(FileNotFoundError):
+            store.get(first.id)
+        return
 
     confirmed = plan.confirmed((str(output),))
     from kkrunner.runs import DuplicateSubmissionError
@@ -144,10 +165,10 @@ def test_cleanup_requires_current_preview_and_explicit_shared_override(tmp_path,
     reader = store.save(replace(RunRecord.new(directory=tmp_path, files=FileManifest(input_declarations=(FileEntry(output),))),
                                 state=RunState.RUNNING, file_state=RunFileState.WAITING))
     active_plan = source.referenced_file_deletion(first.id)
-    assert _paths(active_plan, kind="file", shared=True) == (str(output),)
+    assert _paths(active_plan, kind=kind, shared=True) == (str(output),)
     with pytest.raises(DuplicateSubmissionError):
         source.forget(first.id, confirmed=active_plan.confirmed((str(output),)))
-    assert output.read_text() == "contents replaced after dialog opened" and store.get(first.id).id == first.id
+    assert changed.read_text() == "contents replaced after dialog opened" and store.get(first.id).id == first.id
     _update(store, reader, state=RunState.FINISHED, file_state=RunFileState.DONE, return_code=0)
     store.forget(reader.id)
 
@@ -278,46 +299,6 @@ def test_remote_cleanup_is_independent_of_local_deletion(tmp_path, make_job_sour
         assert calls == ([] if active else [(first, second)])
         if not active:
             assert "SSH unreachable" in replies[first]["message"]
-
-
-def test_declared_local_directory_is_deleted_recursively(tmp_path, make_job_source):
-    taudir = tmp_path / "scratch" / "tau"
-    (taudir / "nested").mkdir(parents=True)
-    (taudir / "nested" / "Fe.tau").write_text("tau")
-    (taudir / "save.dat").write_text("save")
-    outside = tmp_path / "scratch" / "other-run.out"
-    outside.write_text("keep")
-    run = _record(
-        "run", tmp_path,
-        FileManifest(outputs=OutputFiles((FileEntry(local_path=str(taudir), kind="directory"),))),
-    )
-    other = _record("second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(taudir / "nested" / "Fe.tau")),)))
-    source, store = _source(make_job_source, run, other)
-    shared = source.referenced_file_deletion(run.id)
-    assert _paths(shared, kind="directory", shared=False) == ()
-    assert _paths(shared, kind="directory", shared=True) == (str(taudir),)
-    assert "second" in shared.referrers(str(taudir))[0]
-    with pytest.raises(RuntimeError, match="Shared file references changed"):
-        source.forget(run.id, confirmed=FileDeletionPlan(_observations(shared, kind="directory", shared=True)))
-    assert taudir.exists() and store.get(run.id).id == run.id
-    source.forget(other.id)
-    plan = source.referenced_file_deletion(run.id)
-    assert _paths(plan, kind="directory", shared=False) == (str(taudir),)
-    assert len(_observations(plan, kind="directory", shared=False)[0]["contents"]) == 3
-    unexpected = taudir / "unexpected.tau"
-    unexpected.write_text("contents replaced after dialog opened")
-    with pytest.raises(RuntimeError, match="last-modified times"):
-        source.forget(run.id, confirmed=plan.confirmed((str(taudir),)))
-    assert unexpected.read_text() == "contents replaced after dialog opened"
-    assert store.get(run.id).id == run.id
-    plan = source.referenced_file_deletion(run.id)
-    source.forget(
-        run.id,
-        confirmed=plan.confirmed(_paths(plan, kind="directory", shared=False)),
-    )
-    assert not taudir.exists() and outside.exists()
-    with pytest.raises(FileNotFoundError):
-        store.get(run.id)
 
 
 def test_remote_directory_review_and_recursive_delete_identity(tmp_path, make_job_source, monkeypatch):
