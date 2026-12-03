@@ -41,12 +41,12 @@ def test_delete_number_unsets_and_undo_restores(application, task, expert, path,
         tree.scrollToItem(item)
     else:
         dialog = GuidedInputParametersDialog(task, parameters)
-        view = dialog.editors_for(path)[0]
+        view = dialog.form.views_for(path)[0]
         dialog.select_page(view.page_id)
-        toggle = dialog.form.view_for_editor(view).detail_toggle
+        toggle = view.detail_toggle
         if toggle is not None:
             toggle.setChecked(True)
-        editor, focus = view.control, dialog.navigation
+        editor, focus = view.editor.control, dialog.navigation
         dialog.show()
     application.processEvents()
     if not expert:
