@@ -1,23 +1,14 @@
 import pytest
-from ase import Atoms
 
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
-from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 
 
-from gui_test_support import ImmutableParameters as _Parameters
+from gui_test_support import ImmutableParameters as _Parameters, workspace_controller
 
 
 def _controller(tmp_path):
-    return WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-        )
-    )
+    return workspace_controller(tmp_path, parameters=_Parameters())
 
 
 @pytest.mark.parametrize("tracked, failure", [

@@ -119,3 +119,48 @@ def equivalent_iron_sites(
         str(kind): {"Fe": 1.0} for kind in set(kinds)
     }
     return atoms
+
+
+def wait_until(predicate, timeout=5):
+    """Dispatch GUI events while waiting for an asynchronous observable result."""
+    import time
+    from PyQt6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + timeout
+    app = QApplication.instance()
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return
+        time.sleep(0.005)
+    app.processEvents()
+    assert predicate(), "Timed out waiting for GUI state"
+
+
+def job(job_id, *, state="running", file_state="waiting",
+        created_at="2026-10-13T08:00:00+00:00", updated_at=None,
+        task="SCF", dataset="Fe-SCF", directory=None, target="Local",
+        return_code=None, **fields):
+    return PersistentJob(
+        id=job_id, state=state, file_state=file_state, created_at=created_at,
+        updated_at=updated_at or created_at, task=task, dataset=dataset,
+        directory=directory if directory is not None else f"/tmp/{job_id}",
+        target=target, return_code=return_code, message=None, **fields,
+    )
+
+
+def workspace_controller(tmp_path, *, parameters=None, atoms=None, **state):
+    from ase import Atoms
+    from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
+    from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
+
+    return WorkspaceController(WorkspaceState(
+        atoms=Atoms("Fe") if atoms is None else atoms,
+        input_parameters=Parameters() if parameters is None else parameters,
+        directory=str(tmp_path), **state,
+    ))
+
+
+def task_result(task_name, *, produces_potential=False, **fields):
+    from types import SimpleNamespace
+    return SimpleNamespace(task_name=task_name, produces_potential=produces_potential, **fields)

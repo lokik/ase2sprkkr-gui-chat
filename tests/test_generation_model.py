@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 
 import pytest
 
@@ -14,14 +13,8 @@ from ase2sprkkr_gui.gui.application.workspace_controller import (
 )
 
 
-from gui_test_support import Parameters as _Parameters
+from gui_test_support import Parameters as _Parameters, task_result as _result
 
-
-def _result(task_name, *, produces_potential=False):
-    return SimpleNamespace(
-        task_name=task_name,
-        produces_potential=produces_potential,
-    )
 
 
 def _controller(tmp_path, *, conflict_resolver=None):
@@ -32,15 +25,6 @@ def _controller(tmp_path, *, conflict_resolver=None):
             directory=str(tmp_path),
         ),
         conflict_resolver=conflict_resolver,
-    )
-
-
-def _loaded(result, *, atoms=None, potential_path=None):
-    return LoadedResult(
-        result=result,
-        potential_path=potential_path,
-        atoms=atoms,
-        potential_error=None,
     )
 
 

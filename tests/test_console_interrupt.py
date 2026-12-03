@@ -56,12 +56,30 @@ def test_saved_revisions_are_not_marked_clean_after_new_edit():
     assert controller.has_unsaved_input_parameters
 
 
-def test_exit_without_edits_does_not_prompt(tmp_path, monkeypatch):
+def test_clean_or_loaded_workspace_exits_without_prompt_and_discard_does_not_save(tmp_path, monkeypatch):
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     def fail_prompt(*_args):
         raise AssertionError("unexpected prompt")
     monkeypatch.setattr(QMessageBox, "question", fail_prompt)
     assert gui.request_exit()
+
+    file_path = tmp_path / "Fe.cif"
+    monkeypatch.setattr(
+        file_flows, "ase_read",
+        lambda _path: Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
+    )
+    assert file_flows.load_structure(
+        gui.controller, gui.recent_files, file_path, None
+    )
+    assert not gui.controller.has_unsaved_structure
+    assert gui.request_exit()
+
+    gui.controller.replace_structure(Atoms("Fe"))
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
+    )
+    assert gui.request_exit()
+    assert gui.controller.has_unsaved_structure
 
 
 def test_cancelled_exit_and_cancelled_save_preserve_workspace(tmp_path, monkeypatch):
@@ -81,16 +99,6 @@ def test_cancelled_exit_and_cancelled_save_preserve_workspace(tmp_path, monkeypa
     monkeypatch.setattr(file_flows, "save_structure", lambda *_args: False)
     assert not gui.request_exit()
     assert gui.controller.atoms is atoms
-    assert gui.controller.has_unsaved_structure
-
-
-def test_discard_exits_without_saving(tmp_path, monkeypatch):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    gui.controller.replace_structure(Atoms("Fe"))
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
-    )
-    assert gui.request_exit()
     assert gui.controller.has_unsaved_structure
 
 
@@ -117,25 +125,6 @@ def test_save_exit_uses_both_existing_file_flows(tmp_path, monkeypatch):
     assert writes == ["structure", "input"]
     assert not gui.controller.has_unsaved_structure
     assert not gui.controller.has_unsaved_input_parameters
-
-
-def test_loaded_structure_exits_without_save_prompt(tmp_path, monkeypatch):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    file_path = tmp_path / "Fe.cif"
-    monkeypatch.setattr(
-        file_flows, "ase_read",
-        lambda _path: Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
-    )
-    assert file_flows.load_structure(
-        gui.controller, gui.recent_files, file_path, None
-    )
-    assert not gui.controller.has_unsaved_structure
-
-    def unexpected_prompt(*_args):
-        raise AssertionError("loading a structure must not prompt on exit")
-
-    monkeypatch.setattr(QMessageBox, "question", unexpected_prompt)
-    assert gui.request_exit()
 
 
 def test_second_ctrl_c_force_exits_while_first_handler_is_running(monkeypatch):

@@ -8,34 +8,13 @@ from ase2sprkkr_gui.gui.application import historical_state
 from ase2sprkkr_gui.gui.application.execution_cancellation import RunCancellation
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.sprkkr_execution import SprkkrExecution
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
-from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-from gui_test_support import Parameters as _Parameters
-
-
-def _controller(tmp_path):
-    return WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(),
-            directory=str(tmp_path),
-        )
-    )
+from gui_test_support import Parameters as _Parameters, workspace_controller as _controller, task_result
 
 
 def _calculation_result(atoms, potential):
-    class Result:
-        task_name = "SCF"
-        produces_potential = True
-
-    return LoadedResult(
-        result=Result(),
-        potential_path=potential,
-        atoms=atoms,
-        potential_error=None,
-    )
+    return LoadedResult(task_result("SCF", produces_potential=True), atoms=atoms, potential_path=potential)
 
 
 def test_failed_submission_does_not_publish_a_new_workspace_revision(tmp_path, monkeypatch):

@@ -12,14 +12,11 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-from gui_test_support import Parameters as _Parameters
+from gui_test_support import Parameters as _Parameters, task_result, workspace_controller
 
 
-def _result(task_name: str):
-    return SimpleNamespace(
-        task_name=task_name,
-        produces_potential=task_name.lower() == "scf",
-    )
+def _result(task_name):
+    return task_result(task_name, produces_potential=task_name.lower() == "scf")
 
 
 def _loaded(
@@ -39,14 +36,7 @@ def _loaded(
 
 
 def _controller(tmp_path, atoms=None, potential_path=None):
-    return WorkspaceController(
-        WorkspaceState(
-            atoms=atoms or Atoms("Fe"),
-            input_parameters=_Parameters(0),
-            directory=str(tmp_path),
-            potential_path=potential_path,
-        )
-    )
+    return workspace_controller(tmp_path, parameters=_Parameters(0), atoms=atoms, potential_path=potential_path)
 
 
 def _results(controller: WorkspaceController):
