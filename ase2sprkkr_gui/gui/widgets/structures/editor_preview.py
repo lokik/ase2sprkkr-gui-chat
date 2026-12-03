@@ -15,7 +15,7 @@ from matplotlib.colors import to_hex
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel, QSplitter, QVBoxLayout, QWidget
 
-from ase2sprkkr.potentials.potentials import PeriodicPotential
+from ase2sprkkr import PeriodicPotential
 from ase2sprkkr.sprkkr.embedding import EMBEDDING_ARRAY, EMBEDDING_HOST, embedding_data, host_atoms
 from ase2sprkkr_gui.gui.plots.atom_sizes import marker_areas
 from ase2sprkkr_gui.gui.widgets.structures.embedding_preview import EmbeddingPreview
