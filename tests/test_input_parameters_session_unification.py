@@ -45,12 +45,15 @@ def test_standalone_expert_edit_isolates_supplied_parameters(application, monkey
         assert dialog._allow_incomplete
         session = dialog.session
         session.set_value(("SCF", "NITER"), 17)
+        session.set_value(("ENERGY", "SPLITSS"), True)
+        _secondary_ne_binding(session).set_value(87)
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(InputParametersDialog, "exec", edit)
     accepted = edit_input_parameters(parameters)
     assert values_equal(_editable_values(parameters), before)
     assert accepted.SCF.NITER() == 17
+    assert accepted.ENERGY.NE()[1] == 87
 
 
 def test_expert_bound_energy_compound_edit_commits_once_and_undoes_once(application):

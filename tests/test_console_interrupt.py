@@ -60,8 +60,9 @@ def test_saved_revisions_are_not_marked_clean_after_new_edit():
 @pytest.mark.parametrize("state", ["clean", "loaded", "discard"])
 def test_exit_without_unsaved_work_or_with_discard(tmp_path, monkeypatch, state):
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    def prompt(*_args):
-        assert state == "discard", "Unexpected save prompt"
+    prompts = []
+    def prompt(*args):
+        prompts.append(args)
         return QMessageBox.StandardButton.Discard
 
     monkeypatch.setattr(QMessageBox, "question", prompt)
@@ -74,9 +75,10 @@ def test_exit_without_unsaved_work_or_with_discard(tmp_path, monkeypatch, state)
         gui.controller.replace_structure(Atoms("Fe"))
     assert gui.request_exit()
     assert gui.controller.has_unsaved_structure == (state == "discard")
+    assert len(prompts) == int(state == "discard")
 
 
-def test_cancelled_exit_and_cancelled_save_preserve_workspace(tmp_path, monkeypatch):
+def test_exit_cancellation_and_successful_save_preserve_revision_contract(tmp_path, monkeypatch):
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     atoms = Atoms("Fe")
     gui.controller.replace_structure(atoms)
@@ -95,15 +97,8 @@ def test_cancelled_exit_and_cancelled_save_preserve_workspace(tmp_path, monkeypa
     assert gui.controller.atoms is atoms
     assert gui.controller.has_unsaved_structure
 
-
-def test_save_exit_uses_both_existing_file_flows(tmp_path, monkeypatch):
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    gui.controller.replace_structure(Atoms("Fe"))
     gui.controller.replace_input_parameters(object())
     writes = []
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save
-    )
 
     def save_structure(controller, _recent, _parent):
         writes.append("structure")

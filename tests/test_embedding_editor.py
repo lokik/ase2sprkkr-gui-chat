@@ -706,14 +706,6 @@ def test_global_whole_mode_includes_all_cluster_sites_and_has_padded_bounds():
     dialog._render_global()
     assert set(dialog.draft.entries).issubset(set(dialog._rendered_sites))
     assert "Cluster: 2/2" in dialog.preview_info.text()
-    preview = dialog.global_preview
-    mask = preview._bulk_mask
-    assert len(mask) == len(dialog._rendered_sites) and np.any(mask)
-    assert not mask[dialog._rendered_sites.index(left)]
-    preview.bulk_opacity_slider.setValue(25)
-    np.testing.assert_allclose(preview._scatter.get_facecolors()[:, 3],
-                               np.where(mask, .25, 1.)[preview._point_order])
-    assert dialog.local_preview.bulk_opacity_slider is None
     dialog.layer.setValue(2)
     dialog.global_scope.setCurrentIndex(1)
     dialog._render()
@@ -794,6 +786,14 @@ def test_embedding_symmetry_colors_and_actions_follow_same_checkbox():
     dialog.include_button.click()
     assert set(dialog.draft.entries) == {site}
     assert dialog._site_style(site)[0] == "#4b92cf"
+    preview = dialog.global_preview
+    mask = preview._bulk_mask
+    assert len(mask) == len(dialog._rendered_sites) and np.any(mask)
+    assert not mask[dialog._rendered_sites.index(site)]
+    preview.bulk_opacity_slider.setValue(25)
+    np.testing.assert_allclose(preview._scatter.get_facecolors()[:, 3],
+                               np.where(mask, .25, 1.)[preview._point_order])
+    assert dialog.local_preview.bulk_opacity_slider is None
     dialog.occupation.rows[0]["elem"].setText("Ni")
     assert dialog._site_style(site)[0] == "#d88c49"
 

@@ -199,3 +199,14 @@ def secondary_ne_binding(session):
 def install_grammar(monkeypatch, option, grammar):
     monkeypatch.setattr(option._definition, "type", grammar)
     monkeypatch.setattr(option._definition, "grammar_type", grammar)
+
+
+def enter_shell(dialog, source):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
+
+    dialog.console.insert_input_text(source)
+    QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
+    for _ in range(10):
+        QApplication.instance().processEvents()
