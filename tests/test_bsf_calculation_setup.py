@@ -157,22 +157,6 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     dialog.close()
 
 
-def test_bsf_serializes_imported_kk_without_wrong_mode_keywords(application, tmp_path):
-    parameters = kk_parameters()
-    dialog = GuidedInputParametersDialog("bsf", parameters)
-    assert bsf_mode(dialog.session.working_parameters) == "KK"
-    np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), parameters.TASK.KA())
-    assert dialog.session.value(("TASK", "KPATH")) is None
-    assert not dialog.session.is_modified()
-    assert dialog._commit_pending()
-    assert_serialized_mode(dialog, "KK", tmp_path)
-    switch(dialog, "EK")
-    assert_serialized_mode(dialog, "EK", tmp_path)
-    switch(dialog, "KK")
-    assert_serialized_mode(dialog, "KK", tmp_path)
-    dialog.close()
-
-
 def assert_serialized_mode(dialog, mode, tmp_path):
     result = dialog.session.result()
     result.CONTROL.POTFIL.set("Fe.pot")
@@ -190,7 +174,7 @@ def assert_serialized_mode(dialog, mode, tmp_path):
 
 
 
-def test_kpath_choices_use_type_metadata_without_probing_values(application, monkeypatch):
+def test_kpath_choices_use_type_metadata_without_probing_values(application, monkeypatch, tmp_path):
     import ase2sprkkr_gui.gui.widgets.input_parameters.bsf as editors
 
     def unexpected_mode_switch(*args):
@@ -205,6 +189,8 @@ def test_kpath_choices_use_type_metadata_without_probing_values(application, mon
         assert {combo.itemData(i) for i in range(1, combo.count())} == expected
     assert not dialog.session.is_modified()
     assert bsf_mode(dialog.session.working_parameters) == "KK"
+    assert dialog._commit_pending()
+    assert_serialized_mode(dialog, "KK", tmp_path)
     dialog.close()
 
 
@@ -249,14 +235,6 @@ def test_bsf_dependencies_follow_model_and_kkr_choices(application):
     def set_value(section, name, value):
         dialog.session.set_value((section, name), value)
 
-    assert enabled("STRCONST", "ETA") and not enabled("TAU", "CLURAD")
-    set_value("TAU", "KKRMODE", "TB")
-    assert enabled("TAU", "NSHLCLU") and not enabled("STRCONST", "ETA")
-    set_value("TAU", "BZINT", "WEYL")
-    assert enabled("TAU", "NKMIN") and not enabled("TAU", "NKTAB")
-    set_value("TAU", "CLUSTER", True)
-    assert enabled("TAU", "IQCNTR") and not enabled("TAU", "NKMIN")
-    assert not enabled("TAU", "BZINT")
     set_value("CONTROL", "NONMAG", True)
     assert not enabled("MODE", "MDIR")
     set_value("MODE", "OP", "LDA+U")
@@ -282,7 +260,11 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     dialog.session.undo_stack.undo()
     assert not dialog.calculate_button.isEnabled()
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
-    dialog.session.replace_parameters(kk_parameters())
+    imported = kk_parameters()
+    dialog.session.replace_parameters(imported)
+    assert bsf_mode(dialog.session.working_parameters) == "KK"
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), imported.TASK.KA())
+    assert dialog.session.value(("TASK", "KPATH")) is None
     assert dialog._commit_pending()
     assert dialog.calculate_button.isEnabled()
     dialog.show()
@@ -340,4 +322,7 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     assert dialog.session.value(path.path) is None
     assert origin.control._rows()[0][:3] == [0., 0., 0.]
     assert dialog.session.value(("TASK", "KE")) is not None
+    assert_serialized_mode(dialog, "EK", tmp_path)
+    switch(dialog, "KK")
+    assert_serialized_mode(dialog, "KK", tmp_path)
     dialog.close()

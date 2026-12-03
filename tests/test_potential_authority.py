@@ -18,14 +18,7 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-class _Parameters:
-    def copy(self, *, copy_values: bool):
-        assert copy_values
-        return self
-
-
-def _result(task_name: str):
-    return SimpleNamespace(task_name=task_name, produces_potential=False)
+from gui_test_support import ImmutableParameters as _Parameters, task_result as _result
 
 
 def test_potential_loader_delegates_stable_read_and_rejects_version_races(tmp_path, monkeypatch):

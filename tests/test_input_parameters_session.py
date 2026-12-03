@@ -387,7 +387,10 @@ def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
     assert note.isEnabled()
     assert "Disabled: STANDARD" in note.text()
     assert '"KKR representation"' in note.text()
+    shells = dialog.editors_for(("TAU", "NSHLCLU"))[0].control
+    eta = dialog.editors_for(("STRCONST", "ETA"))[0].control
     assert not radius.control.isEnabled() and not centre.control.isEnabled()
+    assert eta.isEnabled()
     assert 'Disabled: Choose TB or IMPURITY' in radius.toolTip()
     assert '"Use cluster mode"' in centre.toolTip()
     assert not dialog.session.is_modified()
@@ -397,6 +400,7 @@ def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
     assert dialog.session.undo_stack.count() == 1
     assert "shells and radius are active" in note.text()
     assert radius.control.isEnabled() and not centre.control.isEnabled()
+    assert shells.isEnabled() and not eta.isEnabled()
     assert "Disabled:" not in radius.toolTip()
     assert "Disabled:" in centre.control.toolTip()
 
@@ -420,21 +424,18 @@ def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
         assert centre.control.isEnabled()
         dialog.session.undo_stack.undo()
     if task == "scf":
-        dialog.session.undo_stack.undo()  # Back to STANDARD before testing WEYL.
-        bzint, = dialog.editors_for(("TAU", "BZINT"))
-        nkmin, = dialog.editors_for(("TAU", "NKMIN"))
-        nktab = dialog.editors_for(("TAU", "NKTAB"))[-1]
-        original = nkmin.control.value()
-        bzint.control.setCurrentIndex(bzint.control.findData("WEYL"))
-        assert nkmin.control.isEnabled()
-        assert not nktab.control.isEnabled()
-        cluster, = dialog.editors_for(("TAU", "CLUSTER"))
-        cluster.control.setChecked(True)
-        assert not nkmin.control.isEnabled()
-        assert dialog.editors_for(("TAU", "IQCNTR"))[0].control.isEnabled()
-        dialog.session.undo_stack.undo()
-        assert nkmin.control.isEnabled()
-        assert nkmin.control.value() == original
+        dialog.session.undo_stack.undo()  # SCF also exercises STANDARD + WEYL.
+    bzint = dialog.editors_for(("TAU", "BZINT"))[0].control
+    nkmin = dialog.editors_for(("TAU", "NKMIN"))[0].control
+    nktab = dialog.editors_for(("TAU", "NKTAB"))[-1].control
+    original = nkmin.value()
+    bzint.setCurrentIndex(bzint.findData("WEYL"))
+    assert nkmin.isEnabled() and not nktab.isEnabled()
+    dialog.editors_for(("TAU", "CLUSTER"))[0].control.setChecked(True)
+    assert not nkmin.isEnabled() and not bzint.isEnabled()
+    assert centre.control.isEnabled()
+    dialog.session.undo_stack.undo()
+    assert nkmin.isEnabled() and nkmin.value() == original
     dialog.close()
     application.processEvents()
 
