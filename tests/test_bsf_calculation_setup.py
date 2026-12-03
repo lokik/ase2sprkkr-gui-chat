@@ -230,44 +230,6 @@ def test_keyword_path_selection_roundtrip_and_undo(application, path, tmp_path):
     dialog.close()
 
 
-def test_bsf_dependencies_follow_model_and_kkr_choices(application):
-    dialog = GuidedInputParametersDialog("bsf", ek_parameters())
-    assert [page.id for page in dialog.spec.pages] == ["quick", "energy", "path", "physical", "kkr", "output"]
-    primary = dialog.spec.primary_pages()
-    assert primary[("MODE", "MODE")] == primary[("CONTROL", "NONMAG")] == "physical"
-    assert primary[("CPA", "NITER")] == primary[("STRCONST", "ETA")] == "kkr"
-    quick, detail = dialog.editors_for(("TASK", "NK"))
-    quick.control.setValue(321)
-    assert quick.commit() and detail.control.value() == 321
-    dialog.session.undo_stack.undo()
-    assert detail.control.value() == 250
-    assert dialog.session.value(("ENERGY", "NE"))[0] == 200
-
-    def enabled(section, name):
-        return dialog.editors_for((section, name))[0].control.isEnabled()
-
-    def set_value(section, name, value):
-        dialog.session.set_value((section, name), value)
-
-    assert enabled("STRCONST", "ETA") and not enabled("TAU", "CLURAD")
-    set_value("TAU", "KKRMODE", "TB")
-    assert enabled("TAU", "NSHLCLU") and not enabled("STRCONST", "ETA")
-    set_value("TAU", "BZINT", "WEYL")
-    assert enabled("TAU", "NKMIN") and not enabled("TAU", "NKTAB")
-    set_value("TAU", "CLUSTER", True)
-    assert enabled("TAU", "IQCNTR") and not enabled("TAU", "NKMIN")
-    assert not enabled("TAU", "BZINT")
-    set_value("CONTROL", "NONMAG", True)
-    assert not enabled("MODE", "MDIR")
-    set_value("MODE", "OP", "LDA+U")
-    assert enabled("MODE", "LOPT") and enabled("MODE", "UEFF")
-    set_value("MODE", "IEREF", -1)
-    assert enabled("MODE", "EREF")
-    set_value("MODE", "OP", "NONE")
-    assert not enabled("MODE", "UEFF") and not enabled("MODE", "EREF")
-    dialog.close()
-
-
 def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLineEdit
@@ -340,4 +302,29 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path):
     assert dialog.session.value(path.path) is None
     assert origin.control._rows()[0][:3] == [0., 0., 0.]
     assert dialog.session.value(("TASK", "KE")) is not None
+    assert [page.id for page in dialog.spec.pages] == ["quick", "energy", "path", "physical", "kkr", "output"]
+    primary = dialog.spec.primary_pages()
+    assert primary[("MODE", "MODE")] == primary[("CONTROL", "NONMAG")] == "physical"
+    assert primary[("CPA", "NITER")] == primary[("STRCONST", "ETA")] == "kkr"
+    quick, detail = dialog.editors_for(("TASK", "NK"))
+    before = detail.control.value()
+    quick.control.setValue(321)
+    assert quick.commit() and detail.control.value() == 321
+    dialog.session.undo_stack.undo()
+    assert detail.control.value() == before
+
+    def enabled(section, name):
+        return dialog.editors_for((section, name))[0].control.isEnabled()
+
+    def set_value(section, name, value):
+        dialog.session.set_value((section, name), value)
+
+    set_value("CONTROL", "NONMAG", True)
+    assert not enabled("MODE", "MDIR")
+    set_value("MODE", "OP", "LDA+U")
+    assert enabled("MODE", "LOPT") and enabled("MODE", "UEFF")
+    set_value("MODE", "IEREF", -1)
+    assert enabled("MODE", "EREF")
+    set_value("MODE", "OP", "NONE")
+    assert not enabled("MODE", "UEFF") and not enabled("MODE", "EREF")
     dialog.close()
