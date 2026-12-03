@@ -56,7 +56,7 @@ class LoadedResult:
 
 def load_potential_atoms(file_path: str | Path, *, embedding_host=None, check_file_unchanged=True) -> Any:
     """Read a native potential, using the parser's own format dispatch."""
-    path = Path(file_path).resolve()
+    path = Path(normalized_local_path(file_path))
     potential = Potential.from_file(str(path), host=embedding_host,
                                     check_file_unchanged=check_file_unchanged)
     atoms = potential.atoms
