@@ -50,7 +50,7 @@ def test_profile_summary_fields_preserve_the_legacy_description(monkeypatch):
     ):
         profile = replace(profile, executor=executor, host=host)
         assert execution_profiles.profile_summary_fields(None)[0] == ("Execution", expected)
-        assert execution_profiles.profile_description(None).startswith(expected + " · MPI ")
+        assert execution_profiles.profile_description(None).startswith(expected + " · MPI: ")
 
     profile = SPRKKRProfile(executor="ssh", backend="kkrunner", host="example.org")
     assert "supervised" in execution_profiles.profile_description("run")
