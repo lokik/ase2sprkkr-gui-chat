@@ -112,7 +112,7 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     quick_path, primary_path = dialog.editors_for(("TASK", "KPATH"))
     for path in ("6", "7", "10"):
         quick_path.control.path_combo.setCurrentIndex(quick_path.control.path_combo.findData(path))
-        assert not quick_path._error and primary_path.control.path_combo.currentData() == path
+        assert not quick_path.error and primary_path.control.path_combo.currentData() == path
         result = dialog.session.result()
         result.CONTROL.POTFIL.set("Fe.pot")
         filename = tmp_path / "Fe_BSF.inp"
@@ -304,7 +304,7 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
         None, "0", "1", "2", "3", "4", "5", "6", "7", "10",
     }
     combo.setCurrentIndex(combo.findData(None))
-    assert not path._error
+    assert not path.error
     assert dialog.session.value(path.path) is None
     assert origin.control._rows()[0][:3] == [0., 0., 0.]
     assert dialog.session.value(("TASK", "KE")) is not None
