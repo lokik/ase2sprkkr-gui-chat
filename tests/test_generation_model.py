@@ -37,8 +37,16 @@ def test_generation_is_a_regular_value_type_without_integer_compatibility():
 
 
 def test_workspace_generations_are_independent(tmp_path):
-    controller = _controller(tmp_path)
+    workspace = WorkspaceState(atoms=Atoms("Fe"), input_parameters=_Parameters(),
+                               directory=str(tmp_path), active_project_id="original-project")
+    controller = WorkspaceController(workspace)
+    assert workspace.structure.value.atoms.get_chemical_symbols() == ["Fe"]
+    assert workspace.result_store.state(workspace.structure.value.state_id).structure_id == 1
+    assert workspace.context.directory.value == str(tmp_path)
+    assert workspace.context.active_project_id.value == "original-project"
+    assert not hasattr(workspace, "generation")
     structure, inputs, directory, project = _generations(controller)
+    assert _generations(controller) == (Generation(),) * 4
 
     controller.change_directory(str(tmp_path / "other"))
     assert _generations(controller) == (
@@ -97,6 +105,16 @@ def test_workspace_generations_are_independent(tmp_path):
     assert controller.replace_structure(None) is DocumentChange.APPLIED
     assert controller.atoms is controller.structure_id is controller.state_id is controller.potential_path is None
     assert controller.result_store.state(state_id).structure_id == structure_id
+
+    controller.replace_structure(atoms, potential_path="Cu.pot")
+    before = _generations(controller)
+    controller.reset()
+    after = tuple(g.next() for g in before[:3]) + (before[3],)
+    assert _generations(controller) == after
+    assert controller.active_project_id == "project"
+    assert controller.atoms is controller.input_parameters is controller.directory is None
+    controller.reset()
+    assert _generations(controller) == after
 
 
 

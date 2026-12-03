@@ -22,25 +22,11 @@ from ase2sprkkr_gui.gui.workflow.model import (
 )
 
 
-def _single_action_plan(*, group="Group", title="Action", category="neutral"):
-    return WorkflowPlan(
-        "subtitle",
-        (
-            AvailableActionGroup(
-                WorkflowSection.OTHER,
-                group,
-                (
-                    AvailableAction(
-                        StartOver(),
-                        title,
-                        "Description",
-                        category,
-                        ActionIcon.RESET,
-                    ),
-                ),
-            ),
-        ),
-    )
+def _single_action_plan(action=None, *, section=WorkflowSection.OTHER,
+                        group="Group", title="Action", subtitle="subtitle"):
+    if action is None:
+        action = AvailableAction(StartOver(), title, "Description", "neutral", ActionIcon.RESET)
+    return WorkflowPlan(subtitle, (AvailableActionGroup(section, group, (action,)),))
 
 
 def test_renderer_preserves_group_order_presentation_and_shortcuts():
@@ -93,27 +79,13 @@ def test_renderer_continue_routes_recent_menu_commands():
     structure = ContinueRecent("structure", "/tmp/Fe.cif")
     widget = WorkflowActionsWidget()
     def plan(result_group):
-        return WorkflowPlan(
-            "subtitle",
-            (
-                AvailableActionGroup(
-                    WorkflowSection.LOAD, "Load",
-                    (
-                        AvailableAction(
-                            primary, "Continue: SCF.out", "", "load",
-                            ActionIcon.CONTINUE, tooltip="/tmp/SCF.out",
-                            menu=(
-                                ActionMenuGroup(
-                                    "Structures",
-                                    (ActionMenuItem(structure, "Fe.cif", "/tmp/Fe.cif"),),
-                                    empty_text="(No recent files)",
-                                ),
-                                result_group,
-                            ),
-                        ),
-                    ),
-                ),
-            ),
+        return _single_action_plan(
+            AvailableAction(
+                primary, "Continue: SCF.out", "", "load", ActionIcon.CONTINUE,
+                tooltip="/tmp/SCF.out",
+                menu=(ActionMenuGroup("Structures", (ActionMenuItem(structure, "Fe.cif", "/tmp/Fe.cif"),),
+                                      empty_text="(No recent files)"), result_group),
+            ), section=WorkflowSection.LOAD, group="Load",
         )
     widget.set_plan(plan(ActionMenuGroup("Results", (), empty_text="Nothing here")))
     emitted = []
@@ -154,21 +126,11 @@ def test_renderer_continue_routes_recent_menu_commands():
     assert emitted[-1] == LoadAllRecentResults()
 
     command = RepeatRecentInput("/tmp/first.inp")
-    widget.set_plan(WorkflowPlan(
-        "", (
-            AvailableActionGroup(
-                WorkflowSection.CUSTOM, "Custom",
-                (AvailableAction(
-                    command, "Repeat calculation", "From first.inp",
-                    "calculation", ActionIcon.CONTINUE,
-                    menu=(ActionMenuGroup(
-                        "Inputs", (
-                            ActionMenuItem(command, "first.inp", "/tmp/first.inp"),
-                        ),
-                    ),),
-                ),),
-            ),
-        ),
+    widget.set_plan(_single_action_plan(
+        AvailableAction(command, "Repeat calculation", "From first.inp", "calculation",
+                        ActionIcon.CONTINUE,
+                        menu=(ActionMenuGroup("Inputs", (ActionMenuItem(command, "first.inp", "/tmp/first.inp"),)),)),
+        section=WorkflowSection.CUSTOM, group="Custom", subtitle="",
     ))
     app.processEvents()
     button = widget.findChild(QToolButton, "repeatCalculationMenuButton")
