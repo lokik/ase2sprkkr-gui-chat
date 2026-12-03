@@ -67,13 +67,19 @@ def _result_widget(controller: WorkspaceController):
     return widget, presenter
 
 
-def test_user_double_clicking_structure_emits_structure_intent_only():
+def test_structure_intent_resolves_current_deepest_and_ambiguous_historical_state():
     application = _app()
     controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    _record_current_result(controller)
-    widget, _presenter = _result_widget(controller)
-    captured = []
+    structure_id, root = controller.structure_id, controller.state_id
+    deeper_state = controller.result_store.new_child_state(root)
+    deeper = _record_result_for_state(controller, deeper_state)
+    late_root = _record_result_for_state(controller, root)
+    assert late_root.id > deeper.id
+    widget, presenter = _result_widget(controller)
+    captured, requested, unavailable = [], [], []
     widget.newCalculationRequested.connect(captured.append)
+    presenter.newCalculationRequested.connect(requested.append)
+    presenter.newCalculationUnavailable.connect(lambda: unavailable.append(True))
 
     widget.resize(800, 600)
     widget.show()
@@ -97,66 +103,20 @@ def test_user_double_clicking_structure_emits_structure_intent_only():
     )
     application.processEvents()
 
-    assert captured == [controller.structure_id]
-    widget.close()
-
-
-def test_presenter_uses_active_state_for_current_structure():
-    _application = _app()
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    _record_current_result(controller)
-    widget, presenter = _result_widget(controller)
-
-    captured: list[NewCalculationSource] = []
-    presenter.newCalculationRequested.connect(captured.append)
-    widget.newCalculationRequested.emit(controller.structure_id)
-
-    assert captured == [NewCalculationSource()]
-    widget.close()
-
-
-def test_historical_source_uses_lineage_depth_not_result_completion_order():
-    _application = _app()
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    historical_structure_id = controller.structure_id
-    root_state = controller.state_id
-    deeper_state = controller.result_store.new_child_state(root_state)
-    deeper = _record_result_for_state(controller, deeper_state)
-    late_root = _record_result_for_state(controller, root_state)
-    assert late_root.id > deeper.id
+    assert captured == [structure_id]
+    assert requested == [NewCalculationSource()]
 
     controller.replace_structure(Atoms("Cu"))
-    widget, presenter = _result_widget(controller)
+    presenter.refresh()
+    widget.newCalculationRequested.emit(structure_id)
+    assert requested[-1] == NewCalculationSource(result_id=deeper.id)
+    assert not unavailable
 
-    captured: list[NewCalculationSource] = []
-    presenter.newCalculationRequested.connect(captured.append)
-    widget.newCalculationRequested.emit(historical_structure_id)
-
-    assert captured == [NewCalculationSource(result_id=deeper.id)]
-    widget.close()
-
-
-def test_historical_structure_with_multiple_branches_requests_explicit_state():
-    _application = _app()
-    controller = WorkspaceController(WorkspaceState(atoms=Atoms("Fe")))
-    historical_structure_id = controller.structure_id
-    root_state = controller.state_id
-    alternative_state = controller.result_store.new_child_state(
-        root_state,
-        new_branch=True,
-    )
-    _record_result_for_state(controller, root_state)
-    _record_result_for_state(controller, alternative_state)
-    controller.replace_structure(Atoms("Cu"))
-    widget, presenter = _result_widget(controller)
-
-    requested: list[NewCalculationSource] = []
-    unavailable = []
-    presenter.newCalculationRequested.connect(requested.append)
-    presenter.newCalculationUnavailable.connect(lambda: unavailable.append(True))
-    widget.newCalculationRequested.emit(historical_structure_id)
-
-    assert requested == []
+    alternative = controller.result_store.new_child_state(root, new_branch=True)
+    _record_result_for_state(controller, alternative)
+    presenter.refresh()
+    widget.newCalculationRequested.emit(structure_id)
+    assert len(requested) == 2
     assert unavailable == [True]
     widget.close()
 
