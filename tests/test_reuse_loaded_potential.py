@@ -43,7 +43,7 @@ def _fresh_import(tmp_path, monkeypatch):
 def test_import_reuses_only_verified_current_atoms_and_dependencies(tmp_path, monkeypatch):
     controller, record, loaded, potential, reads = _fresh_import(tmp_path, monkeypatch)
     state = controller.result_store.state_for_result(record)
-    assert loaded.parsed_potential_version == state.potential_version
+    assert loaded.parsed_potential_version is state.potential_version
     assert loaded.atoms.get_chemical_formula() == "Fe"
 
     approved = (potential.resolve(), state.potential_version)
@@ -72,4 +72,8 @@ def test_import_reuses_only_verified_current_atoms_and_dependencies(tmp_path, mo
     with pytest.raises(PotentialVersionChanged, match="changed"):
         controller.use_result_state(record.id, reusable_loaded=loaded)
     assert controller.atoms is None
+    # The same stale parsed result cannot be published as a new reusable state.
+    stale = WorkspaceController().adopt_result(loaded)
+    assert stale.loaded.atoms is None and stale.loaded.potential_error is not None
+    assert stale.record.output_state_id is None and stale.record.input_state_id is None
     assert len(reads) == 2

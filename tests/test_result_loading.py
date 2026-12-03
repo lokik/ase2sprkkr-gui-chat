@@ -270,34 +270,6 @@ def test_standalone_scf_import_assigns_current_potential_to_newest_output(
     assert newer.atoms is not None and newer.potential_error is None
 
 
-@pytest.mark.parametrize("changed", [False, True])
-def test_import_checks_preparsed_potential_version(tmp_path, native_output_result, changed):
-    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-    from kkrunner.files import FileVersion
-
-    potential = tmp_path / "Fe.pot"
-    potential.write_text("original")
-    version = FileVersion.capture(potential)
-    output = tmp_path / "Fe.out"
-    output.touch()
-    loaded = LoadedResult(
-        result=native_output_result(output), potential_path=potential,
-        atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True),
-        parsed_potential_version=version,
-    )
-    controller = WorkspaceController()
-    if changed:
-        potential.write_text("later version")
-    adoption = controller.adopt_result(loaded)
-    state = controller.result_store.state_for_result(adoption.record)
-    if changed:
-        assert adoption.loaded.atoms is None and adoption.loaded.potential_error is not None
-        assert state is None
-    else:
-        assert adoption.loaded is loaded
-        assert state.potential_version is version
-
-
 def test_history_publication_uses_recorded_membership_and_rejects_stale_stdout(tmp_path, monkeypatch):
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from ase2sprkkr_gui.gui.application.result_store import ResultStore
@@ -384,4 +356,12 @@ def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_pat
     assert adopt().id == earlier.id
     assert len(controller.result_store.results) == 3
 
-
+    missing = controller.adopt_result(LoadedResult(result, None, None, ValueError("no structure"))).record
+    assert missing.id not in {earlier.id, latest.id, changed_host.id}
+    assert controller.result_store.state_for_result(missing) is None
+    assert controller.result_store.state_for_result(earlier) is old_state
+    output.write_text("different second calculation")
+    result = native_output_result(output)
+    changed_output = adopt()
+    assert changed_output.output_state_id is not None
+    assert controller.result_store.results == (changed_output, missing, changed_host, latest, earlier)
