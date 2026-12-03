@@ -362,7 +362,7 @@ class ProfileSelectionDialog(QDialog):
             )
             if updated == project:
                 return
-            self._projects.save(updated, expected_generation=project.generation)
+            self._projects.save(updated)
         except (ProjectRepositoryError, KeyError, OSError, ValueError) as exc:
             QMessageBox.warning(self, "Edit Project Failed", str(exc))
             self._load_projects(project.id)
@@ -491,9 +491,7 @@ class ProfileSelectionDialog(QDialog):
                 updated = project.modify(directory=directory)
                 if updated != project:
                     try:
-                        self._projects.save(
-                            updated, expected_generation=project.generation
-                        )
+                        self._projects.save(updated)
                     except (ProjectRepositoryError, KeyError, OSError, ValueError) as exc:
                         QMessageBox.warning(
                             self, "Assign Project Directory Failed", str(exc)
