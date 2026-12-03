@@ -9,6 +9,7 @@ from gui_test_support import display_result as _ui_result, result_widget as _wid
 
 import pytest
 from ase import Atoms
+from kkrunner.files import FileVersion
 from ase2sprkkr.outputs.task_result import TaskResult
 from PyQt6.QtWidgets import QApplication, QToolButton
 
@@ -234,11 +235,14 @@ def test_result_offers_reuse_of_historical_structure_or_potential(tmp_path, same
         for path in (p0, p1, p2):
             path.write_text(path.name)
     store = ResultStore()
-    structure_id, root = store.new_structure_state(Atoms("Fe"), potential_path=str(p0))
+    structure_id, root = store.new_structure_state(
+        Atoms("Fe"), potential_path=str(p0),
+        potential_version=FileVersion.capture(p0) if same_structure else None,
+    )
     if same_structure:
         current_structure = structure_id
-        historical_state = store.new_child_state(root, potential_path=str(p1))
-        current_state = store.new_child_state(historical_state, potential_path=str(p2))
+        historical_state = store.new_child_state(root, potential_path=str(p1), potential_version=FileVersion.capture(p1))
+        current_state = store.new_child_state(historical_state, potential_path=str(p2), potential_version=FileVersion.capture(p2))
     else:
         historical_state = root
         current_structure, current_state = store.new_structure_state(Atoms("Cu"), potential_path=str(p2))
