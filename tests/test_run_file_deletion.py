@@ -110,6 +110,13 @@ def test_cleanup_requires_confirmed_current_preview(tmp_path, make_job_source):
     source.reload()
     assert not source.job(first.id).can_delete_files
     _update(store, first, state=RunState.FINISHED)
+    plan = source.referenced_file_deletion(first.id)
+    output.write_text("contents replaced after dialog opened")
+    with pytest.raises(RuntimeError, match="last-modified times"):
+        source.forget(first.id, confirmed=plan.confirmed((str(output),)))
+    assert output.read_text() == "contents replaced after dialog opened"
+    assert store.get(first.id).id == first.id
+    plan = source.referenced_file_deletion(first.id)
 
     store.save(_record("second", tmp_path, FileManifest(input_declarations=(FileEntry(local_path=str(output)),))))
     with pytest.raises(RuntimeError, match="changed since confirmation"):
@@ -146,27 +153,6 @@ def test_imported_and_tracked_results_share_the_same_file_reference(tmp_path, ma
     source.forget(imported.id, confirmed=plan.confirmed((str(output),)))
     assert not output.exists()
     assert source.job(imported.id) is None
-
-
-@pytest.mark.parametrize("directory", [False, True])
-def test_changed_file_or_directory_requires_new_confirmation(tmp_path, make_job_source, directory):
-    path = tmp_path / "output"
-    if directory:
-        path.mkdir()
-        (path / "original.tau").write_text("before")
-    else:
-        path.write_text("before")
-    run = _record("run", tmp_path, FileManifest(outputs=OutputFiles((
-        FileEntry(local_path=str(path), kind="directory" if directory else "file"),
-    ))))
-    source, store = _source(make_job_source, run)
-    plan = source.referenced_file_deletion(run.id)
-    changed = path / "unexpected.tau" if directory else path
-    changed.write_text("contents replaced after dialog opened")
-    with pytest.raises(RuntimeError, match="last-modified times"):
-        source.forget(run.id, confirmed=plan.confirmed((str(path),)))
-    assert changed.read_text() == "contents replaced after dialog opened"
-    assert store.get(run.id).id == run.id
 
 
 def test_shared_file_requires_explicit_override_and_matching_references(tmp_path, make_job_source):
@@ -328,6 +314,13 @@ def test_declared_local_directory_is_deleted_recursively(tmp_path, make_job_sour
     plan = source.referenced_file_deletion(run.id)
     assert _paths(plan, kind="directory", shared=False) == (str(taudir),)
     assert len(_observations(plan, kind="directory", shared=False)[0]["contents"]) == 3
+    unexpected = taudir / "unexpected.tau"
+    unexpected.write_text("contents replaced after dialog opened")
+    with pytest.raises(RuntimeError, match="last-modified times"):
+        source.forget(run.id, confirmed=plan.confirmed((str(taudir),)))
+    assert unexpected.read_text() == "contents replaced after dialog opened"
+    assert store.get(run.id).id == run.id
+    plan = source.referenced_file_deletion(run.id)
     source.forget(
         run.id,
         confirmed=plan.confirmed(_paths(plan, kind="directory", shared=False)),
