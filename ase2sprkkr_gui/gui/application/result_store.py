@@ -7,12 +7,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator
 
-from ase2sprkkr import InputParameters
+from ase2sprkkr import InputParameters, TaskResult
 from kkrunner.files import FileManifest, FileVersion
 from kkrunner.files.paths import normalized_local_path
 from ase2sprkkr_gui.gui.application.result_contract import ResultCapabilities
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr.outputs import TaskResult
 from ase2sprkkr.outputs.file_provenance import result_file_manifest
 from ase2sprkkr_gui.gui.application.structure_snapshot import StructureSnapshot
 from ase2sprkkr_gui.physics.composition import structure_formula
