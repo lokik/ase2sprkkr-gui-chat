@@ -15,6 +15,7 @@ from gui_test_support import JobSource, make_gui
 class _LaunchWindow(QWidget):
     persistentJobChanged = pyqtSignal(str)
     conflictJobChanged = pyqtSignal(object)
+    workerSettled = pyqtSignal()
 
     def __init__(self):
         super().__init__()
