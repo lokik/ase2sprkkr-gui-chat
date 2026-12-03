@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 from ase import Atoms
 from ase.build import bulk
 from ase2sprkkr import SPRKKRAtoms
@@ -12,16 +10,13 @@ from ase2sprkkr_gui.gui.application.workspace import (
 )
 
 
-def _scf_atoms(status=None, *, converged=False):
+def _scf_atoms(status=None):
     atoms = SPRKKRAtoms.promote_ase_atoms(
         Atoms("Fe", cell=(2.8, 2.8, 2.8), pbc=True),
         symmetry=False,
     )
-    atoms.sprkkr_is_scf_converged = lambda: converged
     if status is not None:
-        atoms._potential = SimpleNamespace(
-            SCF_INFO=SimpleNamespace(SCFSTATUS=lambda: status)
-        )
+        atoms.sprkkr_scf["SCFSTATUS"] = status
     return atoms
 
 
@@ -54,13 +49,14 @@ def test_structure_kind_is_derived_from_structure_state_atoms():
         assert StructureState(atoms).structure_kind() == detect_structure_kind(atoms) == expected
 
 
-def test_scf_status_and_convergence_are_derived_separately():
+def test_scf_status_and_convergence_come_from_atoms_without_a_potential():
     for atoms, status, converged in (
         (_scf_atoms("ITR-L-BULK"), "ITR-L-BULK", False),
-        (_scf_atoms(" START ", converged=True), "START", True),
-        (_scf_atoms(converged=True), None, True),
+        (_scf_atoms("CONVERGED"), "CONVERGED", True),
+        (_scf_atoms(), "START", False),
         (Atoms("Fe"), None, False),
     ):
         state = StructureState(atoms)
         assert state.scf_status() == status
         assert state.is_scf_converged() is converged
+        assert state.potential is None
