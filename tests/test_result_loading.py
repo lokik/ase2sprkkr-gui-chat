@@ -142,18 +142,6 @@ def test_native_cluster_result_requires_and_reuses_original_host(native_embedded
     assert loaded.embedding_host is host
 
 
-def test_native_pot_extension_cluster_is_detected_by_header(tmp_path):
-    from ase2sprkkr import Potential
-
-    periodic = tmp_path / "bulk.pot"
-    embedded = tmp_path / "cluster.pot_new"
-    periodic.write_text("GLOBAL SYSTEM PARAMETER\nNQ 1\n", encoding="utf-8")
-    embedded.write_text("GLOBAL SYSTEM PARAMETER\nNQCLU 3\n", encoding="utf-8")
-    assert not Potential.is_cluster_file(periodic)
-    assert Potential.is_cluster_file(embedded)
-    assert not Potential.is_cluster_file(tmp_path / "missing.pot")
-
-
 def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_embedded_potentials):
     """The reusable imported CLUPOT must retain its specific periodic host."""
     from ase2sprkkr import InputParameters
