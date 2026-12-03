@@ -320,6 +320,7 @@ def test_continue_recent_is_semantic_and_validates_kind():
     ("status", "description"),
     (
         ("ITR", "Resume from iterating SCF using the current potential"),
+        ("ITERATING", "Resume from iterating SCF using the current potential"),
         ("ITR-BULK", "Resume from converging bulk using the current potential"),
         (
             "ITR-L-BULK",
