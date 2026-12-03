@@ -325,20 +325,34 @@ def test_import_checks_preparsed_potential_version(tmp_path, native_output_resul
         assert state.potential_version is version
 
 
-def test_import_uses_manifest_stdout_at_publication(tmp_path, monkeypatch):
-    from ase2sprkkr.outputs import ResultLoader, TaskResult
+def test_history_publication_uses_recorded_membership_and_rejects_stale_stdout(tmp_path, monkeypatch):
+    from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
+    from ase2sprkkr_gui.gui.application.result_store import ResultStore
 
     output = tmp_path / "Fe.out"
     output.write_text("original stdout")
     result = TaskResult(None, None, tmp_path, output_file=output, task_name="DOS")
+    store = ResultStore()
+    kwargs = dict(input_state_id=None, input_parameters=None, directory=str(tmp_path))
+    with pytest.raises(ValueError, match="assembled before publication"):
+        store.add_result(LoadedResult(result), **kwargs)
+    assert not store.results
+
     ResultLoader().associate_result(result)
+    captured = result.file_manifest
     monkeypatch.setattr(ResultLoader, "load_file", lambda self, path: result)
     loaded = load_result_file(output)
     output.write_text("replacement")
+    # Workspace adoption checks the captured source; the underlying store
+    # publishes supplied evidence without observing files again.
     controller = WorkspaceController()
     with pytest.raises(result_loading_module.OutputVersionChanged):
         controller.adopt_result(loaded)
     assert not controller.result_store.results
+    record = store.add_result(loaded, **kwargs)
+    assert record.files is captured and record.output_path == output
+    assert record.output_version is captured.outputs.stdout.version
+    assert not record.output_version.is_current(output)
 
 
 def test_reimport_same_stdout_with_overwritten_potential_keeps_new_state(tmp_path, native_output_result):
