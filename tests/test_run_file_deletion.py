@@ -411,35 +411,25 @@ def test_shared_filesystem_has_no_independent_remote_cleanup(tmp_path, make_job_
         source.remote_file_review(record.id)
 
 
-def test_local_cleanup_protects_other_runs_globs(tmp_path, make_job_source):
-    member = tmp_path / "result[1].dat"
-    unrelated = tmp_path / "stdout1.log"
-    member.write_text("shared result")
-    unrelated.write_text("not shared")
-    first = _record("first", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(str(member)), FileEntry(str(unrelated)),), stdout_index=0)))
-    second = _record("second", tmp_path, FileManifest(outputs=OutputFiles((FileEntry(str(tmp_path / "stdout[1].log")), FileEntry(str(tmp_path / "result*.dat"), kind="pattern"),), stdout_index=0)))
-    source, _ = _source(make_job_source, first, second)
-    plan = source.referenced_file_deletion(first.id)
-    assert _paths(plan, kind="file", shared=True) == (str(member),)
-    assert _paths(plan, kind="file", shared=False) == (str(unrelated),)
-    assert any("second" in label for label in plan.referrers(str(member)))
-
-
 def test_confirmed_cleanup_does_not_repeat_preview_or_observe_unselected_files(
     tmp_path, make_job_source, monkeypatch,
 ):
     from ase2sprkkr_gui.gui.application import run_file_deletion
 
-    one, two, three = (tmp_path / name for name in ("one", "two", "three"))
+    one, two, three = (tmp_path / name for name in ("stdout1.log", "two", "result[1].dat"))
     for path in (one, two, three):
         path.write_text("data")
     record = _record("run", tmp_path, FileManifest(outputs=OutputFiles(
         tuple(FileEntry(local_path=str(path)) for path in (one, two, three)),
     )))
-    reader = _record("reader", tmp_path, FileManifest(input_declarations=(FileEntry(three),)))
+    reader = _record("reader", tmp_path, FileManifest(outputs=OutputFiles((
+        FileEntry(tmp_path / "stdout[1].log"), FileEntry(tmp_path / "result*.dat", kind="pattern"),
+    ), stdout_index=0)))
     source, store = _source(make_job_source, record, reader)
     plan = source.referenced_file_deletion(record.id)
     assert _paths(plan, kind="file", shared=True) == (str(three),)
+    assert set(_paths(plan, kind="file", shared=False)) == {str(one), str(two)}
+    assert any("reader" in label for label in plan.referrers(str(three)))
     assert plan.host == "cluster"
     confirmed = next(item for item in _observations(plan, kind="file", shared=False) if item["path"] == str(one))
     original = run_file_deletion.remote_file_cleanup
