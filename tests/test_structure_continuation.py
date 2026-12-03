@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ase import Atoms
 from PyQt6.QtCore import Qt
@@ -36,7 +34,7 @@ def _record_current_result(controller: WorkspaceController):
 
 
 def _app():
-    return QApplication.instance() or QApplication([])
+    return QApplication.instance()
 
 
 def _result_widget(controller: WorkspaceController):

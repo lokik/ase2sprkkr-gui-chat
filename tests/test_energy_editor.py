@@ -8,6 +8,7 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 from ase2sprkkr_gui.gui.input_parameters.energy import convert_energy
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
+from gui_test_support import expert_row
 
 
 def _parameters_for_guided_task(task):
@@ -60,11 +61,9 @@ def test_all_unit_reference_combinations_roundtrip(application, unit, relative, 
     parameters.CONTROL.POTFIL.set('Fe.pot')
     if expert:
         dialog = InputParametersDialog(parameters)
-        tree = dialog.tree_editor.tree
+        _, editor = expert_row(dialog, 'EMIN / EMINEV')
         flags = Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive
-        item, = tree.findItems('EMIN / EMINEV', flags, 0)
-        assert not tree.findItems('EMINEV', flags, 0)
-        editor = tree.itemWidget(item, 2)
+        assert not dialog.tree_editor.tree.findItems('EMINEV', flags, 0)
         assert isinstance(editor, EnergyEditor)
     else:
         dialog = GuidedInputParametersDialog('dos', parameters)
@@ -111,11 +110,8 @@ def test_arpes_absolute_bounds_and_relative_defaults(application, expert):
     parameters.CONTROL.POTFIL.set('Fe.pot')
     if expert:
         dialog = InputParametersDialog(parameters)
-        flags = Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive
         def editor_for(name):
-            tree = dialog.tree_editor.tree
-            item, = tree.findItems(f'{name} / {name}EV', flags, 0)
-            return tree.itemWidget(item, 2)
+            return expert_row(dialog, f'{name} / {name}EV')[1]
         current = dialog.parameters
     else:
         dialog = GuidedInputParametersDialog('arpes', parameters)

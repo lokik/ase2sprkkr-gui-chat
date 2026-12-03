@@ -170,3 +170,10 @@ def make_gui(tmp_path, **kwargs):
     from ase2sprkkr_gui.main import GuiApplication
     return GuiApplication(recent_files_path=tmp_path / "recent.json",
                           settings_path=tmp_path / "settings.json", **kwargs)
+
+
+def expert_row(dialog, name):
+    from PyQt6.QtCore import Qt
+    tree = dialog.tree_editor.tree
+    item, = tree.findItems(name, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0)
+    return item, tree.itemWidget(item, 2)

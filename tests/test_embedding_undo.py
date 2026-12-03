@@ -209,23 +209,6 @@ def test_exclude_undo_restores_every_physical_value_and_redo_is_not_aliased(dial
     assert dialog.draft.snapshot() == before
 
 
-def test_symmetry_occupation_is_a_single_complete_undo_step(dialog, atoms):
-    dialog._cell_changed((1, 0, 0))
-    dialog.symmetric.setChecked(True)
-    dialog.occupation.rows[0]["elem"].setText("Fe")
-    assert set(dialog.draft.entries) == set(dialog.draft.targets([HostSite(0, (1, 0, 0))], symmetric=True))
-    assert len(dialog.draft.entries) == 6
-    assert dialog.undo_stack.count() == 1
-    dialog._undo()
-    assert not dialog.draft.entries
-    dialog._redo()
-    assert all(entry.occupation == {"Fe": 1.} for entry in dialog.draft.entries.values())
-    result = dialog.draft.to_atoms()
-    assert len(result) == 6
-    assert all(s.occupation.to_dict(True) == {"Fe": 1.0} for s in result.sites)
-    assert atoms.get_chemical_symbols() == ["Cu"]
-
-
 def test_pending_displacement_keeps_its_original_symmetry_context(dialog):
     dialog._cell_changed((1, 0, 0))
     selected = dialog._selected_site

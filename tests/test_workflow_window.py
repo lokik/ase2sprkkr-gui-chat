@@ -32,15 +32,11 @@ from ase2sprkkr_gui.gui.workflow.model import (
     UseForNewCalculation,
     VisualizeStructure,
 )
-from ase2sprkkr_gui.main import GuiApplication
+from gui_test_support import make_gui
 
 
 def _workflow(tmp_path, *, workspace=None):
-    gui = GuiApplication(
-        workspace=workspace,
-        recent_files_path=tmp_path / "recent.json",
-        settings_path=tmp_path / "settings.json",
-    )
+    gui = make_gui(tmp_path, workspace=workspace)
     return gui, gui.create_workflow_window()
 
 
@@ -98,7 +94,7 @@ def test_action_columns_classify_embedded_and_restart_workflows():
 
 
 def test_structure_and_calculation_columns_track_workspace_state(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     workspace = WorkspaceState()
     _gui, window = _workflow(tmp_path, workspace=workspace)
     assert _gui.controller.parent() is _gui
@@ -257,7 +253,7 @@ def test_python_bulk_keeps_embedding_action_reachable_in_small_window(tmp_path, 
     from ase2sprkkr_gui.gui.application.shell_history import PythonReplHistory, ShellHistory
     from ase2sprkkr_gui.gui.dialogs.structures import shell
 
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     monkeypatch.setattr(
         QMessageBox, "question", lambda *_args, **_kwargs: QMessageBox.StandardButton.Discard
     )
@@ -421,7 +417,7 @@ def test_create_2d_workflow_publishes_only_accepted_structure(tmp_path, monkeypa
 def test_workflow_has_fixed_header_actions_and_results_utility_footer(
     tmp_path, monkeypatch
 ):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     gui, window = _workflow(tmp_path)
 
     window.showNormal()
@@ -549,7 +545,7 @@ def test_workflow_has_fixed_header_actions_and_results_utility_footer(
 
 
 def test_footer_recent_shortcuts_and_menus_react_to_history(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     gui, window = _workflow(tmp_path)
     paths = {
         "structure": [tmp_path / "older.pot", tmp_path / "newer.pot"],

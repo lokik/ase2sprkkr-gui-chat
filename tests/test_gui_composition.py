@@ -1,17 +1,14 @@
 """Composition-root and shared GUI-session regressions."""
 import json
-import os
 
 import pytest
 
 from ase2sprkkr import TaskResult
 
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ.setdefault('MPLCONFIGDIR', '/tmp/ase2sprkkr_gui-test-matplotlib')
 
 
-from ase2sprkkr_gui.main import GuiApplication
 
+from gui_test_support import make_gui
 
 @pytest.mark.parametrize("session", [False, True])
 def test_workspace_result_window_routes_to_shared_controller(monkeypatch, tmp_path, session):
@@ -23,8 +20,7 @@ def test_workspace_result_window_routes_to_shared_controller(monkeypatch, tmp_pa
 
     history = tmp_path / "recent.json"
     history.write_text(json.dumps({"recent_files": {"structure": ["/tmp/Fe.cif"], "input": [], "output": []}, "last_recent_kind": "structure"}))
-    gui = GuiApplication(recent_files_path=history,
-                         settings_path=tmp_path / "settings.json")
+    gui = make_gui(tmp_path)
     assert gui.recent_files.paths("structure") == ("/tmp/Fe.cif",)
     result = TaskResult(None, None, tmp_path, task_name="DOS")
     record = SimpleNamespace(result=result, persistent_ref=None)

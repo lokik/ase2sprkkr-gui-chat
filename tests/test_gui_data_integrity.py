@@ -16,12 +16,7 @@ from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.specs import bsf, scf
 from ase2sprkkr_gui.gui.input_parameters.validation import validate_setup
-
-
-def tree_editor(dialog, name):
-    tree = dialog.tree_editor.tree
-    item, = tree.findItems(name, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive, 0)
-    return item, tree.itemWidget(item, 2)
+from gui_test_support import expert_row as tree_editor
 
 
 def backend_task(task):

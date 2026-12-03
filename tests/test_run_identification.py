@@ -1,22 +1,19 @@
 """Regression tests for editing output identifiers at launch."""
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from ase import Atoms
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-from PyQt6.QtWidgets import QApplication
 
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.dialogs.profiles import ProfileSelectionDialog
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 from ase2sprkkr_gui.gui.input_parameters.dataset import dataset_value
+from gui_test_support import workspace_controller
 
 
 def _Parameters(dataset="original", adsi="SCF"):
@@ -93,9 +90,7 @@ def test_run_dialog_validates_native_identifiers(application, monkeypatch, tmp_p
 @pytest.mark.parametrize("retry_accepted", [False, True])
 def test_accepted_run_identification_overrides_only_launch_snapshot(application, monkeypatch, tmp_path, retry_accepted, captured_run_windows):
     parameters = _Parameters()
-    controller = WorkspaceController(WorkspaceState(
-        atoms=Atoms("Fe"), input_parameters=parameters, directory=str(tmp_path),
-    ))
+    controller = workspace_controller(tmp_path, parameters=parameters)
     original = controller.create_calculation_request()
     launched, selected = captured_run_windows, []
 
@@ -150,13 +145,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
     from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
     from ase2sprkkr_gui.gui.application.workspace_controller import ResultAdoption
 
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=_Parameters(dataset="dos"),
-            directory=str(tmp_path),
-        )
-    )
+    controller = workspace_controller(tmp_path, parameters=_Parameters(dataset="dos"))
     assert controller.has_unsaved_input_parameters
 
     launches = captured_run_windows
@@ -215,11 +204,7 @@ def test_submitted_run_saves_only_the_input_revision_written_at_launch(
 def test_save_files_only_marks_inputs_saved_only_after_success(
     application, monkeypatch, tmp_path, preparation_succeeds,
 ):
-    controller = WorkspaceController(WorkspaceState(
-        atoms=Atoms("Fe"),
-        input_parameters=_Parameters(dataset="dos"),
-        directory=str(tmp_path),
-    ))
+    controller = workspace_controller(tmp_path, parameters=_Parameters(dataset="dos"))
     monkeypatch.setattr(
         calculation_flow, "_select_profile",
         lambda *_args, **kwargs: (

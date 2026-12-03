@@ -1,6 +1,4 @@
 from __future__ import annotations
-import os
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import pytest
 from ase import Atoms
 from ase2sprkkr import InputParameters
@@ -15,7 +13,6 @@ from ase2sprkkr_gui.gui.application.persistent_jobs import PersistentJobSource
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
-from ase2sprkkr_gui.main import GuiApplication
 
 def _finished_dos_run(tmp_path):
     parameters = InputParameters.create('DOS')
@@ -43,14 +40,15 @@ def _finished_dos_run(tmp_path):
                                      file_state=RunFileState.POSTPROCESSED, return_code=0))
     return (PersistentJobSource(manager, projects=projects,
                                 session_manager=RunManager(MemoryRunStore())), run)
+from gui_test_support import make_gui
 
 @pytest.mark.parametrize("with_expert_document", [False, True])
 def test_persisted_result_enters_application_history_and_recompute(tmp_path, monkeypatch, with_expert_document):
     """Exercise the production persistence -> workspace -> recompute boundaries."""
-    application = QApplication.instance() or QApplication([])
+    application = QApplication.instance()
     source, run = _finished_dos_run(tmp_path)
     expert = InputParameters.create('SCF') if with_expert_document else None
-    gui = GuiApplication(workspace=WorkspaceState(atoms=Atoms('Fe', cell=(3, 3, 3), pbc=True), input_parameters=expert, directory=str(tmp_path)), recent_files_path=tmp_path / 'recent.json', settings_path=tmp_path / 'settings.json', persistent_jobs=source)
+    gui = make_gui(tmp_path, workspace=WorkspaceState(atoms=Atoms('Fe', cell=(3, 3, 3), pbc=True), input_parameters=expert, directory=str(tmp_path)), persistent_jobs=source)
     loaded = gui.persistent_jobs_controller.load_result(run.id)
     assert loaded.task_name.lower() == 'dos'
     assert loaded.input_parameters.task_name.lower() == 'dos'

@@ -14,18 +14,15 @@ from PyQt6.QtWidgets import QMessageBox, QWidget
 
 from ase2sprkkr_gui.gui.application import sprkkr_execution
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
-from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.flows import calculation
 
+from gui_test_support import workspace_controller
 
 @pytest.mark.parametrize("use_mpi", [False, True])
 def test_missing_executable_shows_error_then_reopens_same_run_setup(monkeypatch, tmp_path, use_mpi):
     parameters = InputParameters.create("SCF")
-    controller = WorkspaceController(WorkspaceState(
-        atoms=bulk("Fe", "bcc", a=2.87, cubic=True),
-        input_parameters=parameters, directory=str(tmp_path),
-    ))
+    controller = workspace_controller(tmp_path, parameters=parameters, atoms=bulk("Fe", "bcc", a=2.87, cubic=True))
     missing = tmp_path / ("embscfMPI" if use_mpi else "embscf")
     selected, errors, launched = [], [], []
     parent = QWidget()

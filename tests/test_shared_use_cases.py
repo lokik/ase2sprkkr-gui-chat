@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import pytest
 from ase import Atoms
@@ -23,6 +22,7 @@ class _Parameters:
     def copy(self, *, copy_values: bool):
         assert copy_values
         return _Parameters(f"{self.name}-copy")
+from gui_test_support import workspace_controller
 
 
 def test_workspace_calculation_input_completeness_requires_all_inputs():
@@ -48,13 +48,7 @@ def test_run_calculation_does_not_hide_parameter_copy_value_error(tmp_path):
             assert copy_values
             raise ValueError("broken parameter copy")
 
-    controller = WorkspaceController(
-        WorkspaceState(
-            atoms=Atoms("Fe"),
-            input_parameters=BrokenParameters(),
-            directory=str(tmp_path),
-        )
-    )
+    controller = workspace_controller(tmp_path, parameters=BrokenParameters())
 
     with pytest.raises(ValueError, match="broken parameter copy"):
         calculation_flow.run_calculation(
