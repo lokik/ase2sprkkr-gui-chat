@@ -6,11 +6,12 @@ from ase2sprkkr_gui.gui.application.result_cache import ResultLRU, ResultReadErr
 
 def test_result_cache_shares_lru_and_revision_rules_for_values_and_errors():
     cache = ResultLRU(max_entries=2)
-    error, second, third = ResultReadError("broken output"), object(), object()
-    cache.store("first", ("v1",), error)
-    cache.store("second", ("v1",), second)
-    cache.invalidate("first", unless_version=("v1",))
-    assert cache.lookup("first", ("v1",)) == (True, error)
+    first, error, third = object(), ResultReadError("broken output"), object()
+    cache.store("first", ("v1",), first)
+    cache.store("second", ("v1",), error)
+    cache.invalidate("second", unless_version=("v1",))
+    assert cache.lookup("second", ("v1",)) == (True, error)
+    assert cache.lookup("first", ("v1",)) == (True, first)
     cache.store("third", ("v1",), third)
     assert cache.lookup("second", ("v1",)) == (False, None)
     assert cache.lookup("first", ("v2",)) == (False, None)

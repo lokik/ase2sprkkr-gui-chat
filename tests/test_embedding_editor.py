@@ -304,8 +304,8 @@ def test_open_native_cluster_preserves_explicit_or_companion_host(monkeypatch, t
     assert not Potential.is_cluster_file(host_path)
     assert Potential.is_cluster_file(cluster_path)
     assert not Potential.is_cluster_file(tmp_path / "missing.pot")
-    pot_alias = cluster_path.with_suffix(".clu")
-    if pot_alias != cluster_path:
+    for suffix in (".clu", ".pot_new"):
+        pot_alias = cluster_path.with_suffix(suffix)
         pot_alias.write_bytes(cluster_path.read_bytes())
         assert Potential.is_cluster_file(pot_alias)
     if not explicit:
