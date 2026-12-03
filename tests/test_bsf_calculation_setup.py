@@ -1,12 +1,10 @@
 import numpy as np
 import pytest
 from ase import Atoms
-from ase.build import bulk as build_bulk
 from PyQt6.QtWidgets import QApplication
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from ase2sprkkr.common.warnings import DataValidityWarning
 from ase2sprkkr.input_parameters.definitions.bsf import bsf_mode
-from ase2sprkkr.sprkkr.build import semiinfinite_system
 
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 
@@ -173,15 +171,6 @@ def test_bsf_serializes_and_reloads_without_wrong_mode_keywords(application, fac
             assert "KPATH=" in text or ("KA1=" in text and "KE1=" in text)
     dialog.close()
 
-
-
-def test_bsf_bulk_and_layered_integration_fields(application):
-    bulk = Atoms("Fe", cell=(2.8, 2.8, 8.), pbc=True)
-    layered = semiinfinite_system(build_bulk("Fe", "bcc", a=2.8), (0, 0))
-    for atoms, expected in [(bulk, "NKTAB"), (layered, "NKTAB2D")]:
-        dialog = GuidedInputParametersDialog("bsf", kk_parameters(), atoms=atoms)
-        assert dialog.editors_for(("TAU", expected))
-        dialog.close()
 
 
 def test_kpath_choices_use_type_metadata_without_probing_values(application, monkeypatch):

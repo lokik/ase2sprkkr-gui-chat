@@ -6,8 +6,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from ase import Atoms
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
-from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
-from gui_test_support import task_result, make_gui
+from gui_test_support import task_result, make_gui, result_widget
 
 
 def _loaded(name):
@@ -15,12 +14,8 @@ def _loaded(name):
 
 
 def test_result_import_rebuilds_tree_once_and_selection_does_not_rebuild(tmp_path, monkeypatch):
-    _application = QApplication.instance()
     gui = make_gui(tmp_path)
-    widget = ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=True,
-    )
+    widget = result_widget()
     window = QWidget()
     window.result_actions_widget = widget
     rebuilds = []

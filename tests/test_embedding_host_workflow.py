@@ -17,7 +17,9 @@ from ase2sprkkr_gui.gui.flows import calculation, files, structures
     "python_bulk", "native_host", "geometry_cluster", "layered_geometry",
 ])
 def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, source_kind):
-    source = bulk("Fe", "bcc", a=2.87, cubic=True)
+    from ase import Atoms
+    source = (Atoms("Cu", cell=[2., 2., 2.], positions=[[0, 0, 0]], pbc=True)
+              if source_kind == "python_bulk" else bulk("Fe", "bcc", a=2.87, cubic=True))
     original_host = None
     if source_kind == "native_host":
         original_host = SPRKKRAtoms.promote_ase_atoms(source).potential
@@ -39,11 +41,38 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
                         pbc=[True, True, name != "central"], atoms=source)
     controller = WorkspaceController(WorkspaceState(atoms=source))
     hosts = []
+    if source_kind == "python_bulk":
+        revision = controller.structure_generation
+        def fail_host(_atoms):
+            raise ValueError("Cannot create host")
+
+        warnings = []
+        with monkeypatch.context() as patch:
+            patch.setattr(Potential, "from_atoms", fail_host)
+            patch.setattr(embedding_dialog, "select_build_embedding_structure",
+                          lambda *a: pytest.fail("The editor cannot open before its native host exists"))
+            patch.setattr(structures.QMessageBox, "warning",
+                          lambda _parent, _title, message: warnings.append(message))
+            assert structures.build_embedding_structure(controller, None) is None
+        assert warnings == ["Cannot create host"]
+        assert controller.atoms is source and controller.structure_generation == revision
+        with monkeypatch.context() as patch:
+            patch.setattr(embedding_dialog, "select_build_embedding_structure", lambda *a: None)
+            assert structures.build_embedding_structure(controller, None) is None
+        assert controller.atoms is source and controller.structure_generation == revision
 
     def accept_cluster(candidate, _parent):
         host, existing = embedding_source(candidate)
         assert isinstance(host, Potential)
         hosts.append(host)
+        if source_kind == "python_bulk":
+            dialog = embedding_dialog.BuildEmbeddingDialog(candidate)
+            dialog.occupation.set_occupation({"Fe": 1.0})
+            dialog._assign_occupation()
+            assert len(dialog.draft.entries) == 1
+            dialog._accept()
+            assert dialog.result_atoms.sites[0].occupation.to_dict(True) == {"Fe": 1.0}
+            return dialog.result_atoms
         draft = EmbeddingDraft(host, existing)
         draft.include([draft.center])
         return draft.to_atoms()
@@ -57,6 +86,17 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     assert result is controller.atoms
     assert controller.can_run_embedding()
     assert result.embedding_host is hosts[0]
+    if source_kind == "python_bulk":
+        import numpy as np
+        assert controller.structure_kind() == "0d" and not controller.can_calculate()
+        assert result.embedding_host.atoms is not source
+        np.testing.assert_allclose(result.embedding_host.atoms.positions, source.positions)
+        assert source.get_chemical_symbols() == ["Cu"]
+        revision = controller.structure_generation
+        with monkeypatch.context() as patch:
+            patch.setattr(embedding_dialog, "select_build_embedding_structure", lambda atoms, _parent: atoms)
+            assert structures.build_embedding_structure(controller, None) is None
+        assert controller.atoms is result and controller.structure_generation == revision
     if source_kind == "layered_geometry":
         assert set(hosts[0].atoms.regions) == {"left", "central", "right"}
         for name, region in source.regions.items():
@@ -84,6 +124,7 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     assert controller.input_parameters is None
     messages.clear()
     controller.replace_input_parameters(parameters)
+    assert controller.can_calculate()
     monkeypatch.setattr(calculation, "select_guided_input_parameters",
                         lambda *_args, **_kwargs: parameters)
     launched = []
@@ -210,27 +251,6 @@ def test_embedded_iteration_allows_post_scf_without_changing_native_status(
         assert workspace.atoms.potential.SCF_INFO.SCFSTATUS() == cluster_status
         assert host.SCF_INFO.SCFSTATUS() == host_status
 
-
-def test_failed_host_creation_never_opens_embedding_editor(monkeypatch):
-    source = bulk("Fe", "bcc", a=2.87, cubic=True)
-    controller = WorkspaceController(WorkspaceState(atoms=source))
-    generation = controller.structure_generation
-
-    def fail_host(_atoms):
-        raise ValueError("Cannot create host")
-
-    def unexpected_editor(*_args):
-        pytest.fail("The editor cannot open before its native host exists")
-
-    messages = []
-    monkeypatch.setattr(Potential, "from_atoms", fail_host)
-    monkeypatch.setattr(embedding_dialog, "select_build_embedding_structure", unexpected_editor)
-    monkeypatch.setattr(structures.QMessageBox, "warning",
-                        lambda _parent, _title, message: messages.append(message))
-    assert structures.build_embedding_structure(controller, None) is None
-    assert messages == ["Cannot create host"]
-    assert controller.atoms is source
-    assert controller.structure_generation == generation
 
 def test_host_scf_result_updates_a_cluster_edited_while_host_was_running(monkeypatch, tmp_path):
     from types import SimpleNamespace

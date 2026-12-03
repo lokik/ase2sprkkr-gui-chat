@@ -1,9 +1,7 @@
 """Command-line startup reuses the existing workspace file workflows."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -29,7 +27,6 @@ from ase2sprkkr_gui.main import GuiApplication
 def test_startup_target_uses_existing_file_flows(
     tmp_path, monkeypatch, filename, explicit_kind, expected
 ):
-    application = QApplication.instance() or QApplication([])
     path = tmp_path / filename
     if filename == "outputs":
         path.mkdir()
@@ -79,7 +76,6 @@ def test_startup_target_uses_existing_file_flows(
 def test_open_last_selects_latest_existing_structure_not_latest_output(
     tmp_path, monkeypatch
 ):
-    application = QApplication.instance() or QApplication([])
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     parent = QWidget()
     monkeypatch.setattr(gui, "create_workflow_window", lambda: parent)

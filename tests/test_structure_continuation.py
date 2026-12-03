@@ -9,7 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from gui_test_support import display_result as _result
+from gui_test_support import display_result as _result, result_widget, add_result
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.result_action_policy import NewCalculationSource
@@ -17,16 +17,10 @@ from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import DocumentChange, WorkspaceController
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 from ase2sprkkr_gui.gui.presenters.result_actions import ResultActionsPresenter
-from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
 
 
 def _record_result_for_state(controller: WorkspaceController, state_id: int):
-    return controller.result_store.add_result(
-        LoadedResult(_result()),
-        input_state_id=state_id,
-        input_parameters=None,
-        directory=None,
-    )
+    return add_result(controller.result_store, LoadedResult(_result()), state_id)
 
 
 def _record_current_result(controller: WorkspaceController):
@@ -38,10 +32,7 @@ def _app():
 
 
 def _result_widget(controller: WorkspaceController):
-    widget = ResultActionsWidget(
-        lambda _value, _action: None,
-        show_values_without_actions=True,
-    )
+    widget = result_widget()
     presenter = ResultActionsPresenter(controller, widget, parent=widget)
     return widget, presenter
 

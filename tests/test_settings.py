@@ -191,7 +191,16 @@ def test_logarithmic_atom_size_range_and_preview_uses_real_marker_areas(tmp_path
     settings = ApplicationSettings(tmp_path / "settings.json")
     dialog = SettingsDialog(settings, profile_store=_FakeProfileStore())
     try:
+        from PyQt6.QtWidgets import QApplication
+        dialog.show()
+        QApplication.processEvents()
         page = dialog.general_page
+        example = page.atom_size_example
+        assert page.atom_example_caption.text() == "Example (C / Au) · distance 2.5 Å"
+        assert example.distance_angstrom == 2.5
+        positions = example.markers.get_offsets().copy()
+        assert positions[1, 0] - positions[0, 0] == example.distance_angstrom
+        assert np.ptp(example.axes.get_xlim()) == 3 * example.distance_angstrom
         assert (page.atom_size_slider.minimum(), page.atom_size_slider.maximum()) == (-100, 100)
         assert [atom_size_from_slider(position) for position in (-100, 0, 100)] == [5, 100, 2000]
         assert slider_from_atom_size(100) == 0
@@ -201,6 +210,8 @@ def test_logarithmic_atom_size_range_and_preview_uses_real_marker_areas(tmp_path
         for position, expected in ((-100, 5), (0, 100), (100, 2000)):
             page.atom_size_slider.setValue(position)
             assert page.atom_size_percent.value() == expected
+        page.atom_size_percent.setValue(500)
+        assert (example.markers.get_offsets() == positions).all()
         page.atom_size_percent.setValue(250)
         assert page.atom_size_percent.value() == 250  # Exact entry survives rounding.
         assert page.atom_size_slider.value() == slider_from_atom_size(250)
@@ -219,32 +230,6 @@ def test_logarithmic_atom_size_range_and_preview_uses_real_marker_areas(tmp_path
         reloaded = ApplicationSettings(settings.path)
         reloaded.load()
         assert reloaded.atom_size_percent == 250
-    finally:
-        dialog.close()
-
-
-def test_atom_size_example_preserves_physical_distance(tmp_path):
-    from PyQt6.QtWidgets import QApplication
-    from ase2sprkkr_gui.gui.dialogs.settings import SettingsDialog
-
-    dialog = SettingsDialog(
-        ApplicationSettings(tmp_path / "settings.json"),
-        profile_store=_FakeProfileStore(),
-    )
-    try:
-        dialog.show()
-        QApplication.processEvents()
-        page = dialog.general_page
-        example = page.atom_size_example
-        assert page.atom_example_caption.text() == "Example (C / Au) · distance 2.5 Å"
-        assert example.distance_angstrom == 2.5
-        positions = example.markers.get_offsets().copy()
-        assert positions[1, 0] - positions[0, 0] == example.distance_angstrom
-        xlim = example.axes.get_xlim()
-        assert xlim[1] - xlim[0] == 3 * example.distance_angstrom
-        # Changing the marker radius must not move the atoms.
-        page.atom_size_percent.setValue(500)
-        assert (example.markers.get_offsets() == positions).all()
     finally:
         dialog.close()
 

@@ -4,19 +4,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtWidgets import QApplication
 from ase import Atoms
 from ase2sprkkr import SPRKKRAtoms
 from kkrunner.files import FileVersion
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult, PotentialVersionChanged
 from ase2sprkkr_gui.gui.presenters.result_actions import ResultActionsPresenter
-from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 
 
-from gui_test_support import ImmutableParameters as _Parameters
+from gui_test_support import ImmutableParameters as _Parameters, result_widget
 
 
 def _atoms_with_potential(marker: str, *, x: float = 0.0):
@@ -43,7 +41,6 @@ def _loaded_scf(atoms, potential_path: str | Path | None = None):
 
 
 def test_restore_uses_presented_version_even_if_file_is_overwritten(tmp_path):
-    app = QApplication.instance() or QApplication([])
     historical_path = tmp_path / "historical.pot"
     current_path = tmp_path / "current.pot"
     historical_path.write_text("historical file", encoding="utf-8")
@@ -70,7 +67,7 @@ def test_restore_uses_presented_version_even_if_file_is_overwritten(tmp_path):
     )
     assert current.workspace_updated
 
-    widget = ResultActionsWidget(lambda *_: None, show_values_without_actions=True)
+    widget = result_widget()
     presenter = ResultActionsPresenter(controller, widget)
     presenter.select_result(historical.record.id)
     intents = []

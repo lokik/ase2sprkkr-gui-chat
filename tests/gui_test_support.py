@@ -210,3 +210,44 @@ def enter_shell(dialog, source):
     QTest.keyClick(dialog.console.edit, Qt.Key.Key_Return)
     for _ in range(10):
         QApplication.instance().processEvents()
+
+
+def deferred_thread(schedule):
+    """Run a worker through an explicitly controlled test scheduler."""
+    class Thread:
+        def __init__(self, *, target, **_kwargs):
+            self.target = target
+
+        def start(self):
+            schedule(self.target)
+
+    return Thread
+
+
+def shutdown_monitors(monitors, parent):
+    from types import SimpleNamespace
+    from ase2sprkkr_gui.main import GuiApplication
+
+    gui = SimpleNamespace(
+        persistent_jobs_controller=SimpleNamespace(monitor_windows=lambda: tuple(monitors)),
+        _workflow_window=parent,
+    )
+    return GuiApplication._stop_run_monitors_for_exit(gui)
+
+
+def result_widget(*, show_values_without_actions=True, **kwargs):
+    from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
+    return ResultActionsWidget(lambda *_: None, show_values_without_actions=show_values_without_actions, **kwargs)
+
+
+def set_result_store(widget, store, *, structure_id=None, state_id=None, selected_result_id=None):
+    from ase2sprkkr_gui.gui.application.result_presentation import present_result_tree
+    widget.set_model(present_result_tree(
+        store, current_structure_id=structure_id, current_state_id=state_id,
+        selected_result_id=selected_result_id,
+    ))
+
+
+def add_result(store, loaded, state_id=None, *, input_parameters=None, directory=None, **kwargs):
+    return store.add_result(loaded, input_state_id=state_id,
+                            input_parameters=input_parameters, directory=directory, **kwargs)
