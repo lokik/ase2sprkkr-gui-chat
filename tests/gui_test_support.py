@@ -262,3 +262,8 @@ def assert_parameter_tooltips(dialog, path, help_text):
         for widget in (view.editor, view.label):
             assert f"SPR-KKR parameter: {'.'.join(path)}" in widget.toolTip()
             assert help_text in widget.toolTip()
+
+
+def cubic_copper_host():
+    from ase import Atoms
+    return Atoms("Cu", cell=[2., 2., 2.], positions=[[0, 0, 0]], pbc=True)

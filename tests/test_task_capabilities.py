@@ -37,13 +37,37 @@ def test_guided_registry_integrates_with_backend_definitions():
     assert definitions
     assert len({definition.backend_task for definition in definitions}) == len(definitions)
 
+    from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldRole
+
     for definition in definitions:
-        for backend_task in definition.backend_tasks:
-            parameters = InputParameters.create(backend_task)
-            assert parameters.task_name.lower() == backend_task
-            for is_2d in ((False, True) if backend_task == definition.backend_task else (False,)):
-                for path in definition.build_spec(is_2d=is_2d).all_paths():
-                    resolve_option(parameters, path)
+        parameters = [InputParameters.create(task) for task in definition.backend_tasks]
+        assert [p.task_name.lower() for p in parameters] == list(definition.backend_tasks)
+        for is_2d in (False, True):
+            spec = definition.build_spec(is_2d=is_2d)
+            paths = set(spec.all_paths())
+            primary = spec.primary_pages()
+            mirrors = [field.path for page in spec.pages for group in page.groups
+                       for field in group.fields if field.role is FieldRole.MIRROR]
+            assert mirrors and all(path in primary for path in mirrors)
+            for p in parameters[:1] if is_2d else parameters:
+                for path in paths:
+                    resolve_option(p, path)
+            if definition is guided_task_definition("scf") and not is_2d:
+                assert len(paths) >= 60
+                assert {
+                    ("CONTROL", "KRWS"),
+                    ("SCF", "MIXOP"),
+                    ("SCF", "QION"),
+                    ("SCF", "MSPIN"),
+                    ("CPA", "NITER"),
+                    ("TAU", "NKMIN"),
+                    ("TAU", "NSHLCLU"),
+                    ("ENERGY", "EMIN"),
+                    ("MODE", "MDIR"),
+                    ("MODE", "UEFF"),
+                    ("STRCONST", "RMAX"),
+                    ("CONTROL", "FSOHFF"),
+                } <= paths
 
 
 def test_bsf_guided_family_uses_concrete_backend_tasks():

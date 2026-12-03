@@ -22,9 +22,9 @@ from ase2sprkkr_gui.gui.dialogs.structures.embedding import BuildEmbeddingDialog
 from ase2sprkkr_gui.gui.dialogs.structures.embedding_history import EmbeddingUndoStack
 
 
-@pytest.fixture
-def atoms():
-    return Atoms("Cu", positions=[[0, 0, 0]], cell=[2., 2., 2.], pbc=True)
+from gui_test_support import cubic_copper_host
+
+atoms = pytest.fixture(cubic_copper_host, name="atoms")
 
 
 @pytest.fixture
@@ -78,26 +78,19 @@ def test_draft_snapshots_restore_independent_arrays_and_original_cluster(atoms):
     np.testing.assert_array_equal(draft.entries[draft.center].magnetisation, [15, 30])
 
 
-def test_failed_history_transaction_rolls_back_and_does_not_enter_history(atoms):
+def test_history_rolls_back_failed_edits_and_removes_net_noop(atoms):
     draft = EmbeddingDraft(atoms)
     stack = EmbeddingUndoStack(draft)
     before = draft.snapshot()
-
     def fail():
         draft.set_occupation([draft.center], {"Fe": 1.})
         draft.set_center(HostSite(0, (2, 0, 0)))
         raise ValueError("Invalid edit")
-
     with pytest.raises(ValueError, match="Invalid edit"):
         stack.apply(fail, "Failed edit")
-    assert draft.snapshot() == before
-    assert stack.count() == 0
+    assert draft.snapshot() == before and stack.count() == 0
 
-
-def test_returning_to_initial_value_removes_the_merged_history_command(atoms):
-    draft = EmbeddingDraft(atoms)
     draft.include([draft.center])
-    stack = EmbeddingUndoStack(draft)
     key = stack.edit_key("displacement")
     for value in (.1, .2, 0.):
         stack.apply(lambda value=value: draft.set_displacement([draft.center], [value, 0., 0.]),

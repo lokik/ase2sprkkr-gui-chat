@@ -11,10 +11,8 @@ from ase2sprkkr.sprkkr.build import semiinfinite_system
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 from ase2sprkkr_gui.gui.input_parameters.single_site_contour import SingleSiteContourPlugin
-from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldRole
 from ase2sprkkr_gui.gui.input_parameters.tasks import (
     guided_task_definition,
-    guided_task_definitions,
 )
 
 from gui_test_support import contour_session as _contour_session
@@ -70,22 +68,6 @@ def test_session_undo_redo_and_content_based_modified_state():
 
 
 
-def test_every_mirror_has_one_primary_location():
-    for definition in guided_task_definitions():
-        for is_2d in (False, True):
-            spec = definition.build_spec(is_2d=is_2d)
-            primary = spec.primary_pages()
-            mirrors = [
-                field.path
-                for page in spec.pages
-                for group in page.groups
-                for field in group.fields
-                if field.role is FieldRole.MIRROR
-            ]
-            assert mirrors
-            assert all(path in primary for path in mirrors)
-
-
 @pytest.mark.parametrize("task", ["scf", "bsf"])
 @pytest.mark.parametrize("layered", [False, True])
 def test_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(task, layered):
@@ -97,27 +79,6 @@ def test_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(t
         assert bool(dialog.editors_for(("TAU", name))) is layered
     dialog.close()
     QApplication.instance().processEvents()
-
-
-def test_scf_spec_covers_xband_and_common_input_groups():
-    spec = guided_task_definition("scf").build_spec()
-    paths = set(spec.all_paths())
-
-    assert len(paths) >= 60
-    assert {
-        ("CONTROL", "KRWS"),
-        ("SCF", "MIXOP"),
-        ("SCF", "QION"),
-        ("SCF", "MSPIN"),
-        ("CPA", "NITER"),
-        ("TAU", "NKMIN"),
-        ("TAU", "NSHLCLU"),
-        ("ENERGY", "EMIN"),
-        ("MODE", "MDIR"),
-        ("MODE", "UEFF"),
-        ("STRCONST", "RMAX"),
-        ("CONTROL", "FSOHFF"),
-    } <= paths
 
 
 def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(monkeypatch):
@@ -167,27 +128,6 @@ def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(m
     assert dialog.calculate_button.isEnabled()
     dialog._accept()
     assert len(messages) == 1 and dialog.result() == 1
-    dialog.close()
-    application.processEvents()
-
-
-def test_kkr_controls_follow_integration_mode_without_losing_values():
-    application = QApplication.instance()
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    bzint, = dialog.editors_for(("TAU", "BZINT"))
-    nkmin, = dialog.editors_for(("TAU", "NKMIN"))
-    nktab = dialog.editors_for(("TAU", "NKTAB"))[-1]
-    original = nkmin.control.value()
-    bzint.control.setCurrentIndex(bzint.control.findData("WEYL"))
-    assert nkmin.control.isEnabled()
-    assert not nktab.control.isEnabled()
-    cluster, = dialog.editors_for(("TAU", "CLUSTER"))
-    cluster.control.setChecked(True)
-    assert not nkmin.control.isEnabled()
-    assert dialog.editors_for(("TAU", "IQCNTR"))[0].control.isEnabled()
-    dialog.session.undo_stack.undo()
-    assert nkmin.control.isEnabled()
-    assert nkmin.control.value() == original
     dialog.close()
     application.processEvents()
 
@@ -507,5 +447,21 @@ def test_cluster_disabled_explanation_tracks_partial_and_full_activation(task):
         assert "Cluster settings are active" in note.text()
         assert centre.control.isEnabled()
         dialog.session.undo_stack.undo()
+    if task == "scf":
+        dialog.session.undo_stack.undo()  # Back to STANDARD before testing WEYL.
+        bzint, = dialog.editors_for(("TAU", "BZINT"))
+        nkmin, = dialog.editors_for(("TAU", "NKMIN"))
+        nktab = dialog.editors_for(("TAU", "NKTAB"))[-1]
+        original = nkmin.control.value()
+        bzint.control.setCurrentIndex(bzint.control.findData("WEYL"))
+        assert nkmin.control.isEnabled()
+        assert not nktab.control.isEnabled()
+        cluster, = dialog.editors_for(("TAU", "CLUSTER"))
+        cluster.control.setChecked(True)
+        assert not nkmin.control.isEnabled()
+        assert dialog.editors_for(("TAU", "IQCNTR"))[0].control.isEnabled()
+        dialog.session.undo_stack.undo()
+        assert nkmin.control.isEnabled()
+        assert nkmin.control.value() == original
     dialog.close()
     application.processEvents()
