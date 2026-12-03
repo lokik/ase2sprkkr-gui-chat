@@ -77,17 +77,6 @@ def test_result_loading_resolves_relative_artifacts_from_result_directory(
         controller.replace_structure(None)
         controller.use_result_state(record.id, reusable_loaded=replace(loaded, parsed_potential_version=None))
         assert potential_reads == [str(converged), converged.resolve()]
-        host = tmp_path / "host.pot"
-        host.write_text("original host", encoding="utf-8")
-        host_version = FileVersion.capture(host)
-        with_host = replace(loaded, source_dependencies=((host, host_version),))
-        # A new import records both the parsed potential and the host dependency.
-        new_controller = WorkspaceController()
-        new_record = new_controller.adopt_result(with_host).record
-        host.write_text("overwritten host with new content", encoding="utf-8")
-        with pytest.raises(PotentialVersionChanged, match="changed"):
-            new_controller.use_result_state(new_record.id, reusable_loaded=with_host)
-        assert new_controller.atoms is None
         controller.replace_structure(None)
         converged.write_text("changed potential with different size")
         with pytest.raises(PotentialVersionChanged, match="changed"):
@@ -201,9 +190,12 @@ def test_imported_native_embedded_dos_preserves_host_version(tmp_path, native_em
     assert next(action.title for action in actions.actions
                 if action.command == BuildEmbedding()) == "Edit Embedded Cluster"
 
+    controller.replace_structure(None)
     host.write_text("changed host potential")
-    with pytest.raises(PotentialVersionChanged, match="changed"):
-        controller.use_result_state(record.id)
+    for options in ({}, {"reusable_loaded": loaded}):
+        with pytest.raises(PotentialVersionChanged, match="changed"):
+            controller.use_result_state(record.id, **options)
+        assert controller.atoms is None
 
 
 def test_batch_and_companion_import_share_backend_loader(

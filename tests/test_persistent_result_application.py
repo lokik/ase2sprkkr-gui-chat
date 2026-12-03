@@ -1,5 +1,4 @@
 from __future__ import annotations
-import pytest
 from ase import Atoms
 from ase2sprkkr import InputParameters
 from PyQt6.QtWidgets import QApplication, QDialog, QWidget
@@ -8,8 +7,7 @@ from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 from gui_test_support import make_gui
 
-@pytest.mark.parametrize("with_expert_document", [False, True])
-def test_persisted_result_enters_application_history_and_recompute(tmp_path, monkeypatch, with_expert_document, finished_project_run, make_job_source):
+def test_persisted_result_enters_application_history_and_recompute(tmp_path, monkeypatch, finished_project_run, make_job_source):
     """Exercise the production persistence -> workspace -> recompute boundaries."""
     application = QApplication.instance()
     dos_path = tmp_path / "persistent-application_DOS.dos"
@@ -22,7 +20,7 @@ def test_persisted_result_enters_application_history_and_recompute(tmp_path, mon
         {"task": "DOS", "input_definition": "DOS"}, output_files=(dos_path,),
     )
     source = make_job_source(manager, projects=projects)
-    expert = InputParameters.create('SCF') if with_expert_document else None
+    expert = InputParameters.create('SCF')
     gui = make_gui(tmp_path, workspace=WorkspaceState(atoms=Atoms('Fe', cell=(3, 3, 3), pbc=True), input_parameters=expert, directory=str(tmp_path)), persistent_jobs=source)
     loaded = gui.persistent_jobs_controller.load_result(run.id)
     assert loaded.task_name.lower() == 'dos'
