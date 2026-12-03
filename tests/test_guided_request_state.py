@@ -12,20 +12,23 @@ from ase2sprkkr import InputParameters
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
+from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedTaskUnavailable
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 
 
-@pytest.mark.parametrize("with_expert_document, task, restart, stale", [
-    (False, "dos", False, False), (True, "dos", False, False),
-    (False, "dos", False, True), (False, "scf", True, False),
+@pytest.mark.parametrize("with_expert_document, task, restart, outcome", [
+    (False, "dos", False, "success"), (True, "dos", False, "success"),
+    (False, "dos", False, "stale"), (False, "scf", True, "success"),
+    (False, "scf", False, "unavailable"), (False, "scf", False, "launch-error"),
+    (False, "scf", False, "no-directory"),
 ])
-def test_guided_configuration_preserves_workspace_and_rejects_stale_structure(
-    monkeypatch, tmp_path, with_expert_document, task, restart, stale,
+def test_guided_configuration_preserves_workspace_and_handles_setup_outcomes(
+    monkeypatch, tmp_path, with_expert_document, task, restart, outcome,
 ):
     expert = InputParameters.create("SCF") if with_expert_document else None
     controller = WorkspaceController(WorkspaceState(
         atoms=Atoms("Fe", cell=[2.8, 2.8, 2.8], pbc=True),
-        input_parameters=expert, directory=str(tmp_path),
+        input_parameters=expert, directory=None if outcome == "no-directory" else str(tmp_path),
     ))
     baseline, dirty = controller.input_parameters_generation, controller.has_unsaved_input_parameters
     state_id, generation = controller.state_id, controller.structure_generation
@@ -33,15 +36,25 @@ def test_guided_configuration_preserves_workspace_and_rejects_stale_structure(
     captured, messages = {}, []
 
     def edit(*_args, **_kwargs):
-        if stale:
+        if outcome == "unavailable":
+            raise GuidedTaskUnavailable("SCF backend task could not be loaded")
+        if outcome == "stale":
             controller.replace_structure(Atoms("Cu", cell=[3, 3, 3], pbc=True))
         return params
 
+    def run(*_args, **kwargs):
+        if outcome == "launch-error":
+            raise ImportError("programming error after task setup")
+        captured.update(kwargs)
+        return "monitor"
+
     monkeypatch.setattr(calculation_flow, "select_guided_input_parameters", edit)
-    monkeypatch.setattr(calculation_flow, "run_calculation",
-                        lambda *a, **kw: captured.update(kw) or "monitor")
-    monkeypatch.setattr(calculation_flow.QMessageBox, "warning",
-                        lambda _parent, title, text: messages.append(title))
+    monkeypatch.setattr(calculation_flow, "run_calculation", run)
+    for method in ("warning", "critical"):
+        monkeypatch.setattr(calculation_flow.QMessageBox, method,
+                            lambda _parent, title, text: messages.append((title, text)))
+    monkeypatch.setattr(calculation_flow, "choose_working_directory",
+                        lambda *a, **kw: pytest.fail("Directory selection must follow input editing"))
     recent = RecentFiles(tmp_path / "recent.json")
 
     def launch():
@@ -55,11 +68,20 @@ def test_guided_configuration_preserves_workspace_and_rejects_stale_structure(
         assert controller.input_parameters is expert
         assert controller.input_parameters_generation == baseline
 
-    if stale:
+    if outcome == "launch-error":
+        with pytest.raises(ImportError, match="programming error after task setup"):
+            launch()
+        assert not captured and not messages
+    elif outcome == "unavailable":
         assert launch() is None and not captured
-        assert messages == ["Structure Changed"]
+        assert messages == [("Task Unavailable", "SCF backend task could not be loaded")]
+    elif outcome == "stale":
+        assert launch() is None and not captured
+        assert [title for title, _ in messages] == ["Structure Changed"]
     else:
-        assert launch() == "monitor"
+        assert launch() == "monitor" and not messages
+        if outcome == "no-directory":
+            assert controller.directory is None
         request = captured["request_override"]
         assert request.atoms is controller.atoms
         assert request.state_id == state_id == controller.state_id
@@ -71,36 +93,3 @@ def test_guided_configuration_preserves_workspace_and_rejects_stale_structure(
     assert controller.input_parameters is expert
     assert controller.input_parameters_generation == baseline
     assert controller.has_unsaved_input_parameters is dirty
-
-
-def test_one_off_embedded_task_still_requires_usable_host(monkeypatch, tmp_path):
-    """Bypassing the workspace input document must not bypass host checks."""
-    from ase.build import bulk
-    from ase2sprkkr import SPRKKRAtoms
-    from ase2sprkkr_gui.ase.embedding import EmbeddingDraft
-
-    host = SPRKKRAtoms.promote_ase_atoms(
-        bulk("Fe", "bcc", a=2.87, cubic=True)
-    ).potential
-    host.SCF_INFO.SCFSTATUS = "START"
-    draft = EmbeddingDraft(host)
-    draft.include([draft.center])
-    controller = WorkspaceController(WorkspaceState(atoms=draft.to_atoms()))
-    request = calculation_flow._one_off_task_request(
-        controller, InputParameters.create("SCF"),
-        expected_structure_generation=controller.structure_generation,
-        parent=None,
-    )
-    messages = []
-    monkeypatch.setattr(
-        calculation_flow.QMessageBox, "information",
-        lambda _parent, title, message: messages.append((title, message)),
-    )
-    assert calculation_flow.run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), None,
-        select_profile=False, request_override=request,
-    ) is None
-    assert messages and messages[0][0] == "Host SCF Required"
-    assert controller.input_parameters is None
-
-

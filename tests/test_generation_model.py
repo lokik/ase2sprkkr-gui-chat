@@ -81,7 +81,10 @@ def test_workspace_generations_are_independent(tmp_path):
         project.next(),
     )
 
-    controller.replace_input_parameters(_Parameters(1))
+    assert controller.replace_input_parameters(
+        _Parameters(1), expected_input_parameters_generation=inputs,
+        expected_structure_generation=structure,
+    ) is DocumentChange.APPLIED
     assert _generations(controller) == (
         structure,
         inputs.next(),
@@ -96,6 +99,13 @@ def test_workspace_generations_are_independent(tmp_path):
         inputs.next(),
         directory.next(),
         project.next(),
+    )
+    assert controller.replace_input_parameters(
+        _Parameters(2), expected_input_parameters_generation=inputs.next(),
+        expected_structure_generation=structure,
+    ) is DocumentChange.STALE
+    assert _generations(controller) == (
+        structure.next(), inputs.next(), directory.next(), project.next(),
     )
     with pytest.raises(AttributeError):
         controller.atoms = Atoms("Fe")
@@ -122,35 +132,6 @@ def test_unrelated_context_change_does_not_stale_structure_edit(tmp_path):
     )
 
     assert change is DocumentChange.APPLIED
-
-
-def test_input_edit_depends_on_structure_but_not_context(tmp_path):
-    controller = _controller(tmp_path)
-    structure_generation = controller.structure_generation
-    input_generation = controller.input_parameters_generation
-
-    controller.change_directory(str(tmp_path / "other"))
-    controller.set_active_project("project")
-    assert (
-        controller.replace_input_parameters(
-            _Parameters(1),
-            expected_input_parameters_generation=input_generation,
-            expected_structure_generation=structure_generation,
-        )
-        is DocumentChange.APPLIED
-    )
-
-    structure_generation = controller.structure_generation
-    input_generation = controller.input_parameters_generation
-    controller.replace_structure(Atoms("Cu"))
-    assert (
-        controller.replace_input_parameters(
-            _Parameters(2),
-            expected_input_parameters_generation=input_generation,
-            expected_structure_generation=structure_generation,
-        )
-        is DocumentChange.STALE
-    )
 
 
 @pytest.mark.parametrize("accept", [False, True])

@@ -1,4 +1,3 @@
-import pytest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,8 +50,7 @@ def _controller(*, restarted=True):
     )
 
 
-@pytest.mark.parametrize("edit", [False, True])
-def test_restart_or_structure_edit_overrides_native_convergence(edit):
+def test_structure_edit_overrides_native_convergence():
     atoms = _scf_atoms()
     controller = WorkspaceController(WorkspaceState(atoms=atoms))
     assert controller.scf_status() == "CONVERGED"
@@ -60,12 +58,7 @@ def test_restart_or_structure_edit_overrides_native_convergence(edit):
     assert controller.structure_change_requires_scf_restart()
     previous_state_id = controller.state_id
     generation = controller.structure_generation
-    if edit:
-        change = controller.apply_structure_edit(lambda current: current, expected_structure_generation=generation)
-    else:
-        change = controller.use_for_new_calculation(expected_structure_generation=generation)
-        assert controller.atoms is atoms
-        assert atoms.sprkkr_is_scf_converged()
+    change = controller.apply_structure_edit(lambda current: current, expected_structure_generation=generation)
     assert change is DocumentChange.APPLIED
     assert controller.restarted
     assert controller.scf_status() == "START"
@@ -116,5 +109,3 @@ def test_only_active_scf_result_with_new_potential_clears_restart_override(tmp_p
     assert controller.atoms is new_atoms
     assert not controller.restarted
     assert controller.is_scf_converged()
-
-

@@ -69,6 +69,20 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
         assert not isinstance(source, SPRKKRAtoms) or not source.has_potential()
 
     parameters = InputParameters.create("SCF")
+    recent = RecentFiles(tmp_path / "recent.json")
+    messages = []
+    monkeypatch.setattr(calculation.QMessageBox, "information",
+                        lambda _parent, title, message: messages.append((title, message)))
+    request = calculation._one_off_task_request(
+        controller, parameters, expected_structure_generation=controller.structure_generation,
+        parent=None,
+    )
+    assert calculation.run_calculation(
+        controller, recent, None, select_profile=False, request_override=request,
+    ) is None
+    assert messages and messages[0][0] == "Host SCF Required"
+    assert controller.input_parameters is None
+    messages.clear()
     controller.replace_input_parameters(parameters)
     monkeypatch.setattr(calculation, "select_guided_input_parameters",
                         lambda *_args, **_kwargs: parameters)
@@ -76,19 +90,16 @@ def test_created_cluster_reuses_native_host_during_scf(monkeypatch, tmp_path, so
     real_run_calculation = calculation.run_calculation
     monkeypatch.setattr(calculation, "run_calculation",
                         lambda *_args, **_kwargs: launched.append(controller.atoms) or "run")
-    messages = []
-    monkeypatch.setattr(calculation.QMessageBox, "information",
-                        lambda _parent, title, message: messages.append((title, message)))
     # A freshly generated START host can be saved/edited but not used for
     # an embedded SCF calculation until its own periodic SCF was run.
     assert real_run_calculation(
-        controller, RecentFiles(tmp_path / "recent.json"), None,
+        controller, recent, None,
     ) is None
     assert messages and messages[0][0] == "Host SCF Required"
     assert not launched
     hosts[0].SCF_INFO.SCFSTATUS = "CONVERGED"
     assert calculation.configure_and_run_task(
-        controller, RecentFiles(tmp_path / "recent.json"), None,
+        controller, recent, None,
         "scf", dataset_default_mode="auto",
     ) == "run"
     assert launched == [result]
