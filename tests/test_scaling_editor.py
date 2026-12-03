@@ -84,7 +84,8 @@ def test_array_scaling_uses_shared_orbital_columns_without_expanding_on_open(app
     else:
         edit(dialog.editors_for(("MODE", "SOC"))[0].control)
         np.testing.assert_equal(dialog.session.value(("MODE", "SOC"))["def"], [1.])
-    np.testing.assert_equal(dialog.session.value(("MODE", "SOC"))[2], [.8, .7, .3, .6])
+    values = dialog.parameters().MODE.SOC(all_values=True) if expert else dialog.session.value(("MODE", "SOC"))
+    np.testing.assert_equal(values[2], [.8, .7, .3, .6])
     dialog.session.undo_stack.undo()
     assert not dialog.session.is_modified()
     dialog.close()

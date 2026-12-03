@@ -165,20 +165,6 @@ def test_backend_preparation_does_not_block_new_workspace_version(
     assert not thread.is_alive()
 
 
-def test_backend_preparation_error_propagates(monkeypatch, tmp_path):
-    controller = workspace_controller(tmp_path, parameters=_Parameters(1))
-    execution = SprkkrExecution(controller.create_calculation_request(), _Cancellation())
-
-    class Calculator:
-        def create_run(self, **_kwargs):
-            raise RuntimeError("preparation failed")
-
-    monkeypatch.setattr(execution, "_calculator", lambda: Calculator())
-
-    with pytest.raises(RuntimeError, match="preparation failed"):
-        execution.run()
-
-
 @pytest.mark.parametrize("workspace_change", [None, "directory", "structure"])
 def test_run_handoff_retains_launch_provenance(tmp_path, native_output_result, monkeypatch, workspace_change, captured_run_windows):
     from ase2sprkkr_gui.gui.flows import calculation

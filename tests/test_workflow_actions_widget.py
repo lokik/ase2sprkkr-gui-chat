@@ -43,57 +43,7 @@ def _single_action_plan(*, group="Group", title="Action", category="neutral"):
     )
 
 
-def test_renderer_preserves_plan_group_order_and_presentation():
-    widget = WorkflowActionsWidget()
-    first = AvailableAction(
-        StartOver(),
-        "First action",
-        "First description",
-        "neutral",
-        ActionIcon.RESET,
-    )
-    second = AvailableAction(
-        StartOver(),
-        "Second action",
-        "Second description",
-        "destructive",
-        ActionIcon.RESET,
-    )
-    plan = WorkflowPlan(
-        "subtitle",
-        (
-            AvailableActionGroup(WorkflowSection.VIEW, "First group", (first,)),
-            AvailableActionGroup(WorkflowSection.OTHER, "Second group", (second,)),
-        ),
-    )
-
-    widget.set_plan(plan)
-
-    assert widget.plan is plan
-    labels = widget.findChildren(QLabel, "workflowActionGroupLabel")
-    assert [label.text() for label in labels] == ["First group", "Second group"]
-    buttons = widget.findChildren(QPushButton)
-    assert [button.accessibleName() for button in buttons] == [
-        "First action",
-        "Second action",
-    ]
-    assert [button.accessibleDescription() for button in buttons] == [
-        "First description",
-        "Second description",
-    ]
-    emitted = []
-    widget.commandRequested.connect(emitted.append)
-    buttons[0].click()
-    buttons[1].click()
-    assert emitted == [first.command, second.command]
-    widget.set_plan(_single_action_plan(group="New", title="New action"))
-    QApplication.instance().processEvents()
-    assert [label.text() for label in widget.findChildren(QLabel, "workflowActionGroupLabel")
-            if not label.isHidden()] == ["New"]
-    widget.close()
-
-
-def test_action_shortcuts_follow_typed_commands():
+def test_renderer_preserves_group_order_presentation_and_shortcuts():
     from ase2sprkkr_gui.gui.workflow.model import (
         CreateStructure, CreateStructureKind, EditStructure, Load, LoadKind,
         SaveStructure,
@@ -104,24 +54,36 @@ def test_action_shortcuts_follow_typed_commands():
         (Load(LoadKind.STRUCTURE), "Load structure", "Ctrl+O"),
         (EditStructure(), "Edit structure", "Ctrl+E"),
         (SaveStructure(), "Save structure", "Ctrl+S"),
+        (StartOver(), "Start over", None),
     )
-    widget.set_plan(WorkflowPlan(
-        "subtitle",
-        (
-            AvailableActionGroup(
-                WorkflowSection.OTHER, "Actions", tuple(
-                    AvailableAction(command, title, "Description", "structure", ActionIcon.EDIT)
-                    for command, title, _shortcut in commands
-                )
-            ),
-        ),
+    actions = tuple(AvailableAction(command, title, title + " description",
+                                   "structure" if shortcut else "destructive",
+                                   ActionIcon.EDIT if shortcut else ActionIcon.RESET)
+                    for command, title, shortcut in commands)
+    plan = WorkflowPlan("subtitle", (
+        AvailableActionGroup(WorkflowSection.VIEW, "First group", actions[:4]),
+        AvailableActionGroup(WorkflowSection.OTHER, "Second group", actions[4:]),
     ))
+    widget.set_plan(plan)
+    assert widget.plan is plan
+    labels = widget.findChildren(QLabel, "workflowActionGroupLabel")
+    assert [label.text() for label in labels] == ["First group", "Second group"]
     buttons = widget.findChildren(QPushButton)
     assert len(buttons) == len(commands)
-    for button, (_command, title, shortcut) in zip(buttons, commands):
+    emitted = []
+    widget.commandRequested.connect(emitted.append)
+    for button, (command, title, shortcut) in zip(buttons, commands):
         assert button.accessibleName() == title
-        assert button.shortcut().toString() == shortcut
-        assert "Shortcut: " + shortcut in button.toolTip()
+        assert button.accessibleDescription() == title + " description"
+        if shortcut:
+            assert button.shortcut().toString() == shortcut
+            assert "Shortcut: " + shortcut in button.toolTip()
+        button.click()
+    assert emitted == [command for command, _, _ in commands]
+    widget.set_plan(_single_action_plan(group="New", title="New action"))
+    QApplication.instance().processEvents()
+    assert [label.text() for label in widget.findChildren(QLabel, "workflowActionGroupLabel")
+            if not label.isHidden()] == ["New"]
     widget.close()
 
 

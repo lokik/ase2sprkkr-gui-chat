@@ -265,7 +265,7 @@ def test_cancellation_before_or_during_submission_is_handled_once(monkeypatch, t
 
 
 @pytest.mark.parametrize("failure_point, broken_observer", [
-    ("none", False), ("none", True), ("submit", False), ("wait", False),
+    ("none", False), ("none", True), ("prepare", False), ("submit", False), ("wait", False),
 ])
 def test_submission_acknowledgement_and_authoritative_notifications(
     monkeypatch, tmp_path, failure_point, broken_observer,
@@ -306,10 +306,19 @@ def test_submission_acknowledgement_and_authoritative_notifications(
         persistent_job_changed=observer,
         submitted=lambda path: events.append(("acknowledged", path)),
     )
-    monkeypatch.setattr(execution, "_calculator", lambda: SimpleNamespace(create_run=lambda **kw: Runner()))
+    def create_run(**kwargs):
+        if failure_point == "prepare":
+            raise RuntimeError("preparation failed")
+        return Runner()
+
+    monkeypatch.setattr(execution, "_calculator", lambda: SimpleNamespace(create_run=create_run))
     monkeypatch.setattr(execution_module, "load_result",
                         lambda *_args, **_kwargs: events.append("loaded") or backend_result)
-    if failure_point == "submit":
+    if failure_point == "prepare":
+        with pytest.raises(RuntimeError, match="preparation failed"):
+            execution.run()
+        assert not events and not changes
+    elif failure_point == "submit":
         with pytest.raises(RuntimeError, match="submission rejected"):
             execution.run()
         assert events == ["submit"] and not changes

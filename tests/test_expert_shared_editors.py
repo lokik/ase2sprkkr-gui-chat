@@ -72,20 +72,6 @@ def test_expert_energy_edit_is_atomic_and_refreshes_external_changes(application
     parameters.ENERGY.EMIN.set(0.5)
     dialog = InputParametersDialog(parameters)
     _, editor = expert_row(dialog, "EMIN / EMINEV")
-    from ase2sprkkr_gui.gui.input_parameters.bindings import values_equal
-    from ase2sprkkr_gui.gui.widgets.input_parameters import common as common_editors
-    before = dialog.parameters().as_dict(only_changed=False, generated=False, copy=True)
-    count = dialog.session.undo_stack.count()
-    def fail_after_first_write(parameters, *_args):
-        parameters.ENERGY.EMIN.set(123.0)
-        raise RuntimeError("paired option failed")
-    with monkeypatch.context() as patch:
-        patch.setattr(common_editors, "set_bound_energy", fail_after_first_write)
-        editor.number.setValue(editor.number.value() + 1.0)
-        assert not editor.commit()
-    assert values_equal(dialog.parameters().as_dict(only_changed=False, generated=False, copy=True), before)
-    assert dialog.session.undo_stack.count() == count
-
     def change_bound(candidate):
         set_bound_energy(candidate, "EMIN", -5.0, "eV", True)
 
@@ -102,6 +88,22 @@ def test_expert_energy_edit_is_atomic_and_refreshes_external_changes(application
     )
     assert dialog.parameters().ENERGY.EMIN() is None
     assert dialog.parameters().ENERGY.EMINEV() == pytest.approx(-5.0)
+    dialog.session.undo_stack.undo()
+    application.processEvents()
+    from ase2sprkkr_gui.gui.input_parameters.bindings import values_equal
+    from ase2sprkkr_gui.gui.widgets.input_parameters import common as common_editors
+    before = dialog.parameters().as_dict(only_changed=False, generated=False, copy=True)
+    count = dialog.session.undo_stack.count()
+    def fail_after_first_write(parameters, *_args):
+        parameters.ENERGY.EMIN.set(123.0)
+        raise RuntimeError("paired option failed")
+    with monkeypatch.context() as patch:
+        patch.setattr(common_editors, "set_bound_energy", fail_after_first_write)
+        editor.number.setValue(editor.number.value() + 1.0)
+        assert not editor.commit()
+    assert values_equal(dialog.parameters().as_dict(only_changed=False, generated=False, copy=True), before)
+    assert dialog.session.undo_stack.count() == count
+
     dialog.close()
 
 
