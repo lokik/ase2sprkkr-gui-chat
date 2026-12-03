@@ -3,29 +3,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from ase import Atoms
 from ase2sprkkr import SPRKKRAtoms
 
+from gui_test_support import equivalent_iron_sites as _atoms
+
 from ase2sprkkr_gui.ase.element_assignment import ElementAssignmentDraft
-
-
-def _atoms(
-    positions=((0.0, 0.0, 0.0), (0.5, 0.5, 0.5)),
-    kinds=(0, 0),
-    labels=("a.1", "a.2"),
-) -> Atoms:
-    atoms = Atoms(
-        "Fe" * len(positions),
-        scaled_positions=positions,
-        cell=np.eye(3),
-        pbc=True,
-    )
-    atoms.set_array("spacegroup_kinds", np.asarray(kinds, dtype=int))
-    atoms.set_array("labels", np.asarray(labels, dtype=object))
-    atoms.info["occupancy"] = {
-        str(kind): {"Fe": 1.0} for kind in set(kinds)
-    }
-    return atoms
 
 
 def test_split_preserves_each_positions_origin_and_output_order():

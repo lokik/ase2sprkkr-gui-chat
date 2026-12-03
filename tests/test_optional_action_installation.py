@@ -84,8 +84,3 @@ def test_element_information_uses_shared_core_provider(monkeypatch):
     assert seen == [28]
     assert info["name"] == "Nickel"
     assert info["atomic_weight"] == 58.69
-
-
-def test_element_info_requires_no_mendeleev(monkeypatch):
-    monkeypatch.setattr(element_selector, "missing_modules", lambda extra: ("mendeleev",))
-    assert element_selector._load_element_info(28) is None

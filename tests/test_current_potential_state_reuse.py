@@ -8,6 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ase import Atoms
 from PyQt6.QtWidgets import QApplication
 
+from gui_test_support import display_result as _result
+
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application import result_loading
 from kkrunner.files import FileVersion
@@ -18,28 +20,6 @@ from ase2sprkkr_gui.gui.application.result_presentation import (
 from ase2sprkkr_gui.gui.application.workspace import WorkspaceState
 from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceController
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
-
-
-class _Value:
-    info = ""
-    display_name = "value"
-
-    def value_label(self):
-        return "value"
-
-    def actions(self):
-        return ()
-
-
-def _result(task: str, *, produces_potential: bool | None = None):
-    if produces_potential is None:
-        produces_potential = task.lower() == "scf"
-    return SimpleNamespace(
-        task_name=task,
-        produces_potential=produces_potential,
-        output_file=f"{task}.out",
-        output_values={"value": _Value()},
-    )
 
 
 def _make_two_scf_versions(controller, potential, tmp_path):

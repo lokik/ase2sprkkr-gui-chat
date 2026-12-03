@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -10,37 +9,14 @@ from ase import Atoms
 from kkrunner.files import FileVersion
 from PyQt6.QtWidgets import QApplication
 
+from gui_test_support import display_result as _result
+
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.operation_results import EmptySpheresResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_tree
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.application.workspace import EmptySpheresState
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
-
-
-class _Value:
-    info = ""
-
-    def __init__(self, name: str):
-        self.display_name = name
-
-    def value_label(self) -> str:
-        return self.display_name
-
-    @staticmethod
-    def actions() -> tuple[str, ...]:
-        return ()
-
-
-def _result(task: str, name: str, *, produces_potential: bool | None = None):
-    if produces_potential is None:
-        produces_potential = task.lower() == "scf"
-    return SimpleNamespace(
-        task_name=task,
-        produces_potential=produces_potential,
-        output_file=f"{name}.out",
-        output_values={"value": _Value(name)},
-    )
 
 
 def _widget() -> ResultActionsWidget:

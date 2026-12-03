@@ -1,37 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 
 from ase import Atoms
+
+from gui_test_support import display_result as _ui_result
 
 from ase2sprkkr_gui.gui.application.result_loading import LoadedResult
 from ase2sprkkr_gui.gui.application.result_presentation import present_result_tree
 from ase2sprkkr_gui.gui.application.result_store import ResultStore
 from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
-
-
-class _Value:
-    info = ""
-
-    def __init__(self, name):
-        self.display_name = name
-
-    def value_label(self):
-        return self.display_name
-
-    def actions(self):
-        return ()
-
-
-def _ui_result(task, name):
-    return SimpleNamespace(
-        task_name=task,
-        produces_potential=task.lower() == "scf",
-        output_file=f"{name}.out",
-        output_values={"value": _Value(name)},
-    )
 
 
 def _model(store, structure_id=None, state_id=None, selected_result_id=None):
@@ -81,5 +60,3 @@ def test_result_selector_groups_by_formula_and_switches_displayed_result():
     assert widget.selected_result_id == older_record.id
     assert widget._grid.itemAtPosition(0, 0).widget().text() == "old"
     widget.close()
-
-

@@ -23,6 +23,7 @@ from ase2sprkkr_gui.main import GuiApplication
         ("ambiguous.txt", "output", "output"),
         ("ambiguous.txt", "structure", "structure"),
         ("outputs", "auto", "directory"),
+        ("run-17", "job", "job"),
     ],
 )
 def test_startup_target_uses_existing_file_flows(
@@ -32,7 +33,7 @@ def test_startup_target_uses_existing_file_flows(
     path = tmp_path / filename
     if filename == "outputs":
         path.mkdir()
-    else:
+    elif expected != "job":
         path.touch()
     gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
     parent = QWidget()
@@ -63,8 +64,14 @@ def test_startup_target_uses_existing_file_flows(
     # editor. Mock that boundary rather than the obsolete file-flow loader.
     monkeypatch.setattr(custom_flow, "load_custom_input", load_custom_input)
 
-    assert gui.open_startup_selection(explicit_kind, str(path))
-    assert called == [(expected, path.resolve())]
+    monkeypatch.setattr(gui.persistent_jobs_controller, "open_job",
+                        lambda job_id, widget: called.append(("job", job_id, widget)) or True)
+    if expected == "job":
+        assert gui.open_startup_selection(explicit_kind, filename)
+        assert called == [("job", filename, parent)]
+    else:
+        assert gui.open_startup_selection(explicit_kind, str(path))
+        assert called == [(expected, path.resolve())]
     assert gui.controller.input_parameters is None
     parent.close()
 
@@ -103,19 +110,4 @@ def test_open_last_selects_latest_existing_structure_not_latest_output(
     assert not gui.open_startup_selection("auto", str(present))
     assert warned[-1][0] == "Cannot Open File"
     assert called == [present.resolve()]
-    parent.close()
-
-
-def test_job_startup_routes_id_to_persistent_job_controller(tmp_path, monkeypatch):
-    application = QApplication.instance() or QApplication([])
-    gui = GuiApplication(recent_files_path=tmp_path / "recent.json")
-    parent = QWidget()
-    monkeypatch.setattr(gui, "create_workflow_window", lambda: parent)
-    called = []
-    monkeypatch.setattr(
-        gui.persistent_jobs_controller, "open_job",
-        lambda job_id, widget: called.append((job_id, widget)) or True,
-    )
-    assert gui.open_startup_selection("job", "run-17")
-    assert called == [("run-17", parent)]
     parent.close()

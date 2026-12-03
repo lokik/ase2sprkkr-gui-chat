@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from ase import Atoms
 from PyQt6.QtCore import QThread, QTimer
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication
 from kkrunner.projects import ProjectRepository
 
 from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
@@ -39,15 +39,6 @@ def _commands(window):
 
 def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkeypatch, native_output_result):
     application = QApplication.instance() or QApplication([])
-    # This test checks workflow planning, not the QThread/Working lifecycle.
-    # Keep the actual publish logic and GUI signals, but run its synthetic
-    # file reader inline. The real modal path is covered by the last test.
-    def run_inline(_parent, operation, *, on_success=None, **_kwargs):
-        value = operation()
-        return on_success(value) if on_success is not None else value
-
-    monkeypatch.setattr(file_flows, "run_modal_task", run_inline)
-
     def unexpected_dialog(_parent, title, message, *_args, **_kwargs):
         raise AssertionError(f"Unexpected {title} dialog: {message}")
 
@@ -56,8 +47,6 @@ def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkey
     output = tmp_path / "SCF.out"
     output.write_text("calculation", encoding="utf-8")
     loaded = _loaded_scf(output, native_output_result)
-    monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
-
     gui = GuiApplication(
         recent_files_path=tmp_path / "recent.json",
         settings_path=tmp_path / "settings.json",
@@ -67,16 +56,62 @@ def test_workflow_continues_reuses_and_restarts_the_same_output(tmp_path, monkey
     window = gui.create_workflow_window()
     scf_command = RunTask("scf")
 
-    window._continue_recent("output", str(output))
+    controller = gui.controller
+    events = []
+
+    def read(path, **_kwargs):
+        assert path == output
+        assert QThread.currentThread() is not application.thread()
+        events.append("read")
+        return loaded
+
+    def check(label):
+        assert QThread.currentThread() is application.thread()
+        dialog = window.findChild(_ModalTaskDialog)
+        assert dialog is not None and dialog.isVisible()
+        events.append(label)
+
+    monkeypatch.setattr(file_flows, "load_result_file", read)
+    result_changed = lambda *_args: check("result")
+    structure_changed = lambda *_args: check("structure")
+    recent_changed = lambda: check("history")
+    controller.resultViewChanged.connect(result_changed)
+    controller.structureChanged.connect(structure_changed)
+    gui.recent_files.changed.connect(recent_changed)
+
+    # If Working fails to complete, terminate the test's dialog rather than
+    # hanging indefinitely. The worker is a bounded synthetic read.
+    timed_out = []
+    watchdog = QTimer(window)
+    watchdog.setSingleShot(True)
+
+    def abort_stalled_dialog():
+        timed_out.append(True)
+        for dialog in window.findChildren(_ModalTaskDialog):
+            if dialog.isVisible():
+                dialog.finish_with_error()
+
+    watchdog.timeout.connect(abort_stalled_dialog)
+    watchdog.start(10000)
+    try:
+        window._continue_recent("output", str(output))
+    finally:
+        watchdog.stop()
+        controller.resultViewChanged.disconnect(result_changed)
+        controller.structureChanged.disconnect(structure_changed)
+        gui.recent_files.changed.disconnect(recent_changed)
+    assert not timed_out, "Working dialog did not finish within 10 seconds"
+    assert events[0] == "read"
+    assert "result" in events and "structure" in events and "history" in events
     application.processEvents()
     assert scf_command in _commands(window)
-    controller = gui.controller
     record, = controller.result_store.results
     assert controller.state_id == record.output_state_id
     assert controller.atoms is not None and not controller.has_unsaved_structure
     assert controller.directory == str(tmp_path)
     generations = controller.structure_generation, controller.directory_generation
 
+    monkeypatch.setattr(file_flows, "load_result_file", lambda _path, **_kwargs: loaded)
     assert file_flows.continue_output(controller, gui.recent_files, output, None)
     assert tuple(controller.result_store.results) == (record,)
     assert controller.state_id == record.output_state_id
@@ -137,63 +172,3 @@ def test_continue_output_reports_missing_structure_once(tmp_path, monkeypatch, n
     assert len(controller.result_store.results) == 1
     assert controller.state_id is None
     assert recent.paths("output") == (str(output),)
-
-
-def test_continue_finishes_state_and_recent_history_under_working(tmp_path, monkeypatch, native_output_result):
-    app = QApplication.instance() or QApplication([])
-    parent = QWidget()
-    # An unexpected Qt error dialog is otherwise modal and stalls headless
-    # pytest forever. Report the error as a normal assertion instead.
-    def unexpected_dialog(_parent, title, message, *_args, **_kwargs):
-        raise AssertionError(f"Unexpected {title} dialog: {message}")
-
-    monkeypatch.setattr(file_flows.QMessageBox, "critical", unexpected_dialog)
-    monkeypatch.setattr(file_flows.QMessageBox, "warning", unexpected_dialog)
-    output = tmp_path / "SCF.out"
-    output.touch()
-    loaded = _loaded_scf(output, native_output_result)
-    controller = WorkspaceController()
-    recent = RecentFiles(tmp_path / "recent.json")
-    events = []
-
-    def read(path, **_kwargs):
-        assert path == output
-        assert QThread.currentThread() is not app.thread()
-        events.append("read")
-        return loaded
-
-    def check(label):
-        assert QThread.currentThread() is app.thread()
-        dialog = parent.findChild(_ModalTaskDialog)
-        assert dialog is not None and dialog.isVisible()
-        events.append(label)
-
-    monkeypatch.setattr(file_flows, "load_result_file", read)
-    controller.resultViewChanged.connect(lambda *_args: check("result"))
-    controller.structureChanged.connect(lambda *_args: check("structure"))
-    recent.changed.connect(lambda: check("history"))
-
-    # If Working fails to complete, terminate the test's dialog rather than
-    # hanging indefinitely. The worker is a bounded synthetic read.
-    timed_out = []
-    watchdog = QTimer(parent)
-    watchdog.setSingleShot(True)
-
-    def abort_stalled_dialog():
-        timed_out.append(True)
-        for dialog in parent.findChildren(_ModalTaskDialog):
-            if dialog.isVisible():
-                dialog.finish_with_error()
-
-    watchdog.timeout.connect(abort_stalled_dialog)
-    watchdog.start(10000)
-    try:
-        assert file_flows.continue_output(controller, recent, output, parent)
-    finally:
-        watchdog.stop()
-    assert not timed_out, "Working dialog did not finish within 10 seconds"
-    assert events[0] == "read"
-    assert "result" in events and "structure" in events and "history" in events
-    assert controller.atoms is not None
-    assert not controller.has_unsaved_structure
-    parent.close()
