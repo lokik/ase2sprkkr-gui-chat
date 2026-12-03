@@ -229,44 +229,35 @@ def test_project_conflict_retries_only_requested_change_and_refreshes_on_failure
         assert saved is None
         assert persisted.name == "Changed elsewhere"
         assert _find_project_item(dialog, "Changed elsewhere").text(0) == "Changed elsewhere"
+        monkeypatch.setattr(repository, "save", original_save)
+        from ase2sprkkr_gui.gui.dialogs.project_edit import ProjectEditDialog
+        external.save(external.project(project.id).modify(name="Changed again"))
+        reads = []
+        projects = repository.projects
+        with monkeypatch.context() as m:
+            m.setattr(repository, "projects", lambda: reads.append(True) or projects())
+            dialog.refresh_projects_button.click()
+            QApplication.processEvents()
+        assert reads == [True]
+        item = _find_project_item(dialog, "Changed again")
+        dialog.project_tree.setCurrentItem(item)
+
+        def edit(project_dialog):
+            assert project_dialog.name_edit.text() == "Changed again"
+            project_dialog.name_edit.setText("Edited")
+            project_dialog.directory_edit.setText(str(tmp_path / "calculations"))
+            return project_dialog.DialogCode.Accepted
+
+        monkeypatch.setattr(ProjectEditDialog, "exec", edit)
+        dialog._edit_project()
+        current = repository.project(project.id)
+        assert current.name == "Edited"
+        assert current.directory == str(tmp_path / "calculations")
+        assert _find_project_item(dialog, "Edited").text(0) == "Edited"
     else:
         assert saved is not None
         assert persisted.name == "Locally renamed"
         assert persisted.generation == 3
-    dialog.close()
-
-
-def test_project_edit_changes_name_and_directory(tmp_path, monkeypatch):
-    from ase2sprkkr_gui.gui.dialogs.project_edit import ProjectEditDialog
-
-    repository = ProjectRepository(tmp_path / "projects")
-    original = repository.create("Original")
-    dialog = _dialog(repository, _JobSource(()))
-    assert _find_project_item(dialog, "Original")
-    external = ProjectRepository(tmp_path / "projects")
-    external.save(external.project(original.id).modify(name="Changed elsewhere"))
-    reads = []
-    projects = repository.projects
-    with monkeypatch.context() as m:
-        m.setattr(repository, "projects", lambda: reads.append(True) or projects())
-        dialog.refresh_projects_button.click()
-        QApplication.processEvents()
-    assert reads == [True]
-    item = _find_project_item(dialog, "Changed elsewhere")
-    dialog.project_tree.setCurrentItem(item)
-
-    def edit(project_dialog):
-        assert project_dialog.name_edit.text() == "Changed elsewhere"
-        project_dialog.name_edit.setText("Edited")
-        project_dialog.directory_edit.setText(str(tmp_path / "calculations"))
-        return project_dialog.DialogCode.Accepted
-
-    monkeypatch.setattr(ProjectEditDialog, "exec", edit)
-    dialog._edit_project()
-    current = repository.project(original.id)
-    assert current.name == "Edited"
-    assert current.directory == str(tmp_path / "calculations")
-    assert _find_project_item(dialog, "Edited").text(0) == "Edited"
     dialog.close()
 
 

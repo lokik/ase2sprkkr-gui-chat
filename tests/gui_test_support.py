@@ -251,3 +251,14 @@ def set_result_store(widget, store, *, structure_id=None, state_id=None, selecte
 def add_result(store, loaded, state_id=None, *, input_parameters=None, directory=None, **kwargs):
     return store.add_result(loaded, input_state_id=state_id,
                             input_parameters=input_parameters, directory=directory, **kwargs)
+
+
+def workflow_commands(window):
+    return tuple(action.command for group in window.workflow_plan.groups for action in group.actions)
+
+
+def assert_parameter_tooltips(dialog, path, help_text):
+    for view in dialog.form.views_for(path):
+        for widget in (view.editor, view.label):
+            assert f"SPR-KKR parameter: {'.'.join(path)}" in widget.toolTip()
+            assert help_text in widget.toolTip()

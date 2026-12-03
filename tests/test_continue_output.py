@@ -12,7 +12,7 @@ from ase2sprkkr_gui.gui.application.workspace_controller import WorkspaceControl
 from ase2sprkkr_gui.gui.flows import files as file_flows
 from ase2sprkkr_gui.gui.misc.modal_task import _ModalTaskDialog
 from ase2sprkkr_gui.gui.workflow.model import RunTask
-from gui_test_support import make_gui
+from gui_test_support import make_gui, workflow_commands as _commands
 
 
 def _loaded_scf(path, native_output_result, *, atoms=None) -> LoadedResult:
@@ -26,14 +26,6 @@ def _loaded_scf(path, native_output_result, *, atoms=None) -> LoadedResult:
         ),
         potential_error=None,
         input_parameters=None,
-    )
-
-
-def _commands(window):
-    return tuple(
-        action.command
-        for group in window.workflow_plan.groups
-        for action in group.actions
     )
 
 

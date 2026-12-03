@@ -7,7 +7,6 @@ import numpy as np
 
 from ase2sprkkr_gui.gui.widgets.structures.editor_preview import (
     cluster_preview_style,
-    host_site_cluster_indices,
     site_type_colors,
     species_colors,
     atom_colors,
@@ -57,22 +56,3 @@ def test_grouping_uses_site_type_identity_and_not_element():
         atoms, (1,), color_mode="species",
     )
     np.testing.assert_array_equal(selected_species_colors, species)
-
-
-def test_host_site_selects_all_cluster_periodic_images():
-    class Cluster:
-        arrays = {
-            "sprkkr_embedding": np.asarray([
-                [0, 0, 0, 0, 0, 0],
-                [0, 1, 0, 0, 0, 0],
-                [1, 0, 0, 0, 0, 0],
-            ], dtype=int),
-        }
-
-        def __len__(self):
-            return len(self.arrays["sprkkr_embedding"])
-
-    cluster = Cluster()
-    assert host_site_cluster_indices(cluster, 0) == (0, 1)
-    assert host_site_cluster_indices(cluster, 1) == (2,)
-    assert host_site_cluster_indices(cluster, -1) == ()

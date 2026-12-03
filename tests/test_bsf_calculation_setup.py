@@ -16,6 +16,7 @@ pytestmark = pytest.mark.filterwarnings(
     r"ase2sprkkr.common.warnings.DataValidityWarning"
 )
 
+from gui_test_support import assert_parameter_tooltips
 
 def ek_parameters():
     parameters = InputParameters.create("bsfek")
@@ -42,7 +43,13 @@ def test_kpath_editor_parent_and_atomic_history(application, monkeypatch, select
     atoms = Atoms("Fe", cell=[2.8, 2.8, 2.8], pbc=True)
     original = ek_parameters()
     dialog = GuidedInputParametersDialog("bsf", original, atoms=atoms)
-    editor = dialog.editors_for(("TASK", "KPATH"))[0]
+    path = ("TASK", "KPATH")
+    help_text = "Predefined path in k-space"
+    assert_parameter_tooltips(dialog, path, help_text)
+    for view in dialog.editors_for(path):
+        assert help_text in view.control.path_combo.toolTip()
+        assert help_text in view.control.path_summary.toolTip()
+    editor = dialog.editors_for(path)[0]
     calls = []
     result = {"NKDIR": 1, "NK": 42, "KA": [[0., 0., 0.]], "KE": [[0., .5, .5]]}
 

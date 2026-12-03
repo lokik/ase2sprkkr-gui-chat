@@ -1,10 +1,8 @@
 """SCF live INFO monitoring from the native ERR/EF output stream."""
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QTabWidget
 
@@ -56,7 +54,6 @@ def test_scf_parser_supports_fortran_exponents_and_stream_fragments():
 
 
 def test_scf_run_has_info_page_and_raw_output_is_preserved():
-    app = QApplication.instance() or QApplication([])
     parameters = SimpleNamespace(task_name="SCF", SCF=SimpleNamespace(TOL=lambda: 1e-6))
     window = SprkkrRunWindow(SimpleNamespace(directory="/tmp/scf", input_parameters=parameters))
     assert isinstance(window._tabs, QTabWidget)
@@ -75,6 +72,15 @@ def test_scf_run_has_info_page_and_raw_output_is_preserved():
     assert "Iteration" in progress.last_info.text()
     assert "RMS(V)" in progress.last_info.text()
     assert "RMS(B)" in progress.last_info.text()
+    from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
+    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
+    assert scf_tolerance_from_parameters(None) is None
+    assert scf_tolerance_from_parameters(SimpleNamespace(SCF=SimpleNamespace(TOL=lambda: 0))) is None
+    result = SimpleNamespace(task_name="SCF", input_parameters=parameters, output_values={}, result_values={})
+    reopened = CompletedResultWindow(result, saved_output=SavedOutput(text=_completed_line(6)))
+    assert reopened._info_page.tracker.target_error == progress.tracker.target_error
+    assert [item.iteration for item in reopened._info_page.tracker.iterations] == [6]
+    reopened.close()
     progress._redraw()
     assert list(progress.fermi_line.get_xdata()) == [6]
     assert list(progress.error_line.get_ydata()) == [0.00211]
@@ -90,22 +96,4 @@ def test_scf_run_has_info_page_and_raw_output_is_preserved():
     assert list(progress.b_error_line.get_ydata()) == [0.0208, 3e-10]
     low, high = progress.error_axis.get_ylim()
     assert low < 3e-10 < 1e-6 < high
-    window.close()
-
-def test_saved_scf_info_reuses_input_tolerance(_qt_application):
-    from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
-    parameters = SimpleNamespace(SCF=SimpleNamespace(TOL=lambda: 3e-7))
-    assert scf_tolerance_from_parameters(None) is None
-    assert scf_tolerance_from_parameters(SimpleNamespace(SCF=SimpleNamespace(TOL=lambda: 0))) is None
-    result = SimpleNamespace(
-        task_name="SCF", input_parameters=parameters,
-        output_values={}, result_values={},
-    )
-    window = CompletedResultWindow(
-        result, saved_output=SavedOutput(text=_completed_line(6)),
-    )
-    assert window._info_page.tracker.target_error == 3e-7
-    assert [item.iteration for item in window._info_page.tracker.iterations] == [6]
     window.close()

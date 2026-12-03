@@ -410,29 +410,25 @@ def test_reopened_spleed_result(tmp_path, _qt_application, available):
     window.close()
 
 
-@pytest.mark.parametrize("task, truncated", [("DOS", False), ("DOS", True), ("XAS", False)])
-def test_saved_energy_progress_replays_live_output(_qt_application, task, truncated):
+@pytest.mark.parametrize("truncated", [False, True])
+def test_saved_dos_progress_replays_live_output(_qt_application, truncated):
     from ase2sprkkr_gui.gui.application.saved_output import SavedOutput
     from ase2sprkkr_gui.gui.application.result_store import ResultRecord
     from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
     from ase2sprkkr_gui.gui.dialogs.run_display import info_page_settings
 
-    total = 300 if task == "DOS" else 180
+    task, total = "DOS", 300
     parameters = SimpleNamespace(ENERGY=SimpleNamespace(NE=lambda: total))
     result = SimpleNamespace(task_name=task, input_parameters=parameters, output_values={}, result_values={})
     record = ResultRecord(id=1, result=result, task_name=task, input_state_id=None,
                           output_state_id=None, input_parameters=parameters, directory=None, files=None)
-    if task == "DOS":
-        stdout = "MPI calculation with NPROCS = 4\n 226 E= 0.4061 0.0100 IT= 1 Fe\n"
-        if not truncated:
-            stdout += (" 227 E= 0.4081 0.0100 IT= 1 Fe\n"
-                       " 228 E= 0.4101 0.0100 IT= 1 Fe\n"
-                       "program stopped regularly via STOP_REGULAR\n")
-        expected = 300, "300/300 done."
-    else:
-        stdout = " LOOP 1   75 E= 0.735 0.001  IQ= 1  IT= 1\n"
-        expected = 74, "Calculating XAS energy 75/180..."
-    reopened = CompletedResultWindow(result, record=record if task == "DOS" and not truncated else None,
+    stdout = "MPI calculation with NPROCS = 4\n 226 E= 0.4061 0.0100 IT= 1 Fe\n"
+    if not truncated:
+        stdout += (" 227 E= 0.4081 0.0100 IT= 1 Fe\n"
+                   " 228 E= 0.4101 0.0100 IT= 1 Fe\n"
+                   "program stopped regularly via STOP_REGULAR\n")
+    expected = 300, "300/300 done."
+    reopened = CompletedResultWindow(result, record=record if not truncated else None,
                                       saved_output=SavedOutput(text=stdout, truncated=truncated))
     assert reopened._info_page.progress.maximum() == total
     if truncated:
@@ -444,8 +440,7 @@ def test_saved_energy_progress_replays_live_output(_qt_application, task, trunca
         live._append_output(stdout, "out")
         assert (reopened._info_page.progress.value(), reopened._info_page.last_info.text()) == expected
         assert not reopened._info_page.progress.isHidden()
-        if task == "DOS":
-            assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
+        assert reopened._info_page.events.toPlainText() == live._info_page.events.toPlainText()
         live.close()
     reopened.close()
 

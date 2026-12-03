@@ -11,6 +11,7 @@ from ase2sprkkr_gui.gui.dialogs import guided_input as gui_input
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.flows import input_parameters as input_flows
 
+from gui_test_support import assert_parameter_tooltips
 
 def _dialog(**kwargs):
     app = QApplication.instance()
@@ -23,7 +24,11 @@ def test_page_navigation_responds_to_mouse_and_keyboard():
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
 
-    app, dialog = _dialog()
+    app = QApplication.instance()
+    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"),
+                                        atoms=Atoms("Fe", cell=(3, 3, 3), pbc=True))
+    assert dialog.structure_type_label.text() == "Structure type: Bulk (3D)"
+    assert_parameter_tooltips(dialog, ("SCF", "NITER"), "Maximal number of iterations of the SCF cycle")
     dialog.show()
     app.processEvents()
     rect = dialog.navigation.visualItemRect(dialog.navigation.item(1))
@@ -54,6 +59,7 @@ def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_pat
             if p.SCF.NITER() != 314 else None
         ),
     )
+    assert dialog.structure_type_label is None
     assert dialog._commit_pending()
     assert not dialog.session.option(("SCF", "MIX")).is_set()
     assert dialog.session.value(("SCF", "QIONSCL")) is None

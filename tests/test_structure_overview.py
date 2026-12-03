@@ -1,10 +1,7 @@
 """Guided structure inspector: composition, geometry and host context."""
 from __future__ import annotations
 
-import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/ase2sprkkr_gui-test-matplotlib")
 
 import pytest
 from ase import Atoms
@@ -12,12 +9,10 @@ from ase.build import bulk
 
 from ase2sprkkr import SPRKKRAtoms
 from ase2sprkkr_gui.ase.embedding import EmbeddingDraft
-from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.widgets.structures.overview import (
     StructureOverviewWidget,
     structure_facts,
 )
-from ase2sprkkr.input_parameters.input_parameters import InputParameters
 
 
 def test_periodicity_and_cell_data_are_physical_properties():
@@ -108,18 +103,3 @@ def test_overview_shows_separate_host_and_cluster_information(application, monke
     assert widget.preview.projection.currentText() == "3D"
     assert len(widget.preview._positions) == 1
     widget.close()
-
-
-
-def test_guided_scf_dialog_displays_structure_type(application):
-    source = Atoms("Fe", cell=(3, 3, 3), pbc=True)
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"),
-                                        atoms=source)
-    assert dialog.structure_type_label.text() == "Structure type: Bulk (3D)"
-    dialog.close()
-
-    without_structure = GuidedInputParametersDialog(
-        "scf", InputParameters.create("scf"),
-    )
-    assert without_structure.structure_type_label is None
-    without_structure.close()

@@ -1,23 +1,16 @@
 """Directory import and project association regressions."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
 from kkrunner.projects import ProjectRepository
 from kkrunner.files import FileManifest
 from kkrunner.files.availability import capture_local_manifest
 
 from ase2sprkkr_gui.gui.application.imported_project_results import assign, assignments
 from ase2sprkkr_gui.gui.flows import files as file_flows
-
-
-def _app():
-    return QApplication.instance() or QApplication([])
 
 
 def _record(path):
@@ -80,7 +73,6 @@ def test_assigning_tracked_result_moves_existing_run_without_imported_duplicate(
         AssignResultsDialog, assign_results_to_project,
     )
 
-    _application = _app()
     projects = ProjectRepository(tmp_path / "projects")
     source_project = projects.create("Old")
     target = projects.create("Target")
@@ -116,7 +108,6 @@ def test_project_browser_file_import_uses_existing_output_loader(
     from PyQt6.QtWidgets import QFileDialog, QWidget
     from ase2sprkkr_gui.main import GuiApplication
 
-    _application = _app()
     projects = ProjectRepository(tmp_path / "projects")
     project = projects.create("Experiment")
     output = tmp_path / "old-output.out"

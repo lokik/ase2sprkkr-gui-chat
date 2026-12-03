@@ -58,6 +58,25 @@ def test_structure_edit_overrides_native_convergence():
     assert not controller.structure_change_requires_scf_restart()
     assert controller.state_id != previous_state_id
 
+    from ase2sprkkr_gui.gui.workflow.model import (
+        Build2D, Build2DKind, BuildEmbedding, RunTask, StartOver, UseForNewCalculation, WorkflowSection,
+    )
+    from ase2sprkkr_gui.gui.workflow.planner import WorkflowPlanner
+    from ase2sprkkr_gui.gui.input_parameters.tasks import guided_task_definition
+    plan = WorkflowPlanner().for_workspace(controller)
+    def commands(section):
+        return tuple(action.command for action in plan.group(section).actions)
+    scf = next(action for action in plan.group(WorkflowSection.CALCULATE).actions
+               if action.command == RunTask("scf"))
+    assert "SCF status: not converged" in plan.subtitle
+    assert scf.command == RunTask("scf")
+    assert commands(WorkflowSection.CREATE) == (
+        Build2D(Build2DKind.SURFACE), Build2D(Build2DKind.STRUCTURE), BuildEmbedding(),
+    )
+    assert scf.title == guided_task_definition("scf").workflow.label
+    assert UseForNewCalculation() not in commands(WorkflowSection.OTHER)
+    assert commands(WorkflowSection.OTHER)[-1] == StartOver()
+
 
 def test_only_active_scf_result_with_new_potential_clears_restart_override(tmp_path):
     controller = _controller()

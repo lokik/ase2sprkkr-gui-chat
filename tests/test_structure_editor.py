@@ -446,6 +446,10 @@ def test_host_table_highlights_all_matching_cluster_atoms():
             (1, (0, 0, 0), "Ni"),
         ],
     )
+    from ase2sprkkr_gui.gui.widgets.structures.editor_preview import host_site_cluster_indices
+    assert host_site_cluster_indices(cluster, 0) == (0, 1)
+    assert host_site_cluster_indices(cluster, 1) == (2,)
+    assert host_site_cluster_indices(cluster, -1) == ()
     dialog = _dialog(cluster)
     previews = dialog._overview_previews
     assert previews.splitter.count() == 2

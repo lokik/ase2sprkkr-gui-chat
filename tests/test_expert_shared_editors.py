@@ -196,11 +196,27 @@ def test_modal_scaling_add_remove_and_reject_invalid_edit(application, monkeypat
 def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, monkeypatch, guided):
     parameters = InputParameters.create("scf")
     dialog = GuidedInputParametersDialog("scf", parameters) if guided else InputParametersDialog(parameters)
+    assert dialog.result() == QDialog.DialogCode.Rejected
+    assert isinstance(dialog.parameters(), InputParameters)
     button = dialog.edit_input_button if guided else dialog.edit_input_btn
     stack = dialog.session.undo_stack
     before = dialog.session.working_parameters.to_string(validate=False)
+    target, method = (dialog, "_commit_pending") if guided else (dialog.tree_editor, "commit_pending")
+    calls = []
+    with monkeypatch.context() as patch:
+        patch.setattr(target, method, lambda: calls.append("commit") or False)
+        patch.setattr(InputFileEditor, "exec", lambda *_: pytest.fail("Uncommitted input must not open"))
+        button.click()
+    assert calls == ["commit"]
+    original_commit = getattr(target, method)
+    def commit():
+        calls.append("commit")
+        return original_commit()
+    monkeypatch.setattr(target, method, commit)
 
     def cancel(editor):
+        assert calls == ["commit", "commit"]
+        assert editor.parent() is dialog
         editor.editor.setPlainText("not an input file")
         editor.reject()
         assert editor.parameters is None
@@ -214,6 +230,7 @@ def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, mo
         assert isinstance(scaling(dialog)[0], RealEditor)
 
     def edit(editor):
+        assert calls == ["commit"] * 3
         source = editor.editor.toPlainText().replace("NITER=200", "NITER=135").replace("NKTAB=250", "NKTAB=500")
         if not guided:
             source += '\nMODE SOC=0.7 SOC2=0.4\n'
@@ -242,6 +259,8 @@ def test_text_editor_is_one_undoable_change_and_rebinds_controls(application, mo
         assert child.value() == .4
         child.setValue(.3)
         assert dialog.parameters().MODE.SOC(all_values=True) == {'def': .7, 2: .3}
+    dialog.accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted
     dialog.close()
 
 

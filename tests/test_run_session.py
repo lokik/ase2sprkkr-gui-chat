@@ -13,16 +13,19 @@ from ase2sprkkr_gui.gui.application.run_session import (
 )
 
 
+def _submitted(store, directory, *, detached=True, state=RunState.RUNNING, file_state=RunFileState.WAITING):
+    record = RunRecord.new(directory=directory, detached=detached)
+    return store.save(replace(record, state=state, file_state=file_state,
+                              execution=record.execution.submitted("native-" + record.id),
+                              return_code=0 if state.is_terminal else None))
+
+
 def test_session_restores_record_owner_and_consumes_snapshot(tmp_path):
     path = tmp_path / "runstore.json"
-    old = MemoryRunStore()
-    manager = RunManager(old)
-    def running(detached):
-        item = RunRecord.new(directory=tmp_path, detached=detached)
-        return manager.store.save(replace(item, state=RunState.RUNNING, file_state=RunFileState.WAITING,
-                                          execution=item.execution.submitted("native-" + item.id)))
-
-    record, hidden, attached = running(True), running(True), running(False)
+    manager = RunManager(MemoryRunStore())
+    old = manager.store
+    record, hidden, attached = (_submitted(old, tmp_path, detached=detached)
+                                for detached in (True, True, False))
     old.save(RunRecord.new(directory=tmp_path, detached=True))
     out = tmp_path / "out"
     out.write_text("original")
@@ -65,19 +68,14 @@ def test_startup_only_reopens_visible_independent_run_windows(tmp_path, finalizi
     from ase2sprkkr_gui.main import GuiApplication
 
     path = tmp_path / "session.json"
-    old = RunManager(MemoryRunStore())
-
-    def running(state, file_state):
-        record = RunRecord.new(directory=tmp_path, detached=True)
-        return old.store.save(replace(record, state=state, file_state=file_state,
-                                       execution=record.execution.submitted("native-" + record.id),
-                                       return_code=0 if state.is_terminal else None))
-
-    visible = running(RunState.FINISHED if finalizing else RunState.RUNNING,
-                      RunFileState.FINALIZING if finalizing else RunFileState.WAITING)
-    hidden = running(RunState.RUNNING, RunFileState.WAITING)
+    manager = RunManager(MemoryRunStore())
+    old = manager.store
+    visible = _submitted(old, tmp_path,
+                         state=RunState.FINISHED if finalizing else RunState.RUNNING,
+                         file_state=RunFileState.FINALIZING if finalizing else RunFileState.WAITING)
+    hidden = _submitted(old, tmp_path)
     GuiApplication._save_run_session(SimpleNamespace(
-        session_store=old.store, _run_session_path=path,
+        session_store=old, _run_session_path=path,
         persistent_jobs_controller=SimpleNamespace(visible_window_ids=lambda: ("session/" + visible.id,)),
         persistent_jobs=SimpleNamespace(record=lambda key: visible),
     ))

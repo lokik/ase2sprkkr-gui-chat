@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QPoint, QRect
 from PyQt6.QtWidgets import QApplication, QWidget
@@ -11,12 +9,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from ase2sprkkr_gui.gui.flows import calculation as calculation_flow
 
 
-def _app():
-    return QApplication.instance() or QApplication([])
-
-
 def test_position_like_window_reuses_saved_top_left_without_copying_size(monkeypatch):
-    _application = _app()
     window = QWidget()
     window.resize(650, 330)
     calls = []

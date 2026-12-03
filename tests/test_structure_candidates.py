@@ -61,44 +61,24 @@ def _build_2d_match_dialog():
     return dialog, statuses, changed
 
 
-@pytest.mark.parametrize("error", [ValueError, RuntimeError])
-def test_build_2d_match_axis_distinguishes_invalid_input_from_bug(monkeypatch, error):
+@pytest.mark.parametrize("failure", ["input", "backend", "pane"])
+def test_build_2d_match_axis_distinguishes_invalid_input_from_bug(monkeypatch, failure):
     dialog, statuses, changed = _build_2d_match_dialog()
-    pane = SimpleNamespace(atoms=object(), set_atoms=lambda atoms: None)
+    def fail(*_args, **_kwargs):
+        raise (ValueError if failure == "input" else RuntimeError)(
+            "pane bug" if failure == "pane" else "incompatible cell")
+    pane = SimpleNamespace(atoms=object(), set_atoms=fail if failure == "pane" else lambda atoms: None)
     other = SimpleNamespace(atoms=object())
-
-    def fail_match(*_args, **_kwargs):
-        raise error("incompatible cell")
-
-    monkeypatch.setattr(build_2d_dialog, "match_structure_axis_length", fail_match)
+    monkeypatch.setattr(build_2d_dialog, "match_structure_axis_length",
+                        (lambda *a, **kw: object()) if failure == "pane" else fail)
     match = build_2d_dialog.Build2DStructureDialog._match_axis
-    if error is RuntimeError:
-        with pytest.raises(RuntimeError, match="incompatible cell"):
-            match(dialog, pane, other, "Match axis")
-    else:
+    if failure == "input":
         match(dialog, pane, other, "Match axis")
         assert statuses == [("Match axis failed: incompatible cell", {"error": True})]
         assert changed == []
-
-
-def test_build_2d_match_axis_does_not_hide_pane_errors(monkeypatch):
-    dialog, _statuses, _changed = _build_2d_match_dialog()
-    updated = object()
-    pane = SimpleNamespace(
-        atoms=object(),
-        set_atoms=lambda atoms: (_ for _ in ()).throw(RuntimeError("pane bug")),
-    )
-    other = SimpleNamespace(atoms=object())
-    monkeypatch.setattr(
-        build_2d_dialog,
-        "match_structure_axis_length",
-        lambda *_args, **_kwargs: updated,
-    )
-
-    with pytest.raises(RuntimeError, match="pane bug"):
-        build_2d_dialog.Build2DStructureDialog._match_axis(
-            dialog, pane, other, "Match axis"
-        )
+    else:
+        with pytest.raises(RuntimeError, match="pane bug" if failure == "pane" else "incompatible cell"):
+            match(dialog, pane, other, "Match axis")
 
 
 def _copyable(value):
@@ -126,48 +106,27 @@ def _build_2d_preview_dialog():
     return dialog, statuses, preview_errors, ok_states
 
 
-@pytest.mark.parametrize("error_type", [ValueError, RuntimeError])
-def test_build_2d_preview_distinguishes_invalid_input_from_bug(monkeypatch, error_type):
+@pytest.mark.parametrize("failure", ["input", "backend", "plot"])
+def test_build_2d_preview_distinguishes_invalid_input_from_bug(monkeypatch, failure):
     dialog, statuses, preview_errors, ok_states = _build_2d_preview_dialog()
-    error = error_type("incompatible cell")
-
-    def fail_build(*_args, **_kwargs):
+    error = (ValueError if failure == "input" else RuntimeError)(
+        "plot bug" if failure == "plot" else "incompatible cell")
+    def fail(*_args, **_kwargs):
         raise error
-
-    monkeypatch.setattr(backend_build, "semiinfinite_system", fail_build)
+    monkeypatch.setattr(backend_build, "semiinfinite_system",
+                        (lambda *a, **kw: object()) if failure == "plot" else fail)
+    if failure == "plot":
+        monkeypatch.setattr(build_2d_dialog, "plot_structure_axis_projection", fail)
     update = build_2d_dialog.Build2DStructureDialog._update_result_preview
-    if error_type is RuntimeError:
-        with pytest.raises(RuntimeError, match="incompatible cell"):
-            update(dialog)
-    else:
+    if failure == "input":
         update(dialog)
         assert preview_errors == [error]
         assert dialog._semiinfinite_atoms is None
-        assert statuses == []
-        assert ok_states == [False]
-
-
-def test_build_2d_preview_does_not_hide_plotting_errors(monkeypatch):
-    dialog, _statuses, preview_errors, ok_states = _build_2d_preview_dialog()
-    semi = object()
-    monkeypatch.setattr(
-        backend_build,
-        "semiinfinite_system",
-        lambda *_args, **_kwargs: semi,
-    )
-
-    def fail_plot(*_args, **_kwargs):
-        raise RuntimeError("plot bug")
-
-    monkeypatch.setattr(
-        build_2d_dialog,
-        "plot_structure_axis_projection",
-        fail_plot,
-    )
-
-    with pytest.raises(RuntimeError, match="plot bug"):
-        build_2d_dialog.Build2DStructureDialog._update_result_preview(dialog)
-
-    assert preview_errors == []
-    assert dialog._semiinfinite_atoms is None
-    assert ok_states == [False]
+        assert statuses == [] and ok_states == [False]
+    else:
+        with pytest.raises(RuntimeError, match=str(error)):
+            update(dialog)
+        if failure == "plot":
+            assert preview_errors == []
+            assert dialog._semiinfinite_atoms is None
+            assert ok_states == [False]

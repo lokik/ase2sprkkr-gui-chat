@@ -125,24 +125,6 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(applica
     d.close()
 
 
-@pytest.mark.parametrize('task', ['dos', 'bsf', 'arpes'])
-def test_reference_switch_changes_both_bounds_atomically(application, task):
-    p = InputParameters.create(backend_task(task))
-    if task == 'bsf':
-        p.ENERGY.NE = [200]
-    d = GuidedInputParametersDialog(task, p)
-    editor = d.editors_for(('ENERGY', 'EMIN'))[-1].control
-    target = not editor.relative.isChecked()
-    editor.relative.setChecked(target)
-    for name in ('EMIN', 'EMAX'):
-        assert (d.session.value(('ENERGY', name + 'EV')) is not None) == target
-        assert d.editors_for(('ENERGY', name))[-1].control.relative.isChecked() == target
-    assert d.session.undo_stack.count() == 1
-    d.session.undo_stack.undo()
-    assert not d.session.is_modified()
-    d.close()
-
-
 @pytest.mark.parametrize('task', ['scf', 'dos', 'bsf'])
 def test_guided_validation_rejects_incomplete_relative_bounds(task):
     p = InputParameters.create(backend_task(task))
