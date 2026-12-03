@@ -48,8 +48,7 @@ def test_apply_default_dataset_uses_injected_mode(monkeypatch):
 
 
 @pytest.mark.parametrize("prefix", ["runs/Fe-01", "Železo/Fe%T%c", ".Fe", "absolute"])
-@pytest.mark.parametrize("operation", ["save", "run"])
-def test_preparation_preserves_native_dataset_paths(tmp_path, prefix, operation):
+def test_preparation_preserves_native_dataset_paths(tmp_path, prefix):
     from pathlib import Path
     from ase.build import bulk
 
@@ -64,19 +63,18 @@ def test_preparation_preserves_native_dataset_paths(tmp_path, prefix, operation)
     expected = tmp_path / dataset
     input_path = expected.with_name(f"{expected.name}_SCF.inp")
     potential_path = expected.with_name(f"{expected.name}.pot")
-    if operation == "run":
-        runner = execution._create_runner(execution._calculator())
-        try:
-            output_path = expected.with_name(f"{expected.name}_SCF.out")
-            assert Path(runner.spec.files.outputs.stdout.local_path) == output_path
-            assert output_path.is_file()
-        finally:
-            runner.close()
-    else:
-        _written, actual_input, actual_potential, actual_output = execution.prepare_files()
-        assert Path(actual_input) == input_path
-        assert Path(actual_potential) == potential_path
-        assert actual_output is None
+    output_path = expected.with_name(f"{expected.name}_SCF.out")
+    runner = execution._create_runner(execution._calculator())
+    try:
+        assert Path(runner.spec.files.outputs.stdout.local_path) == output_path
+        assert not any(path.exists() for path in (input_path, potential_path, output_path))
+    finally:
+        runner.close()
+    _written, actual_input, actual_potential, actual_output = execution.prepare_files()
+    assert Path(actual_input) == input_path
+    assert Path(actual_potential) == potential_path
+    assert actual_output is None
+    assert not output_path.exists()
     saved = InputParameters.from_file(input_path)
     assert saved.CONTROL.DATASET() == str(expected.relative_to(tmp_path))
     assert (tmp_path / saved.CONTROL.POTFIL()).resolve() == potential_path

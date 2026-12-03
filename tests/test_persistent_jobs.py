@@ -168,8 +168,8 @@ def test_source_tracks_authoritative_changes(make_job_source, tmp_path, monkeypa
 @pytest.mark.parametrize("backend, state, identity, stdout, attachable, cancelable", [
     ("kkrunner", RunState.UNKNOWN, "pid-42", False, True, None),
     ("direct", RunState.UNKNOWN, "pid-42", False, False, False),
-    ("direct", RunState.UNKNOWN, "direct:42:137:00000000-0000-0000-0000-000000000000", True, True, True),
-    ("direct", RunState.RUNNING, "ps:42:time:42", True, True, False),
+    ("direct", RunState.UNKNOWN, "direct:linux:42:137:00000000-0000-0000-0000-000000000000", True, True, True),
+    ("direct", RunState.RUNNING, "direct:ps:42:time:42", True, True, False),
 ])
 def test_ssh_history_capabilities_depend_on_backend_and_saved_identity(
     backend, state, identity, stdout, attachable, cancelable,
@@ -186,7 +186,7 @@ def test_ssh_history_capabilities_depend_on_backend_and_saved_identity(
     assert bool(job.reattach_unavailable_reason) is not attachable
     if not attachable:
         assert "no saved output" in job.reattach_unavailable_reason.lower()
-        assert "verified PID" in job.cancel_unavailable_reason
+        assert "verified Linux process identity" in job.cancel_unavailable_reason
     if cancelable is not None:
         assert job.cancelable is cancelable
         assert bool(job.cancel_unavailable_reason) is not cancelable
@@ -207,7 +207,7 @@ def test_source_operations_delegate_to_owning_manager(make_job_source, monkeypat
     def get(job_id):
         if store.current is None:
             raise FileNotFoundError(job_id)
-        return store.current
+        return Store.get(store, job_id)
 
     store.get = get
     manager = SimpleNamespace(
@@ -445,9 +445,9 @@ def test_history_projection_uses_capture_identity_without_observing_files(tmp_pa
     first = PersistentJob.from_run_record(item)
     path.unlink()
     assert PersistentJob.from_run_record(item) == first
-    item.files = replace(item.files, outputs=item.files.outputs.publish_results({
-        str(path): {"availability": ("failed", "transfer diagnostic")},
-    }))
+    item.files = replace(item.files, outputs=item.files.outputs.publish_results(
+        lambda entry: entry.with_availability("failed", "transfer diagnostic"),
+    ))
     restored = PersistentJob.from_run_record(item)
     assert restored.result_files_state == "failed" and first.result_files_state == "available"
     assert restored.result_version == first.result_version
