@@ -352,21 +352,6 @@ def test_postprocessing_retry_button_runs_worker_and_adopts_result(monkeypatch, 
     assert len(adopted) == 1
     view.close()
 
-@pytest.mark.parametrize("attachable", [True, False])
-def test_reconnect_action_explains_unknown_run_availability(attachable):
-    view = _view()
-    job = replace(_job("unknown-run", state="unknown"), attachable=attachable,
-                  reattach_unavailable_reason=None if attachable else "Direct backend cannot reattach.")
-    view.set_jobs((job,))
-    assert not view.monitor_button.isHidden()
-    assert view.monitor_button.isEnabled() is attachable
-    assert view.reattach_notice.isHidden() is attachable
-    if not attachable:
-        assert "Direct backend" in view.reattach_notice.text()
-        assert "status unverified" in view.status_value.text()
-    view.close()
-
-
 def test_unknown_run_can_be_forgotten_only_after_dangerous_confirmation(monkeypatch):
     job = _job("unresolved", state="unknown")
     source = _Source((job,))
@@ -706,9 +691,21 @@ def test_open_job_by_id_follows_run_then_loads_completed_result(monkeypatch):
                         lambda _parent, title, message: warnings.append((title, message)))
     assert not controller.open_job("no-such-id", parent)
     assert "not found" in warnings[-1][1]
-    source.publish(replace(job, attachable=False, reattach_unavailable_reason="No saved backend identity"))
-    assert not controller.open_job(job.id, parent)
-    assert warnings[-1] == ("Cannot Follow Job", "No saved backend identity")
+    for attachable in (True, False):
+        reason = None if attachable else "Direct backend cannot reattach."
+        unknown = replace(_job(job.id, state="unknown"), attachable=attachable,
+                          reattach_unavailable_reason=reason)
+        source.publish(unknown)
+        view._show_job(unknown)
+        assert not view.monitor_button.isHidden()
+        assert view.monitor_button.isEnabled() is attachable
+        assert view.reattach_notice.isHidden() is attachable
+        assert controller.open_job(job.id, parent) is attachable
+        if not attachable:
+            assert "Direct backend" in view.reattach_notice.text()
+            assert "status unverified" in view.status_value.text()
+            assert warnings[-1] == ("Cannot Follow Job", reason)
+    assert opened == [job.id, job.id]
     job = _job(job.id, state="failed")
     source.publish(job)
     view._show_job(job)
