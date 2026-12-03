@@ -53,6 +53,23 @@ def test_profile_form_serializes_and_explains_each_execution_type():
             assert values["backend"] == "psij"
         else:
             assert "backend" not in values
+    form.load(ProfileDraft("cluster", {
+        "executor": "ssh", "host": "cluster", "backend": "psij", "psij_backend": "slurm",
+        "shared_filesystem": True, "input_sync": "always", "output_sync": "missing",
+        "local_root": "/mnt/work", "remote_root": "/scratch/work",
+    }))
+    assert form.kind.currentData() == "ssh-psij"
+    assert form.shared_filesystem.isChecked()
+    assert not form.input_sync.isEnabled() and not form.output_sync.isEnabled()
+    values = form.values()
+    assert values["shared_filesystem"] is True
+    assert (values["local_root"], values["remote_root"]) == ("/mnt/work", "/scratch/work")
+    form.shared_filesystem.setChecked(False)
+    assert form.input_sync.isEnabled() and form.output_sync.isEnabled()
+    assert not form.values().get("shared_filesystem", False)
+    assert form.values()["input_sync"] == "always" and form.values()["output_sync"] == "missing"
+    form.kind.setCurrentIndex(form.kind.findData("local"))
+    assert not form.values().get("shared_filesystem", False)
     for executor, supervised in (("local", False), ("ssh", True)):
         form.load(ProfileDraft("default", {"executor": executor}))
         assert form.supervised.isChecked() is supervised
@@ -185,6 +202,7 @@ def test_simple_mode_preserves_advanced_values_when_editing_common_settings():
 
 def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     from ase2sprkkr.sprkkr.profile import SPRKKRProfile
+    from ase2sprkkr_gui.gui.application.execution_profiles import draft_kind
 
     form = ProfileForm()
     assert form.supervised.text() == "KKRunner supervisor"
@@ -196,7 +214,12 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     ):
         selected = "kkrunner" if supervised else "direct"
         values = {"executor": executor, "backend": selected, "host": "example.org"}
+        if executor == "ssh" and supervised:
+            values["psij_backend"] = "slurm"
+        assert draft_kind(values) == executor
         form.load(ProfileDraft("run", values))
+        assert form.kind.currentData() == executor
+        assert "psij_backend" not in form.values()
         assert form.supervised.isChecked() is supervised
         assert form.values()["backend"] == selected
         assert SPRKKRProfile(
@@ -231,22 +254,3 @@ def test_supervision_selection_roundtrips_and_reaches_profile_backend():
     assert form.detached.isHidden()
     assert "detached" not in form.values()
     form.close()
-
-
-def test_explicit_kkrunner_backend_is_not_misidentified_as_ssh_psij():
-    from ase2sprkkr_gui.gui.application.execution_profiles import draft_kind
-
-    form = ProfileForm()
-    values = {
-        "executor": "ssh", "host": "example.org", "backend": "kkrunner",
-        "psij_backend": "slurm",
-    }
-    assert draft_kind(values) == "ssh"
-    form.load(ProfileDraft("ssh", values))
-    assert form.kind.currentData() == "ssh"
-    assert form.values()["backend"] == "kkrunner"
-    assert "psij_backend" not in form.values()
-    form.close()
-
-
-
