@@ -428,6 +428,11 @@ def test_edit_lengths_angles_preserves_fractional_coordinates():
     original = atoms.get_scaled_positions(wrap=False).copy()
     dialog = _dialog(atoms)
     dialog.tabs.setCurrentIndex(2)
+    before = dialog._require_draft().cell.copy()
+    dialog.lattice_spinboxes[0][0].setValue(0.0)
+    np.testing.assert_array_equal(dialog._require_draft().cell, before)
+    assert dialog.lattice_spinboxes[0][0].value() == 1.0
+    assert "zero length" in dialog.cell_parameter_error.text()
     dialog.cell_parameter_spins["a"].setValue(2.5)
     dialog.cell_parameter_spins["gamma"].setValue(106)
     result = dialog._candidate()
@@ -488,18 +493,29 @@ def test_host_table_highlights_all_matching_cluster_atoms():
     dialog = _dialog(cluster)
     previews = dialog._overview_previews
     assert previews.splitter.count() == 2
-    assert dialog.overview.site_table.rowCount() == 3
+    overview = dialog.overview
+    def swatches():
+        return [overview.site_table.item(i, 2).background().color().name()
+                for i in range(overview.site_table.rowCount())]
+    assert previews.cluster_label.text() == "Embedded cluster"
+    assert not previews.host_page.isHidden()
+    assert swatches() == list(previews.cluster_preview._colors)
+    assert overview.site_table.rowCount() == 3
 
     # Cluster mode only highlights the selected atom.
     assert tuple(np.flatnonzero(previews.cluster_preview._widths > 1)) == (0,)
     dialog.overview.host_radio.setChecked(True)
     assert dialog.overview.site_table.rowCount() == 2
+    assert swatches() == list(previews.host_preview._colors)
+    overview.color_by.setCurrentIndex(1)
+    assert swatches() == list(previews.host_preview._colors)
     assert tuple(np.flatnonzero(previews.cluster_preview._widths > 1)) == (0, 1)
     assert not np.any(previews.host_preview._widths > 1)
 
     dialog.overview.site_table.setCurrentCell(1, 0)
     assert tuple(np.flatnonzero(previews.cluster_preview._widths > 1)) == (2,)
     dialog.overview.cluster_radio.setChecked(True)
+    assert swatches() == list(previews.cluster_preview._colors)
     dialog.overview.site_table.setCurrentCell(1, 0)
     assert tuple(np.flatnonzero(previews.cluster_preview._widths > 1)) == (1,)
     assert not np.any(previews.host_preview._widths > 1)
@@ -540,40 +556,6 @@ def test_info_color_by_species_switch_updates_table_and_preview():
     dialog.tabs.setCurrentWidget(overview)
     assert overview.color_mode == "species"
     assert list(previews.cluster_preview._colors) == [expected, expected]
-    dialog.close()
-
-
-def test_cluster_host_color_legend_matches_both_previews():
-    dialog = _dialog(_cluster())
-    overview = dialog.overview
-    previews = dialog._overview_previews
-    table = overview.site_table
-
-    def swatches():
-        return [table.item(i, 2).background().color().name()
-                for i in range(table.rowCount())]
-
-    assert previews.cluster_label.text() == "Embedded cluster"
-    assert not previews.host_page.isHidden()
-    assert swatches() == list(previews.cluster_preview._colors)
-    overview.host_radio.setChecked(True)
-    assert swatches() == list(previews.host_preview._colors)
-    overview.color_by.setCurrentIndex(1)
-    assert swatches() == list(previews.host_preview._colors)
-    overview.cluster_radio.setChecked(True)
-    assert swatches() == list(previews.cluster_preview._colors)
-    dialog.close()
-
-
-def test_cannot_make_lattice_vector_zero():
-    dialog = _dialog()
-    before = dialog._require_draft().cell.copy()
-    # Initially the a vector is (1, 0, 0). The first component may not
-    # be changed to zero, because that would make the entire vector zero.
-    dialog.lattice_spinboxes[0][0].setValue(0.0)
-    np.testing.assert_array_equal(dialog._require_draft().cell, before)
-    assert dialog.lattice_spinboxes[0][0].value() == 1.0
-    assert "zero length" in dialog.cell_parameter_error.text()
     dialog.close()
 
 

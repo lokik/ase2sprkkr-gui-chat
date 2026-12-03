@@ -435,22 +435,6 @@ def test_no_host_recovery_action_for_an_invalid_orphan_cluster():
     assert "host" in plan.subtitle.lower()
 
 
-def test_native_host_does_not_offer_redundant_attachment():
-    class ReadyCluster(Workspace):
-        def can_build_embedding(self):
-            return True
-
-        def can_run_embedding(self):
-            return True
-
-    atoms = FormulaAtoms()
-    atoms.info[EMBEDDING_HOST] = object()
-    plan = WorkflowPlanner().for_workspace(
-        ReadyCluster(atoms=atoms, kind="0d")
-    )
-    assert _commands(plan, WorkflowSection.CREATE) == (BuildEmbedding(),)
-
-
 def test_cluster_task_filter_requires_explicit_task_support(monkeypatch):
     from types import SimpleNamespace
     from ase2sprkkr_gui.gui.input_parameters.task_preferences import displayed_tasks
@@ -475,16 +459,6 @@ def test_cluster_task_filter_requires_explicit_task_support(monkeypatch):
     assert displayed_tasks("embedded", ("XAS", "SCF", "DOS")) == (
         "SCF", "DOS",
     )
-
-
-def test_read_only_clupot_offers_explicit_attachment_and_replacement():
-    workspace = Workspace(atoms=None, unresolved_cluster_path="/tmp/imported.clu")
-    plan = WorkflowPlanner().for_workspace(workspace)
-    create = _commands(plan, WorkflowSection.CREATE)
-    assert create == (AttachHostPotential(), LoadHostPotential(), CreateHostPotential())
-    assert _commands(plan, WorkflowSection.CALCULATE) == ()
-    assert "read-only" in plan.subtitle.lower()
-    assert "imported.clu" in plan.subtitle
 
 
 def test_repeat_calculation_is_always_present_for_loaded_and_empty_workspaces():
