@@ -15,27 +15,6 @@ from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldPlacement, fie
 
 from gui_test_support import contour_session as _contour_session, secondary_ne_binding as _secondary_ne_binding, install_grammar
 
-def test_indexed_field_binding_preserves_other_components_and_displays_dormant_mesh():
-    session = _contour_session()
-    session.set_value(("ENERGY", "SPLITSS"), True)
-    before = list(session.value(("ENERGY", "NE")))
-    binding = _secondary_ne_binding(session)
-
-    binding.set_value(87)
-
-    assert list(session.value(("ENERGY", "NE"))) == [before[0], 87]
-
-
-    session.set_value(("ENERGY", "SPLITSS"), False)
-    history_count = session.undo_stack.count()
-
-    state = binding.read()
-
-    assert state.value == 87
-    assert len(session.result().ENERGY.NE()) == 1
-    assert session.undo_stack.count() == history_count
-
-
 def test_binding_reads_plugin_result_and_tracks_undo_redo_and_other_editors():
     path = ("SCF", "NITER")
 

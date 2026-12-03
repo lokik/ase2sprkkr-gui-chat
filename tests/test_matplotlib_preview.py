@@ -17,27 +17,6 @@ from ase2sprkkr_gui.gui.widgets import matplotlib_preview as previews
 from ase2sprkkr_gui.gui.widgets.structures.embedding_preview import EmbeddingPreview
 
 
-def test_double_click_opens_fullscreen_and_other_buttons_do_not(monkeypatch):
-    calls = []
-    # Patch before construction: clicked.connect() captures the bound method.
-    monkeypatch.setattr(previews.PreviewFigureCanvas, "open_fullscreen",
-                        lambda self: calls.append(self))
-    canvas = previews.PreviewFigureCanvas(Figure())
-    canvas.resize(320, 240)
-    canvas.show()
-    QApplication.processEvents()
-    QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton)
-    assert calls == [canvas]
-
-    QTest.mouseDClick(canvas, Qt.MouseButton.RightButton)
-    assert calls == [canvas]
-    button = canvas.fullscreen_button
-    assert button.isVisible() and button.toolTip() == "Open fullscreen preview"
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-    assert calls == [canvas, canvas]
-    canvas.close()
-
-
 def test_fullscreen_is_modal_and_uses_an_independent_3d_figure(monkeypatch):
     figure = Figure()
     axes = figure.add_subplot(111, projection="3d")
@@ -60,9 +39,17 @@ def test_fullscreen_is_modal_and_uses_an_independent_3d_figure(monkeypatch):
     monkeypatch.setattr(previews._FullscreenFigureDialog, "showFullScreen",
                         fake_show_fullscreen)
     monkeypatch.setattr(previews._FullscreenFigureDialog, "exec", fake_exec)
-    canvas.open_fullscreen()
-
+    canvas.resize(320, 240)
+    canvas.show()
+    QApplication.processEvents()
+    QTest.mouseDClick(canvas, Qt.MouseButton.RightButton)
+    assert seen == []
+    QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton)
     assert seen == ["fullscreen", "modal"]
+    button = canvas.fullscreen_button
+    assert button.isVisible() and button.toolTip() == "Open fullscreen preview"
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert seen == ["fullscreen", "modal"] * 2
     assert canvas.figure is figure
     assert axes.get_xlim() == original_xlim
     canvas.close()
