@@ -13,16 +13,6 @@ from ase2sprkkr_gui.gui.misc.resources import icon_path
 from ase2sprkkr_gui.main import GuiApplication
 
 
-def test_orbital_application_icon_renders_at_window_sizes():
-    assert icon_path("sprkkr-orbital.svg").is_file()
-    icon = application_icon()
-    assert not icon.isNull()
-    for size in (16, 32, 64, 128):
-        image = icon.pixmap(size, size)
-        assert not image.isNull()
-        assert image.width() == size and image.height() == size
-
-
 def test_gui_application_icon_is_inherited_by_workflow_window(tmp_path):
     app = QApplication.instance() or QApplication([])
     previous_icon = app.windowIcon()
@@ -35,7 +25,12 @@ def test_gui_application_icon_is_inherited_by_workflow_window(tmp_path):
         window = gui.create_workflow_window()
         icon = window.windowIcon()
         assert not icon.isNull()
-        assert not icon.pixmap(32, 32).isNull()
+        assert icon_path("sprkkr-orbital.svg").is_file()
+        for rendered in (application_icon(), icon):
+            for size in (16, 32, 64, 128):
+                image = rendered.pixmap(size, size)
+                assert not image.isNull()
+                assert (image.width(), image.height()) == (size, size)
     finally:
         app.setWindowIcon(previous_icon)
         app.setApplicationName(previous_name)

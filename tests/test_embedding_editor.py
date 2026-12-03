@@ -404,6 +404,7 @@ def test_embedded_global_preview_shows_distant_sites_without_allowing_picking():
     assert dialog._selected_site == outside
     # Reopen a cluster with only the distant native site, beyond the default ring extent.
     cluster = dialog.draft.to_atoms()
+    cluster.info.pop(GUI_CLUSTER_CENTER, None)  # Native input has no explicit GUI centre.
     reopened = BuildEmbeddingDialog(cluster)
     reopened._render()
     assert reopened._selected_cell == outside.cell_index

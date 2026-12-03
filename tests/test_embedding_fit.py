@@ -37,7 +37,11 @@ def _assert_markers_inside_canvas(preview):
 
 
 def test_fit_includes_large_atom_diameters_and_selected_outlines():
-    preview = EmbeddingPreview(show_bulk_opacity=True)
+    preview = EmbeddingPreview(controls_on_right=True, show_bulk_opacity=True)
+    slider = preview.bulk_opacity_slider
+    assert slider.value() == 100
+    controls = preview.layout().itemAt(1).layout()
+    assert controls.indexOf(slider) > controls.indexOf(preview.fit_button)
     preview.canvas.resize(400, 280)
     preview.set_view(90, -90)  # project the two atoms along the x axis
 
@@ -58,6 +62,14 @@ def test_fit_includes_large_atom_diameters_and_selected_outlines():
 
     # Fit restores visibility after a zoom/pan without altering the view angle.
     preview._zoom_factor = 2.
+    slider.setValue(30)
+    assert preview._zoom_factor == 2.
+    for opacity in (30, 0):
+        slider.setValue(opacity)
+        expected = np.where(preview._bulk_mask[preview._point_order], opacity / 100, 1.)
+        np.testing.assert_allclose(preview._scatter.get_facecolors()[:, 3], expected)
+        np.testing.assert_allclose(preview._scatter.get_edgecolors()[:, 3], expected)
+    slider.setValue(100)
     preview._pan[:] = [2., 1.]
     preview._apply_limits()
     preview.fit_button.click()
