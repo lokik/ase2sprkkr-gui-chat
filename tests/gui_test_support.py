@@ -11,6 +11,9 @@ class Parameters:
         self.copy_calls = []
         self.__dict__.update(fields)
 
+    def __contains__(self, name):
+        return name in self.__dict__
+
     def copy(self, *, copy_values):
         assert copy_values
         self.copy_calls.append(copy_values)
