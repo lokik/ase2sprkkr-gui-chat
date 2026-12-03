@@ -42,6 +42,7 @@ def test_recent_files_canonicalize_saved_and_legacy_paths_and_ignore_corruption(
     data = json.loads(history.path.read_text(encoding="utf-8"))
     assert data["recent_files"]["structure"] == [str(target.resolve())]
 
+    data.pop("last_recent_kind", None)
     data["recent_files"]["structure"] = ["Fe.cif", str(target)]
     history.path.write_text(json.dumps(data), encoding="utf-8")
     restored = RecentFiles(history.path)
