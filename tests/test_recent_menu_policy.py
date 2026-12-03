@@ -8,6 +8,7 @@ from ase2sprkkr_gui.gui.application.recent_files import RecentFiles
 from ase2sprkkr_gui.gui.dialogs.structures import source as source_module
 from ase2sprkkr_gui.gui.flows.structure_candidates import StructureCandidate
 from ase2sprkkr_gui.gui.widgets.recent_launcher import populate_recent_menu
+from ase2sprkkr_gui.gui.recent_presentation import recent_path_label
 
 
 def _app():
@@ -27,6 +28,8 @@ def test_populate_recent_menu_uses_shared_path_labels_and_tooltips(tmp_path, mon
     history = RecentFiles(tmp_path / "recent.json")
     history.remember("structure", outside)
     history.remember("structure", inside)
+    assert recent_path_label(inside, work) == str(Path("results") / "Fe.cif")
+    assert recent_path_label(outside, work) == str(outside.resolve())
     monkeypatch.chdir(work)
     opened = []
     menu = QMenu()

@@ -67,6 +67,7 @@ def test_structure_edit_is_atomic_copy_on_write(monkeypatch, promoted):
             assert np.shares_memory(edited.potential.raw_value, original.potential.raw_value)
         candidate.symbols = "Cu"
         candidate.cell[0, 0] = 9.0
+        candidate.positions[0, 0] = 1.0
         if fails:
             raise RuntimeError("edit failed")
         return candidate
@@ -75,7 +76,7 @@ def test_structure_edit_is_atomic_copy_on_write(monkeypatch, promoted):
         controller.apply_structure_edit(edit, expected_structure_generation=generation)
     assert controller.atoms is atoms and controller.structure_generation == generation
     assert atoms.get_chemical_symbols() == ["Fe"]
-    assert atoms.cell[0, 0] == 1.0
+    assert atoms.cell[0, 0] == 1.0 and atoms.positions[0, 0] == 0.0
     assert controller.state_id == state_id and controller.result_store.results == ()
     assert controller.potential_path == "Fe.pot" and not structures and not results
 
@@ -90,6 +91,7 @@ def test_structure_edit_is_atomic_copy_on_write(monkeypatch, promoted):
     assert atoms.get_chemical_symbols() == ["Fe"]
     assert controller.atoms.get_chemical_symbols() == ["Cu"]
     assert atoms.cell[0, 0] == 1.0 and controller.atoms.cell[0, 0] == 9.0
+    assert atoms.positions[0, 0] == 0.0 and controller.atoms.positions[0, 0] == 1.0
     assert controller.result is None
     assert controller.potential_path is None
     assert controller.structure_generation == generation.next()

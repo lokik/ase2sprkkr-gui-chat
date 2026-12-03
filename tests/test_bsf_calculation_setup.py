@@ -105,6 +105,12 @@ def test_mesh_commit_preserves_imported_count_and_explicitness(application, poin
 def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tmp_path):
     parameters = ek_parameters()
     dialog = GuidedInputParametersDialog("bsf", parameters)
+    assert bsf_mode(dialog.session.working_parameters) == "EK"
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), parameters.TASK.KA())
+    assert dialog.session.value(("TASK", "KPATH")) is None
+    assert not dialog.session.is_modified()
+    assert dialog._commit_pending()
+    assert_serialized_mode(dialog, "EK", tmp_path)
     dialog.show()
     application.processEvents()
     quick, detail = [e for e in dialog.editors_for(("ENERGY", "NE"))
@@ -162,6 +168,8 @@ def test_bsf_serializes_imported_kk_without_wrong_mode_keywords(application, tmp
     assert_serialized_mode(dialog, "KK", tmp_path)
     switch(dialog, "EK")
     assert_serialized_mode(dialog, "EK", tmp_path)
+    switch(dialog, "KK")
+    assert_serialized_mode(dialog, "KK", tmp_path)
     dialog.close()
 
 

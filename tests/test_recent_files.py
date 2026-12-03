@@ -11,7 +11,6 @@ from ase2sprkkr_gui.gui.application.config import config_home
 from ase2sprkkr_gui.gui.application.recent_files import (
     RecentFiles, default_recent_files_path, find_missing_recent_paths,
 )
-from ase2sprkkr_gui.gui.recent_presentation import recent_path_label
 
 
 def test_gui_config_paths_are_under_ase2sprkkr(tmp_path, monkeypatch):
@@ -74,19 +73,6 @@ def test_recent_file_save_failure_is_logged_but_model_changes(tmp_path, caplog):
 
     assert history.paths("structure") == (str(target.resolve()),)
     assert "Failed to save recent files" in caplog.text
-
-
-def test_recent_path_label_is_relative_only_below_base(tmp_path, monkeypatch):
-    base = tmp_path / "work"
-    inside = base / "results" / "Fe.out"
-    outside = tmp_path / "other" / "Cu.out"
-
-    assert recent_path_label(inside, base) == str(Path("results") / "Fe.out")
-    assert recent_path_label(outside, base) == str(outside.resolve())
-    assert not recent_path_label(outside, base).startswith("..")
-    base.mkdir()
-    monkeypatch.chdir(base)
-    assert recent_path_label(inside) == str(Path("results") / "Fe.out")
 
 
 def test_recent_menu_labels_do_not_touch_filesystem(tmp_path, monkeypatch):
