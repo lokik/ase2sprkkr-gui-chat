@@ -17,7 +17,7 @@ from kkrunner.projects import ProjectRepository
 from ase2sprkkr_gui.gui.application.persistent_jobs import project_run_manager
 
 from ase2sprkkr_gui.gui.application.console_interrupt import ConsoleInterrupt
-from ase2sprkkr_gui.gui.application.imported_project_results import assign
+from ase2sprkkr_gui.gui.application.imported_project_results import assign, discard_unreadable_assignments
 from ase2sprkkr_gui.gui.application.persistent_jobs import (
     PersistentJobSource, is_session_job_id, job_id_for_record,
 )
@@ -725,6 +725,27 @@ def _warn_unreadable_user_yaml() -> None:
         )
 
 
+def _offer_discard_import_history(gui) -> None:
+    warning = gui.persistent_jobs.import_warning
+    if not warning:
+        return
+    answer = QMessageBox.question(
+        None, "Unreadable Imported Results",
+        warning + "\n\nDelete the association file now? This removes all saved "
+        "imported-result project associations, but no calculation files. "
+        "You can import the results again.",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    if answer != QMessageBox.StandardButton.Yes:
+        return
+    try:
+        discard_unreadable_assignments(gui.projects)
+    except OSError as exc:
+        QMessageBox.warning(None, "Cannot Delete Imported Result Associations", str(exc))
+    gui.persistent_jobs.reload_imports()
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     from ase2sprkkr_gui.cli.gui import parser as configure_gui_parser, startup_selection
@@ -742,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
     _warn_unreadable_user_yaml()
     gui = GuiApplication(parent=app)
     gui.show_workflow_window()
+    _offer_discard_import_history(gui)
     gui.open_startup_selection(kind, file_path)
     gui.restore_result_windows()
     def shutdown_from_console() -> None:
