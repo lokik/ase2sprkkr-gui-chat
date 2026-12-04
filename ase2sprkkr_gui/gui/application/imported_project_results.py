@@ -9,7 +9,7 @@ from pathlib import Path
 
 from kkrunner.files import FileManifest
 
-from kkrunner.support.durability import durable_write_json
+from kkrunner.support.durability import durable_unlink, durable_write_json
 from kkrunner.support.file_locks import FileLock
 
 
@@ -47,7 +47,7 @@ def discard_unreadable_assignments(projects) -> bool:
         try:
             assignments(projects)
         except (ValueError, KeyError, TypeError):
-            path.unlink()
+            durable_unlink(path)
             return True
     return False
 
