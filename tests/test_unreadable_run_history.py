@@ -89,3 +89,43 @@ def test_gui_distinguishes_unsupported_execution_from_corrupt_history(tmp_path, 
     path.write_text(json.dumps(data))
     assert sorted(job.id for job in source.reload()) == [good, obsolete]
     assert source.history_warning is None
+
+
+@pytest.mark.parametrize("old_contents", ['{"old-result": "project-id"}', '{invalid json'])
+def test_unreadable_import_history_can_be_explicitly_discarded(
+    tmp_path, make_job_source, caplog, old_contents,
+):
+    from kkrunner.projects import ProjectRepository
+    from ase2sprkkr_gui.gui.application.imported_project_results import (
+        assignment_path, discard_unreadable_assignments,
+    )
+
+    projects = ProjectRepository(tmp_path / "projects")
+    path = assignment_path(projects)
+    path.write_text(old_contents)
+    store = RunStore(tmp_path / "history")
+    record = RunRecord.new(directory=tmp_path, metadata={"ase2sprkkr": {"task": "SCF"}})
+    store.save(record)
+    source = make_job_source(RunManager(store), projects=projects)
+    assert [job.id for job in source.jobs()] == [record.id]
+    assert str(path) in source.history_warning
+    assert str(path) in caplog.text
+    assert path.read_text() == old_contents
+    source.reload_imports()
+    assert path.read_text() == old_contents
+
+    # A different GUI may have repaired the file while confirmation was open.
+    path.write_text("{}")
+    assert not discard_unreadable_assignments(projects)
+    assert path.read_text() == "{}"
+    path.write_text(old_contents)
+
+    notifications = []
+    source.subscribe(notifications.append)
+    assert discard_unreadable_assignments(projects)
+    source.reload_imports()
+    assert not path.exists()
+    assert source.history_warning is None
+    assert source.import_warning is None
+    assert [job.id for job in source.jobs()] == [record.id]
+    assert notifications == [()]
