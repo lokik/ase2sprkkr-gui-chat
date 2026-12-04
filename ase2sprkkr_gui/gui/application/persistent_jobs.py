@@ -24,7 +24,7 @@ from ase2sprkkr.sprkkr.projects import (
     project_execution_manager,
 )
 from ase2sprkkr_gui.gui.application.imported_project_results import (
-    assignments, reference_id, reassign_references, remove_reference,
+    assignment_path, assignments, reference_id, reassign_references, remove_reference,
 )
 
 from ase2sprkkr_gui.gui.application.run_file_deletion import FileDeletionPlan
@@ -260,6 +260,7 @@ class PersistentJobSource:
         self._session_manager = session_manager
         self._projects = projects
         self._unreadable_records: set[Path] = set()
+        self._import_warning: str | None = None
         # Serialize authoritative read -> projection -> cache publication.
         # Readers only need the short cache lock, never the history I/O lock.
         self._update_lock = Lock()
@@ -315,20 +316,29 @@ class PersistentJobSource:
     def history_warning(self) -> str | None:
         with self._lock:
             count = len(self._unreadable_records)
+            import_warning = self._import_warning
+        warnings = []
         if count:
             records = "record could not be read and is" if count == 1 else "records could not be read and are"
-            return (
+            warnings.append(
                 f"{count} stored run {records} not shown "
                 "in the history. The original files were not changed. "
                 "See the application log for their paths and errors."
             )
-        return None
+        if import_warning:
+            warnings.append(import_warning)
+        return "\n".join(warnings) or None
+
+    @property
+    def import_warning(self) -> str | None:
+        with self._lock:
+            return self._import_warning
 
     @staticmethod
     def _project(record):
         return PersistentJob.from_run_record(record) if record is not None and "ase2sprkkr" in record.metadata else None
 
-    def _publish(self, loaded, unreadable, *, complete=False, imports=False):
+    def _publish(self, loaded, unreadable, *, complete=False, imports=False, import_warning=None):
         """Commit a complete snapshot or selected updates under the cache lock.
 
         None means no change; an empty tuple means only the warning changed.
@@ -350,7 +360,11 @@ class PersistentJobSource:
                 self._unreadable_records = unreadable
             else:
                 self._unreadable_records.update(unreadable)
-            return changed if changed or count != len(self._unreadable_records) else None
+            warning_changed = count != len(self._unreadable_records)
+            if complete or imports:
+                warning_changed |= self._import_warning != import_warning
+                self._import_warning = import_warning
+            return changed if changed or warning_changed else None
 
     def reload(self) -> tuple[PersistentJob, ...]:
         """Reload authoritative metadata without starting another runner."""
@@ -384,11 +398,24 @@ class PersistentJobSource:
                         if isinstance(exc, CorruptRunRecord):
                             on_error(exc)
                         loaded[job_id] = None
+            import_warning = None
             if complete or imports:
-                for key, (project_id, files) in assignments(self._projects).items():
+                try:
+                    imported = assignments(self._projects)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    path = assignment_path(self._projects)
+                    logger.warning("Skipping unreadable imported-result associations %s: %s", path, exc)
+                    import_warning = (
+                        f"Imported-result associations could not be read: {path}. "
+                        "The original file was not changed. For an unsupported format, "
+                        "archive the old file and explicitly import the results again."
+                    )
+                    imported = {}
+                for key, (project_id, files) in imported.items():
                     job = PersistentJob.from_external_reference(key, project_id, files)
                     loaded[job.id] = job
-            changed = self._publish(loaded, unreadable, complete=complete, imports=imports)
+            changed = self._publish(loaded, unreadable, complete=complete, imports=imports,
+                                    import_warning=import_warning)
         self._notify(changed)
 
     def job_changed(self, job_id) -> PersistentJob | None:
