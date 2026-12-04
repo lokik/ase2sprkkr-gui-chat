@@ -40,6 +40,18 @@ def assignments(projects) -> dict[str, tuple[str | None, FileManifest]]:
             for key, value in values.items()}
 
 
+def discard_unreadable_assignments(projects) -> bool:
+    """Explicitly remove an incompatible association file, never a valid one."""
+    path = assignment_path(projects)
+    with FileLock(path.with_suffix(".lock")):
+        try:
+            assignments(projects)
+        except (ValueError, KeyError, TypeError):
+            path.unlink()
+            return True
+    return False
+
+
 @contextmanager
 def _update_assignments(projects):
     """Serialize read/check/write across threads and GUI instances."""
