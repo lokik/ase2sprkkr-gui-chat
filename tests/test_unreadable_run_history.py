@@ -93,9 +93,12 @@ def test_gui_distinguishes_unsupported_execution_from_corrupt_history(tmp_path, 
 
 @pytest.mark.parametrize("old_contents", ['{"old-result": "project-id"}', '{invalid json'])
 def test_unreadable_import_history_can_be_explicitly_discarded(
-    tmp_path, make_job_source, caplog, old_contents,
+    tmp_path, make_job_source, caplog, old_contents, monkeypatch,
 ):
+    from types import SimpleNamespace
+    from PyQt6.QtWidgets import QMessageBox
     from kkrunner.projects import ProjectRepository
+    from ase2sprkkr_gui.main import _offer_discard_import_history
     from ase2sprkkr_gui.gui.application.imported_project_results import (
         assignment_path, discard_unreadable_assignments,
     )
@@ -111,6 +114,9 @@ def test_unreadable_import_history_can_be_explicitly_discarded(
     assert str(path) in source.history_warning
     assert str(path) in caplog.text
     assert path.read_text() == old_contents
+    gui = SimpleNamespace(persistent_jobs=source, projects=projects)
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.No)
+    _offer_discard_import_history(gui)
     source.reload_imports()
     assert path.read_text() == old_contents
 
@@ -122,8 +128,8 @@ def test_unreadable_import_history_can_be_explicitly_discarded(
 
     notifications = []
     source.subscribe(notifications.append)
-    assert discard_unreadable_assignments(projects)
-    source.reload_imports()
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
+    _offer_discard_import_history(gui)
     assert not path.exists()
     assert source.history_warning is None
     assert source.import_warning is None
