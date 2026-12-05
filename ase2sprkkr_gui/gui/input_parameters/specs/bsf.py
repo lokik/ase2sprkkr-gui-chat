@@ -42,7 +42,7 @@ def kk_mode(context: PresentationContext) -> bool:
 
 def vectors_visible(context: PresentationContext) -> bool:
     task = context.parameters["TASK"]
-    return task["KA"]._definition.allowed(task)
+    return task["KA"].is_allowed()
 
 
 def vectors_title(context: PresentationContext) -> str:
