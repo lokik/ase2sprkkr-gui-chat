@@ -34,11 +34,10 @@ def set_energy_points(parameters, points, *, atoms=None):
         task = {"KPATH": 1}
         incompatible = KK_TASK_ITEMS
 
-    with ConfigurationTransaction(parameters) as transaction:
-        # KA changes between a list of segments and one unnumbered origin.
-        # Clear its old repeated storage before changing the mode.
+    with ConfigurationTransaction(parameters):
+        # Clear the previous geometry before changing the mode.
         for name in ("KA",) + incompatible:
-            parameters.TASK[name].stage_clear(transaction)
+            parameters.TASK[name].clear()
         parameters.set({"ENERGY": energy, "TASK": task})
         if new_mode == EK:
             option = parameters.TASK['KPATH']
