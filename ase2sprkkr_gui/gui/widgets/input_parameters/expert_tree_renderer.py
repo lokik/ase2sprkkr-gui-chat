@@ -183,6 +183,8 @@ class ExpertTreeRenderer:
     def _build_section(self, parent: Any, treeitem: QTreeWidgetItem | None = None) -> None:
         expert_parent = None
         for option in parent:
+            if option._definition.is_generated and not option._definition.is_stored:
+                continue
             if isinstance(option, Section):
                 info = option.info
                 item = QTreeWidgetItem([option.name, "", "", "", info])

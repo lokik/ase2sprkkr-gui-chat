@@ -1,7 +1,10 @@
 
 
+from operator import attrgetter
+
 import numpy as np
 import pytest
+from ase2sprkkr.common.generated_configuration_definitions import GeneratedValueDefinition
 from ase2sprkkr.common.grammar_types import Array, Integer, Keyword, Real, Sequence, SetOf
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import QPoint, Qt
@@ -410,7 +413,9 @@ def test_expert_defaultdict_renders_default_on_parent_and_overrides_as_children(
 
 
 def test_expert_numbered_vectors_render_one_complete_value_per_child(application):
-    source = InputParameters.create('bsfek')
+    definition = InputParameters.definition('bsf').copy()
+    definition["ENERGY"]["DERIVED"] = GeneratedValueDefinition("DERIVED", attrgetter("name"))
+    source = InputParameters(definition, requested_task_name="BSFEK")
     source.set({
         'ENERGY': {'NE': [200]},
         'TASK': {
@@ -421,6 +426,8 @@ def test_expert_numbered_vectors_render_one_complete_value_per_child(application
     dialog = InputParametersDialog(source)
     tree = dialog.tree_editor.tree
     item, _ = expert_row(dialog, "KE")
+    assert dialog.tree_editor.option_item(("ENERGY", "DERIVED")) is None
+    assert isinstance(expert_row(dialog, "NKDIR")[1], IntegerEditor)
 
     assert item.text(2) == '<2 values>'
     assert [item.child(index).text(0) for index in range(3)] == [
