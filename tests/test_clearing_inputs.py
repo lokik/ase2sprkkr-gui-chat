@@ -96,10 +96,11 @@ def test_expert_text_clear_and_native_site_grammar(application):
     optional.clear()
     optional.editingFinished.emit()
     assert dialog.parameters().MODE.LOPT() is None
-    required = control('POTFIL')
-    required.clear()
-    required.editingFinished.emit()
-    assert dialog.parameters().CONTROL.POTFIL() == 'Fe.pot'
-    assert 'must have a value' in required.toolTip()
-    assert required.text() == ''
+    potfile = control('POTFIL')
+    potfile.clear()
+    potfile.editingFinished.emit()
+    # POTFIL is required only on save; the calculator can supply it later.
+    assert dialog.parameters().CONTROL.POTFIL() is None
+    assert not dialog.tree_editor.error_text
+    assert potfile.text() == ''
     dialog.close()
