@@ -16,9 +16,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ase2sprkkr.sprkkr.bsf import BSFEK, BSFKK
 from ase2sprkkr_gui.gui.input_parameters.bsf import (
-    EK,
-    KK,
     bsf_mode,
     select_path,
     set_energy_points,
@@ -55,8 +54,8 @@ class BsfMeshEditor(ParameterValueEditorWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.mode_combo = QComboBox(self)
-        self.mode_combo.addItem("E–k: energy range along a path", EK)
-        self.mode_combo.addItem("k–k: plane at fixed energy", KK)
+        self.mode_combo.addItem("E–k: energy range along a path", BSFEK)
+        self.mode_combo.addItem("k–k: plane at fixed energy", BSFKK)
         self.energy_count = QSpinBox(self)
         self.energy_count.setRange(1, 100000)
         self.energy_count.setPrefix("Energy points: ")
@@ -89,7 +88,7 @@ class BsfMeshEditor(ParameterValueEditorWidget):
 
     def _select_mode(self) -> None:
         if not self._refreshing:
-            self._set_points(200 if self.mode_combo.currentData() == EK else 1)
+            self._set_points(200 if self.mode_combo.currentData() == BSFEK else 1)
 
     def commit(self) -> bool:
         if self._refreshing or not self.isEnabled():
@@ -318,7 +317,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
         return button
 
     def refresh(self) -> None:
-        self._ek = bsf_mode(self.binding.parameters) == EK
+        self._ek = bsf_mode(self.binding.parameters) == BSFEK
         starts = self.binding.value_at(("TASK", "KA"))
         ends = self.binding.value_at(("TASK", "KE")) if self._ek else None
         count = (

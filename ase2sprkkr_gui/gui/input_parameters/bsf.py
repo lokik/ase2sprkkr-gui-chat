@@ -1,6 +1,7 @@
 """Atomic edits for the unified BSF task; ENERGY.NE remains the mode source."""
 from ase2sprkkr.common.configuration_transaction import ConfigurationTransaction
-from ase2sprkkr.input_parameters.definitions.bsf import EK, KK, KK_TASK_ITEMS, bsf_mode
+from ase2sprkkr.input_parameters.definitions.bsf import bsf_mode
+from ase2sprkkr.sprkkr.bsf import BSFEK, BSFKK
 from ase2sprkkr_gui.gui.input_parameters.keyword_choices import keyword_items
 
 
@@ -12,7 +13,7 @@ def set_energy_points(parameters, points, *, atoms=None):
     the single-site mesh count. The caller owns undo/history for this mutation.
     """
     old_mode = bsf_mode(parameters)
-    new_mode = EK if points > 1 else KK
+    new_mode = BSFEK if points > 1 else BSFKK
     ne = list(parameters.ENERGY.NE())
     ne[0] = points
     if old_mode == new_mode:
@@ -20,7 +21,7 @@ def set_energy_points(parameters, points, *, atoms=None):
         return
 
     energy = {"NE": ne}
-    if new_mode == KK:
+    if new_mode == BSFKK:
         # Like XBand, use the end of the E-k range as the fixed energy.
         relative = parameters.ENERGY.EMAXEV()
         energy.update(EMIN=parameters.ENERGY.EMAX() if relative is None else None,
@@ -32,7 +33,7 @@ def set_energy_points(parameters, points, *, atoms=None):
         # XBand's E-k starting range; all replaced settings remain in Undo.
         energy.update(EMIN=-.2, EMAX=1., EMINEV=None, EMAXEV=None)
         task = {"KPATH": 1}
-        incompatible = KK_TASK_ITEMS
+        incompatible = ("NK1", "NK2", "K1", "K2")
 
     with ConfigurationTransaction(parameters) as transaction:
         # KA changes between a list of segments and one unnumbered origin.
@@ -40,7 +41,7 @@ def set_energy_points(parameters, points, *, atoms=None):
         for name in ("KA",) + incompatible:
             parameters.TASK[name].stage_clear(transaction)
         parameters.set({"ENERGY": energy, "TASK": task})
-        if new_mode == EK:
+        if new_mode == BSFEK:
             option = parameters.TASK['KPATH']
             available = [value for value, _ in keyword_items(option, atoms=atoms) if value is not None]
             if option() not in available:
