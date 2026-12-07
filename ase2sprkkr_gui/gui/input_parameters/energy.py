@@ -5,7 +5,8 @@ from dataclasses import dataclass
 
 from ase2sprkkr.common.grammar_types import Energy
 from ase2sprkkr.input_parameters.definitions._sections import relative_energy_supported
-from ase2sprkkr.input_parameters.definitions.bsf import KK, bsf_mode
+from ase2sprkkr.sprkkr.bsf import BSFKK
+from ase2sprkkr.input_parameters.definitions.bsf import bsf_mode
 
 
 def convert_energy(value, source, target):
@@ -60,7 +61,7 @@ def set_bound_energy(parameters, name, value, unit, relative):
     updates = bound_energy_updates(name, value, unit, relative)
     other = 'EMAX' if name == 'EMIN' else 'EMIN'
     if (name == 'EMIN' and parameters.TASK.TASK() == 'BSF'
-            and bsf_mode(parameters) == KK):
+            and bsf_mode(parameters) == BSFKK):
         # BSF-KK has a single fixed energy, not a range. EMAX is hidden in
         # its guided editor and defaults to EMIN in the native definition.
         # Never reinterpret an old/implicit EMAX as an independent offset to
