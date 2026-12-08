@@ -320,6 +320,8 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
         self._ek = bsf_mode(self.binding.parameters) == BSFEK
         starts = self.binding.value_at(("TASK", "KA"))
         ends = self.binding.value_at(("TASK", "KE")) if self._ek else None
+        if not self._ek and starts is not None:
+            starts = [starts]
         count = (
             max(len(starts) if starts is not None else 0, len(ends) if ends is not None else 0)
             if self._ek
@@ -372,7 +374,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
         """Parse all cells and commit KA/KE together, retaining invalid drafts."""
         try:
             rows = [[coordinate_value(value) for value in values] for values in self._rows()]
-            updates = {"KA": [values[:3] for values in rows] or None}
+            updates = {"KA": ([values[:3] for values in rows] or None) if self._ek else rows[0]}
             if self._ek:
                 updates["KE"] = [values[3:] for values in rows] or None
             path = ("TASK", "KE" if column >= 3 else "KA")

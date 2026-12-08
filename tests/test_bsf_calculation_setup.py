@@ -30,7 +30,7 @@ def ek_parameters():
 def kk_parameters():
     parameters = InputParameters.create("bsfkk")
     parameters.set({"ENERGY": {"EMINEV": 0.}, "TASK": {
-        "KA": [[.1, .2, .3]], "K1": [1., 0., 0.], "K2": [0., 1., 0.],
+        "KA": [.1, .2, .3], "K1": [1., 0., 0.], "K2": [0., 1., 0.],
         "NK1": 45, "NK2": 55,
     }})
     return parameters
@@ -145,8 +145,8 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     assert current.ENERGY.EMIN() == 1.
     assert current.ENERGY.EMAX() == 1.
     assert current.TASK.NK1() == current.TASK.NK2() == 60
-    for name in ("KPATH", "NK", "KE"):
-        assert not current.TASK[name].is_set()
+    assert current.TASK.NK() == 250
+    np.testing.assert_array_equal(current.TASK.KE(), parameters.TASK.KE())
     current.validate(why="set")
     assert_serialized_mode(dialog, "BSFKK", tmp_path)
     dialog.select_page("output")
@@ -163,9 +163,10 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     assert bsf_mode(dialog.session.working_parameters) == "BSFKK"
     switch(dialog, "BSFEK")
     current = dialog.session.working_parameters
-    assert current.TASK.KPATH() == "1"
-    for name in ("NK1", "NK2", "K1", "K2"):
-        assert not current.TASK[name].is_set()
+    assert current.TASK.KPATH() is None
+    np.testing.assert_array_equal(current.TASK.KA(), parameters.TASK.KA())
+    np.testing.assert_array_equal(current.TASK.KE(), parameters.TASK.KE())
+    assert current.TASK.NK1() == current.TASK.NK2() == 60
     current.validate(why="set")
     assert_serialized_mode(dialog, "BSFEK", tmp_path)
     dialog.close()
@@ -296,19 +297,20 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
     assert origin.control._rows() == [[.1, .2, .3]]
     QApplication.clipboard().setText("0.4\t0.5\t0.6")
     origin.control.paste()
-    np.testing.assert_array_equal(dialog.session.value(origin.path), [[.4, .5, .6]])
+    np.testing.assert_array_equal(dialog.session.value(origin.path), [.4, .5, .6])
     switch(dialog, "BSFEK")
     path = dialog.editors_for(("TASK", "KPATH"))[-1]
     combo = path.control.path_combo
     assert {combo.itemData(i) for i in range(combo.count())} == {
         None, "0", "1", "2", "3", "4", "5", "6", "7", "10",
     }
-    combo.setCurrentIndex(combo.findData(None))
+    assert combo.currentData() is None
     assert not path.error
     assert dialog.session.value(path.path) is None
-    assert origin.control._rows()[0][:3] == [0., 0., 0.]
+    assert origin.control._rows()[0][:3] == [.4, .5, .6]
     assert dialog.session.value(("TASK", "KE")) is not None
     assert_serialized_mode(dialog, "BSFEK", tmp_path)
     switch(dialog, "BSFKK")
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), [.4, .5, .6])
     assert_serialized_mode(dialog, "BSFKK", tmp_path)
     dialog.close()
