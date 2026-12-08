@@ -145,6 +145,7 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     assert current.ENERGY.EMIN() == 1.
     assert current.ENERGY.EMAX() == 1.
     assert current.TASK.NK1() == current.TASK.NK2() == 60
+    assert current.TASK.KA() is None
     assert current.TASK["NK"]() == 250
     np.testing.assert_array_equal(current.TASK["KE"](), parameters.TASK.KE())
     current.validate(why="set")
@@ -181,7 +182,7 @@ def assert_serialized_mode(dialog, mode, tmp_path):
     text = filename.read_text()
     assert bsf_mode(InputParameters.from_file(str(filename))) == mode
     if mode == "BSFKK":
-        assert all(token in text for token in ("NK1=", "NK2=", "K1=", "K2=", "KA="))
+        assert all(token in text for token in ("NK1=", "NK2=", "K1=", "K2="))
         assert not any(token in text for token in ("KPATH=", "NKDIR=", "KE1=", "KA1="))
     else:
         assert "NK1=" not in text and "K1=" not in text

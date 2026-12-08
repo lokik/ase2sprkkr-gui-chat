@@ -22,6 +22,11 @@ def set_energy_points(parameters, points, *, atoms=None):
 
     energy = {"NE": ne}
     if new_mode == BSFKK:
+        # Keep the optional origin unset unless explicitly assigned. The
+        # backend may move a single existing EK origin at transaction exit.
+        source = parameters.TASK["KA"]
+        previous_origin = (source()[0] if source.is_allowed() and source.is_set()
+                           and not source.is_dangerous() and len(source()) == 1 else None)
         # Like XBand, use the end of the E-k range as the fixed energy.
         relative = parameters.ENERGY.EMAXEV()
         energy.update(EMIN=parameters.ENERGY.EMAX() if relative is None else None,
@@ -36,14 +41,14 @@ def set_energy_points(parameters, points, *, atoms=None):
         if new_mode == BSFKK:
             origin = task.KA()
             if origin is None or task.KA.is_dangerous():
-                origin = [0., 0., 0.]
+                origin = previous_origin if previous_origin is not None else [0., 0., 0.]
             x, y, z = origin
-            defaults = {"KA": origin, "K1": [x + 1., y, z], "K2": [x, y + 1., z],
+            defaults = {"K1": [x + 1., y, z], "K2": [x, y + 1., z],
                         "NK1": 60, "NK2": 60}
             task.set({name: value for name, value in defaults.items() if not task[name].is_set()})
         else:
             option = task.KPATH
-            if option() is None and task.KA() is not None and task.KE() is not None:
+            if option() is None and task.KE() is not None:
                 return
             available = [value for value, _ in keyword_items(option, atoms=atoms) if value is not None]
             if option() not in available:
