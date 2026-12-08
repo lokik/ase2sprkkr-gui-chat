@@ -1,6 +1,6 @@
 """Atomic edits for the unified BSF task; ENERGY.NE remains the mode source."""
 from ase2sprkkr.common.configuration_transaction import ConfigurationTransaction
-from ase2sprkkr.input_parameters.definitions.bsf import EK, KK, KK_TASK_ITEMS, bsf_mode
+from ase2sprkkr.input_parameters.definitions.bsf import EK, KK, bsf_mode
 from ase2sprkkr_gui.gui.input_parameters.keyword_choices import keyword_items
 
 
@@ -32,14 +32,15 @@ def set_energy_points(parameters, points, *, atoms=None):
         # XBand's E-k starting range; all replaced settings remain in Undo.
         energy.update(EMIN=-.2, EMAX=1., EMINEV=None, EMAXEV=None)
         task = {"KPATH": 1}
-        incompatible = KK_TASK_ITEMS
+        incompatible = ("NK1", "NK2", "K1", "K2")
 
     with ConfigurationTransaction(parameters) as transaction:
         # KA changes between a list of segments and one unnumbered origin.
         # Clear its old repeated storage before changing the mode.
         for name in ("KA",) + incompatible:
             parameters.TASK[name].stage_clear(transaction)
-        parameters.set({"ENERGY": energy, "TASK": task})
+        parameters.ENERGY.set(energy)
+        parameters.TASK.set(task)
         if new_mode == EK:
             option = parameters.TASK['KPATH']
             available = [value for value, _ in keyword_items(option, atoms=atoms) if value is not None]
