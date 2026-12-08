@@ -16,7 +16,7 @@ def test_load_input_parameters_accepts_parsed_compatible_task_family(tmp_path, m
     plane.set({
         "ENERGY": {"NE": [1]},
         "TASK": {
-            "KA": [[0.0, 0.0, 0.0]],
+            "KA": [0.0, 0.0, 0.0],
             "K1": [1.0, 0.0, 0.0],
             "K2": [0.0, 1.0, 0.0],
             "NK1": 45,

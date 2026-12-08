@@ -141,15 +141,15 @@ def test_invalid_cell_stays_visible_and_blocks_acceptance(dialog):
 
 
 @pytest.mark.filterwarnings(
-    r"ignore:ENERGY\.NE selects BSF-(EK|KK), although BSF-(EK|KK) was requested:"
+    r"ignore:ENERGY\.NE selects BSF(EK|KK), although BSF(EK|KK) was requested:"
     r"ase2sprkkr.common.warnings.DataValidityWarning"
 )
 def test_mode_switch_and_default_origin(dialog):
     widget = geometry(dialog)
     mode = dialog.editors_for(("ENERGY", "NE"))[0]
     original = widget._rows()
-    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-KK, although BSF-EK was requested"):
-        mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData("KK"))
+    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFKK, although BSFEK was requested"):
+        mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData("BSFKK"))
     assert widget.table.columnCount() == 3 and widget.table.rowCount() == 1
     widget.clear_origin()
     assert dialog.session.value(("TASK", "KA")) is None
