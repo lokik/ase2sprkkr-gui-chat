@@ -123,7 +123,7 @@ class ExpertTreeRenderer:
                 editor=inline_editor,
             )
         return describe_value(
-            option._definition.grammar_type,
+            option._definition.type,
             _option_value(option),
             inline_editor,
         )
@@ -151,10 +151,7 @@ class ExpertTreeRenderer:
             self._render_repeated(option, path, placement, node_item, shape)
         else:
             binding = SessionFieldBinding(self.session, placement, "expert")
-            grammar = (
-                option._definition.type if spec and spec.small_editor is None
-                else option._definition.grammar_type
-            )
+            grammar = option._definition.type
             self._render_value(
                 binding, placement, grammar, node_item, path, spec=spec, shape=shape,
             )
