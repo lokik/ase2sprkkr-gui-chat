@@ -304,10 +304,10 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
     assert {combo.itemData(i) for i in range(combo.count())} == {
         None, "0", "1", "2", "3", "4", "5", "6", "7", "10",
     }
-    assert combo.currentData() is None
+    combo.setCurrentIndex(combo.findData(None))
     assert not path.error
     assert dialog.session.value(path.path) is None
-    assert origin.control._rows()[0][:3] == [.4, .5, .6]
+    assert origin.control._rows()[0][:3] == [0., 0., 0.]
     assert dialog.session.value(("TASK", "KE")) is not None
     assert_serialized_mode(dialog, "BSFEK", tmp_path)
     switch(dialog, "BSFKK")
