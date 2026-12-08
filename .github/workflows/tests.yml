@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lokik/ase2sprkkr-chat
-          ref: develop
+          ref: 783bec4cb4a76a4cbbd5b5198e0e2a14e171d599
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor
