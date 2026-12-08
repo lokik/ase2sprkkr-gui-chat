@@ -201,7 +201,6 @@ def secondary_ne_binding(session):
 
 def install_grammar(monkeypatch, option, grammar):
     monkeypatch.setattr(option._definition, "type", grammar)
-    monkeypatch.setattr(option._definition, "grammar_type", grammar)
 
 
 def enter_shell(dialog, source):
