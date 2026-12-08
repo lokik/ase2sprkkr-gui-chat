@@ -143,14 +143,16 @@ def test_shared_settings_page_stages_changes_until_save(monkeypatch):
     assert configuration.nomad.token() is None
     assert saved == []
 
-    original = configuration.as_dict(only_changed="explicit", generated=False)
     with monkeypatch.context() as m:
         def fail(_self):
             raise OSError("read-only config")
         m.setattr(type(configuration), "save_user_preferences", fail)
         with pytest.raises(OSError, match="read-only config"):
             page.save()
-        assert configuration.as_dict(only_changed="explicit", generated=False) == original
+        assert configuration.running.empty_spheres() is True
+        assert tuple(configuration.running.print_output()) == ("info", "ERROR")
+        assert configuration.nomad.token() == "new-secret"
+        assert not saved
     page.save()
     assert configuration.running.empty_spheres() is True
     assert tuple(configuration.running.print_output()) == ("info", "ERROR")

@@ -272,14 +272,14 @@ class Ase2sprkkrSettingsPage(QFrame):
         return out
 
     def save(self) -> None:
-        """Save through ase2sprkkr, rolling back staged values on I/O failure."""
+        """Apply validated settings, then persist them."""
         changes = self.changes()
         if not changes:
             return
-        with ConfigurationTransaction.use(self._config):
+        with ConfigurationTransaction(self._config):
             for option, value in changes:
                 option.set(value)
-            self._config.save_user_preferences()
+        self._config.save_user_preferences()
 
         self._original_empty = self._config.running.empty_spheres()
         self._original_output = self._config.running.print_output()

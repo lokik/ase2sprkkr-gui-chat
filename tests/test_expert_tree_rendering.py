@@ -165,6 +165,7 @@ def test_sequence_switches_to_shared_scalar_editors_when_complete(application, m
     sequence_type = (Sequence(Integer(), Real(), Keyword("A", "B"), names=("count", "energy", "mode"))
                      if initial == "complete" else Sequence(Integer(), Real(), names=("count", "energy")))
     install_grammar(monkeypatch, option, sequence_type)
+    monkeypatch.setattr(option._definition, "default_value", None)
     if initial == "complete":
         option.set(sequence_type.convert([3, 2.5, "A"]))
     else:
