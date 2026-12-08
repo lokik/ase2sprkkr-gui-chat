@@ -173,6 +173,22 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     dialog.close()
 
 
+def test_kk_defaults_follow_transferred_origin(application):
+    parameters = ek_parameters()
+    parameters.TASK.set(KA=[[.3, .4, .5]], KE=[[.6, .7, .8]])
+    dialog = GuidedInputParametersDialog("bsf", parameters)
+    switch(dialog, "BSFKK")
+    task = dialog.session.working_parameters.TASK
+    np.testing.assert_allclose(task.KA(), [.3, .4, .5])
+    np.testing.assert_allclose(task.K1() - task.KA(), [1., 0., 0.])
+    np.testing.assert_allclose(task.K2() - task.KA(), [0., 1., 0.])
+    assert dialog.session.undo_stack.count() == 1
+    dialog.session.undo_stack.undo()
+    assert bsf_mode(dialog.session.working_parameters) == "BSFEK"
+    np.testing.assert_allclose(dialog.session.working_parameters.TASK.KA(), [[.3, .4, .5]])
+    dialog.close()
+
+
 def assert_serialized_mode(dialog, mode, tmp_path):
     result = dialog.session.result()
     result.CONTROL.POTFIL.set("Fe.pot")
