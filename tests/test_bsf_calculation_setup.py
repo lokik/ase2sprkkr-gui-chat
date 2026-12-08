@@ -145,8 +145,8 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     assert current.ENERGY.EMIN() == 1.
     assert current.ENERGY.EMAX() == 1.
     assert current.TASK.NK1() == current.TASK.NK2() == 60
-    assert current.TASK.NK() == 250
-    np.testing.assert_array_equal(current.TASK.KE(), parameters.TASK.KE())
+    assert current.TASK["NK"]() == 250
+    np.testing.assert_array_equal(current.TASK["KE"](), parameters.TASK.KE())
     current.validate(why="set")
     assert_serialized_mode(dialog, "BSFKK", tmp_path)
     dialog.select_page("output")
@@ -166,7 +166,7 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     assert current.TASK.KPATH() is None
     np.testing.assert_array_equal(current.TASK.KA(), parameters.TASK.KA())
     np.testing.assert_array_equal(current.TASK.KE(), parameters.TASK.KE())
-    assert current.TASK.NK1() == current.TASK.NK2() == 60
+    assert current.TASK["NK1"]() == current.TASK["NK2"]() == 60
     current.validate(why="set")
     assert_serialized_mode(dialog, "BSFEK", tmp_path)
     dialog.close()
