@@ -4,7 +4,6 @@ from ase import Atoms
 from PyQt6.QtWidgets import QApplication
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from ase2sprkkr.common.warnings import DataValidityWarning
-from ase2sprkkr.input_parameters.definitions.bsf import bsf_mode
 
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 
@@ -96,14 +95,14 @@ def test_mesh_commit_preserves_imported_count_and_explicitness(application, poin
     assert dialog.session.option(("ENERGY", "NE")).is_set() == (points is not None)
     assert dialog.session.undo_stack.count() == 0
     assert dialog.session.value(("TASK", "KPATH")) == "6"
-    assert bsf_mode(dialog.session.working_parameters) == "BSFEK"
+    assert dialog.session.working_parameters.task_name == "BSFEK"
     dialog.close()
 
 
 def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tmp_path):
     parameters = ek_parameters()
     dialog = GuidedInputParametersDialog("bsf", parameters)
-    assert bsf_mode(dialog.session.working_parameters) == "BSFEK"
+    assert dialog.session.working_parameters.task_name == "BSFEK"
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), parameters.TASK.KA())
     assert dialog.session.value(("TASK", "KPATH")) is None
     assert not dialog.session.is_modified()
@@ -140,7 +139,7 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     assert dialog.editors_for(("ENERGY", "EMAX"))[0].isHidden()
     assert dialog.session.undo_stack.count() == 1
     current = dialog.session.working_parameters
-    assert bsf_mode(current) == "BSFKK"
+    assert current.task_name == "BSFKK"
     assert current.ENERGY.NE()[0] == 1
     assert current.ENERGY.EMIN() == 1.
     assert current.ENERGY.EMAX() == 1.
@@ -161,7 +160,7 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), parameters.TASK.KE())
     dialog.session.undo_stack.redo()
     application.processEvents()
-    assert bsf_mode(dialog.session.working_parameters) == "BSFKK"
+    assert dialog.session.working_parameters.task_name == "BSFKK"
     switch(dialog, "BSFEK")
     current = dialog.session.working_parameters
     assert current.TASK.KPATH() is None
@@ -184,7 +183,7 @@ def test_kk_defaults_follow_transferred_origin(application):
     np.testing.assert_allclose(task.K2() - task.KA(), [0., 1., 0.])
     assert dialog.session.undo_stack.count() == 1
     dialog.session.undo_stack.undo()
-    assert bsf_mode(dialog.session.working_parameters) == "BSFEK"
+    assert dialog.session.working_parameters.task_name == "BSFEK"
     np.testing.assert_allclose(dialog.session.working_parameters.TASK.KA(), [[.3, .4, .5]])
     dialog.close()
 
@@ -196,7 +195,7 @@ def assert_serialized_mode(dialog, mode, tmp_path):
     filename = tmp_path / f"Fe_BSF_{mode}.inp"
     result.save_to_file(str(filename))
     text = filename.read_text()
-    assert bsf_mode(InputParameters.from_file(str(filename))) == mode
+    assert InputParameters.from_file(str(filename)).task_name == mode
     if mode == "BSFKK":
         assert all(token in text for token in ("NK1=", "NK2=", "K1=", "K2="))
         assert not any(token in text for token in ("KPATH=", "NKDIR=", "KE1=", "KA1="))
@@ -265,7 +264,7 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
     imported = kk_parameters()
     dialog.session.replace_parameters(imported)
-    assert bsf_mode(dialog.session.working_parameters) == "BSFKK"
+    assert dialog.session.working_parameters.task_name == "BSFKK"
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), imported.TASK.KA())
     assert dialog.session.value(("TASK", "KPATH")) is None
     assert dialog._commit_pending()

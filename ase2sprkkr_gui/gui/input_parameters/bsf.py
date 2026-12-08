@@ -1,6 +1,5 @@
 """Compound edits for the unified BSF task; ENERGY.NE remains the mode source."""
 from ase2sprkkr.common.configuration_transaction import ConfigurationTransaction
-from ase2sprkkr.input_parameters.definitions.bsf import bsf_mode
 from ase2sprkkr.sprkkr.bsf import BSFEK, BSFKK
 from ase2sprkkr_gui.gui.input_parameters.keyword_choices import keyword_items
 
@@ -11,7 +10,7 @@ def set_energy_points(parameters, points, *, atoms=None):
     Use the actual backend mode and origin after its equivalence transfer
     rather than predicting either from the previous geometry.
     """
-    old_mode = bsf_mode(parameters)
+    old_mode = parameters.task_name
     ne = list(parameters.ENERGY.NE())
     ne[0] = points
     relative = parameters.ENERGY.EMAXEV() if old_mode == BSFEK else None
@@ -20,7 +19,7 @@ def set_energy_points(parameters, points, *, atoms=None):
 
     with ConfigurationTransaction(parameters):
         parameters.ENERGY.NE = ne
-        new_mode = bsf_mode(parameters)
+        new_mode = parameters.task_name
         if old_mode == new_mode:
             return
         if new_mode == BSFKK:

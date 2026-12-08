@@ -1,7 +1,6 @@
 """BSF guided setup pages."""
 from dataclasses import replace
 
-from ase2sprkkr.input_parameters.definitions.bsf import bsf_mode
 from ase2sprkkr.sprkkr.bsf import BSFEK
 
 from .schema import (
@@ -34,7 +33,7 @@ from .shared import (
 
 
 def ek_mode(context: PresentationContext) -> bool:
-    return bsf_mode(context.parameters) == BSFEK
+    return context.parameters.task_name == BSFEK
 
 
 def kk_mode(context: PresentationContext) -> bool:

@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
 
 from ase2sprkkr.sprkkr.bsf import BSFEK, BSFKK
 from ase2sprkkr_gui.gui.input_parameters.bsf import (
-    bsf_mode,
     select_path,
     set_energy_points,
 )
@@ -104,7 +103,7 @@ class BsfMeshEditor(ParameterValueEditorWidget):
         try:
             values = self.binding.value_at(self.placement.path)
             points = int(values[self.placement.index or 0])
-            self.mode_combo.setCurrentIndex(self.mode_combo.findData(bsf_mode(self.binding.parameters)))
+            self.mode_combo.setCurrentIndex(self.mode_combo.findData(self.binding.parameters.task_name))
             self.energy_count.setMaximum(max(100000, points))
             self.energy_count.setValue(points)
             self.energy_count.setEnabled(points > 1)
@@ -317,7 +316,7 @@ class BsfVectorsEditor(ParameterValueEditorWidget):
         return button
 
     def refresh(self) -> None:
-        self._ek = bsf_mode(self.binding.parameters) == BSFEK
+        self._ek = self.binding.parameters.task_name == BSFEK
         starts = self.binding.value_at(("TASK", "KA"))
         ends = self.binding.value_at(("TASK", "KE")) if self._ek else None
         if not self._ek and starts is not None:
