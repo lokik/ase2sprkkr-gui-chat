@@ -1,7 +1,7 @@
 """BSF guided setup pages."""
 from dataclasses import replace
 
-from ase2sprkkr_gui.gui.input_parameters.bsf import EK, bsf_mode
+from ase2sprkkr.sprkkr.bsf import BSFEK
 
 from .schema import (
     GroupSpec,
@@ -33,7 +33,7 @@ from .shared import (
 
 
 def ek_mode(context: PresentationContext) -> bool:
-    return bsf_mode(context.parameters) == EK
+    return context.parameters.task_name == BSFEK
 
 
 def kk_mode(context: PresentationContext) -> bool:
@@ -107,7 +107,7 @@ def build_spec(is_2d: bool = False) -> TaskDialogSpec:
         )),), QUICK_COLOR, quick=True),
         PageSpec("energy", "Mode & energy", _energy_grid_groups(bsf_ne) + (
             GroupSpec("Energy range / fixed energy", (bsf_emin, bsf_emax, bsf_im),
-                      note="The main energy grid defines BSF sampling: NE > 1 gives an E–k path; NE = 1 a k–k map. Switching mode resets its geometry and energy settings; Undo restores them."),
+                      note="The main energy grid defines BSF sampling: NE > 1 gives an E–k path; NE = 1 a k–k map. Switching mode retains geometry where possible and sets the energy defaults; Undo restores the previous settings."),
         ), ENERGY_COLOR),
         PageSpec("path", "K-space geometry", (
             GroupSpec("E–k path", (

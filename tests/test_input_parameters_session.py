@@ -288,7 +288,7 @@ def test_single_site_toggle_restores_clean_input_and_remembers_values(task, swit
     assert ss_ne.control.isEnabled()
     if task == "bsf":
         mode = dialog.editors_for(("ENERGY", "NE"))[0].control.mode_combo
-        for variant, points in (("KK", 1), ("EK", 200)):
+        for variant, points in (("BSFKK", 1), ("BSFEK", 200)):
             mode.setCurrentIndex(mode.findData(variant))
             assert list(session.value(("ENERGY", "NE"))) == [points, 87]
             assert list(session.value(("ENERGY", "GRID"))) == ["8", "3"]

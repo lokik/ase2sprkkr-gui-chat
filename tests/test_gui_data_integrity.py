@@ -115,42 +115,43 @@ def test_default_placeholder_focus_and_clear_do_not_materialize_defaults(applica
     d.close()
 
 
-@pytest.mark.parametrize("numeric", [False, True])
-@pytest.mark.filterwarnings(
-    r"ignore:ENERGY\.NE selects BSF-(EK|KK), although BSF-(EK|KK) was requested:"
-    r"ase2sprkkr.common.warnings.DataValidityWarning"
-)
-def test_invalid_expert_edit_blocks_acceptance_without_mutating_model(application, numeric):
-    p = InputParameters.create("bsfek" if numeric else "scf")
-    if numeric:
-        p.set({"ENERGY": {"NE": [200]}, "TASK": {
-            "KA": [[0., 0., 0.], [1., 0., 0.]], "KE": [[1., 0., 0.], [1., 1., 0.]]}})
+def test_invalid_expert_edit_blocks_acceptance_without_mutating_model(application):
+    p = InputParameters.create("scf")
     d = InputParametersDialog(p)
-    if numeric:
-        item, _ = tree_editor(d, "NE")
-        editor = d.tree_editor.tree.itemWidget(item.child(0), 2)
-        with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-KK, although BSF-EK was requested"):
-            editor.setValue(1)
-        assert "[0]:" in d.tree_editor.error_text
-        assert d.parameters().ENERGY.NE()[0] == 200
-    else:
-        _, editor = tree_editor(d, "MDIR")
-        editor.setText("garbage")
-        editor.editingFinished.emit()
-        assert "MDIR:" in d.tree_editor.error_text
-        assert d.parameters().MODE.MDIR() is None
+    _, editor = tree_editor(d, "MDIR")
+    editor.setText("garbage")
+    editor.editingFinished.emit()
+    assert "MDIR:" in d.tree_editor.error_text
+    assert d.parameters().MODE.MDIR() is None
     d._on_ok()
     assert d.result() != QDialog.DialogCode.Accepted
-    if numeric:
-        editor.setValue(200)
-    else:
-        editor.setText("{0,0,1}")
-        with pytest.warns(SuspiciousValueWarning, match=r"set <float> value using an <integer>"):
-            editor.editingFinished.emit()
+    editor.setText("{0,0,1}")
+    with pytest.warns(SuspiciousValueWarning, match=r"set <float> value using an <integer>"):
+        editor.editingFinished.emit()
     assert not d.tree_editor.error_text
-    if not numeric:
-        d._on_ok()
-        assert d.result() == QDialog.DialogCode.Accepted
+    d._on_ok()
+    assert d.result() == QDialog.DialogCode.Accepted
+    d.close()
+
+
+def test_expert_bsf_mode_edit_preserves_inactive_geometry(application):
+    p = InputParameters.create("bsfek")
+    p.set({"ENERGY": {"NE": [200]}, "TASK": {
+        "KA": [[0., 0., 0.], [1., 0., 0.]], "KE": [[1., 0., 0.], [1., 1., 0.]]}})
+    d = InputParametersDialog(p)
+    item, _ = tree_editor(d, "NE")
+    editor = d.tree_editor.tree.itemWidget(item.child(0), 2)
+    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFKK, although BSFEK was requested"):
+        editor.setValue(1)
+    assert not d.tree_editor.error_text
+    assert d.parameters().task_name == "BSFKK"
+    assert p.task_name == "BSFEK"
+    d._on_ok()
+    assert d.result() != QDialog.DialogCode.Accepted
+    d.session.undo_stack.undo()
+    assert d.parameters().task_name == "BSFEK"
+    np.testing.assert_array_equal(d.parameters().TASK.KA(), p.TASK.KA())
+    np.testing.assert_array_equal(d.parameters().TASK.KE(), p.TASK.KE())
     d.close()
 
 
