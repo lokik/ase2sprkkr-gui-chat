@@ -386,7 +386,9 @@ class GuidedInputParametersDialog(QDialog):
         model_errors = self._update_calculation_availability(bool(errors))
         primary = self.form.primary_pages
         error_paths = set(errors)
-        error_paths.update(issue.path[:2] for issue in model_errors if issue.path and issue.path[:2] in primary)
+        native_errors = {issue.path[:2] for issue in model_errors if issue.path}
+        error_paths.update(path for path in primary
+                           if path in native_errors or self.session.canonical_path(path) in native_errors)
         changed_pages = {primary[path] for path in changed}
         error_counts = Counter(primary[path] for path in error_paths)
 

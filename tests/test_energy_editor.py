@@ -159,7 +159,7 @@ def test_arpes_absolute_bounds_and_relative_defaults(application, expert):
 
 
 @pytest.mark.filterwarnings(
-    r"ignore:ENERGY\.NE selects BSF-(EK|KK), although BSF-(EK|KK) was requested:"
+    r"ignore:ENERGY\.NE selects BSF(EK|KK), although BSF(EK|KK) was requested:"
     r"ase2sprkkr.common.warnings.DataValidityWarning"
 )
 @pytest.mark.parametrize('old_upper_bound', [None, -1.0])
@@ -169,7 +169,7 @@ def test_bsfkk_relative_fixed_energy_tracks_hidden_upper_bound(
     """An implicit/old EMAX must never become -13.6057 eV relative to EF."""
     parameters = InputParameters.create('bsfkk')
     parameters.TASK.set({
-        'KA': [[0., 0., 0.]], 'K1': [1., 0., 0.],
+        'KA': [0., 0., 0.], 'K1': [1., 0., 0.],
         'K2': [0., 1., 0.], 'NK1': 60, 'NK2': 60,
     })
     if old_upper_bound is not None:
@@ -224,8 +224,8 @@ def test_bsfkk_relative_fixed_energy_tracks_hidden_upper_bound(
     assert dialog.session.working_parameters.ENERGY.EMAXEV() == pytest.approx(-0.5)
     if old_upper_bound is None:
         mode = dialog.editors_for(('ENERGY', 'NE'))[0]
-        with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSF-EK, although BSF-KK was requested"):
-            mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData('EK'))
+        with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFEK, although BSFKK was requested"):
+            mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData('BSFEK'))
         for name in ('EMIN', 'EMAX'):
             bound = dialog.editors_for(('ENERGY', name))[-1].control
             assert bound.relative.isEnabled()

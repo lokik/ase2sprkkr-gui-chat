@@ -210,6 +210,10 @@ class InputParametersSession(QObject):
     def option(self, path: InputParameterPath) -> Any:
         return resolve_option(self._snapshot.parameters, path)
 
+    def canonical_path(self, path: InputParameterPath) -> InputParameterPath:
+        """Resolve a field alias to the active option's canonical name."""
+        return (*path[:-1], self.option(path).name)
+
     def value(self, path: InputParameterPath) -> Any:
         """Read the complete option, including global and per-type overrides."""
         return self.option(path)(all_values=True)

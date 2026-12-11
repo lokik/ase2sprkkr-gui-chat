@@ -73,7 +73,8 @@ class ParameterEditor(QWidget):
         """Preserve unrelated drafts; replacements and history explicitly discard them."""
         dependencies = set(self.placement.paths)
         dependencies.update(self.control.dependencies)
-        if reset or dependencies.intersection(paths):
+        if reset or any(path in paths or self.session.canonical_path(path) in paths
+                        for path in dependencies):
             # The form publishes status after all session-driven refreshes.
             with QSignalBlocker(self):
                 self.refresh()
