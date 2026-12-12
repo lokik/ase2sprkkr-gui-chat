@@ -9,6 +9,7 @@ from ase2sprkkr_gui.gui.input_parameters.energy import (
     convert_energy,
     reference_selectable,
     set_bound_energy,
+    uses_incident_energy,
 )
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 
@@ -72,6 +73,7 @@ class BoundEnergyParameterEditor(EnergyEditor):
             lambda: bound_energy_state(binding.parameters, name),
             apply,
             parent,
+            with_reference=not uses_incident_energy(binding.parameters),
             reference_selectable=lambda: reference_selectable(
                 binding.parameters, name
             ),
