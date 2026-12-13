@@ -773,3 +773,36 @@ def test_recovery_reuses_normal_monitor_registry_and_skips_live_launches(monkeyp
     assert [job_id for job_id, _ in created] == [interrupted.id, running.id]
     assert created[-1][1].start_calls == created[-1][1].show_calls == 1
     assert calls == [("process", ready.id), ("result", ready.id)]
+
+
+def test_inspect_partial_output(monkeypatch, tmp_path, make_job_source):
+    from kkrunner import RunManager, RunStore
+    from kkrunner.runs import FailurePhase
+    from kkrunner.files.availability import capture_local_manifest
+    from PyQt6.QtWidgets import QPlainTextEdit
+    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
+
+    path = tmp_path / "run.out"
+    path.write_text("verified output")
+    files = capture_local_manifest(FileManifest.from_declarations(directory=tmp_path, output_file=path))
+    manager = RunManager(RunStore(tmp_path / "runs"))
+    run = manager.store.save(replace(
+        RunRecord.new(directory=tmp_path, files=files, metadata={"ase2sprkkr": {"task": "SCF"}}),
+        state=RunState.FINISHED, file_state=RunFileState.FAILED,
+        file_failure_phase=FailurePhase.DOWNLOAD, return_code=0,
+    ))
+    source = make_job_source(manager)
+    controller, view = _bound_view(source)
+    view._show_job(source.job(run.id))
+    assert view.open_result_window_button.text() == "Inspect saved OUT"
+    assert not view.open_result_window_button.isHidden() and view.load_result_button.isHidden()
+    monkeypatch.setattr(source, "load_result", lambda *args: pytest.fail("Unexpected result load"))
+    monkeypatch.setattr(controller_module, "run_modal_task", lambda parent, operation, **kwargs: operation())
+    for expected in ("verified output", "changed"):
+        view.open_result_window_button.click()
+        window = view.findChildren(CompletedResultWindow)[-1]
+        assert expected in window.findChild(QPlainTextEdit).toPlainText()
+        window.close()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        path.write_text("overwritten")
+    view.close()
