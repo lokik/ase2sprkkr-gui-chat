@@ -29,8 +29,8 @@ class SingleSiteContourPlugin:
         candidate_parameters: InputParameters,
         dormant: MutableMapping[tuple[InputParameterPath, int], Any],
     ) -> None:
-        before_active = before_parameters.uses_separate_single_site_contour()
-        after_active = candidate_parameters.uses_separate_single_site_contour()
+        before_active = before_parameters.has_separate_single_site_energy_contour()
+        after_active = candidate_parameters.has_separate_single_site_energy_contour()
         if before_active == after_active:
             # An unrelated edit must not repair incomplete imported input.
             return
