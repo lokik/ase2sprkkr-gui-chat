@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath, resolve_option
+from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath, diagnostic_paths, resolve_option
 from ase2sprkkr_gui.gui.input_parameters.expert_fields import applicable_expert_fields
 from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_renderer import (
@@ -247,9 +247,9 @@ class ExpertInputTreeEditor(QWidget):
         diagnostics = {}
         # Show edit diagnostics; setup/save validity belongs to the calculation dialog.
         for issue in self.parameters.validate("set", report_invalid="ignore"):
-            if issue.path:
-                prefix = "Error" if isinstance(issue, DataValidityError) else "Warning"
-                diagnostics.setdefault(tuple(issue.path[:2]), []).append(f"{prefix}: {issue}")
+            prefix = "Error" if isinstance(issue, DataValidityError) else "Warning"
+            for path in dict.fromkeys(path[:2] for path in diagnostic_paths(issue)):
+                diagnostics.setdefault(path, []).append(f"{prefix}: {issue}")
         for path, item in self._runtime.option_items():
             option = resolve_option(self.parameters, path)
             messages = diagnostics.get(path)
