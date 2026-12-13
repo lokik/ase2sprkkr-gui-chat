@@ -36,7 +36,7 @@ from ase2sprkkr_gui.gui.flows.input_parameters import (
     choose_and_save_input_parameters,
     edit_input_parameters_file,
 )
-from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath
+from ase2sprkkr_gui.gui.input_parameters.bindings import InputParameterPath, diagnostic_paths
 from ase2sprkkr_gui.gui.input_parameters.session import create_input_parameters_session
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import (
     PageSpec,
@@ -386,7 +386,10 @@ class GuidedInputParametersDialog(QDialog):
         model_errors = self._update_calculation_availability(bool(errors))
         primary = self.form.primary_pages
         error_paths = set(errors)
-        error_paths.update(issue.path[:2] for issue in model_errors if issue.path and issue.path[:2] in primary)
+        error_paths.update(
+            path[:2] for issue in model_errors for path in diagnostic_paths(issue)
+            if path[:2] in primary
+        )
         changed_pages = {primary[path] for path in changed}
         error_counts = Counter(primary[path] for path in error_paths)
 
@@ -498,11 +501,9 @@ class GuidedInputParametersDialog(QDialog):
         self.accept()
 
     def _show_model_error(self, errors: list[DataValidityError]) -> None:
-        for error in errors:
-            if not error.path:
-                continue
-            path = error.path[:2]
-            index = error.path[2] if len(error.path) > 2 else None
+        for full_path in (path for error in errors for path in diagnostic_paths(error)):
+            path = full_path[:2]
+            index = full_path[2] if len(full_path) > 2 else None
             if location := self.form.history_view((path,), None, {path: index}):
                 view, path, index = location
                 self.select_page(view.page_id)
