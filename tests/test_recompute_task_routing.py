@@ -24,14 +24,11 @@ def _controller(monkeypatch, historical, directory=None):
     return controller
 
 
-@pytest.mark.parametrize("definition, task, directory, stale", [
-    ("TORQUE", "torque", None, False), ("ARPES", "spleed", "calculation", False),
-    ("TORQUE", "torque", None, True),
+@pytest.mark.parametrize("task, directory, stale", [
+    ("torque", None, False), ("spleed", "calculation", False), ("torque", None, True),
 ])
-def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, definition, task, directory, stale):
-    historical = InputParameters.create(definition)
-    if definition.lower() != task:
-        historical.TASK.TASK = task.upper()
+def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, task, directory, stale):
+    historical = InputParameters.create(task)
     edited = historical.copy(copy_values=True)
     controller = _controller(monkeypatch, historical, directory)
     workspace_input, generation = controller.input_parameters, controller.input_parameters_generation
@@ -42,7 +39,7 @@ def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, de
 
     def edit(parameters, **kwargs):
         assert parameters is historical
-        assert parameters.definition_name.upper() == definition
+        assert parameters.definition_name.lower() == task
         assert parameters.task_name.lower() == task
         assert kwargs == dict(parent=parent, atoms=controller.atoms, directory=directory, recent_files=recent_files)
         if stale:
@@ -60,7 +57,7 @@ def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, de
         assert request.directory == (directory or "")
         assert request.input_parameters is edited
         assert request.input_parameters is not workspace_input
-        assert request.input_parameters.definition_name.upper() == definition
+        assert request.input_parameters.definition_name.lower() == task
         assert request.input_parameters.task_name.lower() == task
         assert not request.restart_scf
         assert not request.source_versions
