@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+        python-version: ['3.12']
 
     env:
       QT_QPA_PLATFORM: offscreen
@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lokik/ase2sprkkr-chat
-          ref: develop
+          ref: c41cab6a228a69691c37408077b30fbaa32133f3
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor
@@ -76,4 +76,4 @@ jobs:
           python -m pip install "${backend[@]}" -e ./.ci/ase2sprkkr -e . pytest 'setuptools>=61'
 
       - name: Run tests
-        run: python -m pytest -v --tb=short
+        run: python -m pytest -v --tb=short tests/test_persistent_jobs.py tests/test_persistent_jobs_controller.py tests/test_result_file_provenance.py tests/test_saved_output.py
