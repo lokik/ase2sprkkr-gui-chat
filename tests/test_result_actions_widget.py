@@ -26,6 +26,7 @@ from ase2sprkkr_gui.gui.widgets.result_actions import ResultActionsWidget
 
 class _Result(TaskResult):
     def __init__(self, output_values):
+        super().__init__(None, None, None, task_name="DOS")
         self._output_values = output_values
 
     @property
