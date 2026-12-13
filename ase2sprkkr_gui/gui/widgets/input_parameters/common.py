@@ -60,7 +60,7 @@ class BoundEnergyParameterEditor(EnergyEditor):
         del atoms
         self.binding = binding
         self.placement = placement
-        name = placement.path[-1]
+        name = placement.path[-1].removesuffix('EV')
 
         def apply(value, unit, relative):
             binding.mutate(
