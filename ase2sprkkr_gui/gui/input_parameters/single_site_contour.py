@@ -34,6 +34,9 @@ class SingleSiteContourPlugin:
         if before_active == after_active:
             # An unrelated edit must not repair incomplete imported input.
             return
+        if after_active and not candidate_parameters.ENERGY.NE.is_allowed():
+            # GRID=11 cannot have a separate single-site contour.
+            return
 
         for path in self._MESH_PATHS:
             option = resolve_option(candidate_parameters, path)

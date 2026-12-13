@@ -5,7 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QGridLayout,
@@ -155,7 +155,7 @@ class GuidedFormRenderer(QObject):
 
     def _error_entries(self):
         for view in self.field_views:
-            if message := view.editor.error:
+            if view.editor.control.isEnabled() and (message := view.editor.error):
                 yield view.editor.path, view, message
 
     def commit_pending(self) -> bool:
@@ -393,13 +393,21 @@ class GuidedFormRenderer(QObject):
             placement = view.placement
             if placement.visible_when:
                 view.set_visible(bool(placement.visible_when(context)))
-            if placement.enabled_when:
-                enabled = bool(placement.enabled_when(context))
-                reason = (
-                    placement.disabled_reason_when(context)
-                    if not enabled and placement.disabled_reason_when else None
-                )
-                view.set_enabled(enabled, reason)
+            options = (self.session.option(path) for path in placement.paths)
+            active = [option for option in options if option.is_allowed()]
+            editable = any(not option.is_fixed() for option in active)
+            enabled = editable and (not placement.enabled_when or placement.enabled_when(context))
+            reason = None
+            if not active:
+                reason = "This parameter is inactive in the current configuration."
+            elif not editable:
+                reason = "This parameter has a fixed value."
+            elif not enabled and placement.disabled_reason_when:
+                reason = placement.disabled_reason_when(context)
+            if not enabled and view.editor.control.isEnabled():
+                with QSignalBlocker(view.editor):
+                    view.editor.refresh()
+            view.set_enabled(enabled, reason)
             if placement.label_when:
                 view.set_label(placement.label_when(context))
             self._update_field_tooltip(view)

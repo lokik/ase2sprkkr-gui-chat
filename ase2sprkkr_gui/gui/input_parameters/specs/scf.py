@@ -105,6 +105,11 @@ def build_spec(is_2d: bool) -> TaskDialogSpec:
             cpa_group(),
         ), CONVERGENCE_COLOR),
         PageSpec("energy", "Energy grids", _energy_grid_groups(ne) + (
+            GroupSpec("Combined contour (GRID=11)", (
+                field("ENERGY", "NE5", "Semicircle points:", "integer"),
+                field("ENERGY", "NE3", "Straight-line points:", "integer"),
+                field("ENERGY", "E53", "Joining energy:", "energy"),
+            ), visible_when=lambda context: context.parameters.ENERGY.NE3.is_allowed()),
             GroupSpec("Energy range", (
                 energy_bound("EMIN", "Minimum energy:"),
                 field("ENERGY", "ImE", "Imaginary energy:", "energy", minimum=0.),

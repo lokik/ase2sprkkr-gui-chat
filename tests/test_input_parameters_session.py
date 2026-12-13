@@ -134,8 +134,8 @@ def test_energy_mesh_choices_mirrors_and_history_focus():
     assert first.control.currentData() == grammar.convert(5)
     assert second.control.currentData() == grammar.convert(3)
     assert "arc" in first.control.currentText()
-    first.control.setCurrentIndex(first.control.findData(grammar.convert(11)))
-    assert list(dialog.session.value(first.path)) == [grammar.convert(11), grammar.convert(3)]
+    first.control.setCurrentIndex(first.control.findData(grammar.convert(8)))
+    assert list(dialog.session.value(first.path)) == [grammar.convert(8), grammar.convert(3)]
     quick, main, single = dialog.editors_for(("ENERGY", "NE"))
     quick.control.setValue(40)
     quick.control.editingFinished.emit()
@@ -177,6 +177,33 @@ def test_energy_mesh_choices_mirrors_and_history_focus():
     application.processEvents()
     assert single.control.hasFocus()
     assert not dialog.session.is_modified()
+    dialog.close()
+
+
+def test_scf_combined_contour_uses_native_mesh_options():
+    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
+    session = dialog.session
+    main_ne = dialog.editors_for(("ENERGY", "NE"))[1].control
+    editors = [dialog.editors_for(("ENERGY", name))[0].control for name in ("NE3", "NE5", "E53")]
+    assert main_ne.isEnabled()
+    assert not any(editor.isEnabled() for editor in editors)
+    session.set_value(("ENERGY", "SPLITSS"), True)
+    session.set_value(("ENERGY", "GRID"), [11, 3])
+    assert not main_ne.isEnabled() and not dialog.calculate_button.isEnabled()
+    session.set_value(("ENERGY", "SPLITSS"), False)
+    assert list(session.value(("ENERGY", "GRID"))) == ["11"]
+    assert all(editor.isEnabled() for editor in editors)
+    for name, value in zip(("NE3", "NE5", "E53"), (20, 32, -0.1)):
+        session.set_value(("ENERGY", name), value)
+    assert dialog.calculate_button.isEnabled()
+    source = session.result().to_string(validate=False)
+    assert "NE3=20" in source and "NE5=32" in source and "NE=" not in source
+    session.set_value(("ENERGY", "GRID"), [5])
+    assert main_ne.isEnabled()
+    assert not any(editor.isEnabled() for editor in editors)
+    session.undo_stack.undo()
+    assert all(editor.isEnabled() for editor in editors)
+    assert session.value(("ENERGY", "NE3")) == 20
     dialog.close()
 
 
