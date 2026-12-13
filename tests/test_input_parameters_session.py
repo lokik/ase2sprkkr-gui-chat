@@ -34,55 +34,17 @@ def test_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(t
     QApplication.instance().processEvents()
 
 
-def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(monkeypatch):
-    from PyQt6.QtWidgets import QMessageBox
-
-    application = QApplication.instance()
+def test_imported_single_value_split_contour_is_not_materialized():
     parameters = InputParameters.create("scf")
     parameters.CONTROL.FSOHFF.set(True)
     parameters.ENERGY.GRID.set([5])
     parameters.ENERGY.NE.set([32])
-    dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
-    dialog.show()
-    application.processEvents()
-    assert dialog.session.replace_parameters(parameters, source_page="load")
-    assert not dialog.calculate_button.isEnabled()
-
-    from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
-
-    messages = []
-    monkeypatch.setattr(QMessageBox, "critical", lambda _parent, _title, text: messages.append(text))
-
-    def edit(expert):
-        expert.session.set_value(("SCF", "NITER"), 201)
-        expert._on_ok()
-        return expert.result()
-
-    monkeypatch.setattr(InputParametersDialog, "exec", edit)
-    dialog._open_expert_settings()
-    assert dialog.session.value(("SCF", "NITER")) == 201
+    dialog = GuidedInputParametersDialog("scf", parameters)
+    assert dialog.calculate_button.isEnabled()
+    dialog.session.set_value(("SCF", "NITER"), 201)
     assert list(dialog.session.value(("ENERGY", "GRID"))) == ["5"]
     assert list(dialog.session.value(("ENERGY", "NE"))) == [32]
-    dialog.session.undo_stack.undo()
-    assert not dialog.calculate_button.isEnabled()
-
-    dialog._accept()
-    assert len(messages) == 1 and "separate single-site contour" in messages[0]
-    assert dialog.result() == 0 and dialog.session.is_modified()
-    assert dialog.navigation.currentRow() == dialog._page_indexes["energy"]
-    assert dialog.editors_for(("ENERGY", "GRID"))[-1].control.hasFocus()
-    for name in ("GRID", "NE"):
-        editor = dialog.editors_for(("ENERGY", name))[-1]
-        if name == "GRID":
-            editor.control.setCurrentIndex(editor.control.findData("3"))
-        else:
-            editor.control.setValue(60)
-            editor.control.editingFinished.emit()
-    assert dialog.calculate_button.isEnabled()
-    dialog._accept()
-    assert len(messages) == 1 and dialog.result() == 1
     dialog.close()
-    application.processEvents()
 
 
 def test_history_tooltips_and_focus_follow_the_next_change():
@@ -219,7 +181,7 @@ def test_energy_mesh_choices_mirrors_and_history_focus():
 
 
 @pytest.mark.parametrize("task", ["scf", "bsf"])
-@pytest.mark.parametrize("switch", [("ENERGY", "SPLITSS"), ("CONTROL", "SPLITSS"), ("CONTROL", "FSOHFF")])
+@pytest.mark.parametrize("switch", [("ENERGY", "SPLITSS"), ("CONTROL", "FSOHFF")])
 def test_single_site_toggle_restores_clean_input_and_remembers_values(task, switch, tmp_path):
     application = QApplication.instance()
     # This test exercises E-K (NE=200), not the Bsf-KK requested-task alias.
@@ -361,7 +323,7 @@ def test_requested_task_provenance_does_not_force_single_site_contour(monkeypatc
 
     session.set_value(("ENERGY", "SPLITSS"), False)
 
-    assert not session.working_parameters.uses_separate_single_site_contour()
+    assert not session.working_parameters.has_separate_single_site_energy_contour()
     assert list(session.value(("ENERGY", "GRID"))) == ["5"]
     assert list(session.value(("ENERGY", "NE"))) == [32]
 

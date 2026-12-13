@@ -55,10 +55,7 @@ def with_file_source_page(spec, directory):
 
 
 VXC = field("SCF", "VXC", "Exchange-correlation:", "keyword")
-MODE = field(
-    "MODE", "MODE", "Relativity and spin:", "keyword",
-    choices=(Choice("Fully relativistic (default)", None),),
-)
+MODE = field("MODE", "MODE", "Relativity and spin:", "keyword")
 NONMAG = field("CONTROL", "NONMAG", "Non-magnetic calculation:", "boolean")
 FULLPOT = field("SCF", "FULLPOT", "Full potential:", "boolean")
 KRMT = field("CONTROL", "KRMT", "Muffin-tin radius scheme:", "keyword", descriptions=True,
@@ -76,7 +73,7 @@ TOL = field("SCF", "TOL", "Convergence tolerance:", "real", minimum=1e-10, maxim
 ALG = field("SCF", "ALG", "Mixing algorithm:", "keyword")
 MIX = field("SCF", "MIX", "Mixing factor:", "real", minimum=.001, maximum=1., step=.01, decimals=4)
 ISTBRY = field("SCF", "ISTBRY", "Start Broyden after:", "integer", minimum=1, maximum=100)
-ITDEPT = field("SCF", "ITDEPT", "Broyden history length:", "integer", minimum=1, maximum=500)
+ITDEPT = field("SCF", "ITDEPT", "Mixing history length:", "integer")
 BZINT = field("TAU", "BZINT", "BZ integration:", "keyword")
 KKRMODE = field(
     "TAU", "KKRMODE", "KKR representation:", "keyword",
@@ -264,7 +261,7 @@ def kkr_groups(kpoints: tuple[FieldPlacement, ...]) -> tuple[GroupSpec, ...]:
 
 
 def single_site_mesh_enabled(context: PresentationContext) -> bool:
-    return context.parameters.uses_separate_single_site_contour()
+    return context.parameters.has_separate_single_site_energy_contour()
 
 
 def single_site_mesh_reason(_context: PresentationContext) -> str:
@@ -275,7 +272,6 @@ def _energy_grid_groups(ne: FieldPlacement) -> tuple[GroupSpec, ...]:
     return (
         GroupSpec("Single-site contribution", (
             field("ENERGY", "SPLITSS", "Separate single-site contour:", "boolean"),
-            field("CONTROL", "SPLITSS", "Force separate contour (CONTROL):", "boolean"),
         ), note="Also required by CONTROL.FSOHFF. Disabled single-site settings are remembered until this dialog is closed. SPRKKR sets Im(E) to zero when SPLITSS is active."),
         GroupSpec("Energy grids", (
             replace(GRID, label="Main energy grid (contour):"),
@@ -303,9 +299,6 @@ def _output_page(*, include_hff: bool = True, scf: bool = False) -> PageSpec:
     ) if include_hff else (
         field("CONTROL", "NOHFF", "Disable hyperfine-field calculation:", "boolean"),
         field("CONTROL", "FSOHFF", "Relativistic HFF decomposition:", "boolean"),
-    )
-    hyperfine_fields += () if scf else (
-        field("CONTROL", "SPLITSS", "Force separate single-site contour:", "boolean"),
     )
     return PageSpec("output", "Results & files" if scf else "Output & diagnostics", (
         GroupSpec("Output", (
