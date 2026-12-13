@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ase2sprkkr.common.warnings import DataValidityError
+
 from PyQt6 import sip
 from PyQt6.QtCore import QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -180,6 +182,7 @@ class ExpertInputTreeEditor(QWidget):
         self._renderer.build(self._field_specs, self._suppressed_paths)
         for path, item in self._runtime.option_items():
             self._update_changed_style(resolve_option(self.parameters, path), item)
+        self._update_diagnostics()
         self.tree.expandAll()
         self._collapse_groups()
         self.apply_filter(self.filter_edit.text())
@@ -238,7 +241,24 @@ class ExpertInputTreeEditor(QWidget):
                 if item is not None:
                     self._update_changed_style(resolve_option(self.parameters, path), item)
                 styled.add(path)
+        self._update_diagnostics()
         self.apply_filter(self.filter_edit.text())
+
+    def _update_diagnostics(self) -> None:
+        issues = self.parameters.validate("setup", report_invalid="ignore")
+        for path, item in self._runtime.option_items():
+            related = item.data(0, ExpertTreeRole.RELATED_PATHS) or ()
+            paths = {path, *(self.session.canonical_path(p) for p in related)}
+            messages = [
+                f"{'Error' if isinstance(issue, DataValidityError) else 'Warning'}: {issue}"
+                for issue in issues
+                if any(affected[:2] in paths for affected in issue.paths)
+            ]
+            info = resolve_option(self.parameters, path).info
+            comment = "\n".join(dict.fromkeys(filter(None, (*messages, info))))
+            if item.text(4) != comment:
+                item.setText(4, comment)
+                item.setToolTip(4, comment)
 
     def _restore_pending_append_focus(self) -> None:
         pending = self._pending_append_focus

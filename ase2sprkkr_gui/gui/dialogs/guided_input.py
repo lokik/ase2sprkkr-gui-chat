@@ -386,7 +386,7 @@ class GuidedInputParametersDialog(QDialog):
         model_errors = self._update_calculation_availability(bool(errors))
         primary = self.form.primary_pages
         error_paths = set(errors)
-        native_errors = {issue.path[:2] for issue in model_errors if issue.path}
+        native_errors = {path[:2] for issue in model_errors for path in issue.paths}
         error_paths.update(path for path in primary
                            if path in native_errors or self.session.canonical_path(path) in native_errors)
         changed_pages = {primary[path] for path in changed}
@@ -500,12 +500,12 @@ class GuidedInputParametersDialog(QDialog):
         self.accept()
 
     def _show_model_error(self, errors: list[DataValidityError]) -> None:
-        for error in errors:
-            if not error.path:
-                continue
-            path = error.path[:2]
-            index = error.path[2] if len(error.path) > 2 else None
-            if location := self.form.history_view((path,), None, {path: index}):
+        for full_path in (path for error in errors for path in error.paths):
+            native_path = full_path[:2]
+            index = full_path[2] if len(full_path) > 2 else None
+            paths = tuple(path for path in self.form.primary_pages
+                          if path == native_path or self.session.canonical_path(path) == native_path)
+            if location := self.form.history_view(paths, None, dict.fromkeys(paths, index)):
                 view, path, index = location
                 self.select_page(view.page_id)
                 view.reveal(path, index)

@@ -164,8 +164,8 @@ def test_sequence_switches_to_shared_scalar_editors_when_complete(application, m
     option = parameters.SCF.NITER
     sequence_type = (Sequence(Integer(), Real(), Keyword("A", "B"), names=("count", "energy", "mode"))
                      if initial == "complete" else Sequence(Integer(), Real(), names=("count", "energy")))
-    install_grammar(monkeypatch, option, sequence_type)
     monkeypatch.setattr(option._definition, "default_value", None)
+    install_grammar(monkeypatch, option, sequence_type)
     if initial == "complete":
         option.set(sequence_type.convert([3, 2.5, "A"]))
     else:
@@ -232,4 +232,18 @@ def test_expert_flag_is_taken_from_native_option_definition(application):
     dialog = InputParametersDialog(parameters)
     item = _option(dialog, ("TAU", "NLOUT"))
     assert item.parent().text(0) == "expert"
+    dialog.close()
+
+
+def test_expert_shows_setup_diagnostics_on_composite_and_indexed_rows(application):
+    parameters = InputParameters.create("dos")
+    parameters.ENERGY.EMINEV = -2.0
+    parameters.ENERGY.NE = [1]
+    dialog = InputParametersDialog(parameters)
+    for name in ("EMIN", "EMAX"):
+        assert "must be supplied together" in _option(dialog, ("ENERGY", name)).text(4)
+    assert "GRID=3 requires NE>=2" in _option(dialog, ("ENERGY", "NE")).text(4)
+    dialog.session.set_value(("ENERGY", "EMAXEV"), 2.0)
+    application.processEvents()
+    assert "must be supplied together" not in _option(dialog, ("ENERGY", "EMIN")).text(4)
     dialog.close()
