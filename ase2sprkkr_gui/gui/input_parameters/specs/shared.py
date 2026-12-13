@@ -56,10 +56,7 @@ def with_file_source_page(spec, directory):
 
 
 VXC = field("SCF", "VXC", "Exchange-correlation:", "keyword")
-MODE = field(
-    "MODE", "MODE", "Relativity and spin:", "keyword",
-    choices=(Choice("Fully relativistic (default)", None),),
-)
+MODE = field("MODE", "MODE", "Relativity and spin:", "keyword")
 NONMAG = field("CONTROL", "NONMAG", "Non-magnetic calculation:", "boolean")
 FULLPOT = field("SCF", "FULLPOT", "Full potential:", "boolean")
 KRMT = field("CONTROL", "KRMT", "Muffin-tin radius scheme:", "keyword", descriptions=True,
