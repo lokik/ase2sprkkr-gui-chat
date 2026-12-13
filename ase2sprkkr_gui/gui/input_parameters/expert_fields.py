@@ -10,6 +10,7 @@ from ase2sprkkr_gui.gui.input_parameters.bindings import (
     InputParameterPath,
     resolve_option,
 )
+from ase2sprkkr_gui.gui.input_parameters.energy import uses_incident_energy
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldPlacement, energy_bound, field
 
 
@@ -44,6 +45,10 @@ def applicable_expert_fields(
     """Return declarations whose primary and related options all exist."""
     result = {}
     for path, spec in EXPERT_FIELDS.items():
+        if path[0] == 'ENERGY' and uses_incident_energy(parameters):
+            path = ('ENERGY', path[-1] + 'EV')
+            spec = replace(spec, placement=replace(spec.placement, path=path,
+                                                   label=path[-1], related_paths=()))
         try:
             for candidate in spec.placement.paths:
                 resolve_option(parameters, candidate)

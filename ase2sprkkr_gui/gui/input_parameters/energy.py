@@ -71,7 +71,7 @@ def set_bound_energy(parameters, name, value, unit, relative):
     if uses_incident_energy(parameters):
         if relative:
             raise ValueError('SPLEED uses incident energy, not energy relative to EF.')
-        energy.set(bound_energy_updates(name, value, unit, True))
+        energy[name + 'EV'].set(None if value is None else convert_energy(value, unit, 'eV'))
         return
     if relative and value is not None and not _relative_energy_supported(parameters):
         raise ValueError('This task supports absolute energy only; a relative range requires both bounds.')
