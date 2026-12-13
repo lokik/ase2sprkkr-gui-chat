@@ -261,7 +261,8 @@ def kkr_groups(kpoints: tuple[FieldPlacement, ...]) -> tuple[GroupSpec, ...]:
 
 
 def single_site_mesh_enabled(context: PresentationContext) -> bool:
-    return context.parameters.has_separate_single_site_energy_contour()
+    return (context.parameters.has_separate_single_site_energy_contour()
+            and context.parameters.ENERGY["NE"].is_allowed())
 
 
 def single_site_mesh_reason(_context: PresentationContext) -> str:
@@ -285,6 +286,7 @@ def _energy_grid_groups(ne: FieldPlacement) -> tuple[GroupSpec, ...]:
             ne,
             field("ENERGY", "NE", "Single-site energy points:", "integer",
                   index=1, minimum=1, maximum=100000,
+                  hide_when_inactive=ne.hide_when_inactive,
                   enabled_when=single_site_mesh_enabled,
                   disabled_reason_when=single_site_mesh_reason),
         ), layout="paired", id="energy_grids"),

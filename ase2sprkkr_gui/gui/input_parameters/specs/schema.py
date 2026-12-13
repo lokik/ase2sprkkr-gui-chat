@@ -65,6 +65,7 @@ class FieldPlacement:
     descriptions: bool = False
     related_paths: tuple[InputParameterPath, ...] = ()
     visible_when: Predicate | None = None
+    hide_when_inactive: bool = False
     enabled_when: Predicate | None = None
     label_when: TextRule | None = None
     disabled_reason_when: TextRule | None = None

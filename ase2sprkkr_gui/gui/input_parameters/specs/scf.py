@@ -51,7 +51,8 @@ def broyden_enabled(context: PresentationContext) -> bool:
 
 def build_spec(is_2d: bool) -> TaskDialogSpec:
     kpoints = kpoint_fields(is_2d)
-    ne = main_energy_mesh_field("NE", "Energy-mesh points:", "integer", minimum=1, maximum=100000)
+    ne = main_energy_mesh_field("NE", "Energy-mesh points:", "integer", minimum=1, maximum=100000,
+                                hide_when_inactive=True)
     return TaskDialogSpec("SCF Calculation Setup", (
         PageSpec("quick", "Quick setup", (
             GroupSpec("Common SCF settings", (
@@ -101,6 +102,11 @@ def build_spec(is_2d: bool) -> TaskDialogSpec:
             cpa_group(),
         ), CONVERGENCE_COLOR),
         PageSpec("energy", "Energy grids", _energy_grid_groups(ne) + (
+            GroupSpec("Combined contour (GRID=11)", (
+                field("ENERGY", "NE5", "Semicircle points:", "integer", hide_when_inactive=True),
+                field("ENERGY", "NE3", "Straight-line points:", "integer", hide_when_inactive=True),
+                field("ENERGY", "E53", "Joining energy:", "energy", hide_when_inactive=True),
+            ), visible_when=lambda context: context.parameters.ENERGY["NE3"].is_allowed()),
             GroupSpec("Energy range", (
                 energy_bound("EMIN", "Minimum energy:"),
                 field("ENERGY", "ImE", "Imaginary energy:", "energy", minimum=0.),

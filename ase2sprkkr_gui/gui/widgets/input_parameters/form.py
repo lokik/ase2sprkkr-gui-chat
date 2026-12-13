@@ -5,7 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QGridLayout,
@@ -391,15 +391,30 @@ class GuidedFormRenderer(QObject):
 
         for view in self.field_views:
             placement = view.placement
-            if placement.visible_when:
-                view.set_visible(bool(placement.visible_when(context)))
-            if placement.enabled_when:
-                enabled = bool(placement.enabled_when(context))
-                reason = (
-                    placement.disabled_reason_when(context)
-                    if not enabled and placement.disabled_reason_when else None
-                )
-                view.set_enabled(enabled, reason)
+            options = tuple(self.session.option(path) for path in placement.paths)
+            active = tuple(option for option in options if option.is_allowed())
+            visible = not placement.visible_when or bool(placement.visible_when(context))
+            if placement.hide_when_inactive:
+                visible = visible and bool(active)
+            if placement.visible_when or placement.hide_when_inactive:
+                view.set_visible(visible)
+
+            editable = any(not option.is_fixed() for option in active)
+            enabled = visible and editable and (
+                not placement.enabled_when or bool(placement.enabled_when(context)))
+            reason = None
+            if not active:
+                reason = "This parameter is inactive in the current configuration."
+            elif not editable:
+                reason = "This parameter has a fixed value."
+            elif not enabled and placement.disabled_reason_when:
+                reason = placement.disabled_reason_when(context)
+            if not enabled and view.editor.control.isEnabled():
+                # A draft in a disabled field must not block other edits or be
+                # committed after its controlling condition has changed.
+                with QSignalBlocker(view.editor):
+                    view.editor.refresh()
+            view.set_enabled(enabled, reason)
             if placement.label_when:
                 view.set_label(placement.label_when(context))
             self._update_field_tooltip(view)
