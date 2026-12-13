@@ -90,6 +90,7 @@ def test_terminal_run_retry_capabilities(state, file_state, failure, code, retry
     assert job.file_failure_phase == (native.file_failure_phase.value if native.file_failure_phase else None)
     assert job.is_final and not job.attachable
     assert job.can_retry_download is retry_download
+    assert not job.can_inspect_output
     assert job.can_retry_postprocessing is retry_processing
 
 
