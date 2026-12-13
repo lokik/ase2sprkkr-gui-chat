@@ -332,7 +332,7 @@ def test_expert_input_supports_independent_save_and_calculation_reason(tmp_path,
     assert dialog.recent_files.paths("input") == (str(target.resolve()),)
     assert dialog.result() == 0
     incomplete = dialog.session.result()
-    incomplete.ENERGY.SPLITSS.set(True)
+    incomplete.ENERGY.set(GRID=[3], NE=[1])
     dialog.session.replace_parameters(incomplete)
     reason = dialog.ok_btn.toolTip()
     assert "ENERGY.GRID" in reason and "ENERGY.NE" in reason

@@ -25,7 +25,7 @@ def _controller(monkeypatch, historical, directory=None):
 
 
 @pytest.mark.parametrize("definition, task, directory, stale", [
-    ("TORQUE", "torque", None, False), ("ARPES", "spleed", "calculation", False),
+    ("TORQUE", "torque", None, False), ("SPLEED", "spleed", "calculation", False),
     ("TORQUE", "torque", None, True),
 ])
 def test_expert_recompute_preserves_workspace_and_effective_task(monkeypatch, definition, task, directory, stale):

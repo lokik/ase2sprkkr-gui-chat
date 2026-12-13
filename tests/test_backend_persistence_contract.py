@@ -17,11 +17,10 @@ def test_persistent_task_identity_round_trip_preserves_schema(
     finished_project_run,
 ):
     """Preserve effective task and schema across native persistence and publication."""
-    parameters = InputParameters.create("ARPES")
-    parameters.TASK.TASK = "SPLEED"
+    parameters = InputParameters.create("DMI")
     manager, projects, run = finished_project_run(
         parameters, "contract", "synthetic persistent output\n",
-        {"task": "SPLEED", "input_definition": "ARPES", "dataset": "contract"},
+        {"task": "DMI", "input_definition": "JXC", "dataset": "contract"},
         target=LocalTarget(), backend=BackendConfig("kkrunner"),
     )
 
@@ -50,19 +49,19 @@ def test_persistent_task_identity_round_trip_preserves_schema(
 
     assert loaded.run_record.id == run.id
     assert len(resolved_tasks) == 1
-    assert resolved_tasks[0].name == "SPLEED"
-    # Native task registry schema is SPLEED; the historical run stores ARPES separately.
-    assert resolved_tasks[0].input_parameters_definition_name == "SPLEED"
-    assert loaded.task_name.upper() == "SPLEED"
-    assert loaded.input_parameters.definition_name.upper() == "ARPES"
-    assert loaded.input_parameters.task_name.upper() == "SPLEED"
+    assert resolved_tasks[0].name == "DMI"
+    # DMI uses the shared JXC input definition.
+    assert resolved_tasks[0].input_parameters_definition_name.upper() == "JXC"
+    assert loaded.task_name.upper() == "DMI"
+    assert loaded.input_parameters.definition_name.upper() == "JXC"
+    assert loaded.input_parameters.task_name.upper() == "DMI"
     controller = WorkspaceController()
     adopted = controller.adopt_result(LoadedResult(
         loaded, input_parameters=loaded.input_parameters, persistent_ref=run.id,
     ))
     record = adopted.record
     assert record.persistent_ref == run.id
-    assert record.task_name == "spleed"
-    assert record.input_parameters.definition_name.upper() == "ARPES"
-    assert record.input_parameters.task_name.upper() == "SPLEED"
+    assert record.task_name == "dmi"
+    assert record.input_parameters.definition_name.upper() == "JXC"
+    assert record.input_parameters.task_name.upper() == "DMI"
     assert controller.input_parameters is None

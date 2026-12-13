@@ -34,14 +34,14 @@ def test_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(t
     QApplication.instance().processEvents()
 
 
-def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(monkeypatch):
+def test_invalid_imported_split_contour_is_reported_without_rewriting_input(monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
     application = QApplication.instance()
     parameters = InputParameters.create("scf")
     parameters.CONTROL.FSOHFF.set(True)
-    parameters.ENERGY.GRID.set([5])
-    parameters.ENERGY.NE.set([32])
+    parameters.ENERGY.GRID.set([5, 3])
+    parameters.ENERGY.NE.set([32, 1])
     dialog = GuidedInputParametersDialog("scf", InputParameters.create("scf"))
     dialog.show()
     application.processEvents()
@@ -61,23 +61,19 @@ def test_incomplete_imported_split_contour_is_reported_without_rewriting_input(m
     monkeypatch.setattr(InputParametersDialog, "exec", edit)
     dialog._open_expert_settings()
     assert dialog.session.value(("SCF", "NITER")) == 201
-    assert list(dialog.session.value(("ENERGY", "GRID"))) == ["5"]
-    assert list(dialog.session.value(("ENERGY", "NE"))) == [32]
+    assert list(dialog.session.value(("ENERGY", "GRID"))) == ["5", "3"]
+    assert list(dialog.session.value(("ENERGY", "NE"))) == [32, 1]
     dialog.session.undo_stack.undo()
     assert not dialog.calculate_button.isEnabled()
 
     dialog._accept()
-    assert len(messages) == 1 and "separate single-site contour" in messages[0]
+    assert len(messages) == 1 and "requires NE>=2" in messages[0]
     assert dialog.result() == 0 and dialog.session.is_modified()
     assert dialog.navigation.currentRow() == dialog._page_indexes["energy"]
-    assert dialog.editors_for(("ENERGY", "GRID"))[-1].control.hasFocus()
-    for name in ("GRID", "NE"):
-        editor = dialog.editors_for(("ENERGY", name))[-1]
-        if name == "GRID":
-            editor.control.setCurrentIndex(editor.control.findData("3"))
-        else:
-            editor.control.setValue(60)
-            editor.control.editingFinished.emit()
+    assert dialog.editors_for(("ENERGY", "NE"))[-1].control.hasFocus()
+    editor = dialog.editors_for(("ENERGY", "NE"))[-1]
+    editor.control.setValue(60)
+    editor.control.editingFinished.emit()
     assert dialog.calculate_button.isEnabled()
     dialog._accept()
     assert len(messages) == 1 and dialog.result() == 1
