@@ -263,7 +263,7 @@ class CompletedResultWindow(QDialog):
         replay = saved_output or SavedOutput(
             warning="Saved output has not been loaded."
         )
-        task = str(task_name or result.task_name).strip().lower()
+        task = str(task_name or result.task_name).strip().lower() if result is not None else ""
         # The workspace record preserves the parameters used for this result.
         # For standalone/persistent results, the TaskResult can resolve its own
         # verified input. Missing/stale inputs simply leave totals unknown.

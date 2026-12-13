@@ -575,7 +575,8 @@ class PersistentJobsController(QObject):
             self._show_monitor_window(window)
             return
         job = self._source.job(key) if record is None else None
-        if record is None and not _can_load_result(job):
+        inspect_only = job is not None and job.can_inspect_output
+        if record is None and not (inspect_only or _can_load_result(job)):
             return
 
         def display(loaded):
@@ -599,6 +600,15 @@ class PersistentJobsController(QObject):
             self._show_monitor_window(window)
 
         try:
+            if inspect_only:
+                output = run_modal_task(
+                    parent, lambda: read_saved_output(self._source.record(key)),
+                    title="Inspecting saved output", label="Verifying the recorded output…",
+                )
+                self._show_monitor_window(CompletedResultWindow(
+                    None, parent, title="Saved OUT — collection incomplete", saved_output=output,
+                ))
+                return
             if record is None:
                 future = self._result_future(key, job)
             else:

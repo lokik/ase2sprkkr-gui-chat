@@ -27,6 +27,7 @@ from ase2sprkkr_gui.gui.application.imported_project_results import (
     assignment_path, assignments, reference_id, reassign_references, remove_reference,
 )
 
+from ase2sprkkr_gui.gui.application.saved_output import inspectable_stdout
 from ase2sprkkr_gui.gui.application.run_file_deletion import FileDeletionPlan
 from ase2sprkkr_gui.gui.application.run_file_cleanup import (
     referenced_file_deletion as plan_referenced_file_deletion,
@@ -146,6 +147,7 @@ class PersistentJob:
     imported_key: str | None = None
     native_version: tuple | None = None
     can_delete_files: bool = False
+    can_inspect_output: bool = False
 
     @property
     def result_version(self) -> tuple[Any, ...]:
@@ -214,6 +216,7 @@ class PersistentJob:
             cancelable=cancelable,
             cancel_unavailable_reason=cancel_unavailable_reason,
             can_delete_files=can_delete_run_files(record),
+            can_inspect_output=inspectable_stdout(record) is not None,
         )
 
     @classmethod
