@@ -246,7 +246,7 @@ def test_spleed_incident_energy_editor(application):
         set_bound_energy(parameters, 'EMIN', 20., 'eV', True)
 
     dialog = InputParametersDialog(parameters)
-    _, editor = expert_row(dialog, 'EMIN / EMINEV')
+    _, editor = expert_row(dialog, 'EMINEV')
     assert isinstance(editor, EnergyEditor)
     assert editor.relative.isHidden()
     assert not editor.relative.isChecked()
@@ -256,5 +256,5 @@ def test_spleed_incident_energy_editor(application):
     energy = dialog.parameters().ENERGY
     assert energy.EMINEV() == pytest.approx(20.)
     assert energy.EMAXEV() == pytest.approx(60.)
-    assert not energy.EMIN.is_set() and not energy.EMAX.is_set()
+    assert 'EMIN' not in energy and 'EMAX' not in energy
     dialog.close()
