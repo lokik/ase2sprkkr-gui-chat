@@ -50,7 +50,18 @@ def test_historical_file_presentation_never_substitutes_current_bytes(tmp_path, 
                                      current_state_id=record.input_state_id)
 
     result, old_value, manifest = capture()
-    old_record = None if tracked else adopt(LoadedResult(result))
+    old_record = None
+    if not tracked:
+        outputs = replace(manifest.outputs,
+            members=(*manifest.outputs.members, FileEntry(tmp_path / "other.dat", availability_state="failed")),
+            failed_declarations=(("output", FileEntry(tmp_path / "spectra", kind="tree",
+                availability_state="failed", availability_message="Cannot read subtree")),))
+        result.file_manifest = replace(manifest, outputs=outputs)
+        old_record = adopt(LoadedResult(result))
+        presentation = present(old_record)
+        assert "other.dat: File collection failed" in presentation.file_warning
+        assert "spectra: Cannot read subtree" in presentation.file_warning
+        assert presentation.values[0].warning is None and "open" in presentation.values[0].actions
     if replacement:
         path.write_text("@type xy\n0 999\n&\n" if tracked else "new current contents")
     else:
