@@ -29,9 +29,15 @@ def test_historical_file_presentation_never_substitutes_current_bytes(tmp_path, 
         paths = (output, path, potential) if tracked else (path,)
         if tracked:
             result.files.add_file("potential", str(potential))
+        members = tuple(FileEntry(p, version=FileVersion.capture(p, strict=tracked)) for p in paths)
+        failures = ()
+        if not tracked:
+            members += (FileEntry(tmp_path / "other.dat", availability_state="failed",
+                                  availability_message="Download failed"),)
+            failures = (("output", FileEntry(tmp_path / "spectra", kind="tree",
+                        availability_state="failed", availability_message="Cannot read subtree")),)
         manifest = FileManifest(outputs=OutputFiles(
-            declarations=None,
-            members=tuple(FileEntry(p, version=FileVersion.capture(p, strict=tracked)) for p in paths),
+            declarations=None, members=members, failed_declarations=failures,
             stdout_index=0 if tracked else None, captured_at="2026-11-22T00:00:00+00:00",
         ))
         if tracked:
@@ -68,8 +74,12 @@ def test_historical_file_presentation_never_substitutes_current_bytes(tmp_path, 
 
     if replacement:
         new_result, new_value, _ = capture()
-        new, = present(adopt(LoadedResult(new_result))).values
+        presentation = present(adopt(LoadedResult(new_result)))
+        new, = presentation.values
         assert new.value is new_value and new.warning is None and "open" in new.actions
+        assert "Result collection is incomplete" in presentation.file_warning
+        assert "other.dat: Download failed" in presentation.file_warning
+        assert "spectra: Cannot read subtree" in presentation.file_warning
 
     presentation = present(old_record)
     old, = presentation.values
