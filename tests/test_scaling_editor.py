@@ -51,8 +51,9 @@ def test_array_scaling_uses_shared_orbital_columns_without_expanding_on_open(app
     parameters = InputParameters.create("scf")
     # Exercise array-capable metadata without changing the installed library.
     definition = parameters.MODE.SOC._definition
+    monkeypatch.setattr(definition, "default_value", None)
     monkeypatch.setattr(definition, "type", SetOf(float, min_length=1))
-    monkeypatch.setattr(definition, "default_value", np.array([1.]))
+    definition.default_value = np.array([1.])
     parameters.MODE.SOC.set({"def": [1.], 2: [.8, .7, .6]})
     from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
     from ase2sprkkr_gui.gui.widgets.input_parameters.modal_editor import ExpertFieldEditorDialog
