@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from ase2sprkkr.common.grammar_types import Array, Integer, Real, Sequence, Table
+from ase2sprkkr.common.warnings import DataValidityError
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
@@ -290,3 +291,15 @@ def test_expert_flag_is_taken_from_native_option_definition(application):
     item = _option(dialog, ("TAU", "NLOUT"))
     assert item.parent().text(0) == "expert"
     dialog.close()
+
+
+def test_expert_diagnostic_is_shown_on_all_affected_options(application, monkeypatch):
+    parameters = InputParameters.create("scf")
+    dialog = InputParametersDialog(parameters)
+    issue = DataValidityError("Paired energy bounds")
+    # Also exercise the new diagnostic contract under the older backend CI pin.
+    issue.paths = (("ENERGY", "EMIN"), ("ENERGY", "NE"))
+    monkeypatch.setattr(InputParameters, "validate", lambda *args, **kwargs: [issue])
+    dialog.tree_editor._update_diagnostics()
+    for path in issue.paths:
+        assert "Error: Paired energy bounds" in _option(dialog, path).text(4)
