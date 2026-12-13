@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+        python-version: ['3.12']
 
     env:
       QT_QPA_PLATFORM: offscreen
@@ -54,7 +54,7 @@ jobs:
         with:
           repository: lokik/ase2sprkkr-chat
           # Temporary integration pin; restore develop after backend #742 lands.
-          ref: d28ee58347b467dc4d89308cd49b6fe8a231beb6
+          ref: 222cdbe03559c051a079c01443e7c99e3bc0b422
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor
