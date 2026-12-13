@@ -77,8 +77,14 @@ def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_pat
     from ase2sprkkr.common.warnings import DataValidityError, DataValidityWarning
     with monkeypatch.context() as patch:
         patch.setattr(InputParameters, "validate", lambda self, *args, **kwargs:
-                      [DataValidityWarning("Advisory"), DataValidityError("Energy window must be corrected")])
-        dialog._update_calculation_availability()
+                      [DataValidityWarning("Advisory"), DataValidityError(
+                          "Energy window must be corrected",
+                          paths=(("ENERGY", "NE", 0), ("SCF", "NITER")))])
+        dialog._update_all_statuses()
+        assert "⚠ 1" in dialog._navigation["energy"].item.text()
+        assert "⚠ 1" in dialog._navigation["convergence"].item.text()
+        dialog._show_model_error(dialog._update_calculation_availability())
+        assert dialog.navigation.currentItem() == dialog._navigation["energy"].item
         assert not dialog.calculate_button.isEnabled()
         assert "Energy window" in dialog.calculate_button.toolTip()
         assert "Advisory" not in dialog.calculate_button.toolTip()

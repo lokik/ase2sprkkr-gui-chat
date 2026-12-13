@@ -219,7 +219,7 @@ def test_energy_mesh_choices_mirrors_and_history_focus():
 
 
 @pytest.mark.parametrize("task", ["scf", "bsf"])
-@pytest.mark.parametrize("switch", [("ENERGY", "SPLITSS"), ("CONTROL", "SPLITSS"), ("CONTROL", "FSOHFF")])
+@pytest.mark.parametrize("switch", [("ENERGY", "SPLITSS"), ("CONTROL", "FSOHFF")])
 def test_single_site_toggle_restores_clean_input_and_remembers_values(task, switch, tmp_path):
     application = QApplication.instance()
     # This test exercises E-K (NE=200), not the Bsf-KK requested-task alias.
@@ -361,7 +361,7 @@ def test_requested_task_provenance_does_not_force_single_site_contour(monkeypatc
 
     session.set_value(("ENERGY", "SPLITSS"), False)
 
-    assert not session.working_parameters.uses_separate_single_site_contour()
+    assert not session.working_parameters.has_separate_single_site_energy_contour()
     assert list(session.value(("ENERGY", "GRID"))) == ["5"]
     assert list(session.value(("ENERGY", "NE"))) == [32]
 
