@@ -53,7 +53,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lokik/ase2sprkkr-chat
-          ref: develop
+          # Temporary integration pin; restore develop after backend #742 lands.
+          ref: d28ee58347b467dc4d89308cd49b6fe8a231beb6
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor

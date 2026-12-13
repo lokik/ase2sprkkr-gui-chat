@@ -49,6 +49,10 @@ def broyden_enabled(context: PresentationContext) -> bool:
     return context.value("SCF", "ALG") == "BROYDEN2"
 
 
+def history_mixing_enabled(context: PresentationContext) -> bool:
+    return context.value("SCF", "ALG") in ("BROYDEN2", "ANDERSON")
+
+
 def build_spec(is_2d: bool) -> TaskDialogSpec:
     kpoints = kpoint_fields(is_2d)
     ne = main_energy_mesh_field("NE", "Energy-mesh points:", "integer", minimum=1, maximum=100000)
@@ -89,7 +93,7 @@ def build_spec(is_2d: bool) -> TaskDialogSpec:
             GroupSpec("Potential mixing", (
                 ALG, MIX,
                 replace(ISTBRY, enabled_when=broyden_enabled),
-                replace(ITDEPT, enabled_when=broyden_enabled),
+                replace(ITDEPT, enabled_when=history_mixing_enabled),
                 field("SCF", "MIXOP", "Orbital-potential mixing:", "real",
                       minimum=.001, maximum=1., step=.01, decimals=4,
                       enabled_when=beyond_dft_enabled),
