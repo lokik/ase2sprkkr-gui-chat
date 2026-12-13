@@ -58,6 +58,7 @@ class FieldPlacement:
     maximum: float | int | None = None
     step: float | int | None = None
     decimals: int = 6
+    energy_unit: str = "Ry"
     choices: tuple[Choice, ...] = ()
     special_value_text: str | None = None
     index: int | None = None

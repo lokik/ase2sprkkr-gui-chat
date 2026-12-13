@@ -20,13 +20,8 @@ class EnergyState:
     explicit: bool = True
 
 
-def uses_incident_energy(parameters):
-    """SPLEED stores incident energies in *EV, not offsets from EF."""
-    return parameters.TASK.TASK() == 'SPLEED'
-
-
 def _relative_energy_supported(parameters):
-    return not uses_incident_energy(parameters) and all(
+    return all(
         name in parameters.ENERGY for name in ('EMIN', 'EMAX', 'EMINEV', 'EMAXEV')
     )
 
@@ -35,9 +30,6 @@ def bound_energy_state(parameters, name):
     """Read a bound, preferring the *EV representation where available."""
     section = parameters.ENERGY
     relative = section[name + 'EV']()
-    if uses_incident_energy(parameters):
-        return EnergyState(None if relative is None else float(relative), 'eV',
-                           False, section[name + 'EV'].is_set())
     if relative is not None:
         return EnergyState(float(relative), 'eV', True, section[name + 'EV'].is_set())
     absolute = section[name]()
@@ -68,11 +60,6 @@ def set_bound_energy(parameters, name, value, unit, relative):
     energy. Clearing a relative range restores the task's default bounds.
     """
     energy = parameters.ENERGY
-    if uses_incident_energy(parameters):
-        if relative:
-            raise ValueError('SPLEED uses incident energy, not energy relative to EF.')
-        energy.set(bound_energy_updates(name, value, unit, True))
-        return
     if relative and value is not None and not _relative_energy_supported(parameters):
         raise ValueError('This task supports absolute energy only; a relative range requires both bounds.')
     updates = bound_energy_updates(name, value, unit, relative)

@@ -43,6 +43,10 @@ def applicable_expert_fields(
 ) -> dict[InputParameterPath, ExpertFieldSpec]:
     """Return declarations whose primary and related options all exist."""
     result = {}
+    if parameters.task_name == "SPLEED":
+        for name in ("EMINEV", "EMAXEV"):
+            placement = field("ENERGY", name, name, "energy", energy_unit="eV", minimum=0.)
+            result[placement.path] = ExpertFieldSpec(placement, type_label="Energy", minimum_width=320)
     for path, spec in EXPERT_FIELDS.items():
         try:
             for candidate in spec.placement.paths:

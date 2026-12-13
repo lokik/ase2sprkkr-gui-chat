@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lokik/ase2sprkkr-chat
-          ref: ${{ github.head_ref == 'integration/backend-742' && '4ad61cb65faeb177a0d747642290d7c0e26eb716' || 'develop' }}
+          ref: ${{ github.head_ref == 'integration/backend-742' && '840d4d02c790bb2630cc17cf8a37cebecdcfd998' || 'develop' }}
           path: .ci/ase2sprkkr
 
       - name: Checkout matching KKRunner refactor

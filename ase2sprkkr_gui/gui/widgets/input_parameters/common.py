@@ -9,7 +9,6 @@ from ase2sprkkr_gui.gui.input_parameters.energy import (
     convert_energy,
     reference_selectable,
     set_bound_energy,
-    uses_incident_energy,
 )
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 
@@ -19,6 +18,7 @@ class EnergyParameterEditor(EnergyEditor):
 
     def __init__(self, binding, placement, atoms=None, parent=None):
         del atoms
+        native_unit = placement.energy_unit
 
         def state():
             field = binding.read()
@@ -26,9 +26,9 @@ class EnergyParameterEditor(EnergyEditor):
             if isinstance(source, (list, tuple)) and len(source) == 2:
                 value, unit = source
             else:
-                value, unit = source, "Ry"
+                value, unit = source, native_unit
             if hasattr(value, "to_value"):
-                value, unit = value.to_value("Ry"), "Ry"
+                value, unit = value.to_value(native_unit), native_unit
             return EnergyState(
                 None if value is None else float(value),
                 str(unit),
@@ -41,7 +41,7 @@ class EnergyParameterEditor(EnergyEditor):
             elif isinstance(binding.value_type, Energy):
                 converted = (value, unit)
             else:
-                converted = convert_energy(value, unit, "Ry")
+                converted = convert_energy(value, unit, native_unit)
             binding.set_value(converted)
 
         super().__init__(
@@ -73,7 +73,6 @@ class BoundEnergyParameterEditor(EnergyEditor):
             lambda: bound_energy_state(binding.parameters, name),
             apply,
             parent,
-            with_reference=not uses_incident_energy(binding.parameters),
             reference_selectable=lambda: reference_selectable(
                 binding.parameters, name
             ),

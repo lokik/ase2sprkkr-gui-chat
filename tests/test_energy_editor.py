@@ -6,7 +6,7 @@ from ase2sprkkr.common.warnings import DataValidityWarning
 
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 from ase2sprkkr_gui.gui.input_parameters.energy import (
-    bound_energy_state, convert_energy, reference_selectable, set_bound_energy,
+    convert_energy,
 )
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
@@ -239,14 +239,10 @@ def test_bsfkk_relative_fixed_energy_tracks_hidden_upper_bound(
 
 def test_spleed_incident_energy_editor(application):
     parameters = InputParameters.create('spleed')
-    assert not reference_selectable(parameters, 'EMIN')
-    state = bound_energy_state(parameters, 'EMIN')
-    assert (state.value, state.unit, state.relative) == (11., 'eV', False)
-    with pytest.raises(ValueError, match='incident energy'):
-        set_bound_energy(parameters, 'EMIN', 20., 'eV', True)
-
     dialog = InputParametersDialog(parameters)
-    _, editor = expert_row(dialog, 'EMIN / EMINEV')
+    _, editor = expert_row(dialog, 'EMINEV')
+    assert editor.units.currentData() == 'eV'
+    assert editor.number.value() == pytest.approx(11.)
     assert isinstance(editor, EnergyEditor)
     assert editor.relative.isHidden()
     assert not editor.relative.isChecked()
@@ -256,5 +252,5 @@ def test_spleed_incident_energy_editor(application):
     energy = dialog.parameters().ENERGY
     assert energy.EMINEV() == pytest.approx(20.)
     assert energy.EMAXEV() == pytest.approx(60.)
-    assert not energy.EMIN.is_set() and not energy.EMAX.is_set()
+    assert 'EMIN' not in energy and 'EMAX' not in energy
     dialog.close()
