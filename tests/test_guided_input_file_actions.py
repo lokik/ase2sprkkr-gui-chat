@@ -134,3 +134,18 @@ def test_commit_pending_applies_unfinished_text_draft(application):
     assert dialog._commit_pending()
     np.testing.assert_array_equal(dialog.session.value(("SITES", "NL")), [3, 5])
     dialog.close()
+
+
+def test_model_diagnostic_counts_both_paths_but_shows_one_message(monkeypatch):
+    from ase2sprkkr.common.warnings import DataValidityError
+
+    _app, dialog = _dialog()
+    issue = DataValidityError("Paired energy bounds")
+    issue.paths = (("ENERGY", "EMIN"), ("ENERGY", "NE"))
+    assert all(path in dialog.form.primary_pages for path in issue.paths)
+    monkeypatch.setattr(InputParameters, "validate", lambda *args, **kwargs: [issue])
+    dialog._update_all_statuses()
+    quick = next(page for page in dialog.spec.pages if page.quick)
+    assert "⚠ 2" in dialog._navigation[quick.id].item.text()
+    assert dialog.calculate_button.toolTip().count(str(issue)) == 1
+    dialog.close()
