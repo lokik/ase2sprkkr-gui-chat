@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from ase2sprkkr.common.grammar_types import Array, Integer, Real, Sequence, Table
-from ase2sprkkr.common.warnings import DataValidityError
+from ase2sprkkr.common.warnings import DataValidityError, DataValidityWarning
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
@@ -298,8 +298,12 @@ def test_expert_diagnostic_is_shown_on_all_affected_options(application, monkeyp
     dialog = InputParametersDialog(parameters)
     issue = DataValidityError("Paired energy bounds")
     # Also exercise the new diagnostic contract under the older backend CI pin.
-    issue.paths = (("ENERGY", "EMIN"), ("ENERGY", "NE"))
-    monkeypatch.setattr(InputParameters, "validate", lambda *args, **kwargs: [issue])
+    issue.paths = (("ENERGY", "EMIN"), ("ENERGY", "EMINEV"),
+                   ("ENERGY", "NE", 0), ("ENERGY", "NE", 1))
+    warning = DataValidityWarning("Relative lower bound")
+    warning.paths = (("ENERGY", "EMINEV"),)
+    monkeypatch.setattr(InputParameters, "validate", lambda *args, **kwargs: [issue, warning])
     dialog.tree_editor._update_diagnostics()
-    for path in issue.paths:
-        assert "Error: Paired energy bounds" in _option(dialog, path).text(4)
+    for path in (("ENERGY", "EMIN"), ("ENERGY", "NE")):
+        assert _option(dialog, path).text(4).count("Error: Paired energy bounds") == 1
+    assert "Warning: Relative lower bound" in _option(dialog, ("ENERGY", "EMIN")).text(4)

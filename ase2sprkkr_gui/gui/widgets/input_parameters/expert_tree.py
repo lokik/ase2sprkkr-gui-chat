@@ -244,15 +244,19 @@ class ExpertInputTreeEditor(QWidget):
         self.apply_filter(self.filter_edit.text())
 
     def _update_diagnostics(self) -> None:
-        diagnostics = {}
+        diagnostics = []
         # Show edit diagnostics; setup/save validity belongs to the calculation dialog.
         for issue in self.parameters.validate("set", report_invalid="ignore"):
             prefix = "Error" if isinstance(issue, DataValidityError) else "Warning"
-            for path in dict.fromkeys(path[:2] for path in diagnostic_paths(issue)):
-                diagnostics.setdefault(path, []).append(f"{prefix}: {issue}")
+            diagnostics.append((diagnostic_paths(issue), f"{prefix}: {issue}"))
         for path, item in self._runtime.option_items():
             option = resolve_option(self.parameters, path)
-            messages = diagnostics.get(path)
+            related = item.data(0, ExpertTreeRole.RELATED_PATHS) or ()
+            # A composite row can represent several options. A diagnostic may
+            # also refer to an indexed value within any of them.
+            messages = [message for affected, message in diagnostics
+                        if any(full_path[:len(candidate)] == candidate
+                               for full_path in affected for candidate in (path, *related))]
             if not messages and not (result := option.is_applicable()):
                 messages = [str(result)]
             comment = " ".join([*(messages or ()), option.info or ""])
