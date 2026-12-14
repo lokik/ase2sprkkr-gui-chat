@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 from ase import Atoms
@@ -191,9 +193,17 @@ def test_kk_defaults_follow_transferred_origin(application):
 def assert_serialized_mode(dialog, mode, tmp_path):
     result = dialog.session.result()
     result.CONTROL.POTFIL.set("Fe.pot")
-    result.validate(why="save")
     filename = tmp_path / f"Fe_BSF_{mode}.inp"
-    result.save_to_file(str(filename))
+    # The editor deliberately retains the other mode's parameters. Saving
+    # validates the input and excludes those inactive values from the file.
+    inactive = "NK|KA_EK|KE" if mode == "BSFKK" else "K1|K2|NK1|NK2|KA_KK"
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            rf"^Input item TASK\.({inactive}) is inactive and will not be saved$",
+            DataValidityWarning,
+        )
+        result.save_to_file(str(filename))
     text = filename.read_text()
     assert InputParameters.from_file(str(filename)).task_name == mode
     if mode == "BSFKK":
