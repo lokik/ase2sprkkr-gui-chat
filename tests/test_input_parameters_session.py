@@ -188,6 +188,7 @@ def test_scf_combined_contour_uses_native_mesh_options():
     assert main_ne.isEnabled()
     assert not any(editor.isEnabled() for editor in editors)
     session.set_value(("ENERGY", "SPLITSS"), True)
+    session.set_value(("ENERGY", "NE"), [32, 80])
     session.set_value(("ENERGY", "GRID"), [11, 3])
     assert not main_ne.isEnabled() and not dialog.calculate_button.isEnabled()
     session.set_value(("ENERGY", "SPLITSS"), False)
@@ -204,6 +205,16 @@ def test_scf_combined_contour_uses_native_mesh_options():
     session.undo_stack.undo()
     assert all(editor.isEnabled() for editor in editors)
     assert session.value(("ENERGY", "NE3")) == 20
+    session.set_value(("CONTROL", "FSOHFF"), True)
+    assert not dialog.calculate_button.isEnabled()
+    for page in ("energy", "output"):
+        assert "⚠" in dialog._navigation[page].label.text()
+    session.set_value(("ENERGY", "GRID"), [5])
+    assert list(session.value(("ENERGY", "GRID"))) == ["5", "3"]
+    assert list(session.value(("ENERGY", "NE"))) == [32, 80]
+    assert dialog.calculate_button.isEnabled()
+    for page in ("energy", "output"):
+        assert "⚠" not in dialog._navigation[page].label.text()
     dialog.close()
 
 
