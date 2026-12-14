@@ -104,13 +104,15 @@ class ScfProgressPage(QWidget):
         self.error_axis.set_ylabel("Convergence errors (RMS)")
         self.error_axis.set_xlabel("SCF iteration")
         self.error_axis.set_yscale("log")
+        # The logarithmic limits are managed explicitly, including before data arrives.
+        self.error_axis.set_autoscaley_on(False)
         self.target_line = None
         for axis in (self.fermi_axis, self.error_axis):
             axis.grid(True, alpha=0.3)
         # Show the convergence target before the first iteration if known.
+        self._set_error_limits()
         self._sync_target()
         self.error_axis.legend(loc="upper right")
-        self._set_error_limits()
 
         # Coalesce potentially frequent output callbacks into a single redraw.
         self._redraw_timer = QTimer(self)
@@ -147,10 +149,12 @@ class ScfProgressPage(QWidget):
         ]
         if self.tracker.target_error is not None:
             values.append(self.tracker.target_error)
+        values = [value for value in values if isfinite(value)]
         if values:
             self.error_axis.set_ylim(min(values) / 2, max(values) * 2)
 
     def _redraw(self) -> None:
+        self._set_error_limits()
         self._sync_target()
         iterations = self.tracker.iterations
         if iterations:
@@ -165,6 +169,6 @@ class ScfProgressPage(QWidget):
             )
             for axis in (self.fermi_axis, self.error_axis):
                 axis.relim()
-                axis.autoscale_view()
-        self._set_error_limits()
+            # Both plots share x; the error y-axis already has its limits.
+            self.fermi_axis.autoscale_view()
         self.canvas.draw_idle()

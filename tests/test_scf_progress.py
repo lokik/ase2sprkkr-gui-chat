@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 
 from PyQt6.QtWidgets import QApplication, QTabWidget
 
@@ -29,6 +30,7 @@ def _completed_line(*args, **kwargs):
 
 
 
+@pytest.mark.filterwarnings("error:Attempting to set identical low and high ylims:UserWarning")
 def test_scf_run_has_info_page_and_raw_output_is_preserved():
     parameters = SimpleNamespace(task_name="SCF", SCF=SimpleNamespace(TOL=lambda: 1e-6))
     window = SprkkrRunWindow(SimpleNamespace(directory="/tmp/scf", input_parameters=parameters))
@@ -84,4 +86,10 @@ def test_scf_run_has_info_page_and_raw_output_is_preserved():
     assert [(item.iteration, item.fermi_energy) for item in tracker.iterations] == [(1, .9), (2, .76199)]
     window._append_output(_completed_line(2, "0.8"), "out")
     assert [(item.iteration, item.fermi_energy) for item in tracker.iterations] == [(1, .9), (2, .8)]
+    # Restart with a single iteration and zero RMS values on the log scale.
+    window._append_output(_completed_line(1, fermi="0.0", field="0.0", potential="0.0"), "out")
+    progress._redraw()
+    assert list(progress.error_line.get_ydata()) == [1e-16]
+    low, high = progress.error_axis.get_ylim()
+    assert 0 < low < 1e-16 < high
     window.close()
