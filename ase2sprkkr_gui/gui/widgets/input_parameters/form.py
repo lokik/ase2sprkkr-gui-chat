@@ -76,6 +76,15 @@ class FieldView:
         if self.label.toolTip() != tooltip:
             self.label.setToolTip(tooltip)
 
+    def is_revealable(self) -> bool:
+        # A collapsed detail group may be expanded; a conditionally hidden
+        # field or group must remain hidden. Ignore the currently selected page.
+        ancestor = self.page.scroll.widget()
+        if self.detail_toggle is not None:
+            return (self.detail_toggle.isVisibleTo(ancestor)
+                    and all(not widget.isHidden() for widget in self.display_widgets))
+        return self.editor.isVisibleTo(ancestor)
+
     def reveal(self, path: InputParameterPath, index: int | None) -> None:
         if self.detail_toggle is not None:
             self.detail_toggle.setChecked(True)
@@ -424,9 +433,13 @@ class GuidedFormRenderer(QObject):
         paths,
         source_page: str | None,
         field_indices,
+        *,
+        visible_only: bool = False,
     ) -> tuple[FieldView, InputParameterPath, int | None] | None:
         for path in paths:
             views = self._views_by_path.get(path, ())
+            if visible_only:
+                views = [view for view in views if view.is_revealable()]
             if not views:
                 continue
             index = field_indices.get(path)

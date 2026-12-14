@@ -58,6 +58,7 @@ from ase2sprkkr_gui.gui.style import (
 from ase2sprkkr_gui.gui.widgets.input_parameters.dataset import apply_default_dataset
 from ase2sprkkr_gui.gui.widgets.input_parameters.form import GuidedFormRenderer
 from ase2sprkkr_gui.gui.widgets.input_parameters.parameter import ParameterEditor
+from ase2sprkkr_gui.gui.widgets.input_parameters.validation_warnings import ValidationWarnings
 from ase2sprkkr_gui.physics.lattice import detect_structure_kind
 
 
@@ -250,6 +251,10 @@ class GuidedInputParametersDialog(QDialog):
         self.form.statusChanged.connect(self._update_all_statuses)
         self.navigation.currentRowChanged.connect(self._select_page_index)
 
+        self.warning_panel = ValidationWarnings(self)
+        self.warning_panel.activated.connect(self._reveal_issue)
+        root.addWidget(self.warning_panel)
+
         file_actions = QHBoxLayout()
         load = QPushButton("Load input…", self)
         load.setObjectName("guidedLoadInput")
@@ -415,11 +420,13 @@ class GuidedInputParametersDialog(QDialog):
         """
         if has_errors is None:
             has_errors = bool(self.form.errors)
+        parameters = self.session.working_parameters
+        issues = self.session.diagnostics
+        self.warning_panel.update_for(issues)
         if self._preset_scope is not None:
             self.calculate_button.setEnabled(not has_errors)
             self.calculate_button.setToolTip("Save the edited parameter preset")
             return []
-        parameters = self.session.working_parameters
         model_errors = []
         actual_task = InputParameters.is_task_name(parameters.task_name)
         if not actual_task or not guided_task_definition(self.task).accepts_backend_task(actual_task):
@@ -432,7 +439,7 @@ class GuidedInputParametersDialog(QDialog):
             reason = "Correct the highlighted input values before calculating."
         else:
             model_errors = [
-                issue for issue in self.session.diagnostics
+                issue for issue in issues
                 if isinstance(issue, DataValidityError)
             ]
             if model_errors:
@@ -499,17 +506,22 @@ class GuidedInputParametersDialog(QDialog):
             return
         self.accept()
 
-    def _show_model_error(self, errors: list[DataValidityError]) -> None:
-        for full_path in (path for error in errors for path in error.paths):
+    def _reveal_issue(self, paths) -> None:
+        for full_path in paths:
             native_path = full_path[:2]
             index = full_path[2] if len(full_path) > 2 else None
-            paths = tuple(path for path in self.form.primary_pages
-                          if path == native_path or self.session.canonical_path(path) == native_path)
-            if location := self.form.history_view(paths, None, dict.fromkeys(paths, index)):
+            candidates = tuple(path for path in self.form.primary_pages
+                               if path == native_path or self.session.canonical_path(path) == native_path)
+            if location := self.form.history_view(
+                candidates, None, dict.fromkeys(candidates, index), visible_only=True,
+            ):
                 view, path, index = location
                 self.select_page(view.page_id)
                 view.reveal(path, index)
                 break
+
+    def _show_model_error(self, errors: list[DataValidityError]) -> None:
+        self._reveal_issue(path for error in errors for path in error.paths)
         QMessageBox.critical(self, "Invalid Settings", "\n".join(map(str, errors)))
 
     def _open_expert_settings(self) -> None:
