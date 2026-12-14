@@ -347,6 +347,7 @@ class GuidedInputParametersDialog(QDialog):
         stack = self.session.undo_stack
         stack.indexChanged.connect(self._update_history_buttons)
         self.session.historyApplied.connect(self._history_applied)
+        self.session.diagnosticsChanged.connect(self._update_calculation_availability)
 
     def _history_applied(self, paths, source_page, field_indices) -> None:
         """Defer history navigation until restoring the undo command has finished."""

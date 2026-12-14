@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable
+from contextlib import nullcontext
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -329,6 +331,7 @@ class TextEditor(QLineEdit, _ScalarValueEditor):
         self._nullable = nullable
         self._allow_empty = allow_empty
         self._value_name = value_name
+        self._capture_warnings = nullcontext
 
     literal = False
 
@@ -342,6 +345,8 @@ class TextEditor(QLineEdit, _ScalarValueEditor):
             value_name=placement.label or "Value",
             parent=parent,
         )
+        if (session := getattr(binding, "session", None)) is not None:
+            editor._capture_warnings = partial(session.capture_conversion_warnings, binding.path)
         editor.setReadOnly(binding.read_only)
         editor.bind(binding.read, binding.set_value)
         editor.editingFinished.connect(editor.commit)
@@ -351,6 +356,10 @@ class TextEditor(QLineEdit, _ScalarValueEditor):
         return self.text().strip()
 
     def _apply_draft(self, text: str) -> None:
+        with self._capture_warnings():
+            self._apply_text(text)
+
+    def _apply_text(self, text: str) -> None:
         if not text:
             if self._allow_empty:
                 return

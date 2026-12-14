@@ -114,6 +114,7 @@ class ExpertInputTreeEditor(QWidget):
         collapse_button.clicked.connect(self.tree.collapseAll)
         self.changed_only_checkbox.setChecked(show_changed_only)
         self.session.editApplied.connect(self._session_changed)
+        self.session.diagnosticsChanged.connect(self._update_diagnostics)
         self.rebuild()
 
     @property

@@ -155,6 +155,7 @@ class InputParametersDialog(QDialog):
         )
         self.calculate_button = self.ok_btn if calculation_mode else None
         self.session.parametersReplaced.connect(self._update_calculation_availability)
+        self.session.diagnosticsChanged.connect(self._update_calculation_availability)
         self._update_calculation_availability()
 
     def _setup_error(self) -> str | None:
