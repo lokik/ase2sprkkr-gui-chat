@@ -57,8 +57,8 @@ ase2sprkkr = { path = "../ase2sprkkr", editable = true }
 kkrunner = { path = "../kkrunner", editable = true }
 
 [tool.pytest.ini_options]
-# Leave ASE/NumPy deprecations visible: suppressing them globally could conceal
-# a misuse of ASE in GUI code. Only filter this specific upstream spglib warning.
+# Filter only known upstream deprecations, not warnings from GUI code.
 filterwarnings = [
+  'ignore:^Setting the shape on a NumPy array has been deprecated in NumPy 2\.5\.:DeprecationWarning:ase\.(atoms|geometry\.geometry)$',
   'ignore:Set OLD_ERROR_HANDLING to false and catch the errors directly\.:DeprecationWarning:spglib\.spg',
 ]
