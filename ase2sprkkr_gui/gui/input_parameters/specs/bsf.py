@@ -76,7 +76,7 @@ def _bsf_output_page() -> PageSpec:
     groups = tuple(
         replace(group,
                 fields=tuple(item for item in group.fields if item.path not in {
-                    ("CONTROL", "NOSYM"), ("CONTROL", "SPLITSS"),
+                    ("CONTROL", "NOSYM"),
                 }),
                 collapsed=group.id == "hff")
         for group in output.groups
