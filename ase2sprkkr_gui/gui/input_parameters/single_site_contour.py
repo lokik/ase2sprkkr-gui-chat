@@ -31,11 +31,13 @@ class SingleSiteContourPlugin:
     ) -> None:
         before_active = before_parameters.has_separate_single_site_energy_contour()
         after_active = candidate_parameters.has_separate_single_site_energy_contour()
-        if before_active == after_active:
-            # An unrelated edit must not repair incomplete imported input.
-            return
+        # GRID=11 has no second mesh. Restore it on return to a regular
+        # grid, but do not repair incomplete imported input on unrelated edits.
         if after_active and not candidate_parameters.ENERGY["NE"].is_allowed():
-            # GRID=11 cannot have a separate single-site contour.
+            return
+        if before_active == after_active and (
+            not after_active or before_parameters.ENERGY["NE"].is_allowed()
+        ):
             return
 
         for path in self._MESH_PATHS:
