@@ -432,7 +432,7 @@ class GuidedInputParametersDialog(QDialog):
             reason = "Correct the highlighted input values before calculating."
         else:
             model_errors = [
-                issue for issue in parameters.validate("setup", report_invalid="ignore")
+                issue for issue in self.session.diagnostics
                 if isinstance(issue, DataValidityError)
             ]
             if model_errors:

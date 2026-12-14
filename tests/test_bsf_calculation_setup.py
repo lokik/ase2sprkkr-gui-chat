@@ -117,7 +117,8 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
         result = dialog.session.result()
         result.CONTROL.POTFIL.set("Fe.pot")
         filename = tmp_path / "Fe_BSF.inp"
-        result.save_to_file(str(filename))
+        with pytest.warns(DataValidityWarning, match=r"TASK\.(KA_EK|KE) is inactive"):
+            result.save_to_file(str(filename))
         assert InputParameters.from_file(str(filename)).TASK.KPATH() == path
         dialog.session.undo_stack.undo()
         application.processEvents()
@@ -132,8 +133,8 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
                      if e.placement.editor == "bsf_mesh"]
     assert not dialog.editors_for(("TASK", "KPATH"))[0].isHidden()
     assert dialog.editors_for(("TASK", "NK1"))[0].isHidden()
-    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFKK, (?:but|although) BSFEK was requested"):
-        switch(dialog, "BSFKK")
+    switch(dialog, "BSFKK")
+    assert not any(issue.code == "bsf_mode_mismatch" for issue in dialog.session.diagnostics)
     assert detail.control.mode_combo.currentData() == "BSFKK"
     assert not quick.control.energy_count.isEnabled()
     assert dialog.editors_for(("TASK", "KPATH"))[0].isHidden()
@@ -274,8 +275,7 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
     assert not dialog.calculate_button.isEnabled()
     emin = dialog.editors_for(("ENERGY", "EMIN"))
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
-    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFEK, although BSFKK was requested"):
-        switch(dialog, "BSFEK")
+    switch(dialog, "BSFEK")
     assert dialog.session.value(("TASK", "KPATH")) is None
     assert not dialog.calculate_button.isEnabled()
     assert {editor.accessibleName() for editor in emin} == {"Minimum energy"}

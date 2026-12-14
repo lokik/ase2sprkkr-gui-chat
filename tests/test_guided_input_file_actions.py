@@ -76,8 +76,8 @@ def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_pat
     assert "Run a calculation" in dialog.calculate_button.toolTip()
     from ase2sprkkr.common.warnings import DataValidityError, DataValidityWarning
     with monkeypatch.context() as patch:
-        patch.setattr(InputParameters, "validate", lambda self, *args, **kwargs:
-                      [DataValidityWarning("Advisory"), DataValidityError("Energy window must be corrected")])
+        patch.setattr(type(dialog.session), "diagnostics", property(lambda self:
+                      (DataValidityWarning("Advisory"), DataValidityError("Energy window must be corrected"))))
         dialog._update_calculation_availability()
         assert not dialog.calculate_button.isEnabled()
         assert "Energy window" in dialog.calculate_button.toolTip()
@@ -85,7 +85,7 @@ def test_save_commits_current_draft_without_accepting_or_mutating_source(tmp_pat
         assert dialog.save_input_button.isEnabled()
         def fail(*args, **kwargs):
             raise RuntimeError("validation bug")
-        patch.setattr(InputParameters, "validate", fail)
+        patch.setattr(type(dialog.session), "diagnostics", property(fail))
         with pytest.raises(RuntimeError, match="validation bug"):
             dialog._update_calculation_availability()
     monkeypatch.setattr(InputParameters, "validate", native_validate)

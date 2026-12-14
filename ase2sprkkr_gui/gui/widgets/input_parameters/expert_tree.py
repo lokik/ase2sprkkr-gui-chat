@@ -245,7 +245,7 @@ class ExpertInputTreeEditor(QWidget):
         self.apply_filter(self.filter_edit.text())
 
     def _update_diagnostics(self) -> None:
-        issues = self.parameters.validate("setup", report_invalid="ignore")
+        issues = self.session.diagnostics
         for path, item in self._runtime.option_items():
             related = item.data(0, ExpertTreeRole.RELATED_PATHS) or ()
             paths = {path, *(self.session.canonical_path(p) for p in related)}

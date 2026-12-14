@@ -2,7 +2,6 @@ from io import StringIO
 import pytest
 from PyQt6.QtCore import Qt
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-from ase2sprkkr.common.warnings import DataValidityWarning
 
 from ase2sprkkr_gui.gui.widgets.input_parameters.energy import EnergyEditor
 from ase2sprkkr_gui.gui.input_parameters.energy import (
@@ -226,8 +225,7 @@ def test_bsfkk_relative_fixed_energy_tracks_hidden_upper_bound(
     assert dialog.session.working_parameters.ENERGY.EMAXEV() == pytest.approx(-0.5)
     if old_upper_bound is None:
         mode = dialog.editors_for(('ENERGY', 'NE'))[0]
-        with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFEK, although BSFKK was requested"):
-            mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData('BSFEK'))
+        mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData('BSFEK'))
         for name in ('EMIN', 'EMAX'):
             bound = dialog.editors_for(('ENERGY', name))[-1].control
             assert bound.relative.isEnabled()

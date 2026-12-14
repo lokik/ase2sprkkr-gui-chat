@@ -7,7 +7,6 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QLineEdit
 from PyQt6.QtTest import QTest
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
-from ase2sprkkr.common.warnings import DataValidityWarning
 from ase2sprkkr_gui.gui.dialogs.guided_input import GuidedInputParametersDialog
 from ase2sprkkr_gui.gui.widgets.numeric_table import coordinate_text
 
@@ -148,8 +147,7 @@ def test_mode_switch_and_default_origin(dialog):
     widget = geometry(dialog)
     mode = dialog.editors_for(("ENERGY", "NE"))[0]
     original = widget._rows()
-    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFKK, although BSFEK was requested"):
-        mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData("BSFKK"))
+    mode.control.mode_combo.setCurrentIndex(mode.control.mode_combo.findData("BSFKK"))
     assert widget.table.columnCount() == 3 and widget.table.rowCount() == 1
     widget.clear_origin()
     assert dialog.session.value(("TASK", "KA")) is None

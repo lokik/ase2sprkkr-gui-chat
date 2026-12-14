@@ -34,6 +34,18 @@ def test_accuracy_page_uses_layered_kpoint_controls_only_for_layered_structure(t
     QApplication.instance().processEvents()
 
 
+def test_fork_reuses_diagnostics(monkeypatch):
+    session = InputParametersSession(InputParameters.create("scf"))
+    diagnostics = session.diagnostics
+
+    def unexpected_validation(*args, **kwargs):
+        pytest.fail("Forking a validated snapshot must not revalidate it")
+
+    monkeypatch.setattr(InputParameters, "validate", unexpected_validation)
+    fork = session.fork()
+    assert fork.diagnostics == diagnostics
+
+
 def test_imported_single_value_split_contour_is_not_materialized():
     parameters = InputParameters.create("scf")
     parameters.CONTROL.FSOHFF.set(True)
