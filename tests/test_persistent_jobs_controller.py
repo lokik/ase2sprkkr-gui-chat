@@ -620,6 +620,8 @@ def test_completed_job_reuses_open_result_window_and_recreates_closed_window(mon
     created = []
 
     class ResultWindow(_MonitorWindow):
+        is_partial_output = False
+
         def __init__(self, value, *, title, record=None, saved_output=None, task_name=None):
             super().__init__()
             assert value is result
@@ -780,8 +782,6 @@ def test_inspect_partial_output(monkeypatch, tmp_path, make_job_source):
     from kkrunner.runs import FailurePhase
     from kkrunner.files.availability import capture_local_manifest
     from PyQt6.QtWidgets import QPlainTextEdit
-    from ase2sprkkr_gui.gui.dialogs.run_results import CompletedResultWindow
-
     path = tmp_path / "run.out"
     path.write_text("verified output")
     files = capture_local_manifest(FileManifest.from_declarations(directory=tmp_path, output_file=path))
@@ -797,12 +797,27 @@ def test_inspect_partial_output(monkeypatch, tmp_path, make_job_source):
     assert view.open_result_window_button.text() == "Inspect saved OUT"
     assert not view.open_result_window_button.isHidden() and view.load_result_button.isHidden()
     monkeypatch.setattr(source, "load_result", lambda *args: pytest.fail("Unexpected result load"))
-    monkeypatch.setattr(controller_module, "run_modal_task", lambda parent, operation, **kwargs: operation())
-    for expected in ("verified output", "changed"):
-        view.open_result_window_button.click()
-        window, = view.findChildren(CompletedResultWindow)
-        assert expected in window.findChild(QPlainTextEdit).toPlainText()
-        window.close()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        path.write_text("overwritten")
+    monkeypatch.setattr(controller_module, "run_modal_task",
+                        lambda parent, operation, *, on_success, **kwargs: on_success(operation()))
+    view.open_result_window_button.click()
+    window = controller._result_windows[run.id]
+    assert "verified output" in window.findChild(QPlainTextEdit).toPlainText()
+    view.open_result_window_button.click()
+    assert controller._result_windows[run.id] is window
+    assert controller.visible_window_ids() == (run.id,)
+    window.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    path.write_text("overwritten")
+    controller.restore_window(run.id, view)
+    window = controller._result_windows[run.id]
+    assert "changed" in window.findChild(QPlainTextEdit).toPlainText()
+    # Once collection succeeds, a partial window must not mask the real result.
+    manager.store._update(manager.store.get(run.id), lambda current: replace(
+        current, file_state=RunFileState.READY, file_failure_phase=None,
+    ))
+    source.job_changed(run.id)
+    QApplication.instance().processEvents()
+    assert run.id not in controller.visible_window_ids()
+    assert run.id not in controller._result_windows
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     view.close()

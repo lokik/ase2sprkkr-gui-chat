@@ -238,6 +238,10 @@ class CompletedRunPages(QObject):
 class CompletedResultWindow(QDialog):
     """Reopen saved scientific results without restarting or attaching to a run."""
 
+    @property
+    def is_partial_output(self) -> bool:
+        return self._result is None
+
     def __init__(
         self,
         result: Any,
