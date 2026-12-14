@@ -218,6 +218,10 @@ def test_scf_combined_contour_uses_native_mesh_options():
     dialog.close()
 
 
+@pytest.mark.filterwarnings(
+    r"ignore:^ENERGY\.NE selects BSFKK, although BSFEK was requested$:"
+    r"ase2sprkkr.common.warnings.DataValidityWarning"
+)
 @pytest.mark.parametrize("task", ["scf", "bsf"])
 @pytest.mark.parametrize("switch", [("ENERGY", "SPLITSS"), ("CONTROL", "FSOHFF")])
 def test_single_site_toggle_restores_clean_input_and_remembers_values(task, switch, tmp_path):
@@ -290,6 +294,7 @@ def test_single_site_toggle_restores_clean_input_and_remembers_values(task, swit
         mode = dialog.editors_for(("ENERGY", "NE"))[0].control.mode_combo
         for variant, points in (("BSFKK", 1), ("BSFEK", 200)):
             mode.setCurrentIndex(mode.findData(variant))
+            assert session.working_parameters.task_name == variant
             assert list(session.value(("ENERGY", "NE"))) == [points, 87]
             assert list(session.value(("ENERGY", "GRID"))) == ["8", "3"]
     if switch == ("ENERGY", "SPLITSS"):
