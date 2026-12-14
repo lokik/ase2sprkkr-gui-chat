@@ -5,7 +5,6 @@
 import numpy as np
 import pytest
 from ase import Atoms
-from ase2sprkkr.common.grammar_types.warnings import SuspiciousValueWarning
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
@@ -125,9 +124,23 @@ def test_invalid_expert_edit_blocks_acceptance_without_mutating_model(applicatio
     d._on_ok()
     assert d.result() != QDialog.DialogCode.Accepted
     editor.setText("{0,0,1}")
-    with pytest.warns(SuspiciousValueWarning, match=r"set <float> value using an <integer>"):
-        editor.editingFinished.emit()
+    editor.editingFinished.emit()
     assert not d.tree_editor.error_text
+    panel = d.warning_panel
+    assert not panel.isHidden()
+    assert any("set <float> value using an <integer>" in panel.messages.item(i).text()
+               for i in range(panel.messages.count()))
+    assert any(issue.paths == (("MODE", "MDIR"),) and "set <float>" in str(issue)
+               for issue in d.session.diagnostics)
+
+    # A corrected textual representation may leave the stored value unchanged.
+    # It must still clear the conversion advisory without adding an undo step.
+    count = d.session.undo_stack.count()
+    editor.setText("{0.000, 0.000, 1.000}")
+    editor.editingFinished.emit()
+    assert not d.tree_editor.error_text
+    assert not any("set <float>" in str(issue) for issue in d.session.diagnostics)
+    assert d.session.undo_stack.count() == count
     d._on_ok()
     assert d.result() == QDialog.DialogCode.Accepted
     d.close()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from copy import deepcopy
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, Protocol
@@ -10,7 +11,8 @@ from typing import Any, Protocol
 import numpy as np
 from ase2sprkkr import InputParameters
 from ase2sprkkr.common.configuration_transaction import ConfigurationTransaction
-from ase2sprkkr.common.warnings import ValidationResult
+from ase2sprkkr.common.grammar_types.warnings import SuspiciousValueWarning
+from ase2sprkkr.common.warnings import DataValidityWarning, ValidationResult, catch_warnings_of
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QUndoCommand, QUndoStack
 
@@ -169,6 +171,7 @@ class InputParametersSession(QObject):
     editApplied = pyqtSignal(object, bool)  # changed paths, discard all drafts
     parametersReplaced = pyqtSignal()  # after synchronous editor refresh
     historyApplied = pyqtSignal(object, object, object)
+    diagnosticsChanged = pyqtSignal()
 
     def __init__(
         self,
@@ -180,6 +183,8 @@ class InputParametersSession(QObject):
         super().__init__(parent)
         self._initial = parameters.copy(copy_values=True)
         self._snapshot = _SessionSnapshot(self._initial, {})
+        self._edit_diagnostics: tuple[ValidationResult, ...] | None = None
+        self._capturing_conversion_warnings = False
         self._plugins = tuple(plugins)
         self.undo_stack = QUndoStack(self)
         self.undo_stack.setUndoLimit(100)
@@ -203,7 +208,27 @@ class InputParametersSession(QObject):
 
     @property
     def diagnostics(self) -> tuple[ValidationResult, ...]:
-        return self._snapshot.diagnostics
+        return self._edit_diagnostics if self._edit_diagnostics is not None else self._snapshot.diagnostics
+
+    @contextmanager
+    def capture_conversion_warnings(self, path: InputParameterPath | None = None):
+        """Show conversion advisories from a successful edit until the next edit or history change."""
+        if self._capturing_conversion_warnings:
+            yield
+            return
+        self._capturing_conversion_warnings = True
+        try:
+            with catch_warnings_of(SuspiciousValueWarning) as warnings:
+                yield
+        finally:
+            self._capturing_conversion_warnings = False
+        if warnings or self._edit_diagnostics is not None:
+            self._edit_diagnostics = (
+                (*self._snapshot.diagnostics,
+                 *(DataValidityWarning(str(issue), path=path) for issue in warnings))
+                if warnings else None
+            )
+            self.diagnosticsChanged.emit()
 
     def result(self) -> InputParameters:
         """Return an independently mutable copy of the current parameters."""
@@ -217,7 +242,7 @@ class InputParametersSession(QObject):
             plugins=self._plugins,
         )
         session._snapshot = _SessionSnapshot(
-            session.working_parameters, deepcopy(self._snapshot.dormant), self.diagnostics,
+            session.working_parameters, deepcopy(self._snapshot.dormant), self._snapshot.diagnostics,
         )
         return session
 
@@ -304,22 +329,23 @@ class InputParametersSession(QObject):
         """
         candidate = self.result()
         dormant = {} if reset_dormant else deepcopy(self._snapshot.dormant)
-        with ConfigurationTransaction.use(candidate, setup=True) as transaction:
-            callback(candidate)
-            if not reset_dormant:
-                for plugin in self._plugins:
-                    plugin.apply(self._snapshot.parameters, candidate, dormant)
-        # The GUI explicitly edits the effective BSF mode. Its mismatch with
-        # the originally requested alias is not a problem with the input.
-        diagnostics = tuple(
-            issue for issue in transaction.diagnostics
-            if issue.code != "bsf_mode_mismatch"
-        )
-        return self._push_snapshot(
-            _SessionSnapshot(candidate, dormant, diagnostics),
-            text=text, source_page=source_page, path=path,
-            field_index=field_index,
-        )
+        with self.capture_conversion_warnings(path):
+            with ConfigurationTransaction.use(candidate, setup=True) as transaction:
+                callback(candidate)
+                if not reset_dormant:
+                    for plugin in self._plugins:
+                        plugin.apply(self._snapshot.parameters, candidate, dormant)
+            # The GUI explicitly edits the effective BSF mode. Its mismatch with
+            # the originally requested alias is not a problem with the input.
+            diagnostics = tuple(
+                issue for issue in transaction.diagnostics
+                if issue.code != "bsf_mode_mismatch"
+            )
+            return self._push_snapshot(
+                _SessionSnapshot(candidate, dormant, diagnostics),
+                text=text, source_page=source_page, path=path,
+                field_index=field_index,
+            )
 
     def replace_parameters(
         self,
@@ -360,7 +386,7 @@ class InputParametersSession(QObject):
         """
         self._check_schema(session.working_parameters)
         return self._push_snapshot(
-            _SessionSnapshot(session.result(), deepcopy(session._snapshot.dormant), session.diagnostics),
+            _SessionSnapshot(session.result(), deepcopy(session._snapshot.dormant), session._snapshot.diagnostics),
             text=text, source_page=source_page, path=None,
         )
 
@@ -414,6 +440,7 @@ class InputParametersSession(QObject):
         # Snapshots placed on the undo stack are never mutated: every user edit
         # starts from a fresh copy. Reusing the snapshot here is therefore safe.
         self._snapshot = snapshot
+        self._edit_diagnostics = None
         self.editApplied.emit(tuple(changes), reset)
         self.parametersReplaced.emit()
 
