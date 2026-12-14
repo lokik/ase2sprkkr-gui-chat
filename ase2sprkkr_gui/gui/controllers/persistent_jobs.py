@@ -269,6 +269,8 @@ class PersistentJobsController(QObject):
         changes = {}
         for job_id in job_ids:
             job = self._source.job(job_id)
+            if job is None or not job.can_inspect_output:
+                self._close_partial_result_window(job_id)
             if job is None:
                 self._result_cache.invalidate(job_id)
             else:
@@ -314,9 +316,8 @@ class PersistentJobsController(QObject):
             if self._retry_postprocessing_requested(parent, job_id):
                 self.open_result_window(job_id, parent)
         elif job.is_final:
-            # A terminal download failure requires the explicit Retry
-            # download command; restoring a window is not that command.
-            if not job.can_retry_download:
+            # Restore verified OUT without implicitly retrying a failed download.
+            if not job.can_retry_download or job.can_inspect_output:
                 self.open_result_window(job_id, parent)
         elif job.attachable:
             self.open_monitor_window(job_id)
@@ -570,26 +571,33 @@ class PersistentJobsController(QObject):
 
     def open_result_window(self, key: str | int, parent: QWidget, *, record: ResultRecord | None = None) -> None:
         """Show one window for a recorded run or an already loaded workspace result."""
+        job = self._source.job(key) if record is None else None
+        inspect_only = job is not None and job.can_inspect_output
+        if not inspect_only:
+            self._close_partial_result_window(key)
         window = self._monitor_for_job(key) or self._result_windows.get(key)
         if window is not None:
             self._show_monitor_window(window)
             return
-        job = self._source.job(key) if record is None else None
-        inspect_only = job is not None and job.can_inspect_output
         if record is None and not (inspect_only or _can_load_result(job)):
             return
 
         def display(loaded):
             result, saved_output = loaded
-            if job is not None:
+            if inspect_only:
+                current = self._source.job(key)
+                if current is None or not current.can_inspect_output:
+                    return
+            elif job is not None:
                 self._accept_read(key, job, future)
             # Another nested GUI operation may already have opened this result.
-            window = self._result_windows.get(key)
+            window = self._monitor_for_job(key) or self._result_windows.get(key)
             if window is None:
                 task = job.task if job is not None else record.task_name
                 label = (job.dataset or job.id) if job is not None else task.upper()
                 window = CompletedResultWindow(
-                    result, title=f"Results — {label}", record=record,
+                    result, title=(f"Saved OUT — {label} (collection incomplete)" if inspect_only
+                                   else f"Results — {label}"), record=record,
                     saved_output=saved_output, task_name=task,
                 )
                 self._result_windows[key] = window
@@ -601,13 +609,11 @@ class PersistentJobsController(QObject):
 
         try:
             if inspect_only:
-                output = run_modal_task(
-                    parent, lambda: read_saved_output(self._source.record(key)),
+                run_modal_task(
+                    parent, lambda: (None, read_saved_output(self._source.record(key))),
                     title="Inspecting saved output", label="Verifying the recorded output…",
+                    on_success=display,
                 )
-                self._show_monitor_window(CompletedResultWindow(
-                    None, parent, title="Saved OUT — collection incomplete", saved_output=output,
-                ))
                 return
             if record is None:
                 future = self._result_future(key, job)
@@ -634,6 +640,11 @@ class PersistentJobsController(QObject):
             )
         except Exception as exc:  # noqa: BLE001 - saved-result presentation boundary
             QMessageBox.warning(parent, "Cannot Open Result Window", str(exc))
+
+    def _close_partial_result_window(self, key: str | int) -> None:
+        window = self._result_windows.get(key)
+        if window is not None and window.is_partial_output:
+            self._result_windows.pop(key).close()
 
     def _result_window_destroyed(self, key: str | int, window: CompletedResultWindow) -> None:
         if self._result_windows.get(key) is window:
@@ -711,6 +722,7 @@ class PersistentJobsController(QObject):
             or not job.can_retry_download
         ):
             return
+        self._close_partial_result_window(job_id)
         self._create_attached_monitor(job)
 
     def _retry_postprocessing_requested(self, view: QWidget, job_id: str) -> bool:
