@@ -5,7 +5,6 @@
 import numpy as np
 import pytest
 from ase import Atoms
-from ase2sprkkr.common.warnings import DataValidityWarning
 from ase2sprkkr.common.grammar_types.warnings import SuspiciousValueWarning
 from ase2sprkkr.input_parameters.input_parameters import InputParameters
 from PyQt6.QtCore import Qt
@@ -141,8 +140,7 @@ def test_expert_bsf_mode_edit_preserves_inactive_geometry(application):
     d = InputParametersDialog(p)
     item, _ = tree_editor(d, "NE")
     editor = d.tree_editor.tree.itemWidget(item.child(0), 2)
-    with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFKK, although BSFEK was requested"):
-        editor.setValue(1)
+    editor.setValue(1)
     assert not d.tree_editor.error_text
     assert d.parameters().task_name == "BSFKK"
     assert p.task_name == "BSFEK"

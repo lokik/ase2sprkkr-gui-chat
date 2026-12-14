@@ -154,7 +154,7 @@ class InputParametersDialog(QDialog):
 
     def _setup_error(self) -> str | None:
         return "\n".join(
-            str(issue) for issue in self.session.working_parameters.validate("setup", report_invalid="ignore")
+            str(issue) for issue in self.session.diagnostics
             if isinstance(issue, DataValidityError)
         ) or None
 

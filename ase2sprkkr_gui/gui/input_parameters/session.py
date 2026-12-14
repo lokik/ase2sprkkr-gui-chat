@@ -4,10 +4,13 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Protocol
 
 import numpy as np
 from ase2sprkkr import InputParameters
+from ase2sprkkr.common.configuration_transaction import ConfigurationTransaction
+from ase2sprkkr.common.warnings import ValidationResult
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QUndoCommand, QUndoStack
 
@@ -38,6 +41,13 @@ class _SessionSnapshot:
 
     parameters: InputParameters
     dormant: dict[DormantKey, Any]
+    _diagnostics: tuple[ValidationResult, ...] | None = None
+
+    @cached_property
+    def diagnostics(self) -> tuple[ValidationResult, ...]:
+        if self._diagnostics is not None:
+            return self._diagnostics
+        return tuple(self.parameters.validate("setup", report_invalid="ignore"))
 
 
 def _option_values_equal(value_type: Any, left: Any, right: Any) -> bool:
@@ -191,6 +201,10 @@ class InputParametersSession(QObject):
         """
         return self._snapshot.parameters
 
+    @property
+    def diagnostics(self) -> tuple[ValidationResult, ...]:
+        return self._snapshot.diagnostics
+
     def result(self) -> InputParameters:
         """Return an independently mutable copy of the current parameters."""
         return self._snapshot.parameters.copy(copy_values=True)
@@ -203,7 +217,7 @@ class InputParametersSession(QObject):
             plugins=self._plugins,
         )
         session._snapshot = _SessionSnapshot(
-            session.working_parameters, deepcopy(self._snapshot.dormant),
+            session.working_parameters, deepcopy(self._snapshot.dormant), self.diagnostics,
         )
         return session
 
@@ -289,14 +303,20 @@ class InputParametersSession(QObject):
         Full replacement starts with empty dormant state and skips edit plugins.
         """
         candidate = self.result()
-        callback(candidate)
-        dormant = {}
-        if not reset_dormant:
-            dormant = deepcopy(self._snapshot.dormant)
-            for plugin in self._plugins:
-                plugin.apply(self._snapshot.parameters, candidate, dormant)
+        dormant = {} if reset_dormant else deepcopy(self._snapshot.dormant)
+        with ConfigurationTransaction.use(candidate, setup=True) as transaction:
+            callback(candidate)
+            if not reset_dormant:
+                for plugin in self._plugins:
+                    plugin.apply(self._snapshot.parameters, candidate, dormant)
+        # The GUI explicitly edits the effective BSF mode. Its mismatch with
+        # the originally requested alias is not a problem with the input.
+        diagnostics = tuple(
+            issue for issue in transaction.diagnostics
+            if issue.code != "bsf_mode_mismatch"
+        )
         return self._push_snapshot(
-            _SessionSnapshot(candidate, dormant),
+            _SessionSnapshot(candidate, dormant, diagnostics),
             text=text, source_page=source_page, path=path,
             field_index=field_index,
         )
@@ -340,7 +360,7 @@ class InputParametersSession(QObject):
         """
         self._check_schema(session.working_parameters)
         return self._push_snapshot(
-            _SessionSnapshot(session.result(), deepcopy(session._snapshot.dormant)),
+            _SessionSnapshot(session.result(), deepcopy(session._snapshot.dormant), session.diagnostics),
             text=text, source_page=source_page, path=None,
         )
 

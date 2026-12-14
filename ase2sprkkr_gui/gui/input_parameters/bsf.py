@@ -14,7 +14,7 @@ def set_energy_points(parameters, points):
     relative = parameters.ENERGY.EMAXEV() if old_mode == BSFEK else None
     absolute = parameters.ENERGY.EMAX() if old_mode == BSFEK and relative is None else None
 
-    with ConfigurationTransaction(parameters):
+    with ConfigurationTransaction.use(parameters):
         parameters.ENERGY.NE = ne
         new_mode = parameters.task_name
         if old_mode == new_mode:
