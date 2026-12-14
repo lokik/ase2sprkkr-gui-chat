@@ -36,7 +36,7 @@ from ase2sprkkr_gui.gui.widgets.numeric_table import (
 class BsfMeshEditor(ParameterValueEditorWidget):
     """Edit BSF E-k/k-k mode and the main energy sampling as one value."""
 
-    dependencies = (("ENERGY", "NE"), ("TASK", "KPATH"))
+    dependencies = (("ENERGY", "NE"),)
     full_width = False
     help_text = (
         "NE = 1: k–k map at fixed energy; NE > 1: E–k path. "
@@ -47,7 +47,6 @@ class BsfMeshEditor(ParameterValueEditorWidget):
         super().__init__(parent)
         self.binding = binding
         self.placement = placement
-        self.atoms = atoms
         self._refreshing = False
 
         layout = QVBoxLayout(self)
@@ -74,7 +73,7 @@ class BsfMeshEditor(ParameterValueEditorWidget):
     def _set_points(self, points: int) -> bool:
         try:
             self.binding.mutate(
-                lambda parameters: set_energy_points(parameters, points, atoms=self.atoms),
+                lambda parameters: set_energy_points(parameters, points),
                 path=self.placement.path,
                 field_index=0,
                 text="Change BSF mode / energy points",

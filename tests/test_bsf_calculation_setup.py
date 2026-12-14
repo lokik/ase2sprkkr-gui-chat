@@ -145,12 +145,12 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     assert current.ENERGY.NE()[0] == 1
     assert current.ENERGY.EMIN() == 1.
     assert current.ENERGY.EMAX() == 1.
-    assert current.TASK.NK1() == current.TASK.NK2() == 60
+    assert all(current.TASK[name]() is None for name in ("K1", "K2", "NK1", "NK2"))
+    assert not dialog.calculate_button.isEnabled()
     np.testing.assert_array_equal(current.TASK.KA(), parameters.TASK.KA()[0])
     assert current.TASK["NK"]() == 250
     np.testing.assert_array_equal(current.TASK["KE"](), parameters.TASK.KE())
     current.validate(why="set")
-    assert_serialized_mode(dialog, "BSFKK", tmp_path)
     dialog.select_page("output")
     dialog.undo_button.click()
     application.processEvents()
@@ -163,26 +163,34 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
     dialog.session.undo_stack.redo()
     application.processEvents()
     assert dialog.session.working_parameters.task_name == "BSFKK"
+    assert not dialog.calculate_button.isEnabled()
+    dialog.session.mutate(
+        lambda p: p.TASK.set(K1=[1., 0., 0.], K2=[0., 1., 0.], NK1=45, NK2=55),
+        text="Set plane geometry and sampling",
+    )
+    assert dialog.calculate_button.isEnabled()
+    assert_serialized_mode(dialog, "BSFKK", tmp_path)
     switch(dialog, "BSFEK")
     current = dialog.session.working_parameters
     assert current.TASK.KPATH() is None
     np.testing.assert_array_equal(current.TASK.KA(), parameters.TASK.KA())
     np.testing.assert_array_equal(current.TASK.KE(), parameters.TASK.KE())
-    assert current.TASK["NK1"]() == current.TASK["NK2"]() == 60
+    assert (current.TASK["NK1"](), current.TASK["NK2"]()) == (45, 55)
     current.validate(why="set")
     assert_serialized_mode(dialog, "BSFEK", tmp_path)
     dialog.close()
 
 
-def test_kk_defaults_follow_transferred_origin(application):
+def test_mode_switch_transfers_nonzero_origin_without_inventing_plane(application):
     parameters = ek_parameters()
     parameters.TASK.set(KA=[[.3, .4, .5]], KE=[[.6, .7, .8]])
     dialog = GuidedInputParametersDialog("bsf", parameters)
     switch(dialog, "BSFKK")
     task = dialog.session.working_parameters.TASK
     np.testing.assert_allclose(task.KA(), [.3, .4, .5])
-    np.testing.assert_allclose(task.K1() - task.KA(), [1., 0., 0.])
-    np.testing.assert_allclose(task.K2() - task.KA(), [0., 1., 0.])
+    assert all(task[name]() is None and not task[name].is_set()
+               for name in ("K1", "K2", "NK1", "NK2"))
+    assert not dialog.calculate_button.isEnabled()
     assert dialog.session.undo_stack.count() == 1
     dialog.session.undo_stack.undo()
     assert dialog.session.working_parameters.task_name == "BSFEK"
@@ -268,6 +276,8 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
     assert {editor.accessibleName() for editor in emin} == {"Fixed energy"}
     with pytest.warns(DataValidityWarning, match=r"ENERGY\.NE selects BSFEK, although BSFKK was requested"):
         switch(dialog, "BSFEK")
+    assert dialog.session.value(("TASK", "KPATH")) is None
+    assert not dialog.calculate_button.isEnabled()
     assert {editor.accessibleName() for editor in emin} == {"Minimum energy"}
     dialog.session.undo_stack.undo()
     assert not dialog.calculate_button.isEnabled()
@@ -330,11 +340,16 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
     assert {combo.itemData(i) for i in range(combo.count())} == {
         None, "0", "1", "2", "3", "4", "5", "6", "7", "10",
     }
-    combo.setCurrentIndex(combo.findData(None))
     assert not path.error
+    assert combo.currentData() is None
     assert dialog.session.value(path.path) is None
     assert origin.control._rows()[0][:3] == [.4, .5, .6]
-    assert dialog.session.value(("TASK", "KE")) is not None
+    # Complete the custom path explicitly, without relying on a seeded endpoint.
+    origin.control.table.setCurrentCell(0, 3)
+    QApplication.clipboard().setText("0.8\t0.5\t0.6")
+    origin.control.paste()
+    assert not origin.error
+    np.testing.assert_array_equal(dialog.session.value(("TASK", "KE")), [[.8, .5, .6]])
     assert_serialized_mode(dialog, "BSFEK", tmp_path)
     switch(dialog, "BSFKK")
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), [.4, .5, .6])
