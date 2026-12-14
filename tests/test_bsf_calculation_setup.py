@@ -355,3 +355,52 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
     np.testing.assert_array_equal(dialog.session.value(("TASK", "KA")), [.4, .5, .6])
     assert_serialized_mode(dialog, "BSFKK", tmp_path)
     dialog.close()
+
+
+@pytest.mark.parametrize("expert", [False, True])
+def test_validation_warning_panel_tracks_predefined_path_and_undo(application, expert):
+    from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
+
+    parameters = ek_parameters()
+    dialog = (InputParametersDialog(parameters, calculation_mode=True) if expert
+              else GuidedInputParametersDialog("bsf", parameters))
+    panel = dialog.warning_panel
+
+    def messages():
+        return {panel.messages.item(i).text() for i in range(panel.messages.count())}
+
+    initial = messages()
+    assert dialog.calculate_button.isEnabled()
+    dialog.session.set_value(("TASK", "KPATH"), "6")
+    assert {
+        "Input item TASK.KA_EK is inactive and will not be saved",
+        "Input item TASK.KE is inactive and will not be saved",
+    } <= messages()
+    assert not panel.isHidden()
+    assert dialog.calculate_button.isEnabled()
+
+    item = next(panel.messages.item(i) for i in range(panel.messages.count())
+                if "TASK.KE is inactive" in panel.messages.item(i).text())
+    if expert:
+        row = dialog.tree_editor.option_item(("TASK", "KE"))
+        assert row is not None
+        dialog.tree_editor.filter_edit.setText("unrelated")
+        dialog.tree_editor.set_show_changed_only(True)
+        panel.messages.itemClicked.emit(item)
+        assert dialog.tree_editor.tree.currentItem() is row
+        assert not row.isHidden()
+    else:
+        dialog.select_page("output")
+        panel.messages.itemClicked.emit(item)
+        assert dialog.navigation.currentRow() == dialog._page_indexes["output"]
+
+    panel.toggle.click()
+    assert panel.messages.isHidden()
+    dialog.session.undo_stack.undo()
+    assert messages() == initial
+    assert panel.isHidden() == (not initial)
+    dialog.session.undo_stack.redo()
+    assert not panel.isHidden() and panel.messages.isHidden()
+    panel.toggle.click()
+    assert not panel.messages.isHidden()
+    dialog.close()

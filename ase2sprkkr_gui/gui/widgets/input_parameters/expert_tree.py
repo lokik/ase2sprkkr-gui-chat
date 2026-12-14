@@ -132,6 +132,23 @@ class ExpertInputTreeEditor(QWidget):
         """Return the rendered item for one option path, if present."""
         return self._runtime.option_item(path)
 
+    def reveal_option(self, paths) -> bool:
+        """Reveal the first available option row, including filtered rows."""
+        for path in paths:
+            item = self.option_item(path[:2])
+            if item is None:
+                continue
+            self.filter_edit.clear()
+            self.set_show_changed_only(False)
+            parent = item.parent()
+            while parent is not None:
+                parent.setExpanded(True)
+                parent = parent.parent()
+            self.tree.setCurrentItem(item)
+            self.tree.scrollToItem(item)
+            return True
+        return False
+
     def set_show_changed_only(self, enabled: bool) -> None:
         self.changed_only_checkbox.setChecked(enabled)
 
@@ -146,7 +163,7 @@ class ExpertInputTreeEditor(QWidget):
         def visit(item: QTreeWidgetItem) -> bool:
             matches = not needle or needle in (item.text(0) or "").lower()
             changed = bool(item.data(0, ExpertTreeRole.CHANGED))
-            child_visible = any(visit(item.child(i)) for i in range(item.childCount()))
+            child_visible = any([visit(item.child(i)) for i in range(item.childCount())])
             visible = (matches and (not changed_only or changed or child_visible)) or child_visible
             item.setHidden(not visible)
             return visible
