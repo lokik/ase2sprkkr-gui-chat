@@ -117,7 +117,14 @@ def test_mode_switch_is_atomic_and_undo_restores_custom_segments(application, tm
         result = dialog.session.result()
         result.CONTROL.POTFIL.set("Fe.pot")
         filename = tmp_path / "Fe_BSF.inp"
-        result.save_to_file(str(filename))
+        # Predefined paths leave the custom segments inactive for later reuse.
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                r"^Input item TASK\.(KA_EK|KE) is inactive and will not be saved$",
+                DataValidityWarning,
+            )
+            result.save_to_file(str(filename))
         assert InputParameters.from_file(str(filename)).TASK.KPATH() == path
         dialog.session.undo_stack.undo()
         application.processEvents()
