@@ -240,7 +240,7 @@ def test_unsupported_lattice_switches_to_custom_path(application):
     assert dialog.session.value(("TASK", "KA")) is None
     assert dialog.session.value(("TASK", "KE")) is None
     assert not dialog.calculate_button.isEnabled()
-    assert dialog._navigation["path"].item.text().endswith("⚠ 2")
+    assert dialog._navigation["path"].item.text().endswith("⛔ 2")
     dialog.close()
 
 

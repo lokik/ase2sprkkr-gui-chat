@@ -21,6 +21,7 @@ class ParameterValueEditor:
     validationChanged: Any
     error: str
     dependencies: tuple[InputParameterPath, ...] = ()
+    diagnostic_paths: tuple[InputParameterPath, ...] = ()  # additional errors this control can resolve
     full_width = False
     help_text = ""
 

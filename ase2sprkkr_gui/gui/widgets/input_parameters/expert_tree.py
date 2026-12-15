@@ -7,6 +7,7 @@ from ase2sprkkr.common.warnings import DataValidityError
 
 from PyQt6 import sip
 from PyQt6.QtCore import QTimer, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QIcon
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -30,6 +31,11 @@ from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_renderer import (
 )
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree_runtime import ExpertTreeRuntime
 from ase2sprkkr_gui.gui.widgets.input_parameters.value_editor import ParameterValueEditor
+from ase2sprkkr_gui.gui.style import diagnostic_color
+from ase2sprkkr_gui.gui.widgets.input_parameters.commit import apply_diagnostic_style
+from ase2sprkkr_gui.gui.widgets.input_parameters.validation_diagnostics import (
+    diagnostic_entries, diagnostics_for_paths, diagnostic_icon,
+)
 
 
 class ExpertInputTreeEditor(QWidget):
@@ -43,10 +49,12 @@ class ExpertInputTreeEditor(QWidget):
         *,
         atoms: Any = None,
         show_changed_only: bool = False,
+        show_editor_errors: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.session = session
+        self._show_local_errors = show_editor_errors
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -124,6 +132,11 @@ class ExpertInputTreeEditor(QWidget):
     @property
     def has_errors(self) -> bool:
         return self._runtime.has_errors
+
+    @property
+    def editor_diagnostics(self):
+        return tuple(DataValidityError(f"{reg.item.text(0)}: {reg.editor.error}", path=reg.placement.path)
+                     for reg in self._runtime.live_editors() if reg.editor.error)
 
     @property
     def error_text(self) -> str:
@@ -263,15 +276,21 @@ class ExpertInputTreeEditor(QWidget):
         self.apply_filter(self.filter_edit.text())
 
     def _update_diagnostics(self) -> None:
-        issues = self.session.diagnostics
+        entries = diagnostic_entries(self.session.diagnostics)
+        for reg in self._runtime.live_editors():
+            paths = {self.session.canonical_path(path) for path in reg.placement.paths}
+            paths.update(reg.placement.paths)
+            matched = diagnostics_for_paths(entries, paths)
+            apply_diagnostic_style(reg.editor, any(entry[0] for entry in matched) if matched else None)
         for path, item in self._runtime.option_items():
             related = item.data(0, ExpertTreeRole.RELATED_PATHS) or ()
             paths = {path, *(self.session.canonical_path(p) for p in related)}
-            messages = [
-                f"{'Error' if isinstance(issue, DataValidityError) else 'Warning'}: {issue}"
-                for issue in issues
-                if any(affected[:2] in paths for affected in issue.paths)
-            ]
+            matched = diagnostics_for_paths(entries, paths)
+            messages = [f"{'Error' if error else 'Warning'}: {message}" for error, message, _ in matched]
+            error = any(entry[0] for entry in matched)
+            item.setForeground(0, QBrush(diagnostic_color(self.palette(), error)) if matched else QBrush())
+            item.setIcon(0, diagnostic_icon(self, error) if matched else QIcon())
+            item.setToolTip(0, "\n".join(messages))
             info = resolve_option(self.parameters, path).info
             comment = "\n".join(dict.fromkeys(filter(None, (*messages, info))))
             if item.text(4) != comment:
@@ -352,7 +371,7 @@ class ExpertInputTreeEditor(QWidget):
 
     def _show_editor_errors(self, messages: tuple[str, ...]) -> None:
         self.error_label.setText("\n".join(messages))
-        self.error_label.setVisible(bool(messages))
+        self.error_label.setVisible(self._show_local_errors and bool(messages))
         self.validationChanged.emit(bool(messages))
 
     def _editor_widgets(self):

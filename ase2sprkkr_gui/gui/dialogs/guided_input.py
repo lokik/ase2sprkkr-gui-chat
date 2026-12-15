@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -58,7 +57,7 @@ from ase2sprkkr_gui.gui.style import (
 from ase2sprkkr_gui.gui.widgets.input_parameters.dataset import apply_default_dataset
 from ase2sprkkr_gui.gui.widgets.input_parameters.form import GuidedFormRenderer
 from ase2sprkkr_gui.gui.widgets.input_parameters.parameter import ParameterEditor
-from ase2sprkkr_gui.gui.widgets.input_parameters.validation_warnings import ValidationWarnings
+from ase2sprkkr_gui.gui.widgets.input_parameters.validation_diagnostics import ValidationDiagnostics, diagnostic_entries
 from ase2sprkkr_gui.physics.lattice import detect_structure_kind
 
 
@@ -251,9 +250,9 @@ class GuidedInputParametersDialog(QDialog):
         self.form.statusChanged.connect(self._update_all_statuses)
         self.navigation.currentRowChanged.connect(self._select_page_index)
 
-        self.warning_panel = ValidationWarnings(self)
-        self.warning_panel.activated.connect(self._reveal_issue)
-        root.addWidget(self.warning_panel)
+        self.diagnostics_panel = ValidationDiagnostics(self)
+        self.diagnostics_panel.activated.connect(self._reveal_issue)
+        root.addWidget(self.diagnostics_panel)
 
         file_actions = QHBoxLayout()
         load = QPushButton("Load input…", self)
@@ -387,26 +386,28 @@ class GuidedInputParametersDialog(QDialog):
         if model_changed:
             self._changed_paths = self.session.changed_paths(self.form.primary_pages)
             self.form.update_changed(self._changed_paths)
-        changed = self._changed_paths
-        errors = self.form.errors
-        model_errors = self._update_calculation_availability(bool(errors))
-        primary = self.form.primary_pages
-        error_paths = set(errors)
-        native_errors = {path[:2] for issue in model_errors for path in issue.paths}
-        error_paths.update(path for path in primary
-                           if path in native_errors or self.session.canonical_path(path) in native_errors)
-        changed_pages = {primary[path] for path in changed}
-        error_counts = Counter(primary[path] for path in error_paths)
+        self._update_calculation_availability()
 
+    def _update_diagnostics(self, issues) -> None:
+        self.diagnostics_panel.update_for(issues)
+        by_path = self.form.update_diagnostics(issues)
+        primary = self.form.primary_pages
+        changed = self._changed_paths
+        changed_pages = {primary[path] for path in changed}
         for page in self.spec.pages:
             if page.quick:
                 suffix = f"  ({len(changed)} changed)" if changed else ""
-                if error_paths:
-                    suffix += f"  ⚠ {len(error_paths)}"
+                entries = diagnostic_entries(issues)
             else:
                 suffix = "  •" if page.id in changed_pages else ""
-                if count := error_counts[page.id]:
-                    suffix += f"  ⚠ {count}"
+                entries = set(entry for path, owner in primary.items() if owner == page.id
+                              for entry in by_path[path])
+            errors = sum(entry[0] for entry in entries)
+            warnings = len(entries) - errors
+            if errors:
+                suffix += f"  ⛔ {errors}"
+            if warnings:
+                suffix += f"  ⚠ {warnings}"
             text = page.title + suffix
             navigation = self._navigation[page.id]
             navigation.item.setText(text)
@@ -423,7 +424,7 @@ class GuidedInputParametersDialog(QDialog):
             has_errors = bool(self.form.errors)
         parameters = self.session.working_parameters
         issues = self.session.diagnostics
-        self.warning_panel.update_for(issues)
+        self._update_diagnostics((*issues, *self.form.editor_diagnostics))
         if self._preset_scope is not None:
             self.calculate_button.setEnabled(not has_errors)
             self.calculate_button.setToolTip("Save the edited parameter preset")

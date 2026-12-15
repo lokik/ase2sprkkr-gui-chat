@@ -16,6 +16,7 @@ from ase2sprkkr_gui.gui.input_parameters.session import InputParametersSession
 from ase2sprkkr_gui.gui.input_parameters.specs.schema import FieldPlacement
 from ase2sprkkr_gui.gui.input_parameters.tooltips import parameter_tooltip
 from ase2sprkkr_gui.gui.widgets.input_parameters.registry import create_editor
+from ase2sprkkr_gui.gui.widgets.input_parameters.commit import apply_diagnostic_style
 
 EDITOR_WIDTH = 280
 
@@ -41,6 +42,7 @@ class ParameterEditor(QWidget):
         self.page_id = page_id
         self.atoms = atoms
         self._disabled_reason = ""
+        self._diagnostics = ()
         self.binding = create_field_binding(session, placement, page_id)
 
         layout = QHBoxLayout(self)
@@ -111,8 +113,16 @@ class ParameterEditor(QWidget):
             tooltip += f"\n\nDisabled: {self._disabled_reason}"
         if self.error:
             tooltip += f"\n\nInvalid value: {self.error}"
+        if self._diagnostics:
+            tooltip += "\n\n" + "\n".join(self._diagnostics)
         self.setToolTip(tooltip)
         self.control.set_editor_tooltip(tooltip)
+
+    def set_diagnostics(self, messages, error=None) -> None:
+        apply_diagnostic_style(self.control, error)
+        if messages != self._diagnostics:
+            self._diagnostics = messages
+            self._update_tooltip()
 
     def set_parameter_enabled(self, enabled: bool, reason: str | None = None) -> None:
         """Disable interaction with an explanation, retaining the underlying value."""

@@ -5,6 +5,7 @@ import weakref
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from ase2sprkkr_gui.gui.input_parameters.bindings import values_equal
+from ase2sprkkr_gui.gui.style import diagnostic_color
 
 
 class EditorValidationError(ValueError):
@@ -27,8 +28,25 @@ def _weak_callable(callback):
     return call
 
 
+def _update_validation_border(widget):
+    severity = True if widget.property("localValidationError") else widget.property("modelDiagnosticError")
+    style = ''
+    if severity is not None:
+        color = diagnostic_color(widget.palette(), severity).name()
+        style = f'border: 2px solid {color};'
+    if widget.styleSheet() != style:
+        widget.setStyleSheet(style)
+
+
+def apply_diagnostic_style(widget, error):
+    """Set model severity (None, warning=False, error=True), retaining local errors."""
+    widget.setProperty("modelDiagnosticError", error)
+    _update_validation_border(widget)
+
+
 def apply_validation_style(widget, message):
-    widget.setStyleSheet('border: 2px solid palette(highlight);' if message else '')
+    widget.setProperty("localValidationError", bool(message))
+    _update_validation_border(widget)
     widget.setToolTip(message)
 
 
