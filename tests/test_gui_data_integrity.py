@@ -120,13 +120,18 @@ def test_invalid_expert_edit_blocks_acceptance_without_mutating_model(applicatio
     editor.setText("garbage")
     editor.editingFinished.emit()
     assert "MDIR:" in d.tree_editor.error_text
+    panel = d.diagnostics_panel
+    assert not panel.isHidden()
+    assert any("MDIR:" in panel.messages.item(i).text() for i in range(panel.messages.count()))
+    assert "Errors (0)" not in panel.toggle.text()
     assert d.parameters().MODE.MDIR() is None
     d._on_ok()
     assert d.result() != QDialog.DialogCode.Accepted
     editor.setText("{0,0,1}")
     editor.editingFinished.emit()
     assert not d.tree_editor.error_text
-    panel = d.warning_panel
+    assert "Errors (0)" in panel.toggle.text()
+    assert "border: 2px solid" in editor.styleSheet()
     assert not panel.isHidden()
     assert any("set <float> value using an <integer>" in panel.messages.item(i).text()
                for i in range(panel.messages.count()))
@@ -140,6 +145,7 @@ def test_invalid_expert_edit_blocks_acceptance_without_mutating_model(applicatio
     editor.editingFinished.emit()
     assert not d.tree_editor.error_text
     assert not any("set <float>" in str(issue) for issue in d.session.diagnostics)
+    assert not editor.styleSheet()
     assert d.session.undo_stack.count() == count
     d._on_ok()
     assert d.result() == QDialog.DialogCode.Accepted

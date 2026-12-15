@@ -5,6 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from ase2sprkkr.common.warnings import DataValidityError
 from PyQt6.QtCore import QObject, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
@@ -28,7 +29,10 @@ from ase2sprkkr_gui.gui.input_parameters.specs.schema import (
     PresentationContext,
     TaskDialogSpec,
 )
-from ase2sprkkr_gui.gui.style import SPACE_MD, SPACE_SM, group_panel_stylesheet
+from ase2sprkkr_gui.gui.style import SPACE_MD, SPACE_SM, diagnostic_color, group_panel_stylesheet
+from ase2sprkkr_gui.gui.widgets.input_parameters.validation_diagnostics import (
+    diagnostic_entries, diagnostics_for_paths,
+)
 from ase2sprkkr_gui.gui.widgets.input_parameters.parameter import EDITOR_WIDTH, ParameterEditor
 
 LABEL_WIDTH = 245
@@ -161,6 +165,34 @@ class GuidedFormRenderer(QObject):
         for path, _view, message in self._error_entries():
             errors.setdefault(path, message)
         return errors
+
+    @property
+    def editor_diagnostics(self):
+        return tuple(DataValidityError(f"{'.'.join(path)}: {message}", path=path)
+                     for path, message in self.errors.items())
+
+    def update_diagnostics(self, issues):
+        entries = diagnostic_entries(issues)
+        by_path = {
+            path: diagnostics_for_paths(entries, {path, self.session.canonical_path(path)})
+            for path in self._views_by_path
+        }
+        for view in self.field_views:
+            related = tuple(dict.fromkeys(
+                [entry for path in view.placement.paths for entry in by_path[path]]
+                + [entry for path in view.editor.control.diagnostic_paths
+                   for entry in by_path.get(path, ()) if entry[0]]
+            ))
+            error = any(entry[0] for entry in related)
+            color = diagnostic_color(view.label.palette(), error).name() if related else None
+            style = f"color: {color}; font-weight: bold;" if color else ""
+            if view.label.styleSheet() != style:
+                view.label.setStyleSheet(style)
+            view.editor.set_diagnostics(tuple(f"{'Error' if failed else 'Warning'}: {message}"
+                                              for failed, message, _ in related),
+                                        error if related else None)
+            self._update_field_tooltip(view)
+        return by_path
 
     def _error_entries(self):
         for view in self.field_views:

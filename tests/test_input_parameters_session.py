@@ -220,13 +220,13 @@ def test_scf_combined_contour_uses_native_mesh_options():
     session.set_value(("CONTROL", "FSOHFF"), True)
     assert not dialog.calculate_button.isEnabled()
     for page in ("energy", "output"):
-        assert "⚠" in dialog._navigation[page].label.text()
+        assert "⛔" in dialog._navigation[page].label.text()
     session.set_value(("ENERGY", "GRID"), [5])
     assert list(session.value(("ENERGY", "GRID"))) == ["5", "3"]
     assert list(session.value(("ENERGY", "NE"))) == [32, 80]
     assert dialog.calculate_button.isEnabled()
     for page in ("energy", "output"):
-        assert "⚠" not in dialog._navigation[page].label.text()
+        assert "⛔" not in dialog._navigation[page].label.text()
     dialog.close()
 
 

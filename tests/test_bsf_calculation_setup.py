@@ -358,19 +358,39 @@ def test_bsf_vector_cells_and_cpa_roundtrip(application, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("expert", [False, True])
-def test_validation_warning_panel_tracks_predefined_path_and_undo(application, expert):
+def test_validation_diagnostics_panel_tracks_predefined_path_and_undo(application, expert):
     from ase2sprkkr_gui.gui.dialogs.expert_input import InputParametersDialog
 
     parameters = ek_parameters()
     dialog = (InputParametersDialog(parameters, calculation_mode=True) if expert
               else GuidedInputParametersDialog("bsf", parameters))
-    panel = dialog.warning_panel
+    panel = dialog.diagnostics_panel
 
     def messages():
         return {panel.messages.item(i).text() for i in range(panel.messages.count())}
 
     initial = messages()
     assert dialog.calculate_button.isEnabled()
+    dialog.session.mutate(lambda p: p.TASK.set(KA=None, KE=None), text="Clear custom path")
+    assert not panel.isHidden()
+    assert any("specify either TASK.KPATH" in message for message in messages())
+    assert "Errors (0)" not in panel.toggle.text()
+    assert not dialog.calculate_button.isEnabled()
+    if not expert:
+        views = dialog.form.views_for(("TASK", "KPATH"))
+        assert views and all("color:" in view.label.styleSheet() for view in views)
+        assert all("specify either" in view.label.toolTip() for view in views)
+        assert all("border: 2px solid" in view.editor.control.styleSheet() for view in views)
+    else:
+        application.processEvents()
+        row = dialog.tree_editor.option_item(("TASK", "KA_EK"))
+        assert row is not None and not row.icon(0).isNull()
+    dialog.session.undo_stack.undo()
+    assert messages() == initial
+    assert dialog.calculate_button.isEnabled()
+    if not expert:
+        assert all(not view.label.styleSheet() for view in views)
+        assert all(not view.editor.control.styleSheet() for view in views)
     dialog.session.set_value(("TASK", "KPATH"), "6")
     assert {
         "Input item TASK.KA_EK is inactive and will not be saved",
@@ -381,6 +401,12 @@ def test_validation_warning_panel_tracks_predefined_path_and_undo(application, e
 
     item = next(panel.messages.item(i) for i in range(panel.messages.count())
                 if "TASK.KE is inactive" in panel.messages.item(i).text())
+    panel.messages.clearSelection()
+    panel._copy(all_items=True)
+    assert all(message in application.clipboard().text() for message in messages())
+    item.setSelected(True)
+    panel._copy()
+    assert application.clipboard().text() == item.toolTip()
     if expert:
         row = dialog.tree_editor.option_item(("TASK", "KE"))
         assert row is not None

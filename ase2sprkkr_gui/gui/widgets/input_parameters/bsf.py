@@ -125,6 +125,7 @@ class BsfKPathEditor(ParameterValueEditorWidget):
     # Additional input beyond placement.paths: KA determines the custom-path
     # summary. Mode transitions that replace KPATH already touch its own path.
     dependencies = (("TASK", "KA"),)
+    diagnostic_paths = (("TASK", "KA"), ("TASK", "KE"))
 
     def __init__(self, binding, placement, atoms=None, parent=None):
         super().__init__(parent)

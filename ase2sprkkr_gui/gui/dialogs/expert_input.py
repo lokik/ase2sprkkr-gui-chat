@@ -36,7 +36,7 @@ from ase2sprkkr_gui.gui.input_parameters.specs.shared import file_source_page
 from ase2sprkkr_gui.gui.widgets.input_parameters.dataset import DatasetEditor
 from ase2sprkkr_gui.gui.widgets.input_parameters.expert_tree import ExpertInputTreeEditor
 from ase2sprkkr_gui.gui.widgets.input_parameters.form import GuidedFormRenderer
-from ase2sprkkr_gui.gui.widgets.input_parameters.validation_warnings import ValidationWarnings
+from ase2sprkkr_gui.gui.widgets.input_parameters.validation_diagnostics import ValidationDiagnostics
 
 
 class InputParametersDialog(QDialog):
@@ -89,6 +89,7 @@ class InputParametersDialog(QDialog):
             self.session,
             atoms=atoms,
             show_changed_only=show_changed_only,
+            show_editor_errors=False,
             parent=self,
         )
         if file_source_directory is None:
@@ -116,9 +117,9 @@ class InputParametersDialog(QDialog):
             lambda _has_errors: self._validation_error.hide()
         )
 
-        self.warning_panel = ValidationWarnings(self)
-        self.warning_panel.activated.connect(self._reveal_warning)
-        root.addWidget(self.warning_panel)
+        self.diagnostics_panel = ValidationDiagnostics(self)
+        self.diagnostics_panel.activated.connect(self._reveal_diagnostic)
+        root.addWidget(self.diagnostics_panel)
 
         file_actions = QHBoxLayout()
         root.addLayout(file_actions)
@@ -156,6 +157,7 @@ class InputParametersDialog(QDialog):
         self.calculate_button = self.ok_btn if calculation_mode else None
         self.session.parametersReplaced.connect(self._update_calculation_availability)
         self.session.diagnosticsChanged.connect(self._update_calculation_availability)
+        self.tree_editor.validationChanged.connect(self._update_calculation_availability)
         self._update_calculation_availability()
 
     def _setup_error(self) -> str | None:
@@ -166,10 +168,14 @@ class InputParametersDialog(QDialog):
 
     def _update_calculation_availability(self, *_args) -> str | None:
         parameters = self.session.working_parameters
-        self.warning_panel.update_for(self.session.diagnostics)
+        issues = (*self.session.diagnostics, *self.tree_editor.editor_diagnostics)
+        if self.file_source_form is not None:
+            issues += self.file_source_form.editor_diagnostics
+            self.file_source_form.update_diagnostics(issues)
+        self.diagnostics_panel.update_for(issues)
         if not self._calculation_mode:
             return
-        if self.file_source_form is not None and self.file_source_form.errors:
+        if self.tree_editor.has_errors or (self.file_source_form is not None and self.file_source_form.errors):
             reason = "Correct the highlighted input values before calculating."
         else:
             try:
@@ -184,7 +190,17 @@ class InputParametersDialog(QDialog):
         )
         return reason
 
-    def _reveal_warning(self, paths) -> None:
+    def _reveal_diagnostic(self, paths) -> None:
+        if self.file_source_form is not None:
+            form = self.file_source_form
+            for full_path in paths:
+                path = full_path[:2]
+                index = full_path[2] if len(full_path) > 2 else None
+                if location := form.history_view((path,), None, {path: index}, visible_only=True):
+                    view, path, index = location
+                    self._input_tabs.setCurrentIndex(0)
+                    view.reveal(path, index)
+                    return
         if self.tree_editor.reveal_option(paths):
             if self._input_tabs is not None:
                 self._input_tabs.setCurrentWidget(self.tree_editor)

@@ -40,6 +40,13 @@ def is_dark(palette: QPalette) -> bool:
     return palette.color(QPalette.ColorRole.Window).lightness() <= 128
 
 
+def diagnostic_color(palette: QPalette, error: bool) -> QColor:
+    """Use a red error or amber warning accent with theme-appropriate contrast."""
+    if is_dark(palette):
+        return QColor("#ff8585" if error else "#f5c46b")
+    return QColor("#ac2020" if error else "#855600")
+
+
 def palette_tint(
     palette: QPalette,
     accent: QColor,
